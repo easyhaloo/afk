@@ -173,7 +173,7 @@ jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidenc
 | --- | --- | --- |
 | [OIDC] | [脚本说明](oidc-keycloak.md) · [脱敏回执](oidc-keycloak.receipt.json) | 0.2.159 经 Keycloak 交换凭据后上传报告。显式撤销后，报告服务在令牌到期前 15 秒返回 401，随后新交换成功。另有禁用目标客户端以及自然到期的独立用例。 |
 | [PUT] | `python3 tests/qualification/w10/object-storage.py release/cli` · [MinIO 脚本](object-storage-presigned.py) · [Runtime 回执](object-storage-presigned.receipt.json) · [CLI 回执](object-storage-presigned-cli.receipt.json) | Apache WebDAV 正常上传在重启后可读，拒绝覆盖后原内容完整。MinIO 上 0.2.180 Runtime 及 0.2.181 本地安装 CLI 均验证有效签名可上传，8 秒后返回 403。CLI 路径还核对输出和本地记录均无签名，独立读回 4,099 字节且摘要一致。 |
-| [SMTP] | `email-loopback.py`、`email-receipt.json` | 0.2.148 经 BusyBox sendmail 将测试邮件交给回环 SMTP；收端逐字节核对换行、点转义和信封地址 |
+| [SMTP] | [复跑脚本](email-loopback.py) · [0.2.227 两轮回执](email-227.receipt.json) · [0.2.148 回执](email-receipt.json) | macOS arm64 CI 安装版 `0.2.227` 两轮通过，每轮核对唯一邮件、信封、CRLF、前导点转义和收端正文。安装使用临时 `AFK_HOME` 和 `--prefix`，通过 `SENDMAIL_IMAGE` 和 `SMTP_IMAGE` 复用缓存夹具，两容器只共享回环 |
 | [ISSUE] | `issue-event.md`、`issue-event.receipt.json` | 本地 Gitea 直送三个签名事件；仅打开事件执行一次，重复投递复用原收据 |
 | [G] | `docs/architecture/plugins.zh.md` 的 Gmail OAuth 手工记录 | 2026-11-07 浏览器授权后 CLI 发信、Gmail API 接受、用户确认收到 |
 | [T] | `docs/guides/testing.zh.md` 的“插件矩阵与源码覆盖率” | 11-09 安装版 0.2.44 复验刷新、scope、身份与 discovery HTTP 200，发信次数为零。另有真实 Claude、Docker、认证 HTTP/Docker/Claude 和 SSH 的范围 |

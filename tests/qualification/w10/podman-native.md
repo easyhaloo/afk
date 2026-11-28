@@ -39,6 +39,19 @@ gh run view 44592073226 -R easyhaloo/afk --job 135800539966 --log |
     --slurpfile saved tests/qualification/w10/podman-native.receipt.json '. == $saved'
 ```
 
+### Interactive rejection
+
+The [hosted Linux Test step](https://github.com/easyhaloo/afk/actions/runs/46196946590/job/141140319968) emitted the [interactive rejection receipt](podman-native-interactive.receipt.json) on 2026-11-28 at 22:45 UTC from `c3d124059dc89fdcfe088c42068a19037f671380` (CLI 0.2.189). Native rootless Podman 5.7.0 with crun on Linux amd64 rejected interactive execution, returned batch exit codes 0 and 23, and removed the sandbox on close. The coverage step repeated the test with a different container and also passed.
+
+Compare the saved receipt with the `Test` step specifically. The coverage step emits its own receipt.
+
+```sh
+set -o pipefail
+gh run view 46196946590 -R easyhaloo/afk --attempt 1 --job 141140319968 --log |
+  awk -F '\t' '$2 == "Test" && sub(/^.* AFK_PODMAN_RECEIPT /, "", $3) { print $3 }' |
+  jq -se --slurpfile saved tests/qualification/w10/podman-native-interactive.receipt.json '. == $saved'
+```
+
 ## Installed CLI 0.2.168
 
 The [arm64 package job](https://github.com/easyhaloo/afk/actions/runs/44595292353/job/135812047449) built the archive from `987eac6cdf353e49f4991cc7e450c629308b335a`. The [installed receipt](podman-installed-168.receipt.json) was emitted on 2026-11-19 at 19:53 UTC in a disposable Debian 13 arm64 guest running on Apple Virtualization. This host ran native Linux rootless Podman 5.4.2 with crun. The GitHub run supplied the package. The guest ran the qualification.
@@ -56,7 +69,7 @@ The arm64 receipt covers installed CLI batch sandbox execution. The same asserti
 
 ### Hosted Linux x64
 
-The [x64 package job](https://github.com/easyhaloo/afk/actions/runs/44595292353/job/135812047532) produced `cli-linux-x64` (artifact `14564928382`). The [dedicated qualification job](https://github.com/easyhaloo/afk/actions/runs/44606496713/job/135851471341) emitted the [x64 receipt](podman-installed-168-x64.receipt.json) on 2026-11-19 at 20:14:09 UTC. The runner used Ubuntu 24.04 x86_64, Node 22.16.0 and native rootless Podman 4.9.3 with crun. Both installed receipts cover deterministic batch shell execution. The sandbox accepts batch execution. The Cursor and Pi adapters provide batch session capture and restart for supported native sessions, covered by the [shared container contract test](../../../packages/runtime/src/infrastructure/sandbox/container/sandbox.test.ts). Run the workspace-build check on native rootless Podman to obtain an interactive rejection receipt. Validating agent-native batch recovery on an installed Linux target requires a separate run with the chosen agent.
+The [x64 package job](https://github.com/easyhaloo/afk/actions/runs/44595292353/job/135812047532) produced `cli-linux-x64` (artifact `14564928382`). The [dedicated qualification job](https://github.com/easyhaloo/afk/actions/runs/44606496713/job/135851471341) emitted the [x64 receipt](podman-installed-168-x64.receipt.json) on 2026-11-19 at 20:14:09 UTC. The runner used Ubuntu 24.04 x86_64, Node 22.16.0 and native rootless Podman 4.9.3 with crun. Both installed receipts cover deterministic batch shell execution. The sandbox accepts batch execution. The Cursor and Pi adapters provide batch session capture and restart for supported native sessions, covered by the [shared container contract test](../../../packages/runtime/src/infrastructure/sandbox/container/sandbox.test.ts). The workspace-build [interactive rejection receipt](podman-native-interactive.receipt.json) covers the native Linux engine. Validating agent-native batch recovery on an installed Linux target requires a separate run with the chosen agent.
 
 The [single-job workflow](https://github.com/easyhaloo/afk/blob/efd05d19060861d2fdf8327fee2cfe70dbdaca16/.github/workflows/w10-installed-podman-x64.yml) lives on `fix/podman-installed-x64-run`. It copies both harness modules to a directory outside the checkout and runs the installed mode there. To replay on a disposable Linux x64 host, follow the installed instructions above with `-n cli-linux-x64`. To compare the retained record with the original job log, run from the checkout root with Bash or Zsh.
 

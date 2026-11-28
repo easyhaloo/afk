@@ -1,8 +1,8 @@
 """From the repo root, run pnpm release:cli, then
 python3 tests/qualification/w10/email-loopback.py release/cli/afk-PLATFORM-ARCH.tar.gz > receipt.json.
 
-Requires local Docker images node:22-alpine (BusyBox sendmail) and a Python
-3.11 image (default afk-sandbox-base:node22, override with SMTP_IMAGE).
+Requires cached Docker images with BusyBox sendmail (SENDMAIL_IMAGE, default
+node:22-alpine) and Python 3.11 smtpd (SMTP_IMAGE, default python:3.11-alpine).
 """
 
 import json
@@ -25,7 +25,8 @@ def qualify(archive, profile):
         raise SystemExit('Use a local Docker socket and enable Python assertions')
     archive = Path(archive).resolve(strict=True)
     checksum = Path(str(archive) + '.sha256')
-    env = {'HOME': str(profile), 'PATH': os.environ['PATH'], 'DOCKER_HOST': endpoint}
+    env = {'HOME': str(profile), 'AFK_HOME': str(profile / '.afk'),
+           'PATH': os.environ['PATH'], 'DOCKER_HOST': endpoint}
     def run(*args):
         return subprocess.check_output(args, cwd=profile, env=env, text=True, timeout=45).strip()
 
@@ -33,8 +34,8 @@ def qualify(archive, profile):
         '--archive', archive, '--checksum', checksum, '--prefix', profile / 'bin')
     cli = profile / 'bin/afk'
     metadata = json.loads((cli.resolve().parents[1] / 'release.json').read_text())
-    sender_image = docker('image', 'inspect', '-f', '{{.Id}}', 'node:22-alpine')
-    receiver_image = docker('image', 'inspect', '-f', '{{.Id}}', os.getenv('SMTP_IMAGE', 'afk-sandbox-base:node22'))
+    sender_image = docker('image', 'inspect', '-f', '{{.Id}}', os.getenv('SENDMAIL_IMAGE', 'node:22-alpine'))
+    receiver_image = docker('image', 'inspect', '-f', '{{.Id}}', os.getenv('SMTP_IMAGE', 'python:3.11-alpine'))
     run_id = str(uuid.uuid4())
     subject = 'W10 email ' + run_id
     body = f'Loopback readback {run_id}\r\n.dot\rthird\nlast'

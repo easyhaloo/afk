@@ -365,3 +365,28 @@ python3 tests/qualification/w10/license-manifests.py /absolute/path/to/afk > lic
 | Colima Linux arm64 | `2f9da4f6952bd7ee3da2b9b03100cece263a59b2c5be3b64317649f1d1bf7628` | `80ce82ee5fcd50d878cbee76876ad6410128906446acdbd8c79aa2b0948aa178` |
 
 夹具 SHA-256 `fdfd7e55c6cd3157faee82048448853a9ee05b1c33da58886432b1c7479ed2f1`。
+
+## 发布阶段合规策略复验
+
+使用回环 Git 后端、合成 GitLab 和两个隔离裸仓。实施夹具通过 `afk plugin configure` 将同一项目的规则从 `allow` 改为 `deny`，写入成功后才返回。两个对照各把一个动作设为发布前必经的策略检查。独立 CLI 进程再次评估时均返回 `deny`。
+
+| 发布前检查的动作 | 当前进程结果 | 裸仓推送与合成合并请求 |
+| --- | --- | --- |
+| `tool.source.read` | 退出 1，审计状态 `failed` | 零 `receive-pack` 请求，零 MR，两个裸仓仅保留原 `main` |
+| `publish` | 退出 0，审计状态 `awaiting_human` | 观测到 Git `receive-pack`，创建 1 条 MR，两个裸仓的 `main` 未变 |
+
+两份审计链均有效。`tool.source.read` 重新读取规则，`publish` 使用当前进程启动时的规则。目标部署的 `publish` 运行中撤权要求仍需确认。
+
+从仓库根运行。先核对受信任归档的 SHA-256，再解包到临时目录，将路径指向解包后的 CLI。
+
+```sh
+pnpm exec tsx tests/qualification/w10/compliance-publish.mjs /path/to/afk/dist/index.js > compliance-publish.json
+```
+
+2026-11-29 在 macOS arm64 上执行上述对照。CLI 版本 `0.2.227`，CI 构建提交 `0f29c65ef3a2c87f5785131e6301feb0d3dda27a`。
+
+| 输入或结果 | SHA-256 |
+| --- | --- |
+| macOS arm64 归档 | `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef` |
+| [验收脚本](compliance-publish.mjs) | `15d6a0752bbb87b91184196f53c5dc7ad445fa040944b4a61d2f07e5821c33c8` |
+| 初次 JSON 回执 | `20a6ff5971d1ce5d62ef13ec9abc7752dbab2ba520cee6cff5bb23412ae326d2` |

@@ -112,7 +112,8 @@ describe.each(['docker', 'podman'] as const)('actual container path contract / %
     const f = await containerHost(engine, 'pi', 'single');
     try {
       await expect(f.sandbox.startAgent({
-        command: { argv: ['sh', '-c', 'exit 0'] }, generation: 1,
+        command: { argv: ['sh', '-c', 'exit 0'] }, generation: 1, prompt: 'finish',
+        metadata: { provider: 'qualification-shell', transport: 'process' },
         signalType: 'goal_complete', executionMode: 'interactive',
       })).rejects.toThrow('container sandbox supports batch execution only');
       expect(f.sandboxEngine.exec).not.toHaveBeenCalled();

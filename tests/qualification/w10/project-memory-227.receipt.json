@@ -1,0 +1,121 @@
+{
+  "sourceCommit": "0f29c65ef3a2c87f5785131e6301feb0d3dda27a",
+  "artifactKind": "CI verify-only",
+  "archiveSha256": "3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef",
+  "release": {
+    "version": "0.2.227",
+    "platform": "darwin",
+    "arch": "arm64",
+    "nodeMinimum": "22.16.0"
+  },
+  "nodeVersion": "v24.18.0",
+  "driverSha256": {
+    "project-memory-installed.mjs": "b155c2efc3409fb5a1ab836a9f754cf78440c891b6200191a0f3f2230ffd9f68",
+    "project-memory-workflow.mjs": "93c153b31d497374ea85e3a1fbff559b50a8fb87a9eb1cda9f77ec56d548914f"
+  },
+  "consumer": "deterministic agent stub",
+  "rounds": [
+    {
+      "version": "0.2.227",
+      "platform": "darwin-arm64",
+      "provider": "context.project-memory",
+      "runtimeSha256": "ca7e67de93f41f2548f2052284816116ae1b02cc9b7b99dcd0210e9aeec17bce",
+      "fileSha256": "3df8ade006153f15b91c00338b5d19d98fa277c7001c618bee3f582209f1899b",
+      "writes": 12,
+      "reads": [
+        12,
+        12,
+        0
+      ],
+      "initialRead": 0,
+      "remainingFiles": [
+        "memory.json"
+      ],
+      "fileMode": "0600",
+      "disabled": {
+        "exit": 1,
+        "diagnostic": "Capability provider is not registered"
+      },
+      "workflows": [
+        {
+          "runId": "project-memory-42c28101-7fe5-408b-8875-5635a92dc596",
+          "workItemId": "github:qualification/project-memory#13",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "61d97204c82670e73d20ca6548e6e50ded7c44ab60e4c665d2f5cc03e854ea9d",
+          "cleanup": true,
+          "outcome": "succeeded"
+        },
+        {
+          "runId": "project-memory-8ddf3001-a157-4d6e-a801-cfaab0a9a994",
+          "workItemId": "github:qualification/project-memory#14",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "61d97204c82670e73d20ca6548e6e50ded7c44ab60e4c665d2f5cc03e854ea9d",
+          "cleanup": true,
+          "outcome": "succeeded"
+        }
+      ],
+      "disabledWorkflow": {
+        "runId": "project-memory-644ccda9-f3fe-4a85-9a7e-3b32133ea1a4",
+        "workItemId": "github:qualification/project-memory#15",
+        "dispatches": 0,
+        "matchedRecords": 0,
+        "cleanup": true,
+        "outcome": "failed",
+        "diagnostic": "Capability provider is not registered"
+      }
+    },
+    {
+      "version": "0.2.227",
+      "platform": "darwin-arm64",
+      "provider": "context.project-memory",
+      "runtimeSha256": "ca7e67de93f41f2548f2052284816116ae1b02cc9b7b99dcd0210e9aeec17bce",
+      "fileSha256": "27faeb2b85095a4720ecc8cc6d15f00785204920f31b8f252726b387abe0950f",
+      "writes": 12,
+      "reads": [
+        12,
+        12,
+        0
+      ],
+      "initialRead": 0,
+      "remainingFiles": [
+        "memory.json"
+      ],
+      "fileMode": "0600",
+      "disabled": {
+        "exit": 1,
+        "diagnostic": "Capability provider is not registered"
+      },
+      "workflows": [
+        {
+          "runId": "project-memory-8aab10c2-add8-4df9-baf5-ee2280cf4c39",
+          "workItemId": "github:qualification/project-memory#13",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "dbee17a17ab2699bbe9e469607ac944bc2d01beb604fc6e3787ddf631a62e7d1",
+          "cleanup": true,
+          "outcome": "succeeded"
+        },
+        {
+          "runId": "project-memory-216fe457-5421-4fbb-9eb8-f408c58be736",
+          "workItemId": "github:qualification/project-memory#14",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "dbee17a17ab2699bbe9e469607ac944bc2d01beb604fc6e3787ddf631a62e7d1",
+          "cleanup": true,
+          "outcome": "succeeded"
+        }
+      ],
+      "disabledWorkflow": {
+        "runId": "project-memory-f7fd1d41-0f4f-402a-904c-a8c7c12c2148",
+        "workItemId": "github:qualification/project-memory#15",
+        "dispatches": 0,
+        "matchedRecords": 0,
+        "cleanup": true,
+        "outcome": "failed",
+        "diagnostic": "Capability provider is not registered"
+      }
+    }
+  ]
+}

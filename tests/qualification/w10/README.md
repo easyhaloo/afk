@@ -230,6 +230,16 @@ browser="$HOME/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-
 bash tests/qualification/w10/browser-check.sh "$O/.codex/validation/request-lifecycle-20261118/release-142.saPyl47d/profile/bin/afk" "$browser" "$V"
 ```
 
+## 独立 Webhook 发送方复验
+
+2026-11-29，macOS arm64 CI 安装版 `0.2.227`（`0f29c65ef3a2c87f5785131e6301feb0d3dda27a`）在回环端口启动监听器。Colima Linux arm64 来宾机经 `host.lima.internal` 发送请求。正确的监听器令牌缺少 Webhook 签名时返回 401，队列为空且动作未执行。正确签名返回 202，CLI 独立读回一次 `delivered`，执行记录只含一条标记。监听器退出后用同一个 SQLite 队列重启。来宾机原样重投，HTTP 202 复用原 delivery ID，动作记录仍只有一条。[安装版回执](webhook-guest-227.receipt.json)
+
+复跑使用已有 Colima 来宾机、Python 3.11+、已安装的 AFK CLI 和匹配的归档。运行器核对归档 SHA-256 及五个已安装文件。核对 `@afk/runtime` 时，先解析安装目录中的 pnpm 符号链接，再用相对真实路径定位归档成员。配置和队列均在临时目录。目标部署复验使用正式制品和获准发送方。
+
+```sh
+python3 -B tests/qualification/w10/webhook-guest.py <已安装的-afk> <制品归档.tar.gz> <Colima-配置名>
+```
+
 ## [GP] 裸仓接收真实推送
 
 Git 2.39.5 向自建裸仓推送。验收脚本安装的 `post-receive` 钩子读取 Git 交给它的 `before after ref`，生成事件 ID，用一次性 HMAC 密钥向回环上的 AFK 0.2.142 `plugin listen` 投递。两次推送均先用错误签名得到 401，再用正确签名得到 202。原样重投得到同一 delivery ID 和 `duplicate=true`。

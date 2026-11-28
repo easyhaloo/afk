@@ -104,10 +104,21 @@ async function containerHost(engine: ContainerEngine, name: 'cursor' | 'pi' | 'c
   const provider = name === 'cursor' ? new CursorProvider() : name === 'pi' ? new PiProvider() : new CodexProvider();
   const options = { sandbox, worktreePath, sessionId: 'logical', prompt: 'finish', generation: 1,
     signalType: 'goal_complete' as const, executionMode: 'batch' as const };
-  return { ...f, sandbox, start, provider, options, expectedCwd };
+  return { ...f, sandboxEngine: f.provider, sandbox, start, provider, options, expectedCwd };
 }
 
 describe.each(['docker', 'podman'] as const)('actual container path contract / %s', engine => {
+  it('rejects an interactive command before calling the engine', async () => {
+    const f = await containerHost(engine, 'pi', 'single');
+    try {
+      await expect(f.sandbox.startAgent({
+        command: { argv: ['sh', '-c', 'exit 0'] }, generation: 1,
+        signalType: 'goal_complete', executionMode: 'interactive',
+      })).rejects.toThrow('container sandbox supports batch execution only');
+      expect(f.sandboxEngine.exec).not.toHaveBeenCalled();
+    } finally { await f.sandbox.close(); }
+  });
+
   describe.each(['cursor', 'pi', 'codex'] as const)('%s', name => {
     it.each(['single', 'nested', 'custom'] as const)('uses the %s execution cwd for commands, native identity and resume', async layout => {
       const f = await containerHost(engine, name, layout);

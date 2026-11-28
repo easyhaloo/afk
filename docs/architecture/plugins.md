@@ -1609,22 +1609,6 @@ Implementation workflows execute the compiled Agent/System plan. The specialized
 
 `observe` and `retro` inspect execution/session evidence; `experience` governs derived advice. These controls apply to sessions owned by AFK, not arbitrary sessions started directly in Agent CLIs. Desktop shares execution behavior and scoped experience verification/revocation; exchange and adoption use the CLI. The executable guarantee is evidence retention, scoped verified retrieval and withdrawal, rather than a promise that a model never repeats a mistake. See the [testing guide](../guides/testing.md) for the verification layers.
 
-### Agent-led retrospective
-
-Ask the current Agent to use the existing `retro` Skill on a named task or on
-its current session. The Agent checks the native session records and observed
-results, then updates an existing asset when the evidence supports a change.
-Put reusable judgment in a Skill, repeatable steps and gates in a workflow,
-deterministic operations in the CLI, and durable knowledge in the local
-Markdown Wiki.
-
-Record the source task, changed asset, version or digest, and targeted check.
-Record verified reuse only when an independent task consumes the same reviewed
-revision and demonstrates the expected behavior. Use the existing Agent and
-repository tools throughout. This path requires no model downloads, local
-inference service, or extra plugin. The managed AFK interfaces below continue
-to govern their own runs and evidence.
-
 ### Session-distillation plugin kernel
 
 Desktop's fixed `learning` API provides project/job/candidate queries, independent validation and knowledge prepare/publish/reconcile. Main checks projects against work-item inventory, rechecks scope and candidate versions around operations, and projects bounded metadata; raw evidence, configuration and publication recovery paths stay outside IPC. Each operation owns a short-lived Runtime and prevents plugin file/enablement changes until disposal completes. This entry point does not start a distillation Worker; queries do not call a model. UI and complete Electron learning acceptance remain separate plan gates.

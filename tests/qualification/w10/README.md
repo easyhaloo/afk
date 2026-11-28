@@ -196,7 +196,7 @@ D07 的受管记忆走 `ExperienceStore`。同一安装版上，Pi 1.6.0 和 Ope
 
 ## 项目记忆安装复验
 
-`context.project-memory` 使用配置的 JSON 文件。
+`context.project-memory` 注册读取配置 JSON 的 `gather` 能力。AFK 的 CLI 和运行时没有调用 `remember()` 的生产接线，隔离复验中的写入由测试脚本直接调用。正式验收需要记录目标部署配置的文件、实际写入方和业务记录来源，再由已配置 Agent 在独立工作项中读回获准记录。
 
 2026-11-26，macOS arm64 离线预演安装版 CLI 0.2.223 通过项目记忆复验。12 个独立 Node 进程调用安装包内的 `ProjectMemoryProvider.remember()` 写入同一隔离项目，两个独立 CLI 进程均读回全部 12 条，未命中查询返回空列表。另两个独立进程各自运行安装版的 `WorkflowRunner`，通过 `integrations.contexts` 把 12 条记录及来源写入各自工作区，并在 Agent 派发时提供文件指针。确定性的 Agent 替身读回完整文件，两次运行都清理了上下文。停用插件后，CLI 返回 `Capability provider is not registered`，保留该选择的工作流在派发前失败，记忆文件字节保持一致。运行 `node tests/qualification/w10/project-memory-installed.mjs <安装版 CLI 入口>` 可复验。生产工作流写入接线及目标部署的消费待验。[回执](project-memory-installed.receipt.json)
 

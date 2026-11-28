@@ -21,3 +21,11 @@ python3 tests/qualification/w10/report-platform.py /path/to/afk-darwin-arm64.tar
 The harness uses a temporary home and Docker configuration. Grafana runs with `--network none`. A host listener on `127.0.0.1` forwards bytes through `docker exec -i` and the image's `nc` to Grafana's container loopback. AFK posts a snapshot containing a synthetic JUnit report. An independent HTTP client opens the returned URI, retrieves the snapshot by its key, and compares report bytes and SHA-256 digests.
 
 The receipt records a closed-port failure, HTTP 400 for malformed JSON, and HTTP 401 for the original valid payload after disabling public snapshots and restarting Grafana. Each rejection requires CLI exit 1 and empty stdout. The final GET checks that the stored dashboard survived the restart and denied write. `PASS` also requires verified removal of the test container and its anonymous volumes. The image stays cached for replay.
+
+## Replaying the macOS arm64 CI archive
+
+AFK `0.2.227` at `0f29c65ef3a2c87f5785131e6301feb0d3dda27a` passed twice on macOS arm64 with Grafana 7.5.16 on the Colima Linux arm64 Docker engine (29.5.2). The archive SHA-256 was `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`. Each run independently verified byte-for-byte readback, closed-port transport failure, HTTP 400 and 401, persistence after restart, and container removal.
+
+If `docker start` times out while the test container is still `created`, run a minimal startup control on the same socket. Create a control container from a cached image with `/bin/true` as its entrypoint, `--pull=never`, and `--network none`. Set a startup deadline and remove the control container and its anonymous volumes after recording its state. When this control also times out, record the engine startup failure and use `--socket` to replay on a working engine with the same archive and image digest. The macOS Docker Desktop engine reproduced the startup timeout with a cached Redis image. The same AFK archive passed on Colima.
+
+Repeat on the formal distribution archive and the authorized report platform. Exercise the platform's configured write authorization and independent readback in that environment.

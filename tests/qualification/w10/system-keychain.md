@@ -11,3 +11,7 @@ The runner verifies the archive against the checksum from the same trusted local
 The selected `context.knowledge-base` consumer sends an authenticated gather request to a loopback HTTPS verifier. The verifier checks the exact token, method, path and query. After deleting the synthetic item the runner repeats the gather in a fresh CLI process and checks for the public credential error and zero additional HTTP requests. The HTTPS verifier is a test fixture. Independent knowledge-base service qualification remains a separate matrix row.
 
 The JSON receipt records outcomes only. The runner compares user preference metadata before creation, after creation and after cleanup. On this host `login-keychain -d user` returned exit 1 with empty output. Its comparison covers that return state. All item operations target the private file. The temporary directory contains the complete AFK profile, keychain and TLS files and is removed at exit.
+
+## CI archive replay
+
+AFK `0.2.227` from `0f29c65ef3a2c87f5785131e6301feb0d3dda27a` passed twice on macOS 15.2 arm64. The archive SHA-256 was `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`. Each run recorded two scoped native lookups, one valid HTTPS request before deletion, and zero requests after deletion. The private directory was removed and user keychain preferences matched the baseline. Replay the configured command with the formal archive and the authorized test keychain. Qualification of the stock command requires a dedicated account whose search list can be managed independently.

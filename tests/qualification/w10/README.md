@@ -15,12 +15,6 @@
 
 ## 核对行清单与历史用例
 
-2026-11-26，macOS arm64 离线预演安装版 CLI 0.2.223 通过项目记忆复验。12 个独立 Node 进程调用安装包内的 `ProjectMemoryProvider.remember()` 写入同一隔离项目，两个独立 CLI 进程均读回全部 12 条，未命中查询返回空列表。另两个独立进程各自运行安装版的 `WorkflowRunner`，通过 `integrations.contexts` 把 12 条记录及来源写入各自工作区，并在 Agent 派发时提供文件指针。确定性的 Agent 替身读回完整文件，两次运行都清理了上下文。停用插件后，CLI 返回 `Capability provider is not registered`，保留该选择的工作流在派发前失败，记忆文件字节保持一致。运行 `node tests/qualification/w10/project-memory-installed.mjs <安装版 CLI 入口>` 可复验。生产工作流写入接线及目标部署的消费待验。[回执](project-memory-installed.receipt.json)
-
-2026-11-29，macOS arm64 的 `0.2.227` CI 制品用同一脚本完成两轮隔离复跑。每轮 12 个并发写入全部保留，两次 CLI 查询和两个独立工作流各读回 12 条。未命中返回空列表，停用后查询被拒且工作流零派发，记忆文件保持原字节。复验时用归档散列核对制品，并将 `AFK_HOME` 和安装 `--prefix` 分别指向临时位置。两个工作流使用确定性 Agent 替身核对来源与正文。目标部署的 JSON 来源及已配置 Agent 读取业务记录待验。[两轮复跑回执](project-memory-227.receipt.json)
-
-同日，离线安装版 CLI `0.2.224`（`6198fbbe`）在隔离项目中用本地 Ollama 和 Qwen3.5-4B 驱动 Pi 与 OpenCode。两个独立工作项和原生会话各读取一次 `.afk/plugin-context.md`，均从同一条合成项目记忆计算出正确结果 `93`。核对了原生工具结果、最终输出、会话 ID 和上下文清理。停用插件后的第三个工作项在派发前被拦截，未生成原生会话。初次使用 llama.cpp 的两轮诊断中，原生读取已发生，Agent 未输出有效完成回执。目标部署的 JSON 来源和业务记录仍待验。[双 Agent 回执](project-memory-native.receipt.json)
-
 2026-11-22，从仓库外安装 macOS arm64 CLI 0.2.189，通过 `plugin configure context.retrieval --builtin --file` 导入三份真实 Markdown 摘录。相同输入在 0.2.188 被配置校验拒绝。修复后通过 `plugin invoke context.provider context.retrieval gather --input <文件> --json` 查询工作项关系、PRD 基线和中文桌面设计，分别命中预期首条来源，分数为 2、3、2，正文与输入逐字一致（去除首尾空白）。未命中查询返回 `[]`。同一安装版通过 17 项上下文与记忆回归。归档 SHA-256 为 `889fd413a8fe55f8e73fa7cfb1a15ea01e50d1017bec802c8cd7b643728e6bdf`，语料 SHA-256 为 `7576d829b54de19576d98942c96c0a810890541990c2eede780c12715ac814d7`。
 
 macOS arm64 的 `0.2.224` 离线安装版在 `6198fbbe` 的 27 篇 ADR 和 10 段中文文档上复验。12 条查询各指定一个预期来源。Top-1 为 2/12，Top-5 为 5/12。6 条英文查询的预期来源均未进入前五。所有返回片段保留配置正文，遵守 5 条上限，无匹配对照返回 `[]`。0.2.224 按词项的子串出现次数排序，常见词可以反复推高长文档的分数。[查询及排序回执](retrieval-ranking.receipt.json)
@@ -200,7 +194,15 @@ AFK_E2E_CLI_ENTRY=/absolute/path/to/dist/index.js pnpm exec vitest run --no-file
 
 D07 的受管记忆走 `ExperienceStore`。同一安装版上，Pi 1.6.0 和 OpenCode 2.2.7 在两个独立工作项中分别原生读取了一次 `.afk/experience-context.md`。两次工具结果均含同一发布的经验与知识片段，两个会话都返回正确的合成恢复码。撤权对照在第三个独立工作项中清除了预置旧上下文，两路召回均未选中内容。Pi 的一次原生读取返回 `ENOENT`，会话以 `WITHDRAWN` 完成。重启和旧采纳回执拒绝见上面的确定性用例。目标部署待验。[D07 原生回执](lesson-publication-native.receipt.json)
 
+## 项目记忆安装复验
+
 `context.project-memory` 使用配置的 JSON 文件。
+
+2026-11-26，macOS arm64 离线预演安装版 CLI 0.2.223 通过项目记忆复验。12 个独立 Node 进程调用安装包内的 `ProjectMemoryProvider.remember()` 写入同一隔离项目，两个独立 CLI 进程均读回全部 12 条，未命中查询返回空列表。另两个独立进程各自运行安装版的 `WorkflowRunner`，通过 `integrations.contexts` 把 12 条记录及来源写入各自工作区，并在 Agent 派发时提供文件指针。确定性的 Agent 替身读回完整文件，两次运行都清理了上下文。停用插件后，CLI 返回 `Capability provider is not registered`，保留该选择的工作流在派发前失败，记忆文件字节保持一致。运行 `node tests/qualification/w10/project-memory-installed.mjs <安装版 CLI 入口>` 可复验。生产工作流写入接线及目标部署的消费待验。[回执](project-memory-installed.receipt.json)
+
+2026-11-29，macOS arm64 的 `0.2.227` CI 制品用同一脚本完成两轮隔离复跑。每轮 12 个并发写入全部保留，两次 CLI 查询和两个独立工作流各读回 12 条。未命中返回空列表，停用后查询被拒且工作流零派发，记忆文件保持原字节。复验时用归档散列核对制品，并将 `AFK_HOME` 和安装 `--prefix` 分别指向临时位置。两个工作流使用确定性 Agent 替身核对来源与正文。目标部署的 JSON 来源及已配置 Agent 读取业务记录待验。[两轮复跑回执](project-memory-227.receipt.json)
+
+同日，离线安装版 CLI `0.2.224`（`6198fbbe`）在隔离项目中用本地 Ollama 和 Qwen3.5-4B 驱动 Pi 与 OpenCode。两个独立工作项和原生会话各读取一次 `.afk/plugin-context.md`，均从同一条合成项目记忆计算出正确结果 `93`。核对了原生工具结果、最终输出、会话 ID 和上下文清理。停用插件后的第三个工作项在派发前被拦截，未生成原生会话。初次使用 llama.cpp 的两轮诊断中，原生读取已发生，Agent 未输出有效完成回执。目标部署的 JSON 来源和业务记录仍待验。[双 Agent 回执](project-memory-native.receipt.json)
 
 ## 代码上下文安装复验
 

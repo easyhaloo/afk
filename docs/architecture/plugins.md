@@ -1622,6 +1622,9 @@ otherwise. If `retro` itself or the source evidence is unavailable, report the
 missing input. The same Agent takes the findings into steps 2 and 3 when the
 task asks for a reusable improvement. A review-only request ends with findings.
 
+> Use `retro` to review this task, turn any evidence-backed improvement into
+> an update to an existing Skill, workflow or CLI command, and verify it.
+
 1. **Review.** Read the original task, session, relevant repository files and
    verification results. For an AFK-managed run, use `afk log <runId> --json`
    to check timeline integrity and find recorded session references. Read the

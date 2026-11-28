@@ -117,5 +117,54 @@
         "diagnostic": "Capability provider is not registered"
       }
     }
-  ]
+  ],
+  "nativeReplay": {
+    "date": "2026-11-29",
+    "scope": "Isolated synthetic record and synthetic backlog adapter using installed AFK runtime and an existing HTTPS Claude Code route",
+    "memorySha256": "4256a3f14ad5c59bf84ea355dc100e929f2ec1a31dfcc89a494b968796980349",
+    "driversSha256": {
+      "run.py": "4b8060905f84495328f1f786d85da6a297b14dee7b4dba9074bbf7053b3a98ae",
+      "workflow.mjs": "938c22bf416ce63285fef6cbce153bcba0aef8b7939eadba967a2ae8feb27ae0",
+      "bin/claude": "bd423a853edb68cbf577ac39c13cdeeda259cc1a2babf9cdd7e6ff69f3abab22",
+      "check-native.py": "cf79d9a1938ce4cf5dfa9eaaa299756f1aab2d215f88fdd7920cc4c5584812d3"
+    },
+    "consumers": [
+      {
+        "workItemId": "github:qualification/project-memory#81",
+        "runId": "project-memory-da6c557b-5883-4ed8-90a1-2b6e26413aaf",
+        "nativeSessionId": "0b5e5840-10ab-42ef-b8ea-7115d620c94d",
+        "claudeCodeVersion": "2.1.332",
+        "streamSha256": "0785095eecf8ef0debfe9c5029ac0e0c1256a4bc5c22e369b43a1f1055ae0f19",
+        "transcriptSha256": "cef561af2dd3bc054c4b8977b6ab1e5583d61df8dff3b8c79628f7a2ea036bce",
+        "contextSha256": "3d2c870c34326dadeb230f7701ad72c8e55cdaed78c1a4514c5d3c39c96f5e4e",
+        "contextReads": 1,
+        "summary": "1450",
+        "dispatches": 1,
+        "cleanup": true
+      },
+      {
+        "workItemId": "github:qualification/project-memory#82",
+        "runId": "project-memory-37c0a229-2a4c-42eb-976b-c5cd6b4c663a",
+        "nativeSessionId": "50f2b1b2-0974-4a21-a999-d8cb01d9e6cc",
+        "claudeCodeVersion": "2.1.332",
+        "streamSha256": "c263ac5dba674054c69839680b3a0acf7b8ba797d850178f9c98070b97722e83",
+        "transcriptSha256": "435b2442b780a4b39c8a14a199da18c841ab416e7ff8c59fa13847ef52d55f94",
+        "contextSha256": "3d2c870c34326dadeb230f7701ad72c8e55cdaed78c1a4514c5d3c39c96f5e4e",
+        "contextReads": 1,
+        "summary": "1450",
+        "dispatches": 1,
+        "cleanup": true
+      }
+    ],
+    "disabledControl": {
+      "runId": "project-memory-09d0f9a6-8824-4a4e-b11c-b00c49ec4ea3",
+      "workItemId": "github:qualification/project-memory#83",
+      "agentName": "claude-code",
+      "dispatches": 0,
+      "matchedRecords": 0,
+      "cleanup": true,
+      "outcome": "failed",
+      "diagnostic": "Capability provider is not registered"
+    }
+  }
 }

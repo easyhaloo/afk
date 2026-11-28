@@ -249,10 +249,10 @@ git --git-dir="$(find "$receipts" -type d -name parcel.git)" show-ref --heads
 
 ## [GP-Gitea] 托管仓库原生签名投递
 
-2026-11-29，macOS arm64 的隔离 AFK 安装版 `0.2.227` 接收回环 Gitea `28.4.0` 生成的两条原生签名 webhook。通过 HTTP Git 分别推送到 `preview` 和 `main`。回环夹具从 Gitea 交付历史核对平台仓库 ID、全名、ref、更新前后提交、交付 UUID 和签名。`preview` 无动作，`main` 触发一次，验证器从 Gitea 裸仓读到新提交。监听器重启后，以原 UUID 重放原字节返回同一回执，修改字节并沿用原签名均返回 401。最终队列两条记录各尝试一次，动作总计一次。安装归档提交与 SHA-256、Gitea bottle 和夹具散列均见[回执](git-push-gitea.receipt.json)。
+2026-11-29，macOS arm64 的隔离 AFK 安装版 `0.2.227` 接收回环 Gitea `28.4.0` 生成的两条原生签名 webhook。通过 HTTP Git 分别推送到 `preview` 和 `main`。回环夹具从 Gitea 交付历史核对平台仓库 ID、全名、ref、更新前后提交、交付 UUID 和签名。`preview` 无动作，`main` 触发一次，验证器从 Gitea 裸仓读到新提交。监听器重启后，以原 UUID 重放原字节返回同一回执，修改字节并沿用原签名均返回 401。此时队列两条记录各尝试一次，动作总计一次。随后在 Gitea 原生界面重投 `main`，Gitea 保持原请求正文并生成新 UUID。AFK 返回新回执和 `duplicate=false`，新增一条队列记录和一次 `main` 动作。安装归档提交与 SHA-256、Gitea bottle 和夹具散列均见[回执](git-push-gitea.receipt.json)。
 
 ```sh
 python3 tests/qualification/w10/issue-event.py /path/to/installed/afk /path/to/gitea --git-push
 ```
 
-剩余验收覆盖正式分发版、授权目标托管项目，以及平台原生重投生成新 UUID 时的行为。
+授权目标托管项目与正式分发版仍需复验。重投产生新 UUID 时，按目标工作流的幂等要求验收动作。

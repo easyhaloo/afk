@@ -99,6 +99,22 @@ ENABLED = false
     admin = run(*service, 'admin', 'user', 'create', '--username', 'qualifier', '--email', 'qa@example.invalid', '--random-password', '--must-change-password=false', '--access-token')
     token = re.search(r'(?i)access token[^\n]*?\b([a-f0-9]{40,})\b', admin).group(1)
 
+    def redeliver(project, hook, source_id):
+        client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        def web(path, form=None):
+            data = urllib.parse.urlencode(form).encode() if form is not None else None
+            req = urllib.request.Request(base + path, data=data, headers={'Origin': base, 'Referer': base + path})
+            with client.open(req, timeout=5) as response:
+                return response.read().decode()
+
+        web('/user/login')
+        password = re.search(r"generated random password is '([^']+)'", admin).group(1)
+        web('/user/login', {'user_name': 'qualifier', 'password': password})
+        history = f'/{project}/settings/hooks/{hook["id"]}'
+        replay = history + '/replay/' + source_id
+        assert f'action="{replay}"' in web(history)
+        web(replay, {})
+
     with ExitStack() as stack:
         def start(name, command, environment):
             logfile = root / (name + '.log')
@@ -212,13 +228,39 @@ ENABLED = false
                 assert status == 202 and replayed['duplicate']
                 assert replayed['deliveryId'] == receipt['accepted']['deliveryId']
                 receipts.append(dict(receipt, replay=replayed, modifiedBodyStatus=modified_status))
-            deliveries = wait_for(lambda: deliveries_at(2))
             assert len(history()) == 2 and len({item['sourceId'] for item in receipts}) == 2
-            assert {item['accepted']['deliveryId'] for item in receipts} == {item['deliveryId'] for item in deliveries}
+            main = receipts[-1]
+            redeliver(project, hook, main['sourceId'])
+            def redelivered():
+                rows = history()
+                return rows[-1] if len(rows) == 3 else None
+            source_id, sent, response = wait_for(redelivered)
+            outgoing = json.loads(sent)
+            upstream = json.loads(response)
+            assert upstream['status'] == 202
+            replay = json.loads(upstream['body'])
+            body_digest = hashlib.sha256(outgoing['body'].encode()).hexdigest()
+            headers = {name.lower(): value[0] if isinstance(value, list) else value
+                       for name, value in outgoing['headers'].items()}
+            assert source_id not in {item['sourceId'] for item in receipts}
+            assert headers['x-gitea-delivery'] == headers['x-github-delivery'] == source_id
+            assert body_digest == main['bodySha256']
+            original_ids = {item['accepted']['deliveryId'] for item in receipts}
+            assert len(original_ids) == 2
+            duplicate = replay['duplicate']
+            if duplicate:
+                assert replay['deliveryId'] == main['accepted']['deliveryId']
+            else:
+                assert replay['deliveryId'] not in original_ids
+            expected_ids = original_ids | {replay['deliveryId']}
+            deliveries = wait_for(lambda: deliveries_at(len(expected_ids)))
+            assert expected_ids == {item['deliveryId'] for item in deliveries}
             action_tips = effects.read_text().splitlines()
-            assert action_tips == [after]
+            assert action_tips == ([after] if duplicate else [after, after])
+            native_replay = dict(sourceId=source_id, bodySha256=body_digest, receipt=replay)
             return dict(afk=version, gitea=run(gitea, '--version'), repository=project, repositoryId=repo['id'],
-                        events=receipts, queue=deliveries, replayAfterListenerRestart=True, actionTips=action_tips)
+                        events=receipts, queue=deliveries, replayAfterListenerRestart=True,
+                        upstreamReplay=native_replay, actionTips=action_tips)
 
         repo = api('POST', '/user/repos', {'name': 'parcel', 'private': True})
         project = repo['full_name']
@@ -276,21 +318,8 @@ ENABLED = false
         assert all(row['providerId'] == 'trigger.issue-event' and row['attempts'] == 1 for row in deliveries)
         assert effects.read_text().splitlines() == ['verified']
 
-        client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        def web(path, form=None):
-            data = urllib.parse.urlencode(form).encode() if form is not None else None
-            req = urllib.request.Request(base + path, data=data, headers={'Origin': base, 'Referer': base + path})
-            with client.open(req, timeout=5) as response:
-                return response.read().decode()
-
-        web('/user/login')
-        password = re.search(r"generated random password is '([^']+)'", admin).group(1)
-        web('/user/login', {'user_name': 'qualifier', 'password': password})
-        history = f'/{project}/settings/hooks/{hook["id"]}'
         opened = next(event for event in receipts if event['action'] == 'opened')
-        replay = history + '/replay/' + opened['sourceId']
-        assert f'action="{replay}"' in web(history)
-        web(replay, {})
+        redeliver(project, hook, opened['sourceId'])
 
         def upstream_result():
             with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as connection:

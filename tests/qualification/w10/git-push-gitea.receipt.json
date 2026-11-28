@@ -14,8 +14,8 @@
       "bottleSha256": "03e0bed5292292371875d1a81566fdb507331e7b0377f66479720047bdab5777",
       "binarySha256": "0a128e7ebc99ec86469764c4c13d79a276348deb5280b70597fa444f7564bc0f"
     },
-    "fixtureSha256": "90edaa6da381df381661ed70b4b67ee6f760005c3a8e45de0b84e57a29a4561e",
-    "resultSha256": "35122c90d170a000d8b435e7e8623f353027292169846fe84fa31f34c4013105"
+    "fixtureSha256": "e5f17ae1300ee5ce5a0a0f9aeff245a339c9d714024f367f0e686f7d7f3b8226",
+    "resultSha256": "6f33ef3532f50f36a1739475cfd078cca5291de67615120595c5ba3375f8a928"
   },
   "result": {
     "afk": "0.2.227",
@@ -27,26 +27,26 @@
         "branch": "preview",
         "ref": "refs/heads/preview",
         "before": "0000000000000000000000000000000000000000",
-        "after": "238dd7017184a01d4f317af5a3e2c0923583f698",
-        "sourceId": "7f99eee3-ece2-4d76-b05f-a362f8628c0c",
-        "bodySha256": "dfb4cc441b1815b318f6889270e9eaf3ba7ea2db61d24009cb078b5dda51cb39",
+        "after": "9cc348bb03acd0e4d4998cbfb82f15151b40045d",
+        "sourceId": "1fde2364-71a3-4ba2-bb80-38566fcd57d5",
+        "bodySha256": "fe82225dec834ecd606c9b4209815573ef6919f85bfea2d9317d989369d36fb7",
         "accepted": {
-          "deliveryId": "48e1b210fe8442d8eaef426d3a36021cd176eb268114a19bc74ee4d8ddef20d1",
+          "deliveryId": "47db4808177d18d1de4ec8ca73f3ebc7f7d07b8e13a70bdb6682fc1f66decd2e",
           "providerId": "trigger.git-push",
           "status": "pending",
           "attempts": 0,
-          "receivedAt": 1795893792204,
-          "nextAttemptAt": 1795893792204,
+          "receivedAt": 1795893964776,
+          "nextAttemptAt": 1795893964776,
           "duplicate": false
         },
         "actionTips": [],
         "replay": {
-          "deliveryId": "48e1b210fe8442d8eaef426d3a36021cd176eb268114a19bc74ee4d8ddef20d1",
+          "deliveryId": "47db4808177d18d1de4ec8ca73f3ebc7f7d07b8e13a70bdb6682fc1f66decd2e",
           "providerId": "trigger.git-push",
           "status": "delivered",
           "attempts": 1,
-          "receivedAt": 1795893792204,
-          "nextAttemptAt": 1795893793205,
+          "receivedAt": 1795893964776,
+          "nextAttemptAt": 1795893965777,
           "duplicate": true
         },
         "modifiedBodyStatus": 401
@@ -54,29 +54,29 @@
       {
         "branch": "main",
         "ref": "refs/heads/main",
-        "before": "02ff387ce0f784bcf8668a282807baf4610c0004",
-        "after": "238dd7017184a01d4f317af5a3e2c0923583f698",
-        "sourceId": "492dbc60-4990-4572-9ad1-712b766cb817",
-        "bodySha256": "24767e391ebfcfc68a3a040637846877bdd45e710ef2618baf6918e249fb71c8",
+        "before": "e751f16fc1b55089bb0dcfb8770c7d998f42bf46",
+        "after": "9cc348bb03acd0e4d4998cbfb82f15151b40045d",
+        "sourceId": "cdba6a3f-83ec-445c-8d47-8052ab499e15",
+        "bodySha256": "9db8b9ae0cc4bac3f0326943ca95a2d4958bf363f5898e0d0866c97def51c80c",
         "accepted": {
-          "deliveryId": "c187f299aa75c1a5e042e8c18a9361a1418c921c46401c537a3cd52e672ab1df",
+          "deliveryId": "74c55134f9be78f06d067f85a0cd8573622784181dbf6638f667e9912bdb9469",
           "providerId": "trigger.git-push",
           "status": "pending",
           "attempts": 0,
-          "receivedAt": 1795893793217,
-          "nextAttemptAt": 1795893793217,
+          "receivedAt": 1795893965693,
+          "nextAttemptAt": 1795893965693,
           "duplicate": false
         },
         "actionTips": [
-          "238dd7017184a01d4f317af5a3e2c0923583f698"
+          "9cc348bb03acd0e4d4998cbfb82f15151b40045d"
         ],
         "replay": {
-          "deliveryId": "c187f299aa75c1a5e042e8c18a9361a1418c921c46401c537a3cd52e672ab1df",
+          "deliveryId": "74c55134f9be78f06d067f85a0cd8573622784181dbf6638f667e9912bdb9469",
           "providerId": "trigger.git-push",
           "status": "delivered",
           "attempts": 1,
-          "receivedAt": 1795893793217,
-          "nextAttemptAt": 1795893794276,
+          "receivedAt": 1795893965693,
+          "nextAttemptAt": 1795893966753,
           "duplicate": true
         },
         "modifiedBodyStatus": 401
@@ -84,25 +84,47 @@
     ],
     "queue": [
       {
-        "deliveryId": "c187f299aa75c1a5e042e8c18a9361a1418c921c46401c537a3cd52e672ab1df",
+        "deliveryId": "5a0037f039de297c582f190b588c9fb108e4b41719607722d2df9850298325c1",
         "providerId": "trigger.git-push",
         "status": "delivered",
         "attempts": 1,
-        "receivedAt": 1795893793217,
-        "nextAttemptAt": 1795893794276
+        "receivedAt": 1795893966523,
+        "nextAttemptAt": 1795893967570
       },
       {
-        "deliveryId": "48e1b210fe8442d8eaef426d3a36021cd176eb268114a19bc74ee4d8ddef20d1",
+        "deliveryId": "74c55134f9be78f06d067f85a0cd8573622784181dbf6638f667e9912bdb9469",
         "providerId": "trigger.git-push",
         "status": "delivered",
         "attempts": 1,
-        "receivedAt": 1795893792204,
-        "nextAttemptAt": 1795893793205
+        "receivedAt": 1795893965693,
+        "nextAttemptAt": 1795893966753
+      },
+      {
+        "deliveryId": "47db4808177d18d1de4ec8ca73f3ebc7f7d07b8e13a70bdb6682fc1f66decd2e",
+        "providerId": "trigger.git-push",
+        "status": "delivered",
+        "attempts": 1,
+        "receivedAt": 1795893964776,
+        "nextAttemptAt": 1795893965777
       }
     ],
     "replayAfterListenerRestart": true,
+    "upstreamReplay": {
+      "sourceId": "4c34afb8-42f1-448e-aa3c-59c9c9aeb4ce",
+      "bodySha256": "9db8b9ae0cc4bac3f0326943ca95a2d4958bf363f5898e0d0866c97def51c80c",
+      "receipt": {
+        "deliveryId": "5a0037f039de297c582f190b588c9fb108e4b41719607722d2df9850298325c1",
+        "providerId": "trigger.git-push",
+        "status": "pending",
+        "attempts": 0,
+        "receivedAt": 1795893966523,
+        "nextAttemptAt": 1795893966523,
+        "duplicate": false
+      }
+    },
     "actionTips": [
-      "238dd7017184a01d4f317af5a3e2c0923583f698"
+      "9cc348bb03acd0e4d4998cbfb82f15151b40045d",
+      "9cc348bb03acd0e4d4998cbfb82f15151b40045d"
     ]
   }
 }

@@ -39,7 +39,8 @@ def preferences():
 
 
 def exercise(root, archive, baseline):
-    token = secrets.token_hex(32)
+    original, rotated = (secrets.token_hex(32) for _ in range(2))
+    expected_token = original
     node = shutil.which('node')
     require(node, 'Node required')
     environment = {'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': str(root), 'LC_ALL': 'C',
@@ -49,7 +50,8 @@ def exercise(root, archive, baseline):
     def run(label, args, data=None, expected=0):
         result = subprocess.run(args, cwd=root, env=environment, capture_output=True,
                                 input=data, timeout=35)
-        require(token.encode() not in result.stdout + result.stderr, f'{label} output contained credential')
+        require(all(token.encode() not in result.stdout + result.stderr for token in (original, rotated)),
+                f'{label} output contained credential')
         require(result.returncode == expected, f'{label} exited {result.returncode}')
         return result
 
@@ -66,7 +68,7 @@ def exercise(root, archive, baseline):
     service = 'w10-' + secrets.token_hex(12)
     account = 'disposable'
     run('seed', [SECURITY, '-i'],
-        f'add-generic-password -s {service} -a {account} -w {token} {keychain}\n'.encode())
+        f'add-generic-password -s {service} -a {account} -w {original} {keychain}\n'.encode())
     wrapper = root / 'lookup'
     wrapper.write_text(f'''#!/bin/sh
 [ "$#" -eq 6 ] && [ "$1" = find-generic-password ] && [ "$2" = -s ] &&
@@ -87,7 +89,7 @@ exec {SECURITY} "$@" '{keychain}'
 
         def do_POST(self):
             valid = (self.path == '/search' and json.loads(self.rfile.read(int(self.headers['Content-Length']))) == QUERY
-                     and hmac.compare_digest(self.headers.get('Authorization', ''), f'Bearer {token}'))
+                     and hmac.compare_digest(self.headers.get('Authorization', ''), f'Bearer {expected_token}'))
             observed.append(valid)
             self.send_response(200 if valid else 403)
             self.end_headers()
@@ -105,26 +107,51 @@ exec {SECURITY} "$@" '{keychain}'
         worker.start()
         try:
             configure('credential.system-keychain', {'service': service, 'command': str(wrapper)})
-            configure('context.knowledge-base', {'endpoint': f'https://127.0.0.1:{server.server_port}/search',
-                      'token': {'provider': 'credential.system-keychain', 'name': account}})
+            direct = {'provider': 'credential.system-keychain', 'name': account}
+            endpoint = f'https://127.0.0.1:{server.server_port}/search'
+            configure('context.knowledge-base', {'endpoint': endpoint, 'token': direct})
             (root / 'query.json').write_text(json.dumps(QUERY))
             invoke = [*cli, 'plugin', 'invoke', 'context.provider', 'context.knowledge-base', 'gather',
                       '--input', 'query.json', '--json']
-            response = run('gather', invoke)
-            require(json.loads(response.stdout) == FRAGMENTS and observed == [True], 'authenticated gather failed')
+            response = run('direct gather', invoke)
+            require(json.loads(response.stdout) == FRAGMENTS and observed == [True], 'direct gather failed')
+
+            configure('credential.enterprise', {'values': {'reader': direct}})
+            configure('context.knowledge-base', {'endpoint': endpoint,
+                      'token': {'provider': 'credential.enterprise', 'name': 'reader'}})
+            settings = root / '.afk/plugins.yml'
+            before_rotation = settings.read_bytes()
+            response = run('enterprise gather', invoke)
+            require(json.loads(response.stdout) == FRAGMENTS and observed == [True, True], 'enterprise gather failed')
+            run('rotate private item', [SECURITY, '-i'],
+                f'add-generic-password -U -s {service} -a {account} -w {rotated} {keychain}\n'.encode())
+            expected_token = rotated
+            response = run('enterprise gather after rotation', invoke)
+            require(json.loads(response.stdout) == FRAGMENTS and observed == [True] * 3, 'rotation failed')
             run('delete item', [SECURITY, 'delete-generic-password', '-s', service, '-a', account, keychain])
-            rejection = run('gather after deletion', invoke, expected=1)
-            require(b'Operation credential unavailable' in rejection.stderr and observed == [True],
-                    'expected local resolution failure before second request')
-            require((root / 'lookups').read_text().splitlines() == ['lookup', 'lookup'], 'unexpected lookup count')
-            require(token.encode() not in (root / '.afk/plugins.yml').read_bytes(), 'credential persisted in settings')
+            rejection = run('enterprise gather after deletion', invoke, expected=1)
+            require(b'Operation credential unavailable' in rejection.stderr and not rejection.stdout.strip()
+                    and observed == [True] * 3, 'enterprise attempted request after deletion')
+            require(settings.read_bytes() == before_rotation, 'settings changed during rotation or deletion')
+            require(all(token.encode() not in before_rotation for token in (original, rotated)),
+                    'credential persisted in enterprise settings')
+
+            configure('context.knowledge-base', {'endpoint': endpoint, 'token': direct})
+            rejection = run('direct gather after deletion', invoke, expected=1)
+            require(b'Operation credential unavailable' in rejection.stderr and not rejection.stdout.strip()
+                    and observed == [True] * 3, 'direct consumer attempted request after deletion')
+            require((root / 'lookups').read_text().splitlines() == ['lookup'] * 5, 'unexpected lookup count')
+            require(all(token.encode() not in settings.read_bytes() for token in (original, rotated)),
+                    'credential persisted in direct settings')
         finally:
             server.shutdown()
             worker.join()
     return {'version': version, 'macOS': platform.mac_ver()[0],
-            'arch': platform.machine(), 'native_scoped_lookups': 2, 'authenticated_gather': 'pass',
+            'arch': platform.machine(), 'native_scoped_lookups': 5, 'authenticated_gather': 'pass',
             'after_item_deletion': 'exit 1, Operation credential unavailable',
-            'https_requests_before_and_after_deletion': [1, 0], 'credential_absent_from_cli_output_and_settings': True}
+            'https_requests_before_and_after_deletion': [3, 0], 'credential_absent_from_cli_output_and_settings': True,
+            'enterprise_forwarding': {'initial': 'pass', 'rotated': 'pass', 'deleted_cli_exit': 1,
+                                      'https_requests_by_stage': [1, 1, 0], 'settings_unchanged': True}}
 
 
 def main():

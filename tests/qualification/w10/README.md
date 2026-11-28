@@ -246,3 +246,26 @@ receipts=$(mktemp -d)
 node tests/qualification/w10/git-push.mjs "$(command -v afk)" "$receipts"
 git --git-dir="$(find "$receipts" -type d -name parcel.git)" show-ref --heads
 ```
+
+## [LP] 安装包依赖的许可证策略
+
+AFK `0.2.227` 的 macOS arm64 和 Colima Linux arm64 CI 安装包均绑定提交 `0f29c65ef3a2c87f5785131e6301feb0d3dda27a`。同一脚本读取安装包中 7 个直接第三方依赖的 `package.json`，两端清单摘要一致，声明均为 MIT。调用前后 npm 清单字节相同。
+
+| 对照 | 两端退出码 | 策略决定 |
+| --- | ---: | --- |
+| 工作区有清单，策略无显式许可证输入 | 1 | 拒绝，`no package license supplied` |
+| 显式传入清单声明，allowlist 为 MIT | 0 | 放行 |
+| 显式传入同一声明，allowlist 为 Apache-2.0 | 1 | 拒绝，`license is not allowlisted: MIT` |
+
+策略的输入来自 `context.license` 或配置 `licenses`。目标部署复验时，先确认审批使用的许可证清单来源，再把声明显式传给策略并核对允许和拒绝的发布结果。此夹具的覆盖范围是安装包中的直接第三方依赖。
+
+```sh
+python3 tests/qualification/w10/license-manifests.py /absolute/path/to/afk > license-manifests.json
+```
+
+| 平台 | 安装归档 SHA-256 | JSON 回执 SHA-256 |
+| --- | --- | --- |
+| macOS arm64 | `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef` | `6c46d8b80e414bf0a913c980f11cc5f6bed8c6de0e6b2b3b862a01856876d521` |
+| Colima Linux arm64 | `2f9da4f6952bd7ee3da2b9b03100cece263a59b2c5be3b64317649f1d1bf7628` | `80ce82ee5fcd50d878cbee76876ad6410128906446acdbd8c79aa2b0948aa178` |
+
+夹具 SHA-256 `fdfd7e55c6cd3157faee82048448853a9ee05b1c33da58886432b1c7479ed2f1`。

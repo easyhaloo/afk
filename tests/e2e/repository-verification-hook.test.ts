@@ -49,8 +49,13 @@ it.skipIf(!entry)('runs the built-in test runner on the CLI host and requires a 
   }
 }, 30_000);
 
-const policyCases = ['secret-scan', 'license-policy', 'compliance-policy'].flatMap(provider => [false, true].map(denied => ({ provider, denied })));
-it.skipIf(!entry).each(policyCases)('enforces $provider before repository publication (denied=$denied)', async ({ provider, denied }) => {
+const policyCases = [
+  ...['secret-scan', 'license-policy', 'compliance-policy'].flatMap(provider =>
+    [false, true].map(denied => ({ provider, denied, maxFileBytes: undefined }))),
+  { provider: 'secret-scan', denied: false, maxFileBytes: 16 },
+  { provider: 'secret-scan', denied: true, maxFileBytes: 15 },
+];
+it.skipIf(!entry).each(policyCases)('enforces $provider before repository publication (denied=$denied, maxFileBytes=$maxFileBytes)', async ({ provider, denied, maxFileBytes }) => {
   const installation = resolveE2eRuntime(entry);
   if (installation.mode !== 'installed') throw new Error('An installed CLI is required');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'repository-policy-')));
@@ -59,9 +64,11 @@ it.skipIf(!entry).each(policyCases)('enforces $provider before repository public
   try {
     const { cli, git, repositories, workItemId, manifest } = await prepareRepositoryRun(root, server.host, installation.binary, false, undefined, provider);
     const synthetic = 'synthetic-gate-marker';
-    if (denied && provider === 'secret-scan') await writeFile(join(root, 'web.shared.txt'), `password=${synthetic}\n`);
+    const cleanChange = 'ordinary change\n';
+    if (maxFileBytes !== undefined) await writeFile(join(root, 'web.shared.txt'), cleanChange);
+    else if (denied && provider === 'secret-scan') await writeFile(join(root, 'web.shared.txt'), `password=${synthetic}\n`);
     const settings = {
-      'secret-scan': { root, files: ['shared.txt'] },
+      'secret-scan': { root, files: ['shared.txt'], maxFileBytes },
       'license-policy': { allowlist: ['MIT'], licenses: [denied ? 'LicenseRef-Unknown' : 'MIT'] },
       'compliance-policy': { rules: [{ id: 'publish-review', actions: ['publish'], effect: denied ? 'deny' : 'allow' }] },
     };
@@ -86,9 +93,14 @@ it.skipIf(!entry).each(policyCases)('enforces $provider before repository public
     const observation = await cli('observe', runs[0], '--json');
     expect(observation).not.toContain(synthetic);
     expect(JSON.parse(observation)).toMatchObject({ integrity: { valid: true }, state: { run: { status: denied ? 'failed' : 'awaiting_human' } } });
-    for (const { bare, seed } of repositories) {
+    for (const { name, bare, seed } of repositories) {
       if (denied) expect(await git('-C', bare, 'show-ref', '--heads')).toBe(`${seed} refs/heads/main`);
-      else expect(await git('-C', bare, 'rev-parse', `${branch}^`)).toBe(seed);
+      else {
+        expect(await git('-C', bare, 'rev-parse', `${branch}^`)).toBe(seed);
+        if (name === 'web' && maxFileBytes !== undefined) {
+          expect(await git('-C', bare, 'show', `${branch}:shared.txt`)).toBe(cleanChange.trimEnd());
+        }
+      }
     }
   } finally {
     await server.close();

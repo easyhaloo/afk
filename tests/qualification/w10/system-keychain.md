@@ -21,3 +21,7 @@ The macOS arm64 archive from `0f29c65ef3a2c87f5785131e6301feb0d3dda27a` passed a
 | macOS arm64 archive | `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef` |
 | Runner | `68fbfcb8a22a4c0273d7bf1f197546fd76c1f4b8f42852bbae6ea9aed9134b2e` |
 | JSON receipt | `ba159c2266bf984d2ee25de89cffe07714cfc6bc29eabd9b9c817440e2eaa4c6` |
+
+## Earlier direct-reference replay
+
+AFK `0.2.227` from `0f29c65ef3a2c87f5785131e6301feb0d3dda27a` passed twice on macOS 15.2 arm64. The archive SHA-256 was `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`. Each run recorded two scoped native lookups, one valid HTTPS request before deletion, and zero requests after deletion. The private directory was removed and user keychain preferences matched the baseline. Replay the configured command with the formal archive and the authorized test keychain. Qualification of the stock command requires a dedicated account whose search list can be managed independently.

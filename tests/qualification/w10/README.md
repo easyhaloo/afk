@@ -167,6 +167,8 @@ jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidenc
 
 用 `uv run --no-project --with boto3==1.44.7 -- python tests/qualification/w10/object-storage-presigned.py <MinIO 可执行文件> <安装包内 artifacts.js 路径> --cli <安装后的 afk>` 复跑预签名上传。脚本使用 CLI 配置环境引用并发起 PUT，独立读回对象。省略 `--cli` 可单独验证 Runtime URL resolver。
 
+复跑 CI 归档时，安装命令同时设置临时 `AFK_HOME` 和临时 `--prefix`，确保解包后的 `artifacts.js` 与 `afk` 来自本次隔离安装。`0.2.227`（`0f29c65ef3a2c87f5785131e6301feb0d3dda27a`）macOS arm64 CI 归档的 SHA-256 是 `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`。Apache 2.4.62 WebDAV 两轮均记录 `PUT 201`、重启后 `GET 200`、拒绝覆盖 `PUT 403` 和再次 `GET 200`，三个存储与读回摘要均匹配 4,099 字节输入。MinIO 的 `RELEASE.2025-04-22T22-12-26Z` 使用 [GitHub 发布页](https://github.com/minio/minio/releases/tag/RELEASE.2025-04-22T22-12-26Z) 中校验过的 Darwin arm64 可执行文件。CLI 用有效签名上传，过期后退出 1 并报告 403。Runtime 独立确认服务端返回 `AccessDenied` 和过期信息。拒绝后独立读回原始字节，返回 URI、CLI 输出及本地配置记录均未出现签名。正式分发归档和获准目标对象存储需复验写入授权、拒绝和独立读回。
+
 | 引用 | 相对定位 | 核对内容 |
 | --- | --- | --- |
 | [OIDC] | [脚本说明](oidc-keycloak.md) · [脱敏回执](oidc-keycloak.receipt.json) | 0.2.159 经 Keycloak 交换凭据后上传报告。显式撤销后，报告服务在令牌到期前 15 秒返回 401，随后新交换成功。另有禁用目标客户端以及自然到期的独立用例。 |

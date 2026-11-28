@@ -199,6 +199,12 @@ jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidenc
 | [J] `$V/git-final.log` | `89554fa2b730a2203b9a8db0a9fbe1fa3cc1874d0c4b7b691aba415d83163350` |
 | [J] 本树 `apps/cli/dist/index.js` | `0e93c41b8f53ebb7c3ac5a48fcaa67a715f8378a20f053931b7a5143c748ce4c` |
 
+## [R] 安装版测试运行器执行位置
+
+从归档提交检出测试树，若该提交尚无探针则应用测试补丁。运行 `AFK_E2E_CLI_ENTRY=<安装后的 afk> pnpm exec vitest run --no-file-parallelism tests/e2e/repository-verification-hook.test.ts tests/e2e/repository-managed-remote.test.ts`。探针用子进程的主机名和工作目录核对执行位置，并以启动计数核对缺失目录返回 `ENOENT` 且未启动子进程。内置 `test-runner` 由 CLI 宿主启动，使用调用进程可访问的目录。远程 Repository 的 mounted 用例验证挂载工作区的生命周期，handle-only 用例验证生命周期能力不足时在远端调用前拒绝。远程 Sandbox 内运行测试需要显式的远程执行入口和远端独立回执。
+
+2026-11-29，macOS arm64 CI 安装版 `0.2.227`（`0f29c65e`）通过原有 12 项和新增宿主探针。归档 SHA-256 为 `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`。正式制品到位后，在目标项目复验测试通过、失败阻断发布以及执行位置。
+
 ## [TS] 安装版静态扫描补验
 
 2026 年 11 月 20 日，macOS arm64 安装版 0.2.173 通过仓库发布门禁的全部 10 个用例。新增的两个 `static-scan` 用例在同一双仓工作流中调用真实 TypeScript 5.9.3。TS2322 用例确认编译器退出码为 2、审计回执完整、推送和 MR 请求均为零。修正用例确认两个远端收到正确的提交内容，工作项进入人工合并门。

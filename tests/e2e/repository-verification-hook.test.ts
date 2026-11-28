@@ -1,14 +1,53 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import type { RunEvent } from '@afk/core';
 import { expect, it } from 'vitest';
 import { resolveE2eRuntime } from './installed-runtime.js';
 import { branch, prepareRepositoryRun, startRepositoryServer } from './repository-managed-local.fixture.js';
 
 const entry = process.env.AFK_E2E_CLI_ENTRY;
+
+it.skipIf(!entry)('runs the built-in test runner on the CLI host and requires a locally accessible working directory', async () => {
+  const installation = resolveE2eRuntime(entry);
+  if (installation.mode !== 'installed') throw new Error('An installed CLI is required');
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'repository-verification-host-')));
+  const execute = promisify(execFile);
+  const cli = async (...args: string[]) => (await execute(process.execPath, [installation.binary, 'plugin', ...args], {
+    cwd: root, env: { HOME: root, USERPROFILE: root, PATH: process.env.PATH, NO_COLOR: '1' }, timeout: 15_000,
+  })).stdout;
+  try {
+    const target = join(root, 'verification-checkout');
+    const config = join(root, 'verification.json');
+    const starts = join(root, 'verification-starts');
+    const input = join(root, 'verification-target.json');
+    await mkdir(target);
+    const probe = join(root, 'probe.cjs');
+    await writeFile(probe, `
+      require('node:fs').appendFileSync(process.argv[2], 'started\\n');
+      process.stdout.write(JSON.stringify({ host: require('node:os').hostname(), cwd: process.cwd() }));
+    `);
+    await writeFile(config, JSON.stringify({ command: [process.execPath, probe, starts] }));
+    await cli('configure', 'verification.test-runner', '--builtin', '--file', config);
+    const verify = async (path: string) => {
+      await writeFile(input, JSON.stringify({ target: path }));
+      return cli('invoke', 'verification.provider', 'test-runner', 'verify', '--input', input, '--json');
+    };
+    const result = JSON.parse(await verify(target));
+    expect(result.passed).toBe(true);
+    expect(JSON.parse(result.output)).toEqual({ host: hostname(), cwd: target });
+    await expect(verify(join(root, 'unmounted-checkout'))).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining('ENOENT'),
+    });
+    expect(await readFile(starts, 'utf8')).toBe('started\n');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 const policyCases = ['secret-scan', 'license-policy', 'compliance-policy'].flatMap(provider => [false, true].map(denied => ({ provider, denied })));
 it.skipIf(!entry).each(policyCases)('enforces $provider before repository publication (denied=$denied)', async ({ provider, denied }) => {

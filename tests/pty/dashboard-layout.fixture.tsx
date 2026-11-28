@@ -60,4 +60,5 @@ function DashboardFixture() {
   );
 }
 
-render(<DashboardFixture />, { exitOnCtrlC: true, patchConsole: false });
+// Ink defaults to non-interactive rendering in CI even inside a PTY.
+render(<DashboardFixture />, { interactive: true, exitOnCtrlC: true, patchConsole: false });

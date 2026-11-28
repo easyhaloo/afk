@@ -1,7 +1,9 @@
 # 会话洞察与知识、技能、工具沉淀开发计划
 
-任务复盘与蒸馏统一走 [Agent 学习工作流](../../architecture/plugins.zh.md#agent-学习工作流)。
-下文保留受管功能的独立资格验收及其回执。
+由当前 Agent 调用 `retro` 做学习和会话蒸馏，把有证据支持的改进沉淀到 Skill、workflow
+或 CLI，优先更新已有资产并完成验证。证据、评审和独立复用检查按
+[Agent 学习工作流](../../architecture/plugins.zh.md#agent-学习工作流)执行。下文记录显式请求的
+AFK 受管运行及其产品资格验收。
 
 **2026-11-20 旧版本对照核查。** 环境与修复场景的四份冻结账本均只登记了新版。流程场景中的三个版本对应同一候选，只有一次正式发布。三个场景的六个旧版本席位可重放 0/6，历史实验保留 12/18 次观察。下一轮在首个消费者运行前，分别冻结可独立召回的新旧发布和评分规则。
 
@@ -227,11 +229,9 @@ Repository 工作流和 QA 路由都要求提供方在整个任务期间持有�
 
 **最新本地复核（2026-11-16）：** 本地HEAD为29a25e0b，工作树CLI版本0.2.80，包含未提交改动；本次未查询远端状态。W04新增经验采纳与验证内容、实际上下文绑定的收据，并明确区分历史未绑定收据。最终绑定切片Runtime四文件203项、CLI一文件129项、编译后集成两项通过，包含最新容量及事务回滚测试；持久测试类型通过，报告位于`.codex/validation/experience-adoption-binding-20261116/`。独立QUALITY关闭两个覆盖缺口；第二位SPEC确认一项P2：活跃运行已有可信目标上下文时，采纳仍可能绑定空对象并漏检漂移。先修复上下文采集与成功QA资格的混用，再做独立复审和组合交付。历史0.2.79适用性切片及W01原子提交证据保留于下文，不叠加计算。这些证据不授真实Claude、安装版、Desktop、原生Docker或全系统E2E资格。生产fact继续关闭，原生资格和独立审查仍开放；五资产、跨Agent收益及13类55项完整验收未完成。历史Docker归属/清理阻断保留，不新增分配或盲目模型重试。完整开发计划以18.18的当前起点、开发卡及验收合同为准，后文版本快照仅代表各自历史范围。
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 将受管会话及明确导入的历史会话转化为有证据、可验证、可发布、可撤销的业务知识、业务路径、修复经验、技能和工具，并在后续任务中验证复用效果。
 
-**Architecture:** 执行事件驱动持久化提炼请求；受限的独立 `distiller` 会话生成候选，确定性代码负责身份、证据校验、验证、发布与反馈。复用现有 Agent / Sandbox、SQLite、持久投递队列、复盘、经验库、Wiki 摄入、技能工坊和插件注册，不新增 Agent 框架或通用工具注册中心。
+**AFK 受管运行架构。** 执行事件驱动持久化提炼请求；受限的独立 `distiller` 会话生成候选，确定性代码负责身份、证据校验、验证、发布与反馈。复用现有 Agent / Sandbox、SQLite、持久投递队列、复盘、经验库、Wiki 摄入、技能工坊和插件注册，不新增 Agent 框架或通用工具注册中心。
 
 **Tech Stack:** TypeScript、Zod、Node SQLite、现有插件运行时与 Agent Provider、Vitest、已有 Python Wiki 工具、Electron / React / Playwright。
 
@@ -2549,7 +2549,7 @@ pnpm --filter afk-control-electron e2e
 
 E2官方包SHA256为`32832ee9e382b1805ddca33ca3a1c6865ebbc6678f5cc010b6df4801384bc85e`，430个运行文件/资产绑定，源码外214安装矩阵和236凭据/OTLP回归通过。独立SPEC435例/1581断言、QUALITY368例/1329断言通过；QUALITY已终态完成、审查者已释放。证据入口为`.codex/validation/credential-otlp-ci-docs-v2-20261115/DELIVERY-PENDING.md`及相邻独立审查目录。该SHA的CI八job已成功，源码覆盖率与源码Desktop资格按独立CI收据记账；Desktop安装包仍未验。普通离线/fixture不授真实Claude、浏览器或Repository恢复资格。
 
-**架构选择。** 本轮采用既有运行时上的事件驱动Worker和短生命周期Distiller。主Agent同步提炼会增加原任务延迟并混淆执行与自评；常驻多Agent平台会增加状态和恢复成本。独立Agent仅承担需要语义推理的提炼、获准代码开发或语义复核；去重、预算、授权、版本、发布与撤回均由现有确定性代码处理。
+**AFK 受管运行架构。** 复用既有运行时上的事件驱动 Worker 和短生命周期 Distiller。主Agent同步提炼会增加原任务延迟并混淆执行与自评；常驻多Agent平台会增加状态和恢复成本。独立Agent仅承担需要语义推理的提炼、获准代码开发或语义复核；去重、预算、授权、版本、发布与撤回均由现有确定性代码处理。
 
 **本次计划交付核验增量。** 当前0.2.69基于已交付0.2.68组合OIDC按操作解析：assertion/subjectToken每次resolve保留元数据与精确所属方，发现/输入/交换/响应体共用绝对预算，兼容原字符串及回调，签发token有效期按响应计算。新组合1768输入/10文件，manifest `a8054ab56d930473bfe76459ba6a3d40712f2d5f1a61e39367d5ab7d484c7b29`，tree823ed559，已推送01fea19a。17门禁、持久测试类型、742定向及六包Core36/Application78/Graph9/Runtime5478通过21跳过/CLI616通过2跳过/root344通过1跳过；新组合SPEC158与QUALITY174均为不同用例/执行次数相同、零失败，类型及seal通过。归档SHA256为`b4d802a1ef9dbe8317e1be932417e6f06291639ef0f2cbe51dc7a99ac60cf78b`，431运行资产绑定，源码外214矩阵及628普通回归全部通过，无源码/安装/投影漂移，自有临时目录已清理。准确CI43704315325进行中，不移授前一提交覆盖率或Desktop资格。0.2.68/ed5a63a6的CI43700474523八job成功，源码Lines/Statements89.06%、Functions86.07%、Branches87.88%，violations为空、498报告哈希封存；Desktop/PTY单独通过且不计入这些百分比。原F1两项旧激活假设失败、installed-v2/v3命名空间spy失败及所有作者/审查harness错误均保留在原身份下。远端作者工作区原生归档后仅删除逐字匹配备份的ignored残留；受保护中文目录保留。下一卡由五资产生产验证审计给出具体写集，不重复开发已合格凭据切片。
 

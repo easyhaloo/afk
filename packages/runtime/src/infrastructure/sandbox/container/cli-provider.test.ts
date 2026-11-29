@@ -45,7 +45,16 @@ describe('frozen Docker CLI adapter', () => {
     expect(provider.inspectFrozenContainer).toHaveBeenCalledWith(containerId, expect.objectContaining({ maxOutputBytes: bounds.maxOutputBytes }));
   });
 
-  it.each([{ operationId: 'another' }, { id: 'another' }, { name: 'unowned' }, { status: 'exited' }])('refuses control with mismatched ownership/state %j', async drift => {
+  it('reports an owned container that already exited without sending a kill command', async () => {
+    const provider = new ScriptedDocker();
+    vi.spyOn(provider, 'inspectFrozenContainer').mockResolvedValue({ id: containerId, operationId,
+      name: `afk-frozen-${operationId}`, status: 'exited' } as Awaited<ReturnType<typeof provider.inspectFrozenContainer>>);
+    await expect(provider.killFrozenContainer(operationId, containerId, bounds)).resolves.toBe('already-exited');
+    expect(provider.calls).toHaveLength(0);
+  });
+
+  it.each([{ operationId: 'another' }, { id: 'another' }, { name: 'unowned' }, { status: 'created' },
+    { status: 'exited', operationId: 'another' }])('refuses control with mismatched ownership/state %j', async drift => {
     const provider = new ScriptedDocker();
     vi.spyOn(provider, 'inspectFrozenContainer').mockResolvedValue({ id: containerId, operationId,
       name: `afk-frozen-${operationId}`, status: 'running', ...drift } as Awaited<ReturnType<typeof provider.inspectFrozenContainer>>);

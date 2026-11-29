@@ -1184,7 +1184,20 @@ describe('frozen host control experiments', () => {
     expect(engine.cleanupFrozenOperation).toHaveBeenCalledOnce();
   });
 
-  it('never downgrades a kill race or kill failure into early-exit', async () => {
+  it('confirms the attach result if the adapter sees an owned exit before sending kill', async () => {
+    const { provider, engine, options, finish } = controlFixture();
+    vi.mocked(engine.killFrozenContainer!).mockImplementationOnce(async () => {
+      finish(7);
+      return 'already-exited';
+    });
+    const result = await executeFrozenContainer(provider, { ...options, control: { kind: 'timeout', afterMs: 10 } });
+    expect(result.evidence.control).toMatchObject({ outcome: 'not-triggered', reason: 'early-exit',
+      exitCode: 7, signal: null, triggeredMs: null });
+    expect(result.evidence.policy).toMatchObject({ status: 'exited', exitCode: 7 });
+    expect(engine.cleanupFrozenOperation).toHaveBeenCalledOnce();
+  });
+
+  it('never downgrades a failed kill command into early-exit', async () => {
     const { provider, engine, options, finish } = controlFixture();
     vi.mocked(engine.killFrozenContainer!).mockImplementationOnce(async () => { finish(0); throw new Error('kill failed after exit'); });
     await expect(executeFrozenContainer(provider, { ...options, control: { kind: 'timeout', afterMs: 10 } })).rejects.toThrow(/kill/i);

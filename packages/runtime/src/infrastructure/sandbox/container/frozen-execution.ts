@@ -449,7 +449,8 @@ async function executeControlled(engine: FrozenContainerOperations, containerId:
     if (exited() || inspected.status === 'exited') return await earlyExit();
     if (inspected.status !== 'running') throw new Error('Frozen container stopped before control trigger');
     const triggeredMs = performance.now() - started;
-    await engine.killFrozenContainer!(operationId, containerId, bounded());
+    const kill = await engine.killFrozenContainer!(operationId, containerId, bounded());
+    if (kill === 'already-exited') return await earlyExit();
     if (!outcome) await wait(bounded().timeoutMs);
     bounded();
     const completed = await engine.inspectFrozenContainer(containerId, bounded());

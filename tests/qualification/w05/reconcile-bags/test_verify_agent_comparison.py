@@ -24,6 +24,21 @@ class AnswerTests(unittest.TestCase):
 
 
 class InstalledSkillTests(unittest.TestCase):
+    def test_comparison_shares_route_and_rejects_session_reuse(self):
+        record = verifier['record_identity']
+        identities = []
+        for session in range(12):
+            record(identities, (f's{session}', 'same-model', 'same-route'))
+        for identity, reason in (
+            (('s5', 'same-model', 'same-route'), 'reused native session'),
+            (('s12', 'other-model', 'same-route'), 'model and route parity'),
+            (('s12', 'same-model', 'other-route'), 'model and route parity'),
+        ):
+            with self.subTest(identity=identity), self.assertRaisesRegex(AssertionError, reason):
+                record(identities, identity)
+        record(identities, ('s12', 'same-model', 'same-route'))
+        self.assertEqual(len(identities), 13)
+
     def test_distribution_uses_committed_skill_bytes(self):
         with TemporaryDirectory() as repo:
             git = ['git', '-C', repo]

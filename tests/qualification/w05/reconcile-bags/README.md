@@ -104,8 +104,9 @@ The pinned original has SHA-256
    distribution commit, digests, case verdicts and native trace references in
    the acceptance receipt. Keep raw traces in private storage.
 
-Use `--installed-frozen` with the matching retained `frozen.json` and
-`--distribution-commit` with the selected Git commit. The verifier resolves the
+Use `--installed-frozen` with the first retained `frozen.json`, `--paired`
+with the directory containing the second `frozen.json` and `installed/` archive,
+and `--distribution-commit` with the selected Git commit. The verifier resolves the
 commit, checks the candidate blob against the frozen SHA-256 and includes the
 full commit ID as `distributionCommit` in its JSON. Keep separate evidence of
 the human merge and the independent task that ran the comparison. Use `--preview`
@@ -125,16 +126,14 @@ original. Retain the restored file digest with the checker output.
 ```sh
 python3 tests/qualification/w05/reconcile-bags/verify-agent-comparison.py \
   --distribution-commit "$distribution_commit" --installed-frozen /private/first/frozen.json \
+  --paired /private/second \
   --rollback /private/first/restored-original /private/first/installed
-python3 tests/qualification/w05/reconcile-bags/verify-agent-comparison.py \
-  --distribution-commit "$distribution_commit" \
-  --round secondFixture --installed-frozen /private/second/frozen.json \
-  /private/second/installed
 ```
 
-The verifier reports the route digest, model, and evidence hashes. Confirm the
-distribution commit, model and route digest match across both fixture reports.
-Each command requires three candidate passes and at least one measured original failure.
+The combined receipt covers 12 cases and the rollback. The verifier requires
+13 distinct native sessions and the same model and route across them. Both
+fixtures must show three candidate passes and at least one measured original
+failure. The receipt includes the evidence hashes for each case.
 
 ## Historical receipts
 

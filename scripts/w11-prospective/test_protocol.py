@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from contextlib import closing
 from decimal import Decimal
 
@@ -18,6 +19,7 @@ from station import score, transition
 
 PROVIDER = '''import json, sys, sqlite3
 from pathlib import Path
+from unittest.mock import patch
 if '--version' in sys.argv:
     print('fixture-provider')
 else:
@@ -258,6 +260,52 @@ class QueueTest(unittest.TestCase):
         self.assertTrue(after['comparisons'][4]['matched'])
         archived, = (self.root/'attempts/prelaunch-history').glob('process-1-new-*/prelaunch.json')
         self.assertEqual(protocol.read(archived), {'reason': 'live grant revoked'})
+
+    def test_resume_interruption_before_reservation_commit(self):
+        self.group('process')
+        self.config.update(totalCents=225)
+        self.freeze()
+        save = protocol.save
+
+        def interrupt(path, value):
+            save(path, value)
+            if path.name == 'reservation.json' and value['slot'] == 'process-1-new':
+                raise KeyboardInterrupt
+
+        with patch.object(protocol, 'save', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                protocol.run(self.root, 'process', 1, 225)
+        before = protocol.replay(self.root)
+        self.assertEqual(before['reservedCents'], 150)
+        self.assertEqual(before['rows'][14]['status'], 'pending')
+        staged, = self.root.glob('prelaunch-process-1-new-*')
+        self.assertTrue((staged/'reservation.json').is_file())
+        self.assertFalse((staged/'stdout.jsonl').exists())
+
+        protocol.run(self.root, 'process', 1, 75)
+        after = protocol.replay(self.root)
+        self.assertEqual(after['reservedCents'], 225)
+        self.assertEqual(after['rows'][12:14], before['rows'][12:14])
+        self.assertTrue(after['comparisons'][4]['matched'])
+
+    def test_interruption_after_reservation_commit_stops_launches(self):
+        self.group('process')
+        self.freeze()
+        run = subprocess.run
+
+        def interrupt(args, *positional, **kwargs):
+            if args[0] == self.config['agent']:
+                raise KeyboardInterrupt
+            return run(args, *positional, **kwargs)
+
+        with patch.object(protocol.subprocess, 'run', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                protocol.run(self.root, 'process', 1, 225)
+        report = protocol.replay(self.root)
+        self.assertEqual(report['reservedCents'], 75)
+        self.assertEqual(report['rows'][12]['status'], 'interrupted')
+        with self.assertRaisesRegex(ValueError, 'prior attempt has unresolved spend'):
+            protocol.run(self.root, 'process', 2, 225)
 
     def test_closed_source_home_recall_and_budget(self):
         self.group('process')

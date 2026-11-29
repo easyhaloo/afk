@@ -30,8 +30,13 @@ for (const record of rows) {
   assert.ok(levels.has(record.evidence_level), record.row);
   for (const path of [record.implementation_src, record.contract_suite]) assert.ok(statSync(path).isFile(), path);
 }
-console.log('55 rows, 13 families, 51 configured IDs. Source and contract paths verified.');
-console.log(Object.fromEntries([...levels].map(level => [level, rows.filter(record => record.evidence_level === level).length])));
+const counts = Object.fromEntries([...levels].map(level => [level, rows.filter(record => record.evidence_level === level).length]));
+const readme = readFileSync(new URL('README.md', import.meta.url), 'utf8');
+const documentedCounts = [...readme.matchAll(/^\| `(account|service|native|local|partial|fixture)` \| (\d+) \|/gm)];
+assert.equal(documentedCounts.length, levels.size, 'README evidence levels');
+assert.deepEqual(Object.fromEntries(documentedCounts.map(([, level, count]) => [level, Number(count)])), counts, 'README evidence counts');
+console.log('55 rows, 13 families, 51 configured IDs. Source, contract paths and README counts verified.');
+console.log(counts);
 
 const auditDir = process.env.W10_AUDIT_DIR;
 if (auditDir) {

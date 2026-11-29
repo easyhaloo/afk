@@ -129,6 +129,8 @@ Linux 桌面通知的安装验收通过 Docker 将 `notify-send` 的参数原样
 
 同日使用 Release CLI `44790689971` 的 macOS arm64 `0.2.182` 安装包复验。CLI 返回 `delivered: true`。主显示器右上角的 14 帧均未匹配本次随机标题与正文，采样结束后检查到桌面锁定。解锁后的展示验收仍开放。[macOS 展示采样回执](desktop-notify-darwin-182.receipt.json)
 
+2026-11-29 使用 CI `46143005521` 的 macOS arm64 `0.2.227` 在解锁的 macOS 15.2 上试验两次。CLI 均退出 0 并返回 `delivered: true`，主显示器右上角分别采样 29 帧和 23 帧，均未检出标记。首次通知中心 AX 查询在约五分钟后未检出标记。第二次在隔离安装期间打开通知中心，调用开始后 12.846 秒的屏幕 OCR 仍未检出。在同一桌面会话绕过 AFK 直接运行系统 `osascript` 作为对照，命令也退出 0，14 帧横幅和约 7.5 秒后的通知中心采样均未检出合成标记。正式展示验收需在 macOS 和 Windows 上分别观察到标记横幅或通知中心条目，绑定正式制品并登记 CLI 回执。[试验与对照回执](desktop-notify-darwin-227.receipt.json)
+
 ```sh
 docker build -t w10-notifier-qual:local - <<'DOCKER'
 FROM node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
@@ -198,6 +200,16 @@ jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidenc
 | [D] `$V/docker.log` | `3bcc0bc69c85a1c45a7406ce6631cc2c12fb1ec311ad0b755d7f829c30f7c42c` |
 | [J] `$V/git-final.log` | `89554fa2b730a2203b9a8db0a9fbe1fa3cc1874d0c4b7b691aba415d83163350` |
 | [J] 本树 `apps/cli/dist/index.js` | `0e93c41b8f53ebb7c3ac5a48fcaa67a715f8378a20f053931b7a5143c748ce4c` |
+
+## [R] 安装版测试运行器执行位置
+
+从归档提交检出测试树，若该提交尚无探针则应用测试补丁。运行 `AFK_E2E_CLI_ENTRY=<安装后的 afk> pnpm exec vitest run --no-file-parallelism tests/e2e/repository-verification-hook.test.ts tests/e2e/repository-managed-remote.test.ts`。探针用子进程的主机名和工作目录核对执行位置，并以启动计数核对缺失目录返回 `ENOENT` 且未启动子进程。内置 `test-runner` 由 CLI 宿主启动，使用调用进程可访问的目录。远程 Repository 的 mounted 用例验证挂载工作区的生命周期，handle-only 用例验证生命周期能力不足时在远端调用前拒绝。远程 Sandbox 内运行测试需要显式的远程执行入口和远端独立回执。
+
+2026-11-29，macOS arm64 CI 安装版 `0.2.227`（`0f29c65e`）通过原有 12 项和新增宿主探针。归档 SHA-256 为 `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`。正式制品到位后，在目标项目复验测试通过、失败阻断发布以及执行位置。
+
+## [PSS] 安装版密钥扫描发布门禁
+
+沿用上节的归档提交和安装版，运行 `tests/e2e/repository-verification-hook.test.ts`。两组使用相同的双仓库夹具和显式 `files: ["shared.txt"]`，第二仓库提交同一份 16 字节的普通文本。只改变 `maxFileBytes`。`16` 允许两个仓库发布，第二仓库读回预期内容；`15` 在实施后阻止发布，两仓库引用不变，推送和 MR 请求均为零。两组审计链有效。macOS arm64 CI 安装版 `0.2.227` 的该套件 13/13 通过。正式制品到位后，在获准目标项目核对配置的文件范围和大小上限，再复跑发布门禁对照。
 
 ## [TS] 安装版静态扫描补验
 

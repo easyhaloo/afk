@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import type { RunEvent } from '@afk/core';
 import { expect, it } from 'vitest';
 import { resolveE2eRuntime } from './installed-runtime.js';
@@ -10,8 +12,50 @@ import { branch, prepareRepositoryRun, startRepositoryServer } from './repositor
 
 const entry = process.env.AFK_E2E_CLI_ENTRY;
 
-const policyCases = ['secret-scan', 'license-policy', 'compliance-policy'].flatMap(provider => [false, true].map(denied => ({ provider, denied })));
-it.skipIf(!entry).each(policyCases)('enforces $provider before repository publication (denied=$denied)', async ({ provider, denied }) => {
+it.skipIf(!entry)('runs the built-in test runner on the CLI host and requires a locally accessible working directory', async () => {
+  const installation = resolveE2eRuntime(entry);
+  if (installation.mode !== 'installed') throw new Error('An installed CLI is required');
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'repository-verification-host-')));
+  const execute = promisify(execFile);
+  const cli = async (...args: string[]) => (await execute(process.execPath, [installation.binary, 'plugin', ...args], {
+    cwd: root, env: { HOME: root, USERPROFILE: root, PATH: process.env.PATH, NO_COLOR: '1' }, timeout: 15_000,
+  })).stdout;
+  try {
+    const target = join(root, 'verification-checkout');
+    const config = join(root, 'verification.json');
+    const starts = join(root, 'verification-starts');
+    const input = join(root, 'verification-target.json');
+    await mkdir(target);
+    const probe = join(root, 'probe.cjs');
+    await writeFile(probe, `
+      require('node:fs').appendFileSync(process.argv[2], 'started\\n');
+      process.stdout.write(JSON.stringify({ host: require('node:os').hostname(), cwd: process.cwd() }));
+    `);
+    await writeFile(config, JSON.stringify({ command: [process.execPath, probe, starts] }));
+    await cli('configure', 'verification.test-runner', '--builtin', '--file', config);
+    const verify = async (path: string) => {
+      await writeFile(input, JSON.stringify({ target: path }));
+      return cli('invoke', 'verification.provider', 'test-runner', 'verify', '--input', input, '--json');
+    };
+    const result = JSON.parse(await verify(target));
+    expect(result.passed).toBe(true);
+    expect(JSON.parse(result.output)).toEqual({ host: hostname(), cwd: target });
+    await expect(verify(join(root, 'unmounted-checkout'))).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining('ENOENT'),
+    });
+    expect(await readFile(starts, 'utf8')).toBe('started\n');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+const policyCases = [
+  ...['secret-scan', 'license-policy', 'compliance-policy'].flatMap(provider =>
+    [false, true].map(denied => ({ provider, denied, maxFileBytes: undefined }))),
+  { provider: 'secret-scan', denied: false, maxFileBytes: 16 },
+  { provider: 'secret-scan', denied: true, maxFileBytes: 15 },
+];
+it.skipIf(!entry).each(policyCases)('enforces $provider before repository publication (denied=$denied, maxFileBytes=$maxFileBytes)', async ({ provider, denied, maxFileBytes }) => {
   const installation = resolveE2eRuntime(entry);
   if (installation.mode !== 'installed') throw new Error('An installed CLI is required');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'repository-policy-')));
@@ -20,9 +64,11 @@ it.skipIf(!entry).each(policyCases)('enforces $provider before repository public
   try {
     const { cli, git, repositories, workItemId, manifest } = await prepareRepositoryRun(root, server.host, installation.binary, false, undefined, provider);
     const synthetic = 'synthetic-gate-marker';
-    if (denied && provider === 'secret-scan') await writeFile(join(root, 'web.shared.txt'), `password=${synthetic}\n`);
+    const cleanChange = 'ordinary change\n';
+    if (maxFileBytes !== undefined) await writeFile(join(root, 'web.shared.txt'), cleanChange);
+    else if (denied && provider === 'secret-scan') await writeFile(join(root, 'web.shared.txt'), `password=${synthetic}\n`);
     const settings = {
-      'secret-scan': { root, files: ['shared.txt'] },
+      'secret-scan': { root, files: ['shared.txt'], maxFileBytes },
       'license-policy': { allowlist: ['MIT'], licenses: [denied ? 'LicenseRef-Unknown' : 'MIT'] },
       'compliance-policy': { rules: [{ id: 'publish-review', actions: ['publish'], effect: denied ? 'deny' : 'allow' }] },
     };
@@ -47,9 +93,14 @@ it.skipIf(!entry).each(policyCases)('enforces $provider before repository public
     const observation = await cli('observe', runs[0], '--json');
     expect(observation).not.toContain(synthetic);
     expect(JSON.parse(observation)).toMatchObject({ integrity: { valid: true }, state: { run: { status: denied ? 'failed' : 'awaiting_human' } } });
-    for (const { bare, seed } of repositories) {
+    for (const { name, bare, seed } of repositories) {
       if (denied) expect(await git('-C', bare, 'show-ref', '--heads')).toBe(`${seed} refs/heads/main`);
-      else expect(await git('-C', bare, 'rev-parse', `${branch}^`)).toBe(seed);
+      else {
+        expect(await git('-C', bare, 'rev-parse', `${branch}^`)).toBe(seed);
+        if (name === 'web' && maxFileBytes !== undefined) {
+          expect(await git('-C', bare, 'show', `${branch}:shared.txt`)).toBe(cleanChange.trimEnd());
+        }
+      }
     }
   } finally {
     await server.close();

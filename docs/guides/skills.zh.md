@@ -65,6 +65,9 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 
 ### 知识管理与工程治理
 
+让当前 Agent 调用现有的 `retro` Skill，将有证据支持的任务经验沉淀到 Skill、workflow 或 CLI。具体步骤见 [Agent 学习工作流](../architecture/plugins.zh.md#agent-学习工作流)。
+
+
 | Skill | Trigger | 说明 |
 |---|---|---|
 | [wiki](../../skills/wiki/) | `/wiki` | 检索、读取、沉淀与检查项目知识 |

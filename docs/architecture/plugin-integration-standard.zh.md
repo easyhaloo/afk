@@ -506,7 +506,8 @@ collector 不具备完整语义资格。保存配置及新增实验遵守以下�
   `permissionDenial: { contractRevision: "readonly-workspace-openat-v1", operation: "openat-write", target, errno: "EROFS" }`。
   由候选执行时，`target` 必须精确指向冻结清单中 `/workspace` 下的文件。保存配置和独立执行许可须绑定同一个
   `sandbox.permissionObserverImageId`，格式为 `sha256:` 加 64 位小写十六进制。
-  bpftrace 所需的 `memlock` 设置仅用于受信任的观察器容器。
+  bpftrace 所需的 `memlock` 设置仅用于受信任的观察器容器。宿主观察器另有 5 秒用于启动和收集证据，
+  工具执行仍使用原超时并受同一个上层取消信号约束。
   缺少受支持的实验配置时，生产预检在选择仓库和分配执行资源前阻断。
 - 验收重验观察器镜像、冻结输入、精确目标、operation/container 与 cgroup 观察收据。
   缺失或不匹配的收据拒绝验收。匹配收据须至少观察到一次被内核以 `EROFS` 拒绝的目标写入，

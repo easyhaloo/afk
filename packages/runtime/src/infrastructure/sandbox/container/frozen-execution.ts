@@ -94,6 +94,8 @@ export interface FrozenExecutionResult {
   readonly cleanup: { readonly containerRemoved: true; readonly imageRemoved: true };
 }
 
+const permissionWitnessOverheadMs = 5_000;
+
 const scratchDigest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 function scratchExact<Key extends string>(value: unknown, keys: readonly Key[]): asserts value is { [Field in Key]: unknown } {
@@ -580,7 +582,7 @@ export async function executeFrozenContainer(provider: ContainerProvider, option
       await registerFrozenStage(options, performance.now(), 'container', options.onContainer, Object.freeze({ operationId, containerId }));
     }
     checkAbort();
-    if (permission) witness = await startWitness({ ...permission, operationId, containerId, timeoutMs: options.timeoutMs, signal: options.signal });
+    if (permission) witness = await startWitness({ ...permission, operationId, containerId, timeoutMs: options.timeoutMs + permissionWitnessOverheadMs, signal: options.signal });
     checkAbort();
     const controlled = options.control ? await executeControlled(engine, containerId, operationId, options, started,
       inspection => assertPolicy(inspection, operationId, containerId, imageId, argv)) : undefined;

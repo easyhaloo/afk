@@ -45,6 +45,16 @@ function fixture() {
 }
 
 describe('frozen execution preflight', () => {
+  it('budgets host permission observation separately from the candidate deadline', async () => {
+    const { provider, engine, options } = fixture();
+    const signal = new AbortController().signal;
+    const startWitness = vi.fn(async () => ({ finish: async () => ({ cgroupId: '1', deniedWrites: 1 }), close: async () => {} }));
+    await executeFrozenContainer(provider, { ...options, signal, timeoutMs: 1000,
+      permissionDenial: { observerImageId: options.baseImageId, target: '/workspace' } }, startWitness);
+    expect(startWitness).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 6000, signal }));
+    expect(engine.startFrozenContainer).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ timeoutMs: 1000, signal }));
+  });
+
   it('records the policy-checked container identity before starting the candidate', async () => {
     const { provider, engine, options } = fixture();
     const onContainer = vi.fn(async (binding: Readonly<{ operationId: string; containerId: string }>) => {

@@ -11,11 +11,15 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/w10-evidence.XXXXXXXX")
 scratch=$(cd "$scratch" && pwd -P)
 mkdir "$scratch/home" "$scratch/tmp"
 cd "$(dirname "$cli")/.."
-exec env -i HOME="$scratch/home" TMPDIR="$scratch/tmp" W10_DB="$scratch/store.sqlite" \
-  PATH="$(dirname "$(command -v node)"):/usr/bin:/bin:$(dirname "$(command -v sqlite3)")" \
-  node --input-type=module -e '
+run_phase() {
+  env -i HOME="$scratch/home" TMPDIR="$scratch/tmp" W10_DB="$scratch/store.sqlite" \
+    PATH="$(dirname "$(command -v node)"):/usr/bin:/bin:$(dirname "$(command -v sqlite3)")" \
+    node --input-type=module -e '
     import * as sdk from "@afk/runtime/plugin-sdk";
     import { pathToFileURL } from "node:url";
-    const [recipe, cli, scratch, expectedVersion] = process.argv.slice(1);
-    await (await import(pathToFileURL(recipe))).qualify(sdk, cli, scratch, expectedVersion);
-  ' "$recipe/evidence-store.mjs" "$cli" "$scratch" "$expected_version"
+    const [phase, recipe, cli, scratch, expectedVersion] = process.argv.slice(1);
+    await (await import(pathToFileURL(recipe)))[phase](sdk, cli, scratch, expectedVersion);
+  ' "$1" "$recipe/evidence-store.mjs" "$cli" "$scratch" "$expected_version"
+}
+run_phase qualify
+run_phase verifyRestart

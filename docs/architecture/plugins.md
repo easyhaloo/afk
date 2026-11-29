@@ -1854,6 +1854,8 @@ The tool's `inputSchema` covers both ordinary inputs and the actual JSON argumen
 
 Normal proposal tests represent successful calls with JSON outputs. The independent checker exercises cancellation, timeout, permission denial and multi-step recovery. The proposed source and recovery description specify how the tool handles those cases.
 
+For read-only Node tools that finish before a control can fire, the checker may set `controlFixture: "stdout-pause-v1"` on a cancellation or timeout case. This adds the existing stdout pause fixture to the frozen command. Passing requires the pause marker, host `SIGKILL`, exit 137, and cleanup. The receipt identifies the fixture. A direct call that exits before the trigger still fails its control case.
+
 After a timeout during failure or repair analysis, the single-candidate retry prioritizes an asset revision when observations identify the exact repository asset and show the changed behavior. When those observations are absent, a confirmed repair can support a Lesson.
 
 For repair review, `qa` additionally requires `repair: { failure, fix }` as pinned

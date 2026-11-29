@@ -111,6 +111,7 @@ const semanticExperimentSchema = proposalSemanticConfigurationSchema.extend({ ad
       || Number(assertion.expected) < 0 || Number(assertion.expected) > 255)) reject();
   }
   const controlled = value.kind === 'cancellation' || value.kind === 'timeout';
+  if (value.controlFixture && (!controlled || value.adapter !== 'node-json-argv-v1' || value.callInput === undefined)) reject();
   if (value.skillTrace && value.adapter !== 'skill-trace-v1') reject();
   const recovering = value.kind === 'recovery';
   if (value.recovery !== undefined && !recovering) reject();

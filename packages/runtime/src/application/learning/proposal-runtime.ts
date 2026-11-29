@@ -355,7 +355,8 @@ async function runRepositoryAssetProposal(input: PreparedAssetProposal, supplied
         const captured = version === 'original' ? original : proposed;
         if (!captured) throw new Error('Original skill input is unavailable');
         const experiment = experiments.get(check.checkId);
-        const observesContainer = Boolean(experiment?.recovery || experiment?.skillTrace || experiment?.permissionDenial || experiment?.statelessRecovery);
+        const observesContainer = Boolean(experiment?.recovery || experiment?.skillTrace || experiment?.permissionDenial
+          || experiment?.statelessRecovery || experiment?.controlFixture);
         const execute = async (argv: readonly string[], control: FrozenExecutionOptions['control']) => {
           await current();
           const registration: { ownership?: FrozenExecutionOwnership; containerId?: string; recorded: boolean } = { recorded: false };

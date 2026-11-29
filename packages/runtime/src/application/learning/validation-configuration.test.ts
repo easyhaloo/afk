@@ -401,6 +401,13 @@ describe('shared validation configuration', () => {
     const parsed = (await configuration()).validationConfigurationSchema.parse(v2({ ...entry,
       semantic: { ...entry.semantic, cases: [{ ...entry.semantic.cases[0], experiment: control }] } }));
     expect(parsed.checkers[0]).toMatchObject({ semantic: { cases: [{ experiment: { input: control.input, callInput: control.callInput } }] } });
+    const schema = (await configuration()).validationConfigurationSchema;
+    const parseFixture = (fixture: object) => schema.safeParse(v2({ ...entry,
+      semantic: { ...entry.semantic, cases: [{ ...entry.semantic.cases[0], experiment: fixture }] } }));
+    expect(parseFixture({ ...control, controlFixture: 'stdout-pause-v1' }).success).toBe(true);
+    expect(parseFixture({ ...control, controlFixture: 'custom' }).success).toBe(false);
+    expect(parseFixture({ ...control, controlFixture: 'stdout-pause-v1', callInput: undefined }).success).toBe(false);
+    expect(parseFixture({ ...experiment(), controlFixture: 'stdout-pause-v1' }).success).toBe(false);
     for (const callInput of ['not JSON', '{"key":"alpha"}\0', '"' + 'x'.repeat(2048) + '"', JSON.stringify(Array.from({ length: 34 }).reduce(value => [value], [] as unknown[]))]) {
       expect((await configuration()).validationConfigurationSchema.safeParse(v2({ ...entry,
         semantic: { ...entry.semantic, cases: [{ ...entry.semantic.cases[0], experiment: { ...control, callInput } }] } })).success).toBe(false);

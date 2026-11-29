@@ -1483,6 +1483,8 @@ Worker 已提供启动 / 周期补查、在途取消和受控重试。当前原�
 一致。只有绑定 scratch helper 且配置恢复实验的工具提案可使用 `filesystem`，许可范围限于
 沙箱内受限的 scratch 写入。
 
+只读 Node 工具可能在控制触发前完成。检查器可在取消或超时用例中显式配置 `controlFixture: "stdout-pause-v1"`，将现有标准输出暂停夹具加入冻结命令。通过需观察到暂停标记、宿主 `SIGKILL`、退出码 137 和资源回收。收据记录所用夹具。直接调用若在触发前退出，该控制用例仍失败。
+
 工具的 `permission-denied` 实验支持 `readonly-workspace-openat-v1`。`callInput` 须通过
 工具输入 schema，目标须精确匹配冻结 `/workspace` 清单中的文件。保存配置与独立执行许可
 须绑定同一个 `sandbox.permissionObserverImageId`。缺少受支持的配置时，预检在选择仓库前

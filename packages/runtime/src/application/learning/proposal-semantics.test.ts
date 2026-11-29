@@ -433,6 +433,24 @@ describe('proposal semantic observations', () => {
       control: { kind, afterMs: 10, outcome: 'triggered', trigger: kind === 'timeout' ? 'host-deadline' : 'host-cancellation', signal: 'SIGKILL',
         operationId: 'owned-operation', containerId: 'owned-container', exitCode: 137, runningObservedMs: 1, triggeredMs: 12, terminatedMs: 13 } } };
     expect(module.observeProposalExperiment(prepared.experiment, execution).passed).toBe(true);
+    const withPause = { ...controlled, controlFixture: 'stdout-pause-v1' };
+    const prepareWithPause = (effects: 'none' | 'filesystem') => module.prepareProposalExperiment(
+      'tool', 'asset.js', { ...check, kind }, withPause, inputSchema, effects);
+    expect(() => prepareWithPause('filesystem')).toThrow(/read-only tool control fixture/);
+    const paused = prepareWithPause('none');
+    if (paused.status !== 'prepared') throw new Error('Missing prepared pause experiment');
+    expect(paused.experiment.argv).toEqual(module.statelessInterruptionArgv(prepared.experiment.argv));
+    const evidence = { ...execution.evidence, argv: [...execution.evidence.argv.slice(0, 5), ...paused.experiment.argv] };
+    const context = { operationId: evidence.operationId, containerId: evidence.containerId,
+      options: { input: captureFrozenInput(realpathSync(import.meta.dirname), { paths: [] }),
+        baseImageId: `sha256:${'a'.repeat(64)}`, argv: paused.experiment.argv, timeoutMs: 100, control: paused.experiment.control } };
+    expect(() => module.observeProposalExperiment(paused.experiment, { ...execution, evidence })).toThrow(/trusted execution context/);
+    expect(module.observeProposalExperiment(paused.experiment, { ...execution, evidence }, context)).toMatchObject({
+      passed: false, controlFixture: { revision: 'stdout-pause-v1', outputPaused: false },
+    });
+    expect(module.observeProposalExperiment(paused.experiment, { ...execution, evidence, stderr: 'AFK_STATELESS_OUTPUT_READY\n' }, context)).toMatchObject({
+      passed: true, controlFixture: { revision: 'stdout-pause-v1', outputPaused: true },
+    });
     for (const change of [{ operationId: 'foreign' }, { containerId: 'foreign' }, { afterMs: 9 }, { triggeredMs: 2 }, { terminatedMs: 0 }, { triggeredMs: NaN }]) {
       expect(() => module.observeProposalExperiment(prepared.experiment, { ...execution, evidence: { ...execution.evidence,
         control: { ...execution.evidence.control!, ...change } as FrozenExecutionResult['evidence']['control'] } })).toThrow(/control/i);

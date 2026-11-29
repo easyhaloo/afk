@@ -336,7 +336,8 @@ export async function validateProposalCandidate(input: unknown, dependencies: Pr
             prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined, prepared.execution.sideEffects);
           if (semanticExperiment.status !== 'prepared') fail('insufficient_coverage');
           if (semanticExperiment.experiment.recovery || semanticExperiment.experiment.skillTrace
-            || semanticExperiment.experiment.permissionDenial || semanticExperiment.experiment.statelessRecovery) {
+            || semanticExperiment.experiment.permissionDenial || semanticExperiment.experiment.statelessRecovery
+            || semanticExperiment.experiment.controlFixture) {
             const context = observation.semanticContext;
             const frozen = context?.options;
             if (!context || !frozen || (semanticExperiment.experiment.recovery && (!frozen.scratch || frozen.scratch.candidateVersion !== version

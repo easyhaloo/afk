@@ -84,6 +84,7 @@ const experimentSchema = z.object({
   input: z.string().max(2048), callInput: z.string().max(2048).refine(value => !value.includes('\0')).optional(),
   assertions: z.array(assertionSchema).min(2).max(32),
   control: z.object({ kind: z.enum(['cancellation', 'timeout']), afterMs: z.number().int().positive().max(120_000) }).strict().optional(),
+  controlFixture: z.literal('stdout-pause-v1').optional(),
   recovery: recoverySchema.optional(),
   statelessRecovery: z.object({ contractRevision: z.literal('stateless-output-retry-v1'),
     afterMs: z.number().int().positive().max(120_000) }).strict().optional(),
@@ -104,6 +105,7 @@ export interface ProposalSemanticObservation {
   protocol: 'proposal-semantic-v1'; experimentDigest: string; deliveredInputDigest: string;
   permissionDenial?: FrozenPermissionDenialEvidence;
   permissionActor?: 'isolation-probe';
+  controlFixture?: { revision: 'stdout-pause-v1'; outputPaused: boolean };
   statelessRecovery?: ReturnType<typeof observeStatelessRecovery>;
   skillTrace?: ReturnType<typeof observeSkillTrace>['trace'];
   baselineFailure?: { phase: FrozenScratchBaselineFailure['failedPhase']; reason: FrozenScratchBaselineFailure['reason'];
@@ -153,6 +155,10 @@ export function prepareProposalExperiment(kind: PreparedAssetProposal['kind'], a
     || recovery || toolSideEffects !== 'none')) throw new Error('Invalid stateless recovery contract');
   if (configured.permissionDenial && (check.kind !== 'permission-denied' || configured.adapter !== 'node-json-argv-v1' || kind !== 'tool')) {
     throw new Error('Semantic permission denial differs from check kind or adapter');
+  }
+  if (configured.controlFixture && (kind !== 'tool' || configured.adapter !== 'node-json-argv-v1'
+    || !['cancellation', 'timeout'].includes(check.kind) || toolSideEffects !== 'none')) {
+    throw new Error('Invalid read-only tool control fixture');
   }
   if (configured.adapter === 'skill-trace-v1') {
     const binding = configured.skillTrace;
@@ -213,8 +219,9 @@ export function prepareProposalExperiment(kind: PreparedAssetProposal['kind'], a
     }
     if (recovery.requireEffectHistory) return { status: 'unsupported', reason: 'recovery_effect_history_unsupported' };
   }
+  const callArgv = ['node', recovery ? artifactPath : `/workspace/${artifactPath}`, configured.callInput ?? configured.input];
   const argv = usesIsolationProbe ? ['node', '-e', isolationProbe, '--', permission.target]
-    : ['node', recovery ? artifactPath : `/workspace/${artifactPath}`, configured.callInput ?? configured.input];
+    : configured.controlFixture ? statelessInterruptionArgv(callArgv) : callArgv;
   const experiment: PreparedProposalExperiment = JSON.parse(canonicalLearningJson({ ...configured, checkId: check.id,
     checkDigest: digest(check), artifactPath, argv }));
   return { status: 'prepared', experiment };
@@ -284,12 +291,18 @@ export function observeProposalExperiment(experiment: PreparedProposalExperiment
   const argv = [...frozenEnvironment,
     ...(experiment.recovery ? frozenExecutionArgv(context!.options, context!.operationId) : experiment.argv)];
   if (canonicalLearningJson(execution.evidence.argv) !== canonicalLearningJson(argv)
-    || (experiment.adapter === 'node-json-argv-v1' && !permissionActor && experiment.argv[2] !== (experiment.callInput ?? experiment.input))
+    || (experiment.adapter === 'node-json-argv-v1' && !permissionActor
+      && experiment.argv[experiment.controlFixture ? 4 : 2] !== (experiment.callInput ?? experiment.input))
     || !execution.cleanup.containerRemoved || !execution.cleanup.imageRemoved) {
     throw new Error('Semantic input delivery or cleanup differs from experiment');
   }
+  if (experiment.controlFixture && (!context || context.operationId !== execution.evidence.operationId
+    || context.containerId !== execution.evidence.containerId || !isDeepStrictEqual(context.options.argv, experiment.argv)
+    || !isDeepStrictEqual(context.options.control, experiment.control))) throw new Error('Semantic control fixture differs from trusted execution context');
   const control = execution.evidence.control;
   const controlTriggered = observeControl(execution, experiment.control);
+  const controlFixture = experiment.controlFixture && { revision: experiment.controlFixture,
+    outputPaused: controlTriggered && execution.stdout === '' && execution.stderr === outputReady };
   const skill = experiment.adapter === 'skill-trace-v1' ? observeSkillTrace(experiment, execution, context) : undefined;
   const statelessRecovery = experiment.statelessRecovery ? observeStatelessRecovery(experiment, execution, context) : undefined;
   const assertions: ProposalSemanticObservation['assertions'] = experiment.assertions.map(assertion => {
@@ -318,10 +331,12 @@ export function observeProposalExperiment(experiment: PreparedProposalExperiment
     deliveredInputDigest: createHash('sha256').update(permissionActor ? experiment.permissionDenial!.target : (experiment.callInput ?? experiment.input)).digest('hex'), assertions,
     ...(baselineFailure ? { baselineFailure } : {}),
     ...(statelessRecovery ? { statelessRecovery } : {}),
+    ...(controlFixture ? { controlFixture } : {}),
     ...(permissionDenial ? { permissionDenial } : {}),
     ...(permissionActor ? { permissionActor } : {}),
     ...(skill && { skillTrace: skill.trace }),
-    passed: (skill?.passed ?? true) && !baselineFailure && (statelessRecovery?.outputInterrupted ?? true) && controlTriggered && (permissionDenial?.deniedWrites ?? 1) > 0
+    passed: (skill?.passed ?? true) && !baselineFailure && (statelessRecovery?.outputInterrupted ?? true) && controlTriggered
+      && (controlFixture?.outputPaused ?? true) && (permissionDenial?.deniedWrites ?? 1) > 0
       && assertions.every(assertion => assertion.status === 'observed' && assertion.passed) };
 }
 

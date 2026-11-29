@@ -232,6 +232,33 @@ class QueueTest(unittest.TestCase):
         self.assertEqual((row['status'], row['spend']), ('prelaunch-blocked','not-launched'))
         self.assertEqual(protocol.check_live(self.root)['groups']['process'], dict(none='live grant revoked',old='live grant revoked',new='healthy'))
 
+    def test_resume_prelaunch_failure_after_two_reserved_seats(self):
+        self.group('process')
+        self.config.update(totalCents=225)
+        self.freeze()
+        grant = self.base/'processnew/grant.json'
+        original = grant.read_bytes()
+        grant.write_text(json.dumps({**protocol.read(grant), 'revoked': True}))
+        with self.assertRaisesRegex(ValueError, 'live grant revoked'):
+            protocol.run(self.root, 'process', 1, 225)
+        before = protocol.replay(self.root)
+        self.assertEqual(before['reservedCents'], 150)
+        self.assertEqual(before['rows'][14]['status'], 'prelaunch-blocked')
+        self.assertFalse(before['comparisons'][4]['matched'])
+
+        grant.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, 'insufficient budget'):
+            protocol.run(self.root, 'process', 1, 74)
+        self.assertEqual(protocol.replay(self.root), before)
+        protocol.run(self.root, 'process', 1, 75)
+        after = protocol.replay(self.root)
+        self.assertEqual(after['reservedCents'], 225)
+        self.assertEqual(after['rows'][12:14], before['rows'][12:14])
+        self.assertEqual(after['rows'][14]['status'], 'passed')
+        self.assertTrue(after['comparisons'][4]['matched'])
+        archived, = (self.root/'attempts/prelaunch-history').glob('process-1-new-*/prelaunch.json')
+        self.assertEqual(protocol.read(archived), {'reason': 'live grant revoked'})
+
     def test_closed_source_home_recall_and_budget(self):
         self.group('process')
         self.config['groups']['process']['old']['sourceHome'] = True

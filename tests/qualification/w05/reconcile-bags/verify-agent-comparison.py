@@ -146,6 +146,60 @@ def verify_distribution(reference, revision, expected_digest):
     return commit
 
 
+def verify_round(reference, receipt, round_name, stage, installed_frozen, distribution, identities):
+    pinned = receipt[round_name]
+    installed = installed_frozen is not None
+    frozen_path = installed_frozen if installed else stage / 'frozen.json'
+    assert digest(frozen_path) == pinned['frozenSha256'], 'frozen cases digest'
+    if not installed:
+        assert digest(stage / 'replay-ordered.py') == pinned['launcherSha256'], 'launcher digest'
+    frozen = json.loads(frozen_path.read_text())
+    assert frozen['claude'] == receipt['agent'] and frozen['policy'] == receipt['policy'], 'frozen policy'
+    assert frozen['digests'] == pinned['digests'], 'frozen artifacts'
+    assert digest(reference / ROUND_FIXTURES[round_name]) == pinned['digests']['fixture'], 'repository fixture digest'
+    if distribution:
+        commit, reviewed_digest = distribution
+        assert pinned['digests']['proposed'] == reviewed_digest, 'paired candidate digest'
+    elif round_name != 'previousAmendment':
+        assert digest(reference / Path(CANDIDATE).name) == pinned['digests']['proposed'], 'repository skill digest'
+    arms = ('original', 'proposed')
+    cases = [(arm, case) for arm in arms for case in frozen['cases']]
+    assert len(cases) == len(pinned['cases']) == 6, 'comparison size'
+    rows = []
+    for (arm, case), pinned_case in zip(cases, pinned['cases']):
+        label = f"{arm}-{case['checkId']}"
+        try:
+            row, identity = verify(arm, case, stage / f'ordered-{label}', frozen,
+                                   None if installed else pinned_case, installed=installed)
+            if not installed:
+                assert row == pinned_case, 'case result differs from receipt'
+            rows.append(row)
+            record_identity(identities, identity)
+        except AssertionError as error:
+            raise AssertionError(f'{round_name}/{label}: {error}') from error
+    scores = {arm: sum(row['arm'] == arm and row['status'] == 'pass' for row in rows) for arm in arms}
+    verdict = 'pass' if scores['proposed'] == 3 and scores['original'] < 3 else 'fail'
+    output = {'round': round_name, 'verifiedCases': len(rows), 'scores': scores, 'verdict': verdict}
+    if installed:
+        _, model, route = identities[0]
+        output.update(frozenSha256=pinned['frozenSha256'], digests=frozen['digests'],
+                      model=model, routeSha256=route, cases=rows)
+        if distribution:
+            output.update(mode='installed-distribution', distributionCommit=commit)
+        else:
+            output['mode'] = 'installed-preview'
+    else:
+        assert scores == pinned['scores'] and verdict == pinned['verdict'], 'comparison result differs from receipt'
+    return output, frozen
+
+
+def record_identity(identities, identity):
+    session, model, route = identity
+    assert all(session != previous[0] for previous in identities), 'reused native session'
+    assert not identities or (model, route) == identities[0][1:], 'model and route parity'
+    identities.append(identity)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('evidence', type=Path, help='ordered comparison directory')
@@ -156,73 +210,53 @@ def main():
     source.add_argument('--distribution-commit', help='Git revision supplying the distributed candidate')
     source.add_argument('--preview', action='store_true', help='grade installed observations without distribution evidence')
     parser.add_argument('--rollback', type=Path, help='installed-mode archive for the restored original, using the first case')
+    parser.add_argument('--paired', type=Path, metavar='SECOND_DIRECTORY',
+                        help='also verify the second fixture from SECOND_DIRECTORY/{frozen.json,installed/}')
     args = parser.parse_args()
     installed = args.installed_frozen is not None
     if installed and not (args.distribution_commit or args.preview):
         parser.error('--installed-frozen requires --distribution-commit or --preview')
     if not installed and (args.distribution_commit or args.preview or args.rollback):
         parser.error('--distribution-commit, --preview and --rollback require --installed-frozen')
+    if args.paired and (args.round != 'retroCandidate' or not installed or not args.rollback):
+        parser.error('--paired requires the first installed fixture and --rollback')
     if not __debug__:
         parser.exit(2, 'Run the verifier with Python assertions enabled.\n')
-    stage = args.evidence
     reference = Path(__file__).resolve().parent
-    where = 'comparison'
+    where = args.round
     try:
         receipt = json.loads((reference / 'agent-comparison.receipt.json').read_text())
-        pinned = receipt[args.round]
         assert not installed or args.round != 'previousAmendment', 'installed candidate round'
-        frozen_path = args.installed_frozen if installed else stage / 'frozen.json'
-        assert digest(frozen_path) == pinned['frozenSha256'], 'frozen cases digest'
-        if not installed:
-            assert digest(stage / 'replay-ordered.py') == pinned['launcherSha256'], 'launcher digest'
-        frozen = json.loads(frozen_path.read_text())
-        assert frozen['claude'] == receipt['agent'] and frozen['policy'] == receipt['policy'], 'frozen policy'
-        assert frozen['digests'] == pinned['digests'], 'frozen artifacts'
-        assert digest(reference / ROUND_FIXTURES[args.round]) == pinned['digests']['fixture'], 'repository fixture digest'
+        distribution = None
         if args.distribution_commit:
-            distribution_commit = verify_distribution(reference, args.distribution_commit, pinned['digests']['proposed'])
-        elif args.round != 'previousAmendment':
-            assert digest(reference / Path(CANDIDATE).name) == pinned['digests']['proposed'], 'repository skill digest'
-        arms = ('original', 'proposed')
-        cases = [(arm, case) for arm in arms for case in frozen['cases']]
-        assert len(cases) == len(pinned['cases']) == 6, 'comparison size'
-        rows, identities = [], []
-        for (arm, case), pinned_case in zip(cases, pinned['cases']):
-            where = f"{arm}-{case['checkId']}"
-            row, identity = verify(arm, case, stage / f'ordered-{where}', frozen,
-                                   None if installed else pinned_case, installed=installed)
-            if not installed:
-                assert row == pinned_case, 'case result differs from receipt'
-            rows.append(row)
-            identities.append(identity)
-        where = 'comparison'
-        sessions, models, routes = map(set, zip(*identities))
-        assert len(sessions) == 6 and len(models) == len(routes) == 1, 'session isolation and route parity'
+            reviewed_digest = receipt[args.round]['digests']['proposed']
+            distribution = (verify_distribution(reference, args.distribution_commit, reviewed_digest), reviewed_digest)
+        identities = []
+        output, frozen = verify_round(reference, receipt, args.round, args.evidence,
+                                      args.installed_frozen, distribution, identities)
+        if args.paired:
+            where = 'secondFixture'
+            second, second_frozen = verify_round(reference, receipt, where, args.paired / 'installed',
+                                                 args.paired / 'frozen.json', distribution, identities)
+            assert frozen['digests']['original'] == second_frozen['digests']['original'], 'paired original digest'
         if args.rollback:
             where = 'rollback'
-            rollback, (session, model, route) = verify('original', cases[0][1], args.rollback, frozen,
-                                                       None, installed=True)
-            assert session not in sessions and model in models and route in routes, 'rollback session and route'
-        scores = {arm: sum(row['arm'] == arm and row['status'] == 'pass' for row in rows) for arm in arms}
-        verdict = 'pass' if scores['proposed'] == 3 and scores['original'] < 3 else 'fail'
-        if not installed:
-            assert scores == pinned['scores'] and verdict == pinned['verdict'], 'comparison result differs from receipt'
+            rollback, identity = verify('original', frozen['cases'][0], args.rollback, frozen,
+                                        None, installed=True)
+            record_identity(identities, identity)
+            output['rollback'] = rollback
+        if args.paired:
+            output = {'mode': output['mode'], 'verifiedCases': output['verifiedCases'] + second['verifiedCases'],
+                      'uniqueNativeSessions': len(identities), 'fixtures': [output, second],
+                      'verdict': 'pass' if output['verdict'] == second['verdict'] == 'pass' else 'fail'}
+            if distribution:
+                output['distributionCommit'] = distribution[0]
     except AssertionError as error:
         parser.exit(1, f'W05 verification blocked at {where}: {error}\n')
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         parser.exit(1, f'W05 verification blocked at {where}: missing or malformed evidence\n')
-    output = {'round': args.round, 'verifiedCases': len(rows), 'scores': scores, 'verdict': verdict}
-    if installed:
-        output.update(frozenSha256=pinned['frozenSha256'], digests=frozen['digests'],
-                      model=next(iter(models)), routeSha256=next(iter(routes)), cases=rows)
-        if args.preview:
-            output['mode'] = 'installed-preview'
-        else:
-            output.update(mode='installed-distribution', distributionCommit=distribution_commit)
-        if args.rollback:
-            output['rollback'] = rollback
     print(json.dumps(output))
-    if installed and verdict != 'pass':
+    if installed and output['verdict'] != 'pass':
         parser.exit(1)
 
 

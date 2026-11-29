@@ -91,5 +91,34 @@
       "hostPluginConfigurationUnchanged": true,
       "isolatedInstallationRemoved": true
     }
-  ]
+  ],
+  "directNativeControl": {
+    "observedAt": "2026-11-29T18:02:26+08:00",
+    "command": "/usr/bin/osascript display notification",
+    "input": {
+      "title": "AFK Control 233712",
+      "body": "AFK Native Control 233712"
+    },
+    "exit": 0,
+    "stderrPresent": false,
+    "baseline": {
+      "title": false,
+      "body": false
+    },
+    "notificationCenter": {
+      "body": false,
+      "title": false,
+      "ms": 7519
+    },
+    "windowsAfterEscape": 1,
+    "screenLockedAfter": false,
+    "banner": {
+      "frameCount": 14,
+      "firstFrameMs": 407,
+      "lastFrameMs": 6051,
+      "titleMatches": 0,
+      "bodyMatches": 0
+    },
+    "windowsAtFollowUp": 0
+  }
 }

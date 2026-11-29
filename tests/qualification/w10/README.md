@@ -129,7 +129,7 @@ Linux 桌面通知的安装验收通过 Docker 将 `notify-send` 的参数原样
 
 同日使用 Release CLI `44790689971` 的 macOS arm64 `0.2.182` 安装包复验。CLI 返回 `delivered: true`。主显示器右上角的 14 帧均未匹配本次随机标题与正文，采样结束后检查到桌面锁定。解锁后的展示验收仍开放。[macOS 展示采样回执](desktop-notify-darwin-182.receipt.json)
 
-2026-11-29 使用 CI `46143005521` 的 macOS arm64 `0.2.227` 在解锁的 macOS 15.2 上试验两次。CLI 均退出 0 并返回 `delivered: true`，主显示器右上角分别采样 29 帧和 23 帧，均未检出标记。首次通知中心 AX 查询在约五分钟后未检出标记。第二次在隔离安装期间打开通知中心，调用开始后 12.846 秒的屏幕 OCR 仍未检出。正式展示验收需在 macOS 和 Windows 上分别观察到标记横幅或通知中心条目，绑定正式制品并登记 CLI 回执。[两次试验回执](desktop-notify-darwin-227.receipt.json)
+2026-11-29 使用 CI `46143005521` 的 macOS arm64 `0.2.227` 在解锁的 macOS 15.2 上试验两次。CLI 均退出 0 并返回 `delivered: true`，主显示器右上角分别采样 29 帧和 23 帧，均未检出标记。首次通知中心 AX 查询在约五分钟后未检出标记。第二次在隔离安装期间打开通知中心，调用开始后 12.846 秒的屏幕 OCR 仍未检出。在同一桌面会话绕过 AFK 直接运行系统 `osascript` 作为对照，命令也退出 0，14 帧横幅和约 7.5 秒后的通知中心采样均未检出合成标记。正式展示验收需在 macOS 和 Windows 上分别观察到标记横幅或通知中心条目，绑定正式制品并登记 CLI 回执。[试验与对照回执](desktop-notify-darwin-227.receipt.json)
 
 ```sh
 docker build -t w10-notifier-qual:local - <<'DOCKER'

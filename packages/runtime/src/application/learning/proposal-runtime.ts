@@ -249,7 +249,7 @@ async function runRepositoryAssetProposal(input: PreparedAssetProposal, supplied
       || Buffer.byteLength(canonicalLearningJson(check.argv)) > 32 * 1024) throw new Error('Invalid configured proposal command');
     if (check.experiment !== undefined) {
       const experiment = prepareProposalExperiment(prepared.kind, artifactPath, prepared.checks.find(entry => entry.id === check.checkId)!, check.experiment,
-        prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined);
+        prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined, prepared.execution.sideEffects);
       if (experiment.status === 'unsupported') return { status: 'blocked', code: 'oracle_unsupported', observations: [] };
       if (experiment.experiment.skillTrace) {
         const permitsRead = (allowed: string | string[], denied: string | string[]) =>

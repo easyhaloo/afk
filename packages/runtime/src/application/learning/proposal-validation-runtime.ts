@@ -204,7 +204,7 @@ Promise<{ status: 'ready'; dependencies: ProposalValidationDependencies } | Bloc
       const configured = semantic.cases.find(entry => entry.checkId === check.id);
       if (!configured || configured.checkDigest !== digest(check)) return { status: 'blocked', code: failureCode };
       const experiment = prepareProposalExperiment(prepared.kind, initial.entry.asset.path, check, configured.experiment,
-        prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined);
+        prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined, prepared.execution.sideEffects);
       if (experiment.status !== 'prepared') return { status: 'blocked', code: failureCode };
       cases.push({ checkId: check.id, checkDigest: configured.checkDigest, argv: [...experiment.experiment.argv],
         experiment: proposalSemanticConfigurationSchema.parse(configured.experiment), expected: { protocol: initial.entry.semantic.protocol,

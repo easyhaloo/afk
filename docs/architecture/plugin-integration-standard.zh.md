@@ -499,16 +499,23 @@ collector 不具备完整语义资格。保存配置及新增实验遵守以下�
 - 收据绑定 experimentDigest、输入摘要、实际 argv、类型化断言和宿主控制事实；
   `inputDigest` 仍绑定场景 `input`，`deliveredInputDigest` 按实际投递字节计算，
   cancellation/timeout/permission-denied 使用原始 `callInput` 字节，不重新序列化 JSON。
+  只读隔离探针的 `deliveredInputDigest` 使用实际投递的 `target` 路径字节。
   生产执行与二次验证均从相同绑定重建一致 argv，并重新计算、比较摘要，
   不仅核对收据 hash、passed 或 assertions 数量。
 - `permission-denied` 仅适用于 `node-json-argv-v1` 工具实验。配置
   `permissionDenial: { contractRevision: "readonly-workspace-openat-v1", operation: "openat-write", target, errno: "EROFS" }`。
-  `target` 必须精确指向冻结清单中的 `/workspace` 下的文件。保存配置和独立执行许可须绑定同一个
+  由候选执行时，`target` 必须精确指向冻结清单中 `/workspace` 下的文件。保存配置和独立执行许可须绑定同一个
   `sandbox.permissionObserverImageId`，格式为 `sha256:` 加 64 位小写十六进制。
+  bpftrace 所需的 `memlock` 设置仅用于受信任的观察器容器。
   缺少受支持的实验配置时，生产预检在选择仓库和分配执行资源前阻断。
 - 验收重验观察器镜像、冻结输入、精确目标、operation/container 与 cgroup 观察收据。
   缺失或不匹配的收据拒绝验收。匹配收据须至少观察到一次被内核以 `EROFS` 拒绝的目标写入，
   且保存的退出及输出断言均通过。观察计数为零时实验失败。该资格限于此写入操作和目标。
+- `sideEffects: "none"` 的工具可在 `permissionDenial` 指定 `actor: "isolation-probe"`。
+  此时省略 `callInput`，`target` 固定为 `/workspace`。运行时探针用 Linux `O_TMPFILE`
+  尝试打开匿名文件，要求空输出、退出码 0 和恰好一次匹配的 `EROFS`。即使挂载可写，探针也
+  不会留下文件。收据记录 `permissionActor: "isolation-probe"`。省略 `actor`
+  时继续按候选工具调用的原有合同验收。
 - skill 解释器仅支持明确登记的有限合同。合同外的实验保持 unsupported。
   recovery 仅接受下述显式有界合同；旧 recovery 配置及要求完整副作用历史的实验仍不支持。
   baseline 的认证提前退出不阻止继续 proposed 比较；未知控制结果、

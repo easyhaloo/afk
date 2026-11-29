@@ -333,7 +333,7 @@ export async function validateProposalCandidate(input: unknown, dependencies: Pr
         if (configured.experiment !== undefined) {
           if (!receipt.semantic) fail('insufficient_coverage');
           const semanticExperiment = prepareProposalExperiment(prepared.kind, executionOptions.artifactPath, check, configured.experiment,
-            prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined);
+            prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined, prepared.execution.sideEffects);
           if (semanticExperiment.status !== 'prepared') fail('insufficient_coverage');
           if (semanticExperiment.experiment.recovery || semanticExperiment.experiment.skillTrace || semanticExperiment.experiment.permissionDenial) {
             const context = observation.semanticContext;

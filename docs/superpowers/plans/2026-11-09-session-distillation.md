@@ -2457,6 +2457,8 @@ Review-service recheck: the smaller SenseNova partition still returned429; inter
 - [ ] State,recovery,permission require separate evidence. Terminal idempotency is not exactly-once effects. Unobservable/unsafe experiments remain blocked; no image pulls/environment restarts around restrictions.
 - [ ] Exit: tracked proposal/human merge/dependency install/invocation/rollback; no new tool platform.
 
+For read-only tools declaring `sideEffects: "none"`, the permission case may use `permissionDenial.actor: "isolation-probe"`. The fixed runtime probe attempts an anonymous `O_TMPFILE` open in `/workspace`. Its receipt identifies the probe as the actor and requires exactly one matching kernel `EROFS` event. Tool behavior is verified in its own invocation cases.
+
 **W07 · Execution/context/session/environment; P1.**
 
 - [ ] Existing graph runs development,bug-fix,knowledge-organization templates with Provider selection,I/O,verification,deadline,retry,compensation; auto-retry only with idempotency/recovery.

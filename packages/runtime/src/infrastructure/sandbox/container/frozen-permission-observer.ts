@@ -81,7 +81,7 @@ export async function startFrozenPermissionWitness({ observerImageId, operationI
 Promise<{ finish(): Promise<WitnessResult>; close(): Promise<void> }> {
   if (!/^sha256:[a-f0-9]{64}$/.test(observerImageId) || !dockerId.test(containerId)
     || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(operationId)
-    || target.length > 256 || !/^\/workspace(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(target)
+    || target.length > 256 || !/^\/workspace(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/.test(target)
     || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error('Invalid frozen permission witness request');
   }
@@ -137,7 +137,7 @@ Promise<{ finish(): Promise<WitnessResult>; close(): Promise<void> }> {
     const created = await docker(['container', 'create', '--name', name, '--pull=never', '--network=none', '--read-only',
       '--label', `afk.frozen.operation=${operationId}`, '--label', 'afk.frozen.managed=true',
       '--user=0:0', '--cap-drop=ALL', '--cap-add=BPF', '--cap-add=PERFMON', '--security-opt=no-new-privileges',
-      '--log-driver=none', '--no-healthcheck', '--restart=no', '--pids-limit=32',
+      '--log-driver=none', '--no-healthcheck', '--restart=no', '--pids-limit=32', '--ulimit', 'memlock=-1:-1',
       '--mount', `type=bind,src=${tracefs},dst=/sys/kernel/tracing,readonly`, '--env', 'BPFTRACE_MAX_STRLEN=258',
       '--tmpfs', '/run/witness:rw,noexec,nosuid,nodev,size=64k,mode=700', '--entrypoint', '/bin/sh', observerImageId,
       '-ec', 'printf "echo W06_READY\\nexec /usr/bin/sleep 2147484\\n" > /run/witness/ready; exec /usr/bin/timeout "$@"',

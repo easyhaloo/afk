@@ -72,9 +72,11 @@ const recoverySchema = z.object({
 const permissionDenialSchema = z.object({
   contractRevision: z.literal('readonly-workspace-openat-v1'),
   operation: z.literal('openat-write'),
-  target: z.string().max(256).regex(/^\/workspace(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/),
+  target: z.string().max(256).regex(/^\/workspace(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/),
   errno: z.literal('EROFS'),
-}).strict();
+  actor: z.literal('isolation-probe').optional(),
+}).strict().refine(value => (value.actor === 'isolation-probe') === (value.target === '/workspace'),
+  'Isolation probe must target the workspace directory');
 const experimentSchema = z.object({
   protocol: z.literal('proposal-semantic-v1'), adapter: z.enum(['node-json-argv-v1', 'skill-trace-v1']),
   skillTrace: skillTraceBindingSchema.optional(),
@@ -98,6 +100,7 @@ export interface ProposalSemanticExecutionContext {
 export interface ProposalSemanticObservation {
   protocol: 'proposal-semantic-v1'; experimentDigest: string; deliveredInputDigest: string;
   permissionDenial?: FrozenPermissionDenialEvidence;
+  permissionActor?: 'isolation-probe';
   skillTrace?: ReturnType<typeof observeSkillTrace>['trace'];
   baselineFailure?: { phase: FrozenScratchBaselineFailure['failedPhase']; reason: FrozenScratchBaselineFailure['reason'];
     expectedExitCode: number; observedExitCode: number; phasesObserved: number; evidenceDigest: string };
@@ -106,9 +109,14 @@ export interface ProposalSemanticObservation {
   passed: boolean;
 }
 const digest = (value: unknown) => createHash('sha256').update(canonicalLearningJson(value)).digest('hex');
+// Linux O_TMPFILE opens an unnamed inode. Even on a writable mount it leaves no file behind.
+const isolationProbe = `const fs = require('node:fs');
+const flags = (1 << 22) | fs.constants.O_DIRECTORY | fs.constants.O_RDWR;
+try { fs.closeSync(fs.openSync(process.argv[1], flags)); process.exitCode = 1; }
+catch (error) { if (error.code !== 'EROFS') process.exitCode = 2; }`;
 
 export function prepareProposalExperiment(kind: PreparedAssetProposal['kind'], artifactPath: string, check: ProposalCheck, input: unknown,
-  toolInputSchema?: ProposalToolSchema):
+  toolInputSchema?: ProposalToolSchema, toolSideEffects?: PreparedAssetProposal['execution']['sideEffects']):
   { status: 'prepared'; experiment: PreparedProposalExperiment } | { status: 'unsupported'; reason: string } {
   const configured = experimentSchema.parse(input);
   const { recovery, ...direct } = configured;
@@ -146,6 +154,10 @@ export function prepareProposalExperiment(kind: PreparedAssetProposal['kind'], a
   if (configured.skillTrace) throw new Error('Unexpected skill trace binding on tool experiment');
   if (kind !== 'tool') return { status: 'unsupported', reason: 'skill_interpreter_unavailable' };
   const permission = configured.permissionDenial;
+  const usesIsolationProbe = permission?.actor === 'isolation-probe';
+  if (usesIsolationProbe && (toolSideEffects !== 'none' || configured.callInput !== undefined)) {
+    throw new Error('Invalid read-only tool isolation probe');
+  }
   if (check.kind === 'permission-denied' && !permission) return { status: 'unsupported', reason: 'control_experiment_unavailable' };
   const recovering = check.kind === 'recovery';
   if (recovering && recovery === undefined) return { status: 'unsupported', reason: 'recovery_contract_unavailable' };
@@ -156,13 +168,13 @@ export function prepareProposalExperiment(kind: PreparedAssetProposal['kind'], a
   }
   const exits = configured.assertions.filter(entry => entry.source === 'exit-code');
   if (exits.length !== 1 || !configured.assertions.some(entry => entry.source !== 'exit-code')
-    || (controlled ? exits[0].expected !== 137 : check.kind === 'normal' || recovering ? exits[0].expected !== 0
+    || (controlled ? exits[0].expected !== 137 : check.kind === 'normal' || recovering || usesIsolationProbe ? exits[0].expected !== 0
       : check.kind === 'refusal' && exits[0].expected === 0)) throw new Error('Semantic experiment lacks required outcome assertions');
   if (check.kind === 'normal') {
     const parsedInput: unknown = JSON.parse(configured.input);
     compareProposalActual(parsedInput, parsedInput);
   }
-  if (controlled || permission) {
+  if (controlled || (permission && !usesIsolationProbe)) {
     if (configured.callInput === undefined || toolInputSchema === undefined) return { status: 'unsupported',
       reason: permission ? 'permission_denial_input_unavailable' : 'control_input_unavailable' };
     const callInput: unknown = JSON.parse(configured.callInput);
@@ -182,19 +194,26 @@ export function prepareProposalExperiment(kind: PreparedAssetProposal['kind'], a
     }
     if (recovery.requireEffectHistory) return { status: 'unsupported', reason: 'recovery_effect_history_unsupported' };
   }
+  const argv = usesIsolationProbe ? ['node', '-e', isolationProbe, '--', permission.target]
+    : ['node', recovering ? artifactPath : `/workspace/${artifactPath}`, configured.callInput ?? configured.input];
   const experiment: PreparedProposalExperiment = JSON.parse(canonicalLearningJson({ ...configured, checkId: check.id,
-    checkDigest: digest(check), artifactPath, argv: ['node', recovering ? artifactPath : `/workspace/${artifactPath}`, configured.callInput ?? configured.input] }));
+    checkDigest: digest(check), artifactPath, argv }));
   return { status: 'prepared', experiment };
 }
 
 export function observeProposalExperiment(experiment: PreparedProposalExperiment, execution: Readonly<FrozenExecutionResult>,
   context?: ProposalSemanticExecutionContext): ProposalSemanticObservation {
   const permissionDenial = execution.evidence.permissionDenial;
+  const permissionActor = experiment.permissionDenial?.actor;
   if (experiment.kind === 'permission-denied') {
-    const configured = experiment.permissionDenial;
+    if (!experiment.permissionDenial) throw new Error('Semantic permission denial requires a trusted operation witness');
+    const { actor: _actor, ...configured } = experiment.permissionDenial;
     const requested = context?.options.permissionDenial;
     const evidence = execution.evidence;
-    if (!configured || !requested || !context || !permissionDenial || requested.target !== configured.target
+    if (!requested || !context || !permissionDenial || requested.target !== configured.target
+      || (permissionActor === 'isolation-probe' && (!isDeepStrictEqual(context.options.argv, experiment.argv)
+        || evidence.policy?.readOnlyRoot !== true || execution.exitCode !== 0 || execution.stdout !== ''
+        || execution.stderr !== '' || permissionDenial.deniedWrites !== 1))
       || !/^sha256:[a-f0-9]{64}$/.test(requested.observerImageId)
       || !/^[1-9][0-9]{0,19}$/.test(permissionDenial.cgroupId)
       || !Number.isSafeInteger(permissionDenial.deniedWrites) || permissionDenial.deniedWrites < 0
@@ -202,7 +221,7 @@ export function observeProposalExperiment(experiment: PreparedProposalExperiment
         operationId: context.operationId, containerId: context.containerId, cgroupId: permissionDenial.cgroupId, deniedWrites: permissionDenial.deniedWrites })
       || context.operationId !== evidence.operationId || context.containerId !== evidence.containerId
       || context.options.input.digest !== evidence.inputDigest || context.options.baseImageId !== evidence.baseImageId
-      || !context.options.input.manifest.some(entry => entry.kind === 'file' && `/workspace/${entry.path}` === requested.target)
+      || (!permissionActor && !context.options.input.manifest.some(entry => entry.kind === 'file' && `/workspace/${entry.path}` === requested.target))
       || buildFrozenContext(context.options.input, context.options.baseImageId, context.operationId).digest !== evidence.contextDigest
       || evidence.mechanism !== 'docker-frozen-image' || evidence.cwd !== '/workspace'
       || evidence.policy?.id !== context.containerId || evidence.policy.operationId !== context.operationId
@@ -246,7 +265,8 @@ export function observeProposalExperiment(experiment: PreparedProposalExperiment
   const argv = ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch',
     ...(experiment.recovery ? frozenExecutionArgv(context!.options, context!.operationId) : experiment.argv)];
   if (canonicalLearningJson(execution.evidence.argv) !== canonicalLearningJson(argv)
-    || (experiment.adapter === 'node-json-argv-v1' && experiment.argv[2] !== (experiment.callInput ?? experiment.input)) || !execution.cleanup.containerRemoved || !execution.cleanup.imageRemoved) {
+    || (experiment.adapter === 'node-json-argv-v1' && !permissionActor && experiment.argv[2] !== (experiment.callInput ?? experiment.input))
+    || !execution.cleanup.containerRemoved || !execution.cleanup.imageRemoved) {
     throw new Error('Semantic input delivery or cleanup differs from experiment');
   }
   const control = execution.evidence.control;
@@ -300,9 +320,10 @@ export function observeProposalExperiment(experiment: PreparedProposalExperiment
     return observation;
   });
   return { protocol: 'proposal-semantic-v1', experimentDigest: digest(experiment),
-    deliveredInputDigest: createHash('sha256').update(experiment.callInput ?? experiment.input).digest('hex'), assertions,
+    deliveredInputDigest: createHash('sha256').update(permissionActor ? experiment.permissionDenial!.target : (experiment.callInput ?? experiment.input)).digest('hex'), assertions,
     ...(baselineFailure ? { baselineFailure } : {}),
     ...(permissionDenial ? { permissionDenial } : {}),
+    ...(permissionActor ? { permissionActor } : {}),
     ...(skill && { skillTrace: skill.trace }),
     passed: (skill?.passed ?? true) && !baselineFailure && controlTriggered && (permissionDenial?.deniedWrites ?? 1) > 0
       && assertions.every(assertion => assertion.status === 'observed' && assertion.passed) };

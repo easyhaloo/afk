@@ -69,6 +69,7 @@ describe('frozen permission witness', () => {
       `afk.frozen.operation=${request.operationId}`, 'afk.frozen.managed=true',
     ]);
     expect(create).not.toContain('--privileged');
+    expect(create[create.indexOf('--ulimit') + 1]).toBe('memlock=-1:-1');
     expect(create.slice(-2)).toEqual([`/docker/${request.containerId}`, request.target]);
     docker.complete(receipt);
     await expect(witness.finish()).resolves.toEqual({ cgroupId: '9007199254740993', deniedWrites: 0 });

@@ -532,8 +532,8 @@ export async function executeFrozenContainer(provider: ContainerProvider, option
   const permission = options.permissionDenial;
   if (permission && (options.control || options.scratch || Object.keys(permission).length !== 2
     || !/^sha256:[a-f0-9]{64}$/.test(permission.observerImageId) || permission.target.length > 256
-    || !/^\/workspace(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(permission.target)
-    || !options.input.manifest.some(entry => entry.kind === 'file' && `/workspace/${entry.path}` === permission.target))) {
+    || (permission.target !== '/workspace' && (!/^\/workspace(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(permission.target)
+      || !options.input.manifest.some(entry => entry.kind === 'file' && `/workspace/${entry.path}` === permission.target))))) {
     throw new Error('Invalid frozen permission observation');
   }
   if (options.scratch) {

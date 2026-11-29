@@ -97,9 +97,12 @@ describe('shared validation configuration', () => {
       .update(canonicalLearningJson(module.validationConfigurationSchema.parse(value).checkers[0])).digest('hex');
     expect(checkerDigest(saved)).not.toBe(checkerDigest(save({ ...configured, permissionDenial: { ...permissionDenial, target: '/workspace/other' } })));
     expect(checkerDigest(saved)).not.toBe(checkerDigest(save(configured, image)));
+    const probe = { ...configured, callInput: undefined, permissionDenial: { ...permissionDenial, target: '/workspace', actor: 'isolation-probe' } };
+    expect(checkerDigest(saved)).not.toBe(checkerDigest(save(probe)));
+    expect(module.validationConfigurationSchema.safeParse(save({ ...probe, callInput: '{}' })).success).toBe(false);
     expect(module.validationConfigurationSchema.safeParse(save(configured, 'observer:latest')).success).toBe(false);
     expect(module.validationConfigurationSchema.safeParse(v2({ ...(saved.checkers[0] as typeof entry), sandbox: entry.sandbox })).success).toBe(false);
-    for (const target of ['/scratch/guard', '/workspace/../guard', '/workspace//guard', '/workspace/guard\n']) {
+    for (const target of ['/workspace', '/scratch/guard', '/workspace/../guard', '/workspace//guard', '/workspace/guard\n']) {
       expect(module.validationConfigurationSchema.safeParse(save({ ...configured, permissionDenial: { ...permissionDenial, target } })).success)
         .toBe(false);
     }

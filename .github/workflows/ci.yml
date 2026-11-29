@@ -405,9 +405,6 @@ jobs:
       - name: Build PTY E2E native dependencies
         run: pnpm rebuild esbuild node-pty --pending --reporter=append-only
 
-      - name: Build CLI for PTY E2E
-        run: pnpm build
-
       - name: Test (PTY E2E, advisory)
         continue-on-error: true
         run: |

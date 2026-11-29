@@ -21,6 +21,8 @@ Applications consume shared packages through declared exports. Shared packages m
 
 ## Execution entry points
 
+For session review and distillation into a Skill, workflow, or CLI change, use the current Agent’s [`retro` Skill](plugins.md#agent-learning-workflow). The entries below document CLI execution.
+
 - `afk`: open the interactive TUI.
 - `afk run`: select the template from `--template`, configuration, then the builtin default before resolving managed execution. Learning templates use the learning lifecycle below; execution templates resolve a work item and delegate to managed implementation → independent QA → publication. Runtime, timeout, budget, extension, and explicit execution-mode options apply to the managed attempt; `--target-branch` names its working branch, not the MR destination.
 - `afk execute --work-item-id <id>`: execute the managed lifecycle, including eligibility and manifest checks, implementation, independent QA, change-request handling, and the human-controlled merge gate. `--agent <name>`, `--sandbox <name>`, and `--execution-mode <batch|interactive>` select the attempt's providers and mode; a template may still select a provider for an individual step.

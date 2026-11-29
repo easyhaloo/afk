@@ -21,6 +21,8 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 
 ## 执行入口
 
+会话复盘及 Skill、workflow、CLI 沉淀由当前 Agent 调用 [`retro` Skill](plugins.zh.md#agent-学习工作流) 完成。以下列出 CLI 的执行入口。
+
 - `afk`：打开交互式 TUI。
 - `afk run`：在受管执行解析前，按 `--template`、配置、内置默认值的顺序选择模板。学习模板走下述学习生命周期；执行模板解析工作项后委托给实现 → 独立 QA → 发布的完整受管流程。运行时、超时、预算、扩展及显式执行模式参数对受管执行继续生效；`--target-branch` 指工作分支，MR 目标由条目基线计划声明。
 - `afk execute --work-item-id <id>`：执行受管生命周期，包括资格与 manifest 校验、实现、独立 QA、变更请求处理，以及由人控制的合并闸门。`--agent <name>`、`--sandbox <name>` 和 `--execution-mode <batch|interactive>` 显式选择本次运行的 Provider 和模式；模板仍可为单个步骤单独选择 Provider。

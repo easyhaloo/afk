@@ -59,6 +59,9 @@ These categories help users discover skills by goal. They do not define a mandat
 | [jev-agent-guard](../../skills/jev-agent-guard/) | `/jev-agent-guard` | Install checkpoints for coding agents |
 
 ### Knowledge & Engineering Governance
+
+Use the existing `retro` skill in the current Agent session to turn task evidence into a Skill, workflow, or CLI improvement. Follow the [Agent learning workflow](../architecture/plugins.md#agent-learning-workflow).
+
 | Skill | Trigger | Description |
 |---|---|---|
 | [wiki](../../skills/wiki/) | `/wiki` | Search, read, ingest, and lint project knowledge |

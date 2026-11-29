@@ -1,5 +1,8 @@
 from copy import deepcopy
+from hashlib import sha256
 import runpy
+from subprocess import check_output
+from tempfile import TemporaryDirectory
 import unittest
 from pathlib import Path
 
@@ -21,6 +24,26 @@ class AnswerTests(unittest.TestCase):
 
 
 class InstalledSkillTests(unittest.TestCase):
+    def test_distribution_uses_committed_skill_bytes(self):
+        with TemporaryDirectory() as repo:
+            git = ['git', '-C', repo]
+            check_output([*git, 'init', '-q'])
+            candidate = Path(repo) / verifier['CANDIDATE']
+            candidate.parent.mkdir(parents=True)
+            candidate.write_bytes(b'reviewed edition\n')
+            reviewed_digest = sha256(candidate.read_bytes()).hexdigest()
+            check_output([*git, 'add', verifier['CANDIDATE']])
+            check_output([*git, '-c', 'user.name=W05', '-c', 'user.email=w05@example.invalid',
+                          '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Review skill'])
+            full_commit = check_output([*git, 'rev-parse', 'HEAD']).decode('ascii').strip()
+            candidate.write_bytes(b'working copy\n')
+            verify_distribution = verifier['verify_distribution']
+            self.assertEqual(verify_distribution(candidate.parent, 'HEAD', reviewed_digest), full_commit)
+            with self.assertRaisesRegex(AssertionError, 'distribution skill digest'):
+                verify_distribution(candidate.parent, full_commit, sha256(candidate.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(AssertionError, 'distribution commit or candidate unavailable'):
+                verify_distribution(candidate.parent, 'HEAD^{tree}', reviewed_digest)
+
     def test_native_expansion_binds_arguments_edition_and_order(self):
         skill_dir = Path('/isolated/.claude/skills/reconcile-bags')
         asset = '---\nname: reconcile-bags\n---\n\nRead the approved handoff.\n'

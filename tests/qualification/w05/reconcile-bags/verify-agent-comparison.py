@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from subprocess import CalledProcessError, DEVNULL, check_output
 from uuid import UUID
 
 
@@ -130,6 +131,19 @@ ROUND_FIXTURES = {
     'retroCandidate': 'handoff.json',
     'secondFixture': 'handoff-second.json',
 }
+CANDIDATE = 'tests/qualification/w05/reconcile-bags/retro-candidate.skill.md'
+
+
+def verify_distribution(reference, revision, expected_digest):
+    git = ['git', '--no-replace-objects', '-C', str(reference)]
+    try:
+        commit = check_output([*git, 'rev-parse', '--verify', '--end-of-options',
+                               f'{revision}^{{commit}}'], stderr=DEVNULL).decode('ascii').strip()
+        candidate = check_output([*git, 'cat-file', 'blob', f'{commit}:{CANDIDATE}'], stderr=DEVNULL)
+    except CalledProcessError as error:
+        raise AssertionError('distribution commit or candidate unavailable') from error
+    assert sha256(candidate).hexdigest() == expected_digest, 'distribution skill digest'
+    return commit
 
 
 def main():
@@ -137,11 +151,17 @@ def main():
     parser.add_argument('evidence', type=Path, help='ordered comparison directory')
     parser.add_argument('--round', choices=ROUND_FIXTURES, default='retroCandidate')
     parser.add_argument('--installed-frozen', type=Path, metavar='FROZEN_JSON',
-                        help='verify fresh native project Skill observations against these pinned cases')
+                        help='verify native project Skill observations against these pinned cases')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--distribution-commit', help='Git revision supplying the distributed candidate')
+    source.add_argument('--preview', action='store_true', help='grade installed observations without distribution evidence')
     parser.add_argument('--rollback', type=Path, help='installed-mode archive for the restored original, using the first case')
     args = parser.parse_args()
-    if args.rollback and not args.installed_frozen:
-        parser.error('--rollback requires --installed-frozen')
+    installed = args.installed_frozen is not None
+    if installed and not (args.distribution_commit or args.preview):
+        parser.error('--installed-frozen requires --distribution-commit or --preview')
+    if not installed and (args.distribution_commit or args.preview or args.rollback):
+        parser.error('--distribution-commit, --preview and --rollback require --installed-frozen')
     if not __debug__:
         parser.exit(2, 'Run the verifier with Python assertions enabled.\n')
     stage = args.evidence
@@ -150,7 +170,6 @@ def main():
     try:
         receipt = json.loads((reference / 'agent-comparison.receipt.json').read_text())
         pinned = receipt[args.round]
-        installed = args.installed_frozen is not None
         assert not installed or args.round != 'previousAmendment', 'installed candidate round'
         frozen_path = args.installed_frozen if installed else stage / 'frozen.json'
         assert digest(frozen_path) == pinned['frozenSha256'], 'frozen cases digest'
@@ -160,8 +179,10 @@ def main():
         assert frozen['claude'] == receipt['agent'] and frozen['policy'] == receipt['policy'], 'frozen policy'
         assert frozen['digests'] == pinned['digests'], 'frozen artifacts'
         assert digest(reference / ROUND_FIXTURES[args.round]) == pinned['digests']['fixture'], 'repository fixture digest'
-        if args.round != 'previousAmendment':
-            assert digest(reference / 'retro-candidate.skill.md') == pinned['digests']['proposed'], 'repository skill digest'
+        if args.distribution_commit:
+            distribution_commit = verify_distribution(reference, args.distribution_commit, pinned['digests']['proposed'])
+        elif args.round != 'previousAmendment':
+            assert digest(reference / Path(CANDIDATE).name) == pinned['digests']['proposed'], 'repository skill digest'
         arms = ('original', 'proposed')
         cases = [(arm, case) for arm in arms for case in frozen['cases']]
         assert len(cases) == len(pinned['cases']) == 6, 'comparison size'
@@ -194,6 +215,10 @@ def main():
     if installed:
         output.update(frozenSha256=pinned['frozenSha256'], digests=frozen['digests'],
                       model=next(iter(models)), routeSha256=next(iter(routes)), cases=rows)
+        if args.preview:
+            output['mode'] = 'installed-preview'
+        else:
+            output.update(mode='installed-distribution', distributionCommit=distribution_commit)
         if args.rollback:
             output['rollback'] = rollback
     print(json.dumps(output))

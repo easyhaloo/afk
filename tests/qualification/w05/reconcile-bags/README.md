@@ -104,8 +104,15 @@ The pinned original has SHA-256
    distribution commit, digests, case verdicts and native trace references in
    the acceptance receipt. Keep raw traces in private storage.
 
-Use `--installed-frozen` to grade each fixture against the matching retained
-`frozen.json`. Pass each case's frozen `experiment.input` verbatim as the
+Use `--installed-frozen` with the matching retained `frozen.json` and
+`--distribution-commit` with the selected Git commit. The verifier resolves the
+commit, checks the candidate blob against the frozen SHA-256 and includes the
+full commit ID as `distributionCommit` in its JSON. Keep separate evidence of
+the human merge and the independent task that ran the comparison. Use `--preview`
+in place of `--distribution-commit` for rehearsals. The JSON labels those runs
+`installed-preview`.
+
+Pass each case's frozen `experiment.input` verbatim as the
 argument to `/reconcile-bags`. Save each case under `ordered-<arm>-<checkId>`
 with `launch.json` (`arm`, `id`, `exit`, `session`, `routeSha256`),
 `events.jsonl`, `profile/projects/*/<session>.jsonl`, and archived copies of the
@@ -113,21 +120,21 @@ installed Skill and handoff under `task/`. `arm` is `original` or `proposed`.
 Capture `routeSha256` at launch using the SHA-256 of the configured endpoint's
 hostname followed by its path, excluding credentials and query. Use `--rollback`
 with the archive of a fresh native run of the first case after restoring the
-original. Record the distribution commit and restored file digest alongside
-the checker output.
+original. Retain the restored file digest with the checker output.
 
 ```sh
 python3 tests/qualification/w05/reconcile-bags/verify-agent-comparison.py \
-  --installed-frozen /private/first/frozen.json \
+  --distribution-commit "$distribution_commit" --installed-frozen /private/first/frozen.json \
   --rollback /private/first/restored-original /private/first/installed
 python3 tests/qualification/w05/reconcile-bags/verify-agent-comparison.py \
+  --distribution-commit "$distribution_commit" \
   --round secondFixture --installed-frozen /private/second/frozen.json \
   /private/second/installed
 ```
 
 The verifier reports the route digest, model, and evidence hashes. Confirm the
-model and route digest match across both fixture reports. Each command requires
-three candidate passes and at least one measured original failure.
+distribution commit, model and route digest match across both fixture reports.
+Each command requires three candidate passes and at least one measured original failure.
 
 ## Historical receipts
 

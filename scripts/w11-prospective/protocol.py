@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -14,7 +15,9 @@ import uuid
 import re
 from contextlib import closing
 from decimal import Decimal
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 sys.dont_write_bytecode = True
 from station import MEDIA_PITCH, score
@@ -386,11 +389,29 @@ def check_live(root):
     return report
 
 
+def check_agent_endpoint(endpoint):
+    if not endpoint:
+        return
+    host = unquote(urlsplit(endpoint).hostname or '').lower().rstrip('.')
+    message = 'Agent endpoint must use a hosted inference route'
+    require(host and host != 'localhost' and not host.endswith('.localhost'), message)
+    try:
+        address = ip_address(host)
+    except ValueError:
+        try:
+            address = ip_address(socket.inet_aton(host))  # Also accepts abbreviated IPv4 forms.
+        except OSError:
+            return
+    address = getattr(address, 'ipv4_mapped', None) or address
+    require(not address.is_loopback and not address.is_unspecified, message)
+
+
 def run(root, name, repeat, allowance):
     config = verify(root)
     require(name in PROMPTS and repeat in (1,2) and config['groups'][name], 'group lacks admitted editions')
     frozen = root/'frozen'
     verify_tools(config, frozen)
+    check_agent_endpoint(os.environ.get('ANTHROPIC_BASE_URL'))
     slots = [slot for slot in read(frozen/'schedule.json') if slot.startswith(f'{name}-{repeat}-')]
     attempts = root/'attempts'
     attempts.mkdir(exist_ok=True)

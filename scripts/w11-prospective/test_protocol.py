@@ -2,6 +2,7 @@
 import base64
 import copy
 import json
+import os
 import sqlite3
 import subprocess
 import shutil
@@ -311,10 +312,24 @@ class QueueTest(unittest.TestCase):
         self.group('process')
         self.config['groups']['process']['old']['sourceHome'] = True
         self.config.update(totalCents=225)
-        self.freeze()
-        protocol.run(self.root,'process',1,225)
-        with self.assertRaisesRegex(ValueError,'budget'):
-            protocol.run(self.root,'process',2,225)
+        with patch.dict(os.environ, {'ANTHROPIC_BASE_URL': 'https://relay.example.test'}):
+            self.freeze()
+            protocol.run(self.root,'process',1,225)
+            with self.assertRaisesRegex(ValueError,'budget'):
+                protocol.run(self.root,'process',2,225)
+
+    def test_explicit_local_endpoint_stops_before_reservation(self):
+        self.group('process')
+        for index, endpoint in enumerate(('http://localhost:11434', 'https://agent.localhost.', 'https://127.1',
+                                          'https://[::ffff:127.0.0.1]', 'http://0.0.0.0:11434')):
+            with self.subTest(endpoint=endpoint), patch.dict(os.environ, {'ANTHROPIC_BASE_URL': endpoint}):
+                self.root = self.base / f'route-{index}'
+                self.spec = self.base / f'route-{index}.json'
+                self.freeze()
+                with self.assertRaisesRegex(ValueError, 'Agent endpoint'):
+                    protocol.run(self.root, 'process', 1, 225)
+                self.assertFalse((self.root / 'attempts').exists())
+                self.assertEqual(protocol.replay(self.root)['reservedCents'], 0)
 
     def test_recall_through_symlinked_scratch_directory(self):
         self.group('repair')

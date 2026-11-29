@@ -54,6 +54,10 @@ guest file read-only. Use a fresh replay directory for each attempt. For an
 offline preview, map the repository URL to the frozen local ref in the isolated
 Git config and confirm the ref resolves to the checker’s expected commit.
 
+If the permission observer reports an `RLIMIT_MEMLOCK` warning, set
+`--ulimit memlock=-1:-1` only on the permission-observer containers in the
+isolated replay. Record the override with the observer image ID.
+
 Run from the checkout on Darwin arm64 with Node 24.18.0. Supply a fresh profile path whose parent exists. The profile and queued request survive the command. The original synthetic evidence home and archive are required.
 
 ```sh

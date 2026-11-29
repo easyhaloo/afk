@@ -114,6 +114,9 @@ const semanticExperimentSchema = proposalSemanticConfigurationSchema.extend({ ad
   if (value.skillTrace && value.adapter !== 'skill-trace-v1') reject();
   const recovering = value.kind === 'recovery';
   if (value.recovery !== undefined && !recovering) reject();
+  if (value.statelessRecovery !== undefined) {
+    if (!recovering || value.adapter !== 'node-json-argv-v1' || value.recovery || value.callInput === undefined) reject();
+  }
   const boundPermissionDenial = value.kind === 'permission-denied' && value.adapter === 'node-json-argv-v1' && value.permissionDenial !== undefined;
   const usesIsolationProbe = value.permissionDenial?.actor === 'isolation-probe';
   if (value.permissionDenial !== undefined && (!boundPermissionDenial || usesIsolationProbe === (value.callInput !== undefined))) reject();
@@ -128,7 +131,7 @@ const semanticExperimentSchema = proposalSemanticConfigurationSchema.extend({ ad
   if (controlled ? value.control?.kind !== value.kind : value.control !== undefined || value.assertions.some(assertion => assertion.source === 'control')) reject();
   const exits = value.assertions.filter(assertion => assertion.source === 'exit-code');
   if (exits.length !== 1 || !value.assertions.some(assertion => assertion.source !== 'exit-code')) reject();
-  else if (controlled ? exits[0].expected !== 137 : value.kind === 'normal' || value.recovery !== undefined || usesIsolationProbe ? exits[0].expected !== 0
+  else if (controlled ? exits[0].expected !== 137 : value.kind === 'normal' || value.recovery !== undefined || value.statelessRecovery !== undefined || usesIsolationProbe ? exits[0].expected !== 0
     : value.kind === 'refusal' && exits[0].expected === 0) reject();
   if (controlled && !value.assertions.some(assertion => assertion.source === 'control')) reject();
   if (value.kind === 'normal' && value.adapter === 'node-json-argv-v1') {

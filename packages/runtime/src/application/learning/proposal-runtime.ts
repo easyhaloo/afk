@@ -11,7 +11,7 @@ import { RepositoryPreparationCleanupError } from '../../infrastructure/provider
 import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
 import { DISTILLATION_LIMITS } from './contracts.js';
 import { compareProposalActual, prepareAssetProposal, type PreparedAssetProposal, type ProposalInventory } from './proposals.js';
-import { observeProposalExperiment, prepareProposalExperiment, type PreparedProposalExperiment,
+import { observeProposalExperiment, prepareProposalExperiment, statelessInterruptionArgv, type PreparedProposalExperiment,
   type ProposalSemanticConfiguration, type ProposalSemanticObservation, type ProposalSemanticExecutionContext } from './proposal-semantics.js';
 import { proposalRuntimeBindingSchema as bindingSchema, proposalExecutionOwnershipSchema as ownershipSchema } from './proposal-ownership.js';
 import { declaredSkillReads } from './skill-trace.js';
@@ -352,60 +352,66 @@ async function runRepositoryAssetProposal(input: PreparedAssetProposal, supplied
       let unsupported = false;
       let unverified: Extract<ProposalRuntimeResult, { status: 'blocked' }>['unverified'];
       const observe = async (check: ProposalRuntimeCase, version: 'original' | 'proposed') => {
-        await current();
         const captured = version === 'original' ? original : proposed;
         if (!captured) throw new Error('Original skill input is unavailable');
         const experiment = experiments.get(check.checkId);
-        const observesContainer = Boolean(experiment?.recovery || experiment?.skillTrace || experiment?.permissionDenial);
-        const registration: { ownership?: FrozenExecutionOwnership; containerId?: string; recorded: boolean } = { recorded: false };
-        const remaining = remainingMs?.() ?? prepared.execution.timeoutMs;
-        if (!Number.isFinite(remaining) || remaining <= 0) throw new Error('Proposal execution deadline exceeded');
-        const executionRequest: FrozenExecutionOptions = Object.freeze({ input: captured, baseImageId, argv: Object.freeze([...check.argv]),
-          timeoutMs: Math.max(1, Math.floor(Math.min(prepared.execution.timeoutMs, limits?.timeoutMs ?? prepared.execution.timeoutMs, remaining))),
-          maxOutputBytes: Math.min(DISTILLATION_LIMITS.outputBytes, limits?.maxOutputBytes ?? DISTILLATION_LIMITS.outputBytes), signal,
-          ...(experiment?.control ? { control: experiment.control } : {}),
-          ...(experiment?.permissionDenial ? { permissionDenial: Object.freeze({ target: experiment.permissionDenial.target,
-            observerImageId: permissionObserverImageId! }) } : {}),
-          ...(experiment?.recovery ? { scratch: Object.freeze({ helper: scratchHelper!, artifactPath, candidateVersion: version,
-            callInput: experiment.callInput!, resources: experiment.recovery.resources,
-            recovery: Object.freeze({ callInput: experiment.recovery.callInput, requireEffectHistory: experiment.recovery.requireEffectHistory,
-              assertions: experiment.recovery.assertions, returnAssertions: experiment.recovery.returnAssertions }) }) } : {}),
-          ...(observesContainer ? { onContainer: (container: Readonly<{ operationId: string; containerId: string }>) => {
-            if (!registration.recorded || !registration.ownership || registration.containerId !== undefined
-              || container.operationId !== registration.ownership.operationId || !learningIdentitySchema.safeParse(container.containerId).success) {
-              throw new Error('Frozen container identity differs from recorded ownership registration');
-            }
-            registration.containerId = container.containerId;
-          } } : {}),
-          onOwnership: async (ownership: FrozenExecutionOwnership) => {
-            await current();
-            const claimed = freezeJson(ownershipSchema.parse(ownership));
-            if (registration.ownership || operationIds.has(claimed.operationId) || claimed.baseImageId !== baseImageId
-              || claimed.inputDigest !== captured.digest || claimed.containerName !== `afk-frozen-${claimed.operationId}`
-              || claimed.contextDigest !== buildFrozenContext(captured, baseImageId, claimed.operationId,
-                experiment?.recovery ? scratchHelper : undefined).digest) {
-              throw new Error('Frozen ownership registration differs from this case or reuses an operation');
-            }
-            registration.ownership = claimed;
-            operationIds.add(claimed.operationId);
-            await recordOwnership(claimed, binding, { checkId: check.checkId, checkDigest: check.checkDigest,
-              version, configurationDigest, commit, inventoryDigest, artifactDigest: version === 'original' ? prepared.artifact.originalDigest! : prepared.artifact.digest,
-              artifactPath, workspaceId: ownedId, runId: workspace.runId });
-            registration.recorded = true;
-            await current();
-          } });
-        const execution = freezeJson(await executeFrozen(executionRequest));
-        checkAbort(signal);
-        if (!registration.recorded || !registration.ownership || execution.evidence.operationId !== registration.ownership.operationId
-          || execution.evidence.contextDigest !== registration.ownership.contextDigest) throw new Error('Frozen evidence differs from recorded ownership registration');
-        if (observesContainer && (!registration.containerId || execution.evidence.containerId !== registration.containerId)) {
-          throw new Error('Frozen evidence differs from independently recorded container identity');
-        }
-        if (execution.evidence.mechanism !== 'docker-frozen-image' || execution.evidence.inputDigest !== captured.digest || execution.evidence.baseImageId !== baseImageId
-          || execution.evidence.cwd !== '/workspace' || canonicalLearningJson(execution.evidence.argv) !== canonicalLearningJson([
-            '/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch',
-            ...frozenExecutionArgv(executionRequest, registration.ownership.operationId)])
-          || !execution.cleanup.containerRemoved || !execution.cleanup.imageRemoved) throw new Error('Frozen evidence differs from configured proposal execution');
+        const observesContainer = Boolean(experiment?.recovery || experiment?.skillTrace || experiment?.permissionDenial || experiment?.statelessRecovery);
+        const execute = async (argv: readonly string[], control: FrozenExecutionOptions['control']) => {
+          await current();
+          const registration: { ownership?: FrozenExecutionOwnership; containerId?: string; recorded: boolean } = { recorded: false };
+          const remaining = remainingMs?.() ?? prepared.execution.timeoutMs;
+          if (!Number.isFinite(remaining) || remaining <= 0) throw new Error('Proposal execution deadline exceeded');
+          const executionRequest: FrozenExecutionOptions = Object.freeze({ input: captured, baseImageId, argv: Object.freeze([...argv]),
+            timeoutMs: Math.max(1, Math.floor(Math.min(prepared.execution.timeoutMs, limits?.timeoutMs ?? prepared.execution.timeoutMs, remaining))),
+            maxOutputBytes: Math.min(DISTILLATION_LIMITS.outputBytes, limits?.maxOutputBytes ?? DISTILLATION_LIMITS.outputBytes), signal,
+            ...(control ? { control } : {}),
+            ...(experiment?.permissionDenial ? { permissionDenial: Object.freeze({ target: experiment.permissionDenial.target,
+              observerImageId: permissionObserverImageId! }) } : {}),
+            ...(experiment?.recovery ? { scratch: Object.freeze({ helper: scratchHelper!, artifactPath, candidateVersion: version,
+              callInput: experiment.callInput!, resources: experiment.recovery.resources,
+              recovery: Object.freeze({ callInput: experiment.recovery.callInput, requireEffectHistory: experiment.recovery.requireEffectHistory,
+                assertions: experiment.recovery.assertions, returnAssertions: experiment.recovery.returnAssertions }) }) } : {}),
+            ...(observesContainer ? { onContainer: (container: Readonly<{ operationId: string; containerId: string }>) => {
+              if (!registration.recorded || !registration.ownership || registration.containerId !== undefined
+                || container.operationId !== registration.ownership.operationId || !learningIdentitySchema.safeParse(container.containerId).success) {
+                throw new Error('Frozen container identity differs from recorded ownership registration');
+              }
+              registration.containerId = container.containerId;
+            } } : {}),
+            onOwnership: async (ownership: FrozenExecutionOwnership) => {
+              await current();
+              const claimed = freezeJson(ownershipSchema.parse(ownership));
+              if (registration.ownership || operationIds.has(claimed.operationId) || claimed.baseImageId !== baseImageId
+                || claimed.inputDigest !== captured.digest || claimed.containerName !== `afk-frozen-${claimed.operationId}`
+                || claimed.contextDigest !== buildFrozenContext(captured, baseImageId, claimed.operationId,
+                  experiment?.recovery ? scratchHelper : undefined).digest) {
+                throw new Error('Frozen ownership registration differs from this case or reuses an operation');
+              }
+              registration.ownership = claimed;
+              operationIds.add(claimed.operationId);
+              await recordOwnership(claimed, binding, { checkId: check.checkId, checkDigest: check.checkDigest,
+                version, configurationDigest, commit, inventoryDigest, artifactDigest: version === 'original' ? prepared.artifact.originalDigest! : prepared.artifact.digest,
+                artifactPath, workspaceId: ownedId, runId: workspace.runId });
+              registration.recorded = true;
+              await current();
+            } });
+          const execution = freezeJson(await executeFrozen(executionRequest));
+          checkAbort(signal);
+          if (!registration.recorded || !registration.ownership || execution.evidence.operationId !== registration.ownership.operationId
+            || execution.evidence.contextDigest !== registration.ownership.contextDigest) throw new Error('Frozen evidence differs from recorded ownership registration');
+          if (observesContainer && (!registration.containerId || execution.evidence.containerId !== registration.containerId)) {
+            throw new Error('Frozen evidence differs from independently recorded container identity');
+          }
+          if (execution.evidence.mechanism !== 'docker-frozen-image' || execution.evidence.inputDigest !== captured.digest || execution.evidence.baseImageId !== baseImageId
+            || execution.evidence.cwd !== '/workspace' || canonicalLearningJson(execution.evidence.argv) !== canonicalLearningJson([
+              '/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch',
+              ...frozenExecutionArgv(executionRequest, registration.ownership.operationId)])
+            || !execution.cleanup.containerRemoved || !execution.cleanup.imageRemoved) throw new Error('Frozen evidence differs from configured proposal execution');
+          return { execution, options: executionRequest, operationId: registration.ownership.operationId, containerId: registration.containerId! };
+        };
+        const interrupted = experiment?.statelessRecovery ? await execute(statelessInterruptionArgv(check.argv),
+          Object.freeze({ kind: 'cancellation', afterMs: experiment.statelessRecovery.afterMs })) : undefined;
+        const { execution, ...context } = await execute(check.argv, experiment?.control);
         const candidateCheck = prepared.checks.find(entry => entry.id === check.checkId)!;
         const receiptBinding: ProposalRuntimeObservation['receipt']['binding'] = freezeJson({ ...binding, repositoryId,
           workspaceId: ownedId, runId: workspace.runId, commit, repositoryDigest: digest(request.repository), inventoryDigest, configurationDigest,
@@ -415,8 +421,8 @@ async function runRepositoryAssetProposal(input: PreparedAssetProposal, supplied
           imageId: execution.evidence.imageId, baseImageId, contextDigest: execution.evidence.contextDigest, executionDigest: digest(execution), argv: execution.evidence.argv,
           inputTreeDigest: execution.evidence.inputDigest, commandDigest: execution.evidence.commandDigest,
           policyDigest: execution.evidence.policyDigest, cwd: execution.evidence.cwd });
-        const semanticContext = observesContainer ? Object.freeze({ options: executionRequest,
-          operationId: registration.ownership.operationId, containerId: registration.containerId! }) : undefined;
+        const semanticContext = observesContainer
+          ? Object.freeze({ ...context, ...(interrupted ? { interrupted: Object.freeze(interrupted) } : {}) }) : undefined;
         const semantic = experiment ? observeProposalExperiment(experiment, execution, semanticContext) : undefined;
         if (semantic?.skillTrace && !declaredSkillReads(semantic.skillTrace.calls.map(call => call.result), skill?.resources)) {
           throw new Error('Observed skill read outside declared resources');

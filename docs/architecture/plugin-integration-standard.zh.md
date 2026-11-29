@@ -521,6 +521,12 @@ collector 不具备完整语义资格。保存配置及新增实验遵守以下�
   baseline 的认证提前退出不阻止继续 proposed 比较；未知控制结果、
   kill 已开始后的失败、基础设施错误和清理失败仍然阻断。
   混用旧 callback 的基础测试通过，不代表全部语义合格或允许生产发布。
+- 只读 Node 工具可配置 `statelessRecovery: { contractRevision: "stateless-output-retry-v1", afterMs }`。
+  `sideEffects` 须为 `none`，`callInput` 通过工具输入 schema，两个操作使用完全相同的输入和候选字节。
+  首次运行在候选 Node 进程内拦截标准输出写入，由宿主确认 `SIGKILL`、退出 137 和资源回收。
+  第二次移除拦截，在新的 operation/container 中用相同参数执行。输出断言及退出码 0 均须通过。
+  收据记录实际中断的进程、控制证据及清理结果。提前退出或缺少输出标记会让该实验失败。
+  该合同验证在输出写入处中断后的无状态重试。状态恢复继续适用下述合同。
 - 有界恢复观察器已接入上述保存配置、执行和最终验收；保存配置及独立执行许可的
   sandbox 均须绑定 `scratchHelper: { path, digest }`，path 为规范绝对路径，digest 为 SHA-256。
   宿主通过既有 capture API 获取并持有 helper，重验文件内容、设备/inode、大小、模式、

@@ -335,7 +335,8 @@ export async function validateProposalCandidate(input: unknown, dependencies: Pr
           const semanticExperiment = prepareProposalExperiment(prepared.kind, executionOptions.artifactPath, check, configured.experiment,
             prepared.proposal.kind === 'tool' ? prepared.proposal.payload.inputSchema : undefined, prepared.execution.sideEffects);
           if (semanticExperiment.status !== 'prepared') fail('insufficient_coverage');
-          if (semanticExperiment.experiment.recovery || semanticExperiment.experiment.skillTrace || semanticExperiment.experiment.permissionDenial) {
+          if (semanticExperiment.experiment.recovery || semanticExperiment.experiment.skillTrace
+            || semanticExperiment.experiment.permissionDenial || semanticExperiment.experiment.statelessRecovery) {
             const context = observation.semanticContext;
             const frozen = context?.options;
             if (!context || !frozen || (semanticExperiment.experiment.recovery && (!frozen.scratch || frozen.scratch.candidateVersion !== version
@@ -353,6 +354,11 @@ export async function validateProposalCandidate(input: unknown, dependencies: Pr
           try { semantic = observeProposalExperiment(semanticExperiment.experiment, execution, observation.semanticContext); }
           catch { checkAbort(); fail('invalid_receipt'); }
           if (!same(receipt.semantic, semantic) || !same(receipt.actual, semantic.assertions) || receipt.assertions !== semantic.assertions.length) fail('invalid_receipt');
+          if (semantic.statelessRecovery) {
+            const { operationId } = semantic.statelessRecovery;
+            if (operations.has(operationId)) fail('binding_mismatch');
+            operations.add(operationId);
+          }
           passed = semantic.passed;
           if (semantic.skillTrace && version === 'original') skillRevisionBaselines.push(passed);
         } else if (receipt.semantic !== undefined) fail('invalid_receipt');

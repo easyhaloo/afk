@@ -8,7 +8,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compareProposalActual, prepareAssetProposal, type ProposalInventory } from './proposals.js';
 import { verifyRepositoryAssetProposal, ProposalRuntimeCleanupError, type ProposalRuntimeOptions, type ProposalRuntimeResult } from './proposal-runtime.js';
 import { canonicalLearningJson } from './requests.js';
-import { prepareProposalExperiment, proposalSemanticConfigurationSchema } from './proposal-semantics.js';
+import { observeProposalExperiment, prepareProposalExperiment, proposalSemanticConfigurationSchema } from './proposal-semantics.js';
 import { output } from './ledger-data.fixture.spec.js';
 import { MultiRepositoryProvider, RepositoryPreparationCleanupError } from '../../infrastructure/providers/repositories.js';
 import { RepositoryLeases } from '../../infrastructure/git/repository-lease.js';
@@ -929,6 +929,42 @@ function managedFixture() {
 }
 
 describe.runIf(process.env.AFK_TEST_FROZEN_DOCKER === '1')('real temporary Git and Docker production orchestration', () => {
+  it('interrupts a read-only tool at output and retries the same frozen input in a new container', async () => {
+    const { options, prepared, owned } = managedFixture();
+    if (prepared.proposal.kind !== 'tool') throw new Error('Expected tool');
+    const check = prepared.checks.find(entry => entry.kind === 'recovery')!;
+    const experiment = proposalSemanticConfigurationSchema.parse({ protocol: 'proposal-semantic-v1', adapter: 'node-json-argv-v1',
+      kind: 'recovery', input: check.input, callInput: '{"key":"alpha"}', statelessRecovery: { contractRevision: 'stateless-output-retry-v1', afterMs: 500 },
+      assertions: [{ id: 'exit', source: 'exit-code', expected: 0 }, { id: 'value', source: 'stdout-json', path: ['value'], expected: 'new' }] });
+    const semantic = prepareProposalExperiment('tool', options.artifactPath, check, experiment, prepared.proposal.payload.inputSchema, 'none');
+    if (semantic.status !== 'prepared') throw new Error('Expected stateless recovery');
+    options.harness = { ...options.harness!, cases: [
+      { checkId: check.id, checkDigest: digest(check), argv: semantic.experiment.argv, expected: null, experiment },
+      ...options.harness!.cases.filter(entry => entry.checkId !== check.id),
+    ], observe: async () => ({ status: 'unsupported', reason: 'outside this recovery witness' }) };
+    const operations: string[] = [];
+    options.recordOwnership = async ownership => { operations.push(ownership.operationId); };
+    const result = await verifyRepositoryAssetProposal(prepared, options);
+    if (result.status !== 'blocked') throw new Error('Expected the other checks to remain unverified');
+    expect(result.observations.map(item => item.receipt.passed)).toEqual([false, true]);
+    const proposed = result.observations[1]!;
+    const context = proposed.semanticContext!;
+    const interrupted = context.interrupted!;
+    expect(proposed.receipt.semantic?.statelessRecovery).toMatchObject({ outputInterrupted: true, interruptedProcess: 'tool-node-process',
+      operationId: operations[2], control: { outcome: 'triggered', signal: 'SIGKILL', exitCode: 137 } });
+    expect(proposed.receipt.binding.operationId).toBe(operations[3]);
+    expect(interrupted.execution.evidence.inputDigest).toBe(proposed.execution.evidence.inputDigest);
+    expect(observeProposalExperiment(semantic.experiment, proposed.execution, { ...context, interrupted: {
+      ...interrupted, execution: { ...interrupted.execution, stderr: '' },
+    } }).passed).toBe(false);
+    expect(() => observeProposalExperiment(semantic.experiment, proposed.execution, { ...context, interrupted: {
+      ...interrupted, operationId: context.operationId,
+    } })).toThrow(/registered execution/);
+    expect([...owned].every(path => !existsSync(path))).toBe(true);
+    expect(new Set(operations).size).toBe(5);
+    for (const operation of operations) assertNoDockerResources(operation);
+  }, 120_000);
+
   it('binds native manifest recovery to the paired proposal evidence', async () => {
     const { options, root, prepared, owned } = managedFixture();
     if (prepared.proposal.kind !== 'tool') throw new Error('Expected tool');

@@ -132,6 +132,25 @@ describe('shared validation configuration', () => {
       .toEqual({ status: 'unsupported', reason: 'recovery_contract_unavailable' });
   });
 
+  it('binds stateless recovery without a helper and requires a valid read-only tool call', async () => {
+    const module = await configuration();
+    const configured = { ...experiment(), kind: 'recovery' as const, input: 'Retry after interruption', callInput: '{"key":"alpha"}',
+      statelessRecovery: { contractRevision: 'stateless-output-retry-v1', afterMs: 500 } };
+    const entry = (value: unknown) => v2({ ...recoveryAsset(value), sandbox: asset().sandbox });
+    expect(module.validationConfigurationSchema.parse(entry(configured))).toEqual(entry(configured));
+    for (const invalid of [{ ...configured, kind: 'normal' }, { ...configured, callInput: undefined },
+      { ...configured, callInput: 'invalid JSON' }, { ...configured, recovery: recoveryExperiment().recovery }]) {
+      expect(module.validationConfigurationSchema.safeParse(entry(invalid)).success).toBe(false);
+    }
+    const { prepareProposalExperiment } = await import('./proposal-semantics.js');
+    const check = { id: 'behavior-1', kind: 'recovery' as const, input: configured.input, expected: 'Retry' };
+    const toolSchema = { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] };
+    expect(prepareProposalExperiment('tool', 'asset.js', check, configured, toolSchema, 'none'))
+      .toMatchObject({ status: 'prepared', experiment: { argv: ['node', '/workspace/asset.js', configured.callInput] } });
+    expect(() => prepareProposalExperiment('tool', 'asset.js', check, configured, toolSchema, 'filesystem')).toThrow(/stateless/);
+    expect(() => prepareProposalExperiment('tool', 'asset.js', check, { ...configured, callInput: '{}' }, toolSchema, 'none')).toThrow(/schema/);
+  });
+
   it('rejects malformed helper provenance identically in configuration and grant', async () => {
     const module = await configuration();
     for (const helper of [null, {}, { path: scratchHelper().path }, { digest }, { ...scratchHelper(), extra: true },

@@ -1655,14 +1655,14 @@ task asks for a reusable improvement. A review-only request ends with findings.
    addresses it.
 2. **Prepare the smallest reviewable change.** Use a Skill for reusable Agent
    judgment, a workflow for repeatable sequencing and gates, or CLI code for a
-   deterministic operation. For a CLI improvement, the current Agent uses
-   `retro` to identify the operation and its inputs and observable outputs in
-   the source session, then implements or updates the command and its checks.
-   Update an existing asset when it fits. Record the finding with its source,
-   when the change applies and how to check it. A
-   retrospective with no supported improvement can end with its findings.
-   Write durable knowledge directly to the local Markdown vault under its
-   rules and the shared wiki protocol.
+   deterministic operation. For CLI or tool reuse, the current Agent uses
+   `retro` to check actual commands or tool calls, inputs, outputs, failures,
+   and verification results in the selected task's native session. Reuse an
+   existing tool and document its use first. Extend it when needed, or add a
+   command or script for a confirmed gap. Record the source evidence, when
+   the change applies, and how to check it. A retrospective with no supported
+   improvement can end with its findings. Write durable knowledge directly
+   to the local Markdown vault under its rules and the shared wiki protocol.
 3. **Verify and hand off.** Run the affected checks and submit the change for
    normal review within the task's authorization. Record the validation result
    and artifact revision or digest. For reuse acceptance, have a separate task

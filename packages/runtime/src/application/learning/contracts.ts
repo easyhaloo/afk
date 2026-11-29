@@ -138,7 +138,10 @@ export const candidateProposalSchema = z.discriminatedUnion('kind', [
     existingTools: strings, inputSchema: z.record(z.unknown()), outputSchema: z.record(z.unknown()),
     dependencies: strings, permissions: strings, timeoutMs: z.number().int().positive().max(120_000),
     sideEffects: z.enum(['none', 'filesystem', 'network', 'process', 'mixed']),
-    idempotency: text(2048), recovery: text(2048), source: text(24 * 1024),
+    idempotency: text(2048), recovery: text(2048),
+    source: z.string().max(24 * 1024).regex(/\S/u, 'Tool source must not be blank')
+      .refine(value => Buffer.byteLength(value, 'utf8') <= 24 * 1024, 'UTF-8 text exceeds limit')
+      .refine(value => !value.includes('\0'), 'NUL is not allowed'),
     tests: z.array(evaluationCase).min(3).max(12),
   }).strict() }),
 ]);

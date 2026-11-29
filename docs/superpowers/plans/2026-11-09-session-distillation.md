@@ -2452,7 +2452,7 @@ Review-service recheck: the smaller SenseNova partition still returned429; inter
 
 **W06 · Tools; P1; reuse W05 input/proposal mechanism.**
 
-- [ ] Search CLI/scripts/plugins first; define I/O,dependencies,permissions,effects,idempotency,deadline,cancel,recovery,environment.
+- [ ] Use the [Agent learning workflow](../../architecture/plugins.md#agent-learning-workflow) to derive CLI and tool improvements from previous native task sessions. The current Agent uses `retro` and prefers reuse or extension of existing commands. For managed qualification, define inputs, outputs, dependencies, permissions, effects, idempotency, time limits, cancellation, recovery, and environment.
 - [ ] Deliver two distinct actual inputs and observe effects; test constant output,ignored/malicious input,denied permissions,timeout/cancel,partial effects/recovery.
 - [ ] State,recovery,permission require separate evidence. Terminal idempotency is not exactly-once effects. Unobservable/unsafe experiments remain blocked; no image pulls/environment restarts around restrictions.
 - [ ] Exit: tracked proposal/human merge/dependency install/invocation/rollback; no new tool platform.

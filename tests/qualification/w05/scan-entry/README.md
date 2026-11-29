@@ -43,8 +43,16 @@ The paired proposal runtime replay used a real temporary Git worktree and offlin
 Before running the paired frozen W06 validator, use `docker image inspect` on
 both `sandbox.baseImageId` and `sandbox.permissionObserverImageId` from the
 frozen checker, against the Docker daemon the validator will use. Record missing
-images as a replay prerequisite. To use different image IDs, issue a new checker
-and matching grant and record the run against those new IDs.
+images as a replay prerequisite. To use different image IDs, issue a checker
+with a new configuration digest and a matching grant. Keep the checker version
+aligned with the installed adapter revision (`v1` for `node-json-argv-v1`).
+
+For the source-observation step, verify the baseline bind path from the Docker
+host. If the daemon runs in a guest without host file sharing, stage the frozen
+baseline on the guest, verify its SHA-256 against the original, and mount the
+guest file read-only. Use a fresh replay directory for each attempt. For an
+offline preview, map the repository URL to the frozen local ref in the isolated
+Git config and confirm the ref resolves to the checker’s expected commit.
 
 Run from the checkout on Darwin arm64 with Node 24.18.0. Supply a fresh profile path whose parent exists. The profile and queued request survive the command. The original synthetic evidence home and archive are required.
 

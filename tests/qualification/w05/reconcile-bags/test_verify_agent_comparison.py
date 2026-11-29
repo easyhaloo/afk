@@ -1,13 +1,15 @@
 from copy import deepcopy
 from hashlib import sha256
 import runpy
-from subprocess import check_output
+from subprocess import check_output, run
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from pathlib import Path
 
 
-verifier = runpy.run_path(str(Path(__file__).with_name('verify-agent-comparison.py')))
+verifier_path = Path(__file__).with_name('verify-agent-comparison.py')
+verifier = runpy.run_path(str(verifier_path))
 matches_answer = verifier['matches_answer']
 check_project_skill_load = verifier['check_project_skill_load']
 
@@ -24,6 +26,20 @@ class AnswerTests(unittest.TestCase):
 
 
 class InstalledSkillTests(unittest.TestCase):
+    def test_formal_distribution_rejects_incomplete_arguments(self):
+        for flags, missing in (
+            ([], '--paired'),
+            (['--rollback', 'restored-original'], '--paired'),
+            (['--paired', 'second'], '--rollback'),
+        ):
+            with self.subTest(flags=flags):
+                result = run([sys.executable, str(verifier_path), 'installed',
+                              '--installed-frozen', 'frozen.json', '--distribution-commit', 'HEAD',
+                              *flags], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(missing, result.stderr.splitlines()[-1])
+                self.assertEqual(result.stdout, '')
+
     def test_comparison_shares_route_and_rejects_session_reuse(self):
         record = verifier['record_identity']
         identities = []

@@ -106,8 +106,9 @@ The pinned original has SHA-256
 
 Use `--installed-frozen` with the first retained `frozen.json`, `--paired`
 with the directory containing the second `frozen.json` and `installed/` archive,
-and `--distribution-commit` with the selected Git commit. The verifier resolves the
-commit, checks the candidate blob against the frozen SHA-256 and includes the
+and `--distribution-commit` with the selected Git commit. Distribution mode
+requires both `--paired` and `--rollback`. The verifier resolves the commit,
+checks the candidate blob against the frozen SHA-256 and includes the
 full commit ID as `distributionCommit` in its JSON. Keep separate evidence of
 the human merge and the independent task that ran the comparison. Use `--preview`
 in place of `--distribution-commit` for rehearsals. The JSON labels those runs

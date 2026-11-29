@@ -218,6 +218,8 @@ def main():
         parser.error('--installed-frozen requires --distribution-commit or --preview')
     if not installed and (args.distribution_commit or args.preview or args.rollback):
         parser.error('--distribution-commit, --preview and --rollback require --installed-frozen')
+    if args.distribution_commit and not args.paired:
+        parser.error('--distribution-commit requires --paired and --rollback')
     if args.paired and (args.round != 'retroCandidate' or not installed or not args.rollback):
         parser.error('--paired requires the first installed fixture and --rollback')
     if not __debug__:

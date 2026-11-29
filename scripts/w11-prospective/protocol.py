@@ -396,8 +396,9 @@ def run(root, name, repeat, allowance):
     attempts.mkdir(exist_ok=True)
     with (root/'run.lock').open('a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        pending = [slot for slot in slots if not (attempts/slot).exists()]
         prior = replay(root)['rows']
+        retryable = {row['slot'] for row in prior if row['status'] == 'prelaunch-blocked'}
+        pending = [slot for slot in slots if slot in retryable or not (attempts/slot).exists()]
         require(not any(row['status'] == 'interrupted' or (row['status'] in ('failed','passed') and
                     row['spend'] != 'within-cap') for row in prior), 'prior attempt has unresolved spend')
         cap = config['perSlotCents']
@@ -405,6 +406,10 @@ def run(root, name, repeat, allowance):
         for slot in pending:
             arm = slot.split('-')[-1]
             directory = attempts/slot
+            if slot in retryable:
+                history = attempts/'prelaunch-history'
+                history.mkdir(exist_ok=True)
+                directory.rename(history/f'{slot}-{uuid.uuid4()}')
             directory.mkdir()
             parameter = PARAMETERS[repeat-1]
             try:
@@ -541,6 +546,8 @@ def replay(root):
         if (directory/'reservation.json').exists():
             row['reservation'] = read(directory/'reservation.json')
         elif (directory/'prelaunch.json').is_file():
+            require({entry.name for entry in directory.iterdir()} <= {'gather', 'prelaunch.json'},
+                    'prelaunch record contains launch artifacts')
             row.update(status='prelaunch-blocked', reason=read(directory/'prelaunch.json')['reason'], spend='not-launched')
         if not (directory/'files.json').exists():
             continue

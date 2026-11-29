@@ -4,7 +4,7 @@
 
 ### Prepare the releases
 
-Use an installed AFK CLI with `context.knowledge gather`, its compatible Node runtime, Python 3.9+ on Unix and the Claude Code CLI supporting the flags in `arguments()`. Use absolute executable paths. Place the spec and synthetic producer homes in a private directory outside any project. Configure the model endpoint and its credentials through the environment only for authorized formal runs. Freeze and replay require no model call.
+Use an installed AFK CLI with `context.knowledge gather`, its compatible Node runtime, Python 3.9+ on Unix and the Claude Code CLI supporting the flags in `arguments()`. Use absolute executable paths. Place the spec and synthetic producer homes in a private directory outside any project. Configure the model endpoint and its credentials through the environment only for authorized formal runs. Use the hosted Agent route. The runner rejects explicit `localhost` names and loopback or unspecified IP literals before reserving a seat. Freeze and replay require no model call.
 
 For each edition retain the actual product `publication.json` (inner record), `grant.json`, `validation.json` and `independent-check.json` in an evidence directory. The synthetic profile supplies `.afk/plugins.yml`, the installed checker if applicable, and the checkpointed `.afk/learning` directory with the ledger and recovery plans. Keep the producer's live grant, checker authority, evidence and vault available at their authorized locations. Use only dedicated synthetic profiles and approved synthetic page content.
 

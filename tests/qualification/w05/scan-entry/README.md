@@ -48,6 +48,12 @@ On Docker Desktop with LinuxKit 6.10.14 and bpftrace 0.23.2, the product path re
 
 ## Replay
 
+Before running the paired frozen W06 validator, use `docker image inspect` on
+both `sandbox.baseImageId` and `sandbox.permissionObserverImageId` from the
+frozen checker, against the Docker daemon the validator will use. Record missing
+images as a replay prerequisite. To use different image IDs, issue a new checker
+and matching grant and record the run against those new IDs.
+
 Run from the checkout on Darwin arm64 with Node 24.18.0. Supply a fresh profile path whose parent exists. The profile and queued request survive the command. The original synthetic evidence home and archive are required.
 
 ```sh

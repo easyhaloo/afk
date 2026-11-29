@@ -246,13 +246,14 @@ def main():
             rollback, identity = verify('original', frozen['cases'][0], args.rollback, frozen,
                                         None, installed=True)
             record_identity(identities, identity)
-            output['rollback'] = rollback
         if args.paired:
             output = {'mode': output['mode'], 'verifiedCases': output['verifiedCases'] + second['verifiedCases'],
                       'uniqueNativeSessions': len(identities), 'fixtures': [output, second],
                       'verdict': 'pass' if output['verdict'] == second['verdict'] == 'pass' else 'fail'}
             if distribution:
                 output['distributionCommit'] = distribution[0]
+        if args.rollback:
+            output['rollback'] = rollback
     except AssertionError as error:
         parser.exit(1, f'W05 verification blocked at {where}: {error}\n')
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):

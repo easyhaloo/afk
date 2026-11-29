@@ -1,10 +1,14 @@
 from copy import deepcopy
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
+import json
 import runpy
 from subprocess import check_output, run
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -54,6 +58,33 @@ class InstalledSkillTests(unittest.TestCase):
                 record(identities, identity)
         record(identities, ('s12', 'same-model', 'same-route'))
         self.assertEqual(len(identities), 13)
+
+    def test_paired_distribution_receipt_preserves_rollback_evidence(self):
+        main = verifier['main']
+        commit = 'a' * 40
+        rollback = {'arm': 'original', 'traceSha256': 'b' * 64, 'status': 'fail'}
+        frozen = {'cases': [{}], 'digests': {'original': 'c' * 64}}
+
+        def verify_round(reference, receipt, round_name, stage, installed_frozen, distribution, identities):
+            for case in range(6):
+                verifier['record_identity'](identities, (f'{round_name}-{case}', 'model', 'route'))
+            return {'mode': 'installed-distribution', 'verifiedCases': 6, 'verdict': 'pass'}, frozen
+
+        argv = [str(verifier_path), 'installed', '--installed-frozen', 'frozen.json',
+                '--distribution-commit', commit, '--paired', 'second', '--rollback', 'restored-original']
+        with patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as stdout, patch.dict(
+            main.__globals__, {
+                'verify_distribution': lambda *args: commit,
+                'verify_round': verify_round,
+                'verify': lambda *args, **kwargs: (rollback, ('restored', 'model', 'route')),
+            },
+        ):
+            main()
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result['distributionCommit'], commit)
+        self.assertEqual(result['verifiedCases'], 12)
+        self.assertEqual(result['uniqueNativeSessions'], 13)
+        self.assertEqual(result['rollback'], rollback)
 
     def test_distribution_uses_committed_skill_bytes(self):
         with TemporaryDirectory() as repo:

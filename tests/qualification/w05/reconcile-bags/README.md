@@ -134,7 +134,8 @@ python3 tests/qualification/w05/reconcile-bags/verify-agent-comparison.py \
 The combined receipt covers 12 cases and the rollback. The verifier requires
 13 distinct native sessions and the same model and route across them. Both
 fixtures must show three candidate passes and at least one measured original
-failure. The receipt includes the evidence hashes for each case.
+failure. The receipt includes the evidence hashes for each case and the restored
+original in its top-level `rollback` record.
 
 ## Historical receipts
 

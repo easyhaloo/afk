@@ -410,29 +410,33 @@ def run(root, name, repeat, allowance):
                 history = attempts/'prelaunch-history'
                 history.mkdir(exist_ok=True)
                 directory.rename(history/f'{slot}-{uuid.uuid4()}')
-            directory.mkdir()
+            staged = root/f'prelaunch-{slot}-{uuid.uuid4()}'
+            staged.mkdir()
             parameter = PARAMETERS[repeat-1]
             try:
-                selected = gather(config, frozen/name/'query.json', frozen/name/('old' if arm == 'none' else arm), read(frozen/name/'bindings.json').get(arm), directory/'gather')
+                selected = gather(config, frozen/name/'query.json', frozen/name/('old' if arm == 'none' else arm), read(frozen/name/'bindings.json').get(arm), staged/'gather')
                 require(selected == read(frozen/name/f'{arm}-gather.json'), 'recall drift')
             except (ValueError, OSError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
-                save(directory/'prelaunch.json', {'reason': live_reason(error)})
+                save(staged/'prelaunch.json', {'reason': live_reason(error)})
+                staged.rename(directory)
                 raise
+            (staged/'workspace').mkdir()
+            (staged/'agent-home').mkdir()
+            (staged/'journal.jsonl').touch()
+            shutil.copyfile(frozen/'station.py', staged/'workspace/station.py')
             workspace = directory/'workspace'
-            workspace.mkdir()
             home = directory/'agent-home'
-            home.mkdir()
             journal = directory/'journal.jsonl'
-            journal.touch()
-            shutil.copyfile(frozen/'station.py', workspace/'station.py')
             env = {'PATH': os.environ['PATH'], 'HOME': str(home), 'CLAUDE_CONFIG_DIR': str(home/'.claude'),
                    'W11_JOURNAL': str(journal), 'W11_SCENARIO': name, 'W11_PARCEL': parameter}
             for key in ['ANTHROPIC_API_KEY','CLAUDE_CODE_OAUTH_TOKEN','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL']:
                 if key in os.environ:
                     env[key] = os.environ[key]
             args = arguments(config, name, parameter, selected)
-            save(directory/'argv.json', args)
-            save(directory/'reservation.json', dict(slot=slot, capCents=cap, runId=str(uuid.uuid4()), workItemId=f'{SCOPE}#{time.time_ns()//1000}', lock=sha((root/'lock.json').read_bytes())))
+            save(staged/'argv.json', args)
+            save(staged/'reservation.json', dict(slot=slot, capCents=cap, runId=str(uuid.uuid4()), workItemId=f'{SCOPE}#{time.time_ns()//1000}', lock=sha((root/'lock.json').read_bytes())))
+            # The rename commits the reservation before the Agent can start.
+            staged.rename(directory)
             with (directory/'stdout.jsonl').open('xb') as stdout, (directory/'stderr').open('xb') as stderr:
                 try:
                     exitcode = subprocess.run(args, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=180).returncode

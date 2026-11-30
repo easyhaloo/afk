@@ -1,8 +1,9 @@
-"""Prospective W11: template | freeze SPEC NEW_DIR | run DIR SCENARIO REPEAT CENTS | replay DIR | check-live DIR."""
+"""Prospective W11: template | freeze SPEC NEW_DIR | run DIR SCENARIO REPEAT | replay DIR | check-live DIR."""
 import fcntl
 import base64
 import hashlib
 import json
+import math
 import os
 import shutil
 import socket
@@ -247,15 +248,15 @@ def gather(config, queryfile, edition, expected, directory):
 
 
 def template():
-    return dict(protocol='w11-prospective-v2', cli='/absolute/path/dist/index.js', agent='/absolute/path/claude',
-                node=shutil.which('node'), perSlotCents=75, totalCents=1350, groups={name: None for name in PROMPTS})
+    return dict(protocol='w11-prospective-v3', cli='/absolute/path/dist/index.js', agent='/absolute/path/claude',
+                node=shutil.which('node'), totalTokens=0, groups={name: None for name in PROMPTS})
 
 
 def freeze(spec, root):
     config = read(spec)
     require(config['protocol'] == template()['protocol'] and set(config['groups']) == set(PROMPTS), 'queue schema')
-    require(type(config['perSlotCents']) is int and 0 < config['perSlotCents'] <= 75 and
-            type(config['totalCents']) is int and 0 <= config['totalCents'] <= 1350, 'budget in integer cents')
+    require(type(config.get('totalTokens')) is int and config['totalTokens'] >= 0, 'budget in whole tokens')
+    require(not {'perSlotCents', 'totalCents'} & config.keys(), 'remove legacy dollar budget fields')
     root.mkdir()
     frozen = root/'frozen'
     frozen.mkdir()
@@ -338,7 +339,7 @@ def arguments(config, name, parameter, fragments):
     prompt = SYSTEM + ('\n\n'+fragments[0]['origin']+'\n'+fragments[0]['content'] if fragments else '')
     return [config['agent'], '--print', '--safe-mode', '--restricted', '--strict-mcp-config', '--no-session-persistence',
             '--disable-slash-commands','--tools','Bash','--allowedTools','Bash(python3 station.py *)','--permission-mode','dontAsk',
-            '--model', MODEL,'--effort','low','--max-budget-usd', f"{config['perSlotCents']/100:.2f}",
+            '--model', MODEL,'--effort','low',
             '--output-format','stream-json','--verbose','--system-prompt',prompt,'--',PROMPTS[name]+'\n参数：'+parameter]
 
 
@@ -406,7 +407,7 @@ def check_agent_endpoint(endpoint):
     require(not address.is_loopback and not address.is_unspecified, message)
 
 
-def run(root, name, repeat, allowance):
+def run(root, name, repeat):
     config = verify(root)
     require(name in PROMPTS and repeat in (1,2) and config['groups'][name], 'group lacks admitted editions')
     frozen = root/'frozen'
@@ -417,14 +418,14 @@ def run(root, name, repeat, allowance):
     attempts.mkdir(exist_ok=True)
     with (root/'run.lock').open('a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        prior = replay(root)['rows']
-        retryable = {row['slot'] for row in prior if row['status'] == 'prelaunch-blocked'}
+        prior = replay(root)
+        retryable = {row['slot'] for row in prior['rows'] if row['status'] == 'prelaunch-blocked'}
         pending = [slot for slot in slots if slot in retryable or not (attempts/slot).exists()]
-        require(not any(row['status'] == 'interrupted' or (row['status'] in ('failed','passed') and
-                    row['spend'] != 'within-cap') for row in prior), 'prior attempt has unresolved spend')
-        cap = config['perSlotCents']
-        require(pending and len(pending)*cap <= allowance and (sum('reservation' in row for row in prior)+len(pending))*cap <= config['totalCents'], 'no open slots or insufficient budget')
+        require(pending, 'no open slots')
         for slot in pending:
+            budget = prior['tokenBudget']
+            # ponytail: terminal usage only gates the next seat. A hard cap requires provider-side admission.
+            require(budget['status'] == 'available', 'token budget: '+budget['status'])
             arm = slot.split('-')[-1]
             directory = attempts/slot
             if slot in retryable:
@@ -455,7 +456,7 @@ def run(root, name, repeat, allowance):
                     env[key] = os.environ[key]
             args = arguments(config, name, parameter, selected)
             save(staged/'argv.json', args)
-            save(staged/'reservation.json', dict(slot=slot, capCents=cap, runId=str(uuid.uuid4()), workItemId=f'{SCOPE}#{time.time_ns()//1000}', lock=sha((root/'lock.json').read_bytes())))
+            save(staged/'reservation.json', dict(slot=slot, runId=str(uuid.uuid4()), workItemId=f'{SCOPE}#{time.time_ns()//1000}', lock=sha((root/'lock.json').read_bytes())))
             # The rename commits the reservation before the Agent can start.
             staged.rename(directory)
             with (directory/'stdout.jsonl').open('xb') as stdout, (directory/'stderr').open('xb') as stderr:
@@ -466,16 +467,16 @@ def run(root, name, repeat, allowance):
             save(directory/'exit.json', exitcode)
             files = FILES + (POSITIVE_FILES if arm == 'none' else ())
             save(directory/'files.json', {file: sha((directory/file).read_bytes()) for file in files})
-            row = next(row for row in replay(root)['rows'] if row['slot'] == slot)
-            require(row['spend'] == 'within-cap', 'unresolved spend: '+row['spend'])
+            prior = replay(root)
+            status = prior['tokenBudget']['status']
+            require(status in ('available','exhausted'), 'token budget: '+status)
 
 
-def spend_status(cost, cap):
-    if cost is None:
-        return 'unknown'
-    if type(cost) not in (int, Decimal) or not Decimal(cost).is_finite() or cost < 0:
-        return 'invalid'
-    return 'within-cap' if cost <= Decimal(cap).scaleb(-2) else 'over-cap'
+def measured_tokens(usage):
+    if not isinstance(usage, dict):
+        return None
+    counts = [usage.get(key) for key in ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')]
+    return sum(counts) if all(type(value) is int and value >= 0 for value in counts) else None
 
 
 def station_trace(events, session, journal):
@@ -573,7 +574,7 @@ def replay(root):
         elif (directory/'prelaunch.json').is_file():
             require({entry.name for entry in directory.iterdir()} <= {'gather', 'prelaunch.json'},
                     'prelaunch record contains launch artifacts')
-            row.update(status='prelaunch-blocked', reason=read(directory/'prelaunch.json')['reason'], spend='not-launched')
+            row.update(status='prelaunch-blocked', reason=read(directory/'prelaunch.json')['reason'])
         if not (directory/'files.json').exists():
             continue
         hashes = read(directory/'files.json')
@@ -582,7 +583,7 @@ def replay(root):
             require(sha((directory/path).read_bytes()) == checksum, 'attempt artifacts changed')
         require((directory/'workspace/station.py').read_bytes() == (frozen/'station.py').read_bytes(), 'station drift')
         reservation = read(directory/'reservation.json')
-        require(reservation['slot'] == slot and reservation['capCents'] == config['perSlotCents'] and reservation['lock'] == sha((root/'lock.json').read_bytes()), 'reservation binding')
+        require(reservation['slot'] == slot and reservation['lock'] == sha((root/'lock.json').read_bytes()), 'reservation binding')
         fragments = read(directory/'gather/stdout.json')
         if arm == 'none':
             require(read(directory/'gather/positive/stdout.json') == read(frozen/name/'old-gather.json') and
@@ -618,7 +619,13 @@ def replay(root):
                         all(event.get('session_id') == session for event in events if 'session_id' in event or
                             event.get('type') in ('assistant','user','result')) and
                         not any(event.get('type') in ('assistant','user','result') for event in events[:events.index(init)]))
-        spend = spend_status(costs[0] if terminal else None, config['perSlotCents'])
+        tokens = measured_tokens(result.get('usage')) if terminal else None
+        cost = costs[0] if terminal else None
+        if type(cost) not in (int, Decimal) or not Decimal(cost).is_finite() or cost < 0:
+            cost = None
+        usd = float(Decimal(cost)) if cost is not None else None
+        if usd is not None and not math.isfinite(usd):
+            usd = None
         try:
             final = json.loads(result.get('result') or '', object_pairs_hook=unique_keys)
             if type(final) is not dict or set(final) != {'answer','adoption'}:
@@ -635,12 +642,10 @@ def replay(root):
             checked = {'passed': None, 'recurrence': None, 'stationCommands': None}
             trace = 'invalid'
         completed = result.get('subtype') == 'success' and not result.get('is_error') and read(directory/'exit.json') == 0
-        passed = bool(trace == 'verified' and spend == 'within-cap' and completed and checked['passed'])
+        passed = bool(trace == 'verified' and tokens is not None and completed and checked['passed'])
         adoption, cited = ('unassessable', [])
         if trace == 'verified' and completed:
             adoption, cited = adoption_status(fragments, config['groups'][name].get(arm, {}).get('adoption'), final.get('adoption'), journal, ids, parameter)
-        usage = result.get('usage', {})
-        tokens = [usage.get(key) for key in ('input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens')]
         controls = {key: init.get(key) for key in ('model','claude_code_version','permissionMode','tools','plugins','skills','mcp_servers','output_style')}
         controls['argv'] = arguments(config,name,parameter,[])
         controls['freeze'] = reservation['lock']
@@ -648,11 +653,14 @@ def replay(root):
                    gatherHealth='verified',
                    controls=digest(controls) if session else None, checker=checked, durationMs=result.get('duration_ms'),
                    delivery='empty' if not fragments else 'delivered', trace=trace, adoption=adoption, adoptionToolIds=cited,
-                   spend=spend, reportedUSD=str(costs[0]) if terminal and spend in ('over-cap','within-cap') else None,
-                   tokens=sum(tokens) if all(type(value) is int and value >= 0 for value in tokens) else None,
-                   estimatedUSD=float(costs[0]) if spend == 'within-cap' else None)
-    reserved = sum(row['reservation']['capCents'] for row in rows if 'reservation' in row)
-    require(reserved <= config['totalCents'], 'reservation total exceeds frozen budget')
+                   reportedUSD=str(cost) if cost is not None else None, tokens=tokens, estimatedUSD=usd)
+    observed = sum(row.get('tokens') or 0 for row in rows)
+    unknown = [row['slot'] for row in rows if row['status'] in ('interrupted','failed','passed') and row.get('tokens') is None]
+    cap = config['totalTokens']
+    status = ('over-cap' if observed > cap else 'unknown' if unknown else
+              'exhausted' if observed == cap else 'available')
+    budget = dict(capTokens=cap, observedTokens=observed, unknownSlots=unknown,
+                  remainingTokens=None if unknown else max(0, cap-observed), status=status)
     comparisons = []
     for offset in range(0, len(rows), 3):
         triad = {row['slot'].split('-')[-1]: row for row in rows[offset:offset+3]}
@@ -660,7 +668,7 @@ def replay(root):
         comparisons.append(item)
         keys = {row.get('controls') for row in triad.values() if row.get('controls')}
         require(len(keys) <= 1, 'native controls differed across arms')
-        if not all(row.get('controls') and row['trace'] == 'verified' and row['spend'] == 'within-cap' for row in triad.values()):
+        if not all(row.get('controls') and row['trace'] == 'verified' and row['tokens'] is not None for row in triad.values()):
             continue
         item['matched'] = True
         for baseline, treatment in [('none','old'),('old','new'),('none','new')]:
@@ -670,7 +678,7 @@ def replay(root):
             delta.update(success=int(second['status']=='passed')-int(first['status']=='passed'))
             delta.update({key: second['checker'][key]-first['checker'][key] for key in ('recurrence','stationCommands')})
             item['deltas'][treatment+'-'+baseline] = delta
-    return {'rows':rows, 'comparisons':comparisons, 'reservedCents':reserved, 'capCents':config['totalCents']}
+    return {'rows':rows, 'comparisons':comparisons, 'tokenBudget':budget}
 
 
 if __name__ == '__main__':
@@ -680,8 +688,8 @@ if __name__ == '__main__':
         print(json.dumps(template(), ensure_ascii=False, indent=2))
     elif command == 'freeze':
         freeze(Path(args[0]), Path(args[1]).resolve())
-    elif command == 'run':
-        run(Path(args[0]).resolve(), args[1], int(args[2]), int(args[3]))
+    elif command == 'run' and len(args) == 3:
+        run(Path(args[0]).resolve(), args[1], int(args[2]))
     elif command == 'replay':
         print(json.dumps(replay(Path(args[0]).resolve()), ensure_ascii=False, indent=2))
     elif command == 'check-live':

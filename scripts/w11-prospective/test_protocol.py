@@ -12,7 +12,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from contextlib import closing
-from decimal import Decimal
 
 import protocol
 from station import score, transition
@@ -77,7 +76,7 @@ class QueueTest(unittest.TestCase):
         agent.write_text('#!'+sys.executable+'\n'+AGENT)
         agent.chmod(0o700)
         self.config = protocol.template()
-        self.config.update(cli=str(cli), agent=str(agent), node=sys.executable)
+        self.config.update(cli=str(cli), agent=str(agent), node=sys.executable, totalTokens=36)
 
     def edition(self, name, arm, predecessor=None, snapshot_authorized=True):
         folder = self.base/(name+arm)
@@ -159,23 +158,21 @@ class QueueTest(unittest.TestCase):
         for name in protocol.PROMPTS:
             self.group(name)
         self.freeze()
-        with self.assertRaisesRegex(ValueError,'budget'):
-            protocol.run(self.root,'repair',1,224)
         for name in protocol.PROMPTS:
             for repeat in (1,2):
-                protocol.run(self.root,name,repeat,225)
+                protocol.run(self.root,name,repeat)
         report = protocol.replay(self.root)
         self.assertEqual(len(report['rows']),18)
         self.assertEqual({row['status'] for row in report['rows']},{'passed'})
         self.assertEqual(len({row['session'] for row in report['rows']}),18)
-        self.assertEqual(report['reservedCents'], 1350)
+        self.assertEqual(report['tokenBudget'], dict(capTokens=36, observedTokens=36, unknownSlots=[], remainingTokens=0, status='exhausted'))
         self.assertEqual([row['adoption'] for row in report['rows'][:3]], ['inapplicable', 'observed', 'observed'])
         self.assertEqual(report['rows'][7]['adoption'], 'unregistered')
         for item in report['comparisons']:
             self.assertTrue(item['matched'])
             self.assertEqual(set(item['deltas']),{'new-old','new-none','old-none'})
         with self.assertRaisesRegex(ValueError,'open slots'):
-            protocol.run(self.root,'repair',1,225)
+            protocol.run(self.root,'repair',1)
         (self.root/'attempts/process-2-old/journal.jsonl').write_text('')
         with self.assertRaisesRegex(ValueError,'artifacts changed'):
             protocol.replay(self.root)
@@ -224,38 +221,36 @@ class QueueTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'receipt digest'):
             self.freeze()
 
-    def test_revocation_and_unknown_spend(self):
+    def test_revocation_before_launch(self):
         self.group('process')
         self.freeze()
         file = self.base/'processold/grant.json'
         file.write_text(json.dumps({**protocol.read(file),'revoked':True}))
         with self.assertRaisesRegex(ValueError,'live grant revoked'):
-            protocol.run(self.root,'process',1,225)
+            protocol.run(self.root,'process',1)
         row = protocol.replay(self.root)['rows'][12]
-        self.assertEqual((row['status'], row['spend']), ('prelaunch-blocked','not-launched'))
+        self.assertEqual(row['status'], 'prelaunch-blocked')
+        self.assertEqual(protocol.replay(self.root)['tokenBudget']['observedTokens'], 0)
         self.assertEqual(protocol.check_live(self.root)['groups']['process'], dict(none='live grant revoked',old='live grant revoked',new='healthy'))
 
-    def test_resume_prelaunch_failure_after_two_reserved_seats(self):
+    def test_resume_prelaunch_failure_with_remaining_tokens(self):
         self.group('process')
-        self.config.update(totalCents=225)
+        self.config.update(totalTokens=6)
         self.freeze()
         grant = self.base/'processnew/grant.json'
         original = grant.read_bytes()
         grant.write_text(json.dumps({**protocol.read(grant), 'revoked': True}))
         with self.assertRaisesRegex(ValueError, 'live grant revoked'):
-            protocol.run(self.root, 'process', 1, 225)
+            protocol.run(self.root, 'process', 1)
         before = protocol.replay(self.root)
-        self.assertEqual(before['reservedCents'], 150)
+        self.assertEqual(before['tokenBudget']['observedTokens'], 4)
         self.assertEqual(before['rows'][14]['status'], 'prelaunch-blocked')
         self.assertFalse(before['comparisons'][4]['matched'])
 
         grant.write_bytes(original)
-        with self.assertRaisesRegex(ValueError, 'insufficient budget'):
-            protocol.run(self.root, 'process', 1, 74)
-        self.assertEqual(protocol.replay(self.root), before)
-        protocol.run(self.root, 'process', 1, 75)
+        protocol.run(self.root, 'process', 1)
         after = protocol.replay(self.root)
-        self.assertEqual(after['reservedCents'], 225)
+        self.assertEqual(after['tokenBudget']['observedTokens'], 6)
         self.assertEqual(after['rows'][12:14], before['rows'][12:14])
         self.assertEqual(after['rows'][14]['status'], 'passed')
         self.assertTrue(after['comparisons'][4]['matched'])
@@ -264,7 +259,7 @@ class QueueTest(unittest.TestCase):
 
     def test_resume_interruption_before_reservation_commit(self):
         self.group('process')
-        self.config.update(totalCents=225)
+        self.config.update(totalTokens=6)
         self.freeze()
         save = protocol.save
 
@@ -275,17 +270,17 @@ class QueueTest(unittest.TestCase):
 
         with patch.object(protocol, 'save', side_effect=interrupt):
             with self.assertRaises(KeyboardInterrupt):
-                protocol.run(self.root, 'process', 1, 225)
+                protocol.run(self.root, 'process', 1)
         before = protocol.replay(self.root)
-        self.assertEqual(before['reservedCents'], 150)
+        self.assertEqual(before['tokenBudget']['observedTokens'], 4)
         self.assertEqual(before['rows'][14]['status'], 'pending')
         staged, = self.root.glob('prelaunch-process-1-new-*')
         self.assertTrue((staged/'reservation.json').is_file())
         self.assertFalse((staged/'stdout.jsonl').exists())
 
-        protocol.run(self.root, 'process', 1, 75)
+        protocol.run(self.root, 'process', 1)
         after = protocol.replay(self.root)
-        self.assertEqual(after['reservedCents'], 225)
+        self.assertEqual(after['tokenBudget']['observedTokens'], 6)
         self.assertEqual(after['rows'][12:14], before['rows'][12:14])
         self.assertTrue(after['comparisons'][4]['matched'])
 
@@ -301,22 +296,22 @@ class QueueTest(unittest.TestCase):
 
         with patch.object(protocol.subprocess, 'run', side_effect=interrupt):
             with self.assertRaises(KeyboardInterrupt):
-                protocol.run(self.root, 'process', 1, 225)
+                protocol.run(self.root, 'process', 1)
         report = protocol.replay(self.root)
-        self.assertEqual(report['reservedCents'], 75)
+        self.assertEqual(report['tokenBudget']['unknownSlots'], ['process-1-none'])
         self.assertEqual(report['rows'][12]['status'], 'interrupted')
-        with self.assertRaisesRegex(ValueError, 'prior attempt has unresolved spend'):
-            protocol.run(self.root, 'process', 2, 225)
+        with self.assertRaisesRegex(ValueError, 'token budget: unknown'):
+            protocol.run(self.root, 'process', 2)
 
     def test_closed_source_home_recall_and_budget(self):
         self.group('process')
         self.config['groups']['process']['old']['sourceHome'] = True
-        self.config.update(totalCents=225)
+        self.config.update(totalTokens=6)
         with patch.dict(os.environ, {'ANTHROPIC_BASE_URL': 'https://relay.example.test'}):
             self.freeze()
-            protocol.run(self.root,'process',1,225)
+            protocol.run(self.root,'process',1)
             with self.assertRaisesRegex(ValueError,'budget'):
-                protocol.run(self.root,'process',2,225)
+                protocol.run(self.root,'process',2)
 
     def test_explicit_local_endpoint_stops_before_reservation(self):
         self.group('process')
@@ -327,9 +322,9 @@ class QueueTest(unittest.TestCase):
                 self.spec = self.base / f'route-{index}.json'
                 self.freeze()
                 with self.assertRaisesRegex(ValueError, 'Agent endpoint'):
-                    protocol.run(self.root, 'process', 1, 225)
+                    protocol.run(self.root, 'process', 1)
                 self.assertFalse((self.root / 'attempts').exists())
-                self.assertEqual(protocol.replay(self.root)['reservedCents'], 0)
+                self.assertEqual(protocol.replay(self.root)['tokenBudget']['observedTokens'], 0)
 
     def test_recall_through_symlinked_scratch_directory(self):
         self.group('repair')
@@ -361,47 +356,67 @@ class QueueTest(unittest.TestCase):
         rows = protocol.replay(self.root)['rows']
         self.assertEqual([row['status'] for row in rows],['missing-publications']*18)
         with self.assertRaisesRegex(ValueError,'lacks admitted'):
-            protocol.run(self.root,'environment',1,225)
+            protocol.run(self.root,'environment',1)
         (self.root/'frozen/schedule.json').write_text('[]')
         with self.assertRaisesRegex(ValueError,'frozen inputs changed'):
             protocol.replay(self.root)
 
-    def test_negative_spend_stops_first_launch_and_replay(self):
+    def test_budget_blocks_zero_exhausted_and_overshoot(self):
         self.group('process')
         agent = Path(self.config['agent'])
-        agent.write_text(agent.read_text().replace('total_cost_usd=.01', 'total_cost_usd=-1'))
-        self.freeze()
-        with self.assertRaisesRegex(ValueError, 'unresolved spend: invalid'):
-            protocol.run(self.root,'process',1,225)
-        report = protocol.replay(self.root)
-        self.assertEqual(report['reservedCents'], 75)
-        self.assertEqual([row['status'] for row in report['rows'][12:15]], ['failed','pending','pending'])
-        self.assertFalse(report['comparisons'][4]['matched'])
-        with self.assertRaisesRegex(ValueError, 'prior attempt has unresolved spend'):
-            protocol.run(self.root,'process',2,225)
+        agent.write_text(agent.read_text().replace('cache_creation_input_tokens=0,cache_read_input_tokens=0',
+                                                  'cache_creation_input_tokens=3,cache_read_input_tokens=7'))
+        for cap, state, observed in [(0,'exhausted',0), (12,'exhausted',12), (11,'over-cap',12)]:
+            with self.subTest(cap=cap):
+                self.root = self.base/f'budget-{cap}'
+                self.spec = self.base/f'budget-{cap}.json'
+                self.config['totalTokens'] = cap
+                self.freeze()
+                with self.assertRaisesRegex(ValueError, 'token budget: '+state):
+                    protocol.run(self.root,'process',1)
+                report = protocol.replay(self.root)
+                self.assertEqual(report['tokenBudget'], dict(capTokens=cap, observedTokens=observed,
+                                                             unknownSlots=[], remainingTokens=0, status=state))
+                self.assertEqual([path.name for path in (self.root/'attempts').iterdir()], ['process-1-none'] if cap else [])
+                with self.assertRaisesRegex(ValueError, 'token budget: '+state):
+                    protocol.run(self.root,'process',2)
+                self.assertEqual(self.relocated_replay(), report)
+                (self.base/'relocated archive').rename(self.root)
 
-    def test_native_cost_limits(self):
-        for cost, expected in [(None,'unknown'), (True,'invalid'), ('0','invalid'), (float('nan'),'invalid'),
-                               (Decimal('Infinity'),'invalid'), (-1,'invalid'), (0,'within-cap'), (Decimal('.7500'),'within-cap'),
-                               (Decimal('.750000000000000000000001'),'over-cap')]:
-            with self.subTest(cost=cost):
-                self.assertEqual(protocol.spend_status(cost,75), expected)
+    def test_unmeasured_usage_stops_next_seat(self):
+        self.group('process')
+        agent = Path(self.config['agent'])
+        source = agent.read_text()
+        for index, usage in enumerate(('None', '{}', 'dict(input_tokens=1,output_tokens=1,cache_creation_input_tokens=0)',
+                                       'dict(input_tokens=True,output_tokens=-1,cache_creation_input_tokens=0,cache_read_input_tokens=0)')):
+            with self.subTest(usage=usage):
+                agent.write_text(source.replace('dict(input_tokens=1,output_tokens=1,cache_creation_input_tokens=0,cache_read_input_tokens=0)', usage))
+                self.root = self.base/f'usage-{index}'
+                self.spec = self.base/f'usage-{index}.json'
+                self.freeze()
+                with self.assertRaisesRegex(ValueError, 'token budget: unknown'):
+                    protocol.run(self.root,'process',1)
+                report = protocol.replay(self.root)
+                self.assertEqual(report['tokenBudget'], dict(capTokens=36, observedTokens=0, unknownSlots=['process-1-none'],
+                                                             remainingTokens=None, status='unknown'))
+                self.assertEqual([row['status'] for row in report['rows'][12:15]], ['failed','pending','pending'])
+                self.assertFalse(report['comparisons'][4]['matched'])
 
-    def test_foreign_assistant_stops_reservations_and_relocates(self):
+    def test_foreign_assistant_stops_launch_and_relocates(self):
         self.group('process')
         agent = Path(self.config['agent'])
         mixed = "print(json.dumps(dict(type='assistant',session_id='foreign',message=dict(content=[dict(type='text',text='fixture')]))))"
         agent.write_text(agent.read_text().replace('outputs = []', mixed+'\noutputs = []'))
         self.freeze()
-        with self.assertRaisesRegex(ValueError, 'unresolved spend: unknown'):
-            protocol.run(self.root,'process',1,225)
+        with self.assertRaisesRegex(ValueError, 'token budget: unknown'):
+            protocol.run(self.root,'process',1)
         report = protocol.replay(self.root)
         first, old, new = report['rows'][12:15]
-        self.assertEqual((first['spend'],first['trace'],first['reportedUSD'],first['estimatedUSD']), ('unknown','invalid',None,None))
-        self.assertEqual((old['status'], new['status'], report['reservedCents']), ('pending','pending',75))
+        self.assertEqual((first['tokens'],first['trace'],first['reportedUSD'],first['estimatedUSD']), (None,'invalid',None,None))
+        self.assertEqual((old['status'], new['status'], report['tokenBudget']['unknownSlots']), ('pending','pending',['process-1-none']))
         self.assertEqual([seat.name for seat in (self.root/'attempts').iterdir()], ['process-1-none'])
-        with self.assertRaisesRegex(ValueError, 'prior attempt has unresolved spend'):
-            protocol.run(self.root,'process',2,225)
+        with self.assertRaisesRegex(ValueError, 'token budget: unknown'):
+            protocol.run(self.root,'process',2)
         self.assertEqual(self.relocated_replay(), report)
 
     def test_cited_failed_step_in_successful_task(self):
@@ -410,7 +425,7 @@ class QueueTest(unittest.TestCase):
         source = agent.read_text().replace("[['核对袋号',parcel],['登记签收',parcel]]", "[['核对袋号',parcel],['核对袋号',parcel],['登记签收',parcel]]")
         agent.write_text(source.replace('steps=list(range(1,len(outputs)+1))', "steps=[2 if prompt[-1]=='processold' else 1,3]"))
         self.freeze()
-        protocol.run(self.root,'process',1,225)
+        protocol.run(self.root,'process',1)
         old, new = protocol.replay(self.root)['rows'][13:15]
         for row in (old,new):
             self.assertEqual((row['status'],row['trace'],row['checker']['passed']), ('passed','verified',True))
@@ -420,7 +435,7 @@ class QueueTest(unittest.TestCase):
     def test_invalid_receipts_and_unobserved_adoption(self):
         self.group('process')
         self.freeze()
-        protocol.run(self.root,'process',1,225)
+        protocol.run(self.root,'process',1)
         seat = self.root/'attempts/process-1-old'
         output = seat/'stdout.jsonl'
         original = [json.loads(line) for line in output.read_text().splitlines()]
@@ -459,7 +474,7 @@ class QueueTest(unittest.TestCase):
             events = copy.deepcopy(original)
             events[-1]['total_cost_usd'] = cost
             row, matched = replay_with(events)
-            self.assertEqual((row['status'],row['estimatedUSD'],matched), ('failed',None,False))
+            self.assertEqual((row['status'],row['estimatedUSD'],matched), ('passed',.751 if cost == .751 else None,True))
 
     def relocated_replay(self):
         moved = self.base/'relocated archive'
@@ -474,7 +489,7 @@ class QueueTest(unittest.TestCase):
         self.group('process')
         self.config['groups']['process']['old']['sourceHome'] = True
         self.freeze()
-        protocol.run(self.root,'process',1,225)
+        protocol.run(self.root,'process',1)
         before = protocol.replay(self.root)
         moved = self.base/'moved queue'
         self.root.rename(moved)
@@ -487,7 +502,7 @@ class QueueTest(unittest.TestCase):
         (self.base/'installed/node_modules/dependency.js').write_text('drift')
         self.assertEqual(protocol.check_live(moved)['tools'], 'installed package drift')
         with self.assertRaisesRegex(ValueError, 'installed package drift'):
-            protocol.run(moved,'process',2,225)
+            protocol.run(moved,'process',2)
         shutil.rmtree(self.base/'installed')
         Path(self.config['agent']).unlink()
         self.assertEqual(protocol.check_live(moved)['groups']['process']['new'], 'unavailable')

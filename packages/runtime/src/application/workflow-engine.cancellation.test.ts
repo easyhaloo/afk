@@ -19,7 +19,7 @@ import type { WorkflowRunRepository } from './workflows/run-request.js';
 import type { BranchHandle } from '../domain/branches/types.js';
 import type { ExecutionResult } from '../domain/agents/types.js';
 import { CommandVerificationProvider } from '../infrastructure/verification/command.js';
-import { FilesystemClaimLock, type ClaimLease } from '../domain/backlog/claim.js';
+import { ClaimInterruptedError, FilesystemClaimLock, type ClaimLease } from '../domain/backlog/claim.js';
 import { createPluginRunObserver, setPluginAuditEvidence } from './plugins/observability.js';
 import { createLocalEncryptedEvidenceStore } from '../infrastructure/observability/local-evidence-store.js';
 import { JsonlEventStore } from '../infrastructure/observability/jsonl-event-store.js';
@@ -229,6 +229,26 @@ async function fixture(kind: Kind, phase: Phase, processHook: boolean | 'verific
     contexts, providerSignals, cleanupSignals, processExited, child: () => child, stopHanging: () => { hang = false; gate.resolve(); },
     mirrorEntered, mirrorRelease, mirrorGet, eventRoot };
 }
+
+it('preserves Tracker interruption as the single cancelled outcome and releases the claim', async () => {
+  const f = await fixture('workflow', 'before-agent');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  const pending = f.run({ claimHeartbeatIntervalMs: 50 } as RunnerOptions);
+  try {
+    await f.entered.promise;
+    const cause = new ClaimInterruptedError('42');
+    f.heartbeat.mockRejectedValueOnce(cause);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await pending).toMatchObject({ success: false, error: cause });
+    expect(f.observer.record.mock.calls.map(([, event]) => event).filter(event => event.kind === 'run.finished')).toEqual([
+      { kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: cause.message },
+    ]);
+    expect(f.release).toHaveBeenCalledOnce();
+    expect(f.providers.backlog.transition).not.toHaveBeenCalled();
+    expect(f.push).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+  } finally { f.stopHanging(); await pending; }
+});
 
 it('cancels evidence export at the workflow internal deadline while preserving terminal local audit', async () => {
   const f = await fixture('workflow', 'before-agent', false, false, true);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
 const mocks = vi.hoisted(() => ({
-  runWorkflowCli: vi.fn(async () => ({ success: true })),
+  runWorkflowCli: vi.fn(async (_options: { signal: AbortSignal }) => ({ success: true })),
   getAgentProviderRegistry: vi.fn(() => { throw new Error('Agent registry accessed before routing'); }),
   resolveAgentProviderName: vi.fn(() => { throw new Error('Agent resolved before routing'); }),
   resolveAgentRuntimeOptions: vi.fn(() => { throw new Error('Agent runtime resolved before routing'); }),
@@ -91,6 +91,24 @@ describe('run command', () => {
       },
     }));
     expect(mocks.resolveAgentRuntimeOptions).not.toHaveBeenCalled();
+  });
+
+  it.each(['SIGINT', 'SIGTERM'] as const)('forwards %s to the workflow and disposes before returning', async signalName => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+    const listeners = process.listeners(signalName);
+    mocks.runWorkflowCli.mockImplementationOnce(async ({ signal }) => {
+      const handler = process.listeners(signalName).find(listener => !listeners.includes(listener));
+      expect(handler).toBeDefined();
+      handler!(signalName);
+      signal.throwIfAborted();
+      return { success: true };
+    });
+
+    await expect(program.parseAsync(['node', 'afk', 'run', '--backlog-id', 'github:acme/api#42']))
+      .rejects.toThrow(`Workflow cancelled by ${signalName}`);
+    expect(mocks.dispose).toHaveBeenCalledOnce();
+    expect(process.listeners(signalName)).toEqual(listeners);
   });
 
   it('disposes its owned plugin runtime when shared routing fails', async () => {

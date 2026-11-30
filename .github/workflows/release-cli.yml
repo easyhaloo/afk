@@ -163,7 +163,7 @@ jobs:
             --archive "release/cli/$ASSET" --checksum "release/cli/$ASSET.sha256"
           AFK_E2E_CLI_ENTRY="$profile/bin/afk" pnpm exec vitest run --no-file-parallelism \
             tests/e2e/repository-managed-local.test.ts tests/e2e/repository-managed-remote.test.ts \
-            tests/e2e/repository-managed-command.test.ts \
+            tests/e2e/repository-managed-command.test.ts tests/e2e/repository-managed-cancel.test.ts \
             tests/e2e/repository-verification-hook.test.ts tests/e2e/repository-verification-batch.test.ts \
             tests/e2e/repository-verification-replay.test.ts tests/e2e/workspace-doctor-installed.test.ts
           node tests/qualification/w10/local-artifact-audit.mjs "$profile/bin/afk"

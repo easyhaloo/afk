@@ -4,6 +4,13 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { BacklogItem } from './index.js';
 
+export class ClaimInterruptedError extends Error {
+  constructor(id: string) {
+    super(`claim for ${id} was interrupted`);
+    this.name = 'ClaimInterruptedError';
+  }
+}
+
 export interface BacklogClaim {
   item: BacklogItem;
   claimId: string;

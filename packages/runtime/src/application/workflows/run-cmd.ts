@@ -23,6 +23,7 @@ import { learningScopeSchema } from '../learning/contracts.js';
 
 export interface RunWorkflowCliOpts {
   plugins?: PluginRuntime;
+  signal?: AbortSignal;
   backlogId: string;
   session?: string;
   projectName?: string;
@@ -64,7 +65,7 @@ function runLearningTemplate(opts: RunWorkflowCliOpts, cfg: ReturnType<typeof ge
   return runner.run({ purpose: 'learning', backlogId: identity.id, workItemId: identity.id,
     session: opts.session ?? `learning-${randomUUID()}`, targetBranch: cfg.targetBranch ?? 'main',
     repoRoot: process.cwd(), workspaceRoot: process.cwd(), projectName: opts.projectName,
-    hardTimeoutMs: opts.hardTimeoutMs, ext: opts.ext, extParams: opts.extParams });
+    hardTimeoutMs: opts.hardTimeoutMs, signal: opts.signal, ext: opts.ext, extParams: opts.extParams });
 }
 
 type ReviewWorkflowOptions = Pick<RunWorkflowCliOpts, 'plugins' | 'backlogId' | 'session' | 'hardTimeoutMs'> & {
@@ -112,11 +113,11 @@ export async function runWorkflowCli(opts: RunWorkflowCliOpts): Promise<RunWorkf
     agentProviderRegistry ? { agentProviderRegistry } : undefined,
   );
   if (!request.workItemId) throw new Error('run requires a canonical work item identity');
-  const { plugins, agentProviderRegistry: _registry, ...runOptions } = options;
+  const { plugins, signal, agentProviderRegistry: _registry, ...runOptions } = options;
   const executionInput = {
     workItemId: request.workItemId, executionId: opts.session,
     manifestPath: opts.executionManifestPath, template: opts.template, project: opts.projectName,
-    runOptions,
+    signal, runOptions,
   };
   const result = await executeWorkItem(executionInput, { plugins, agentProviderRegistry, template });
   return { success: result.status === 'merge_ready' || result.status === 'done', url: result.changeUrl };

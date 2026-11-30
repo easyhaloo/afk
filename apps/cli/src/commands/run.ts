@@ -1,5 +1,5 @@
 import { Command, InvalidArgumentError } from 'commander';
-import { handleCommandError, success, warning, detail } from '../output.js';
+import { success, warning, detail } from '../output.js';
 import { runWorkflowCli } from '@afk/runtime/application/workflows/run-cmd';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
 import type { CodexRuntimeOverrides } from '@afk/runtime/domain/agents/codex-runtime';
@@ -37,6 +37,10 @@ export function registerRunCommands(program: Command, composition: CommandRegist
     .option('--template <name>', 'Workflow template name');
   addAgentRuntimeOptions(command)
     .action(async options => {
+      const controller = new AbortController();
+      const abort = (signal: NodeJS.Signals) => controller.abort(new Error(`Workflow cancelled by ${signal}`));
+      process.on('SIGINT', abort);
+      process.on('SIGTERM', abort);
       let ownedRuntime: PluginRuntime | undefined;
       try {
         const plugins = composition.pluginRuntime ?? (ownedRuntime = await createDefaultPluginRuntime());
@@ -52,6 +56,7 @@ export function registerRunCommands(program: Command, composition: CommandRegist
         const goalBudget = cfg.goalBudget || 500_000;
         const result = await runWorkflowCli({
           backlogId: options.backlogId,
+          signal: controller.signal,
           session: options.session,
           projectName: options.project,
           targetBranch: options.targetBranch,
@@ -79,8 +84,12 @@ export function registerRunCommands(program: Command, composition: CommandRegist
         }
         success('Workflow completed');
         if (result.url) detail(`Change: ${result.url}`);
-      } catch (error) {
-        handleCommandError(error);
-      } finally { await ownedRuntime?.dispose(); }
+      } finally {
+        try { await ownedRuntime?.dispose(); }
+        finally {
+          process.off('SIGINT', abort);
+          process.off('SIGTERM', abort);
+        }
+      }
     });
 }

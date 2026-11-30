@@ -50,7 +50,7 @@ import type { ObservationContext, RunEventData, RunFailureReasonCode } from '@af
 
 type QAResultObject = { [key: string]: unknown };
 type QAFailureCriterion = { id: string; expected: string; actual: string };
-type QAProcessResult = { success: boolean; mrUrl?: string; rework?: boolean; summary?: string; failureCode?: RunFailureReasonCode; failedCriteria?: QAFailureCriterion[]; evidence?: FailureEvidence[] };
+type QAProcessResult = { success: boolean; cancelled?: true; mrUrl?: string; rework?: boolean; summary?: string; failureCode?: RunFailureReasonCode; failedCriteria?: QAFailureCriterion[]; evidence?: FailureEvidence[] };
 
 /**
  * What the platform said about a published change request.
@@ -223,7 +223,7 @@ export class QARunner {
       return await withObservationSignal(controller.signal, () => {
         this.onObservationSignal?.(getObservationSignal()!);
         return withLogContext(source ?? { runId: `${session}-runtime`, workItemId: id },
-          () => this.processObserved(id, session, controller, source));
+          () => this.processObserved(id, session, controller, source, options?.signal));
       });
     } finally {
       clearTimeout(timer);
@@ -244,7 +244,7 @@ export class QARunner {
   }
 
   private async processObserved(id: string, session: string, controller: AbortController,
-    source?: { runId: string; workItemId: string }): Promise<QAProcessResult> {
+    source?: { runId: string; workItemId: string }, callerSignal?: ProviderOperationOptions['signal']): Promise<QAProcessResult> {
     const options = { signal: controller.signal };
     logger.info({ backlogId: id, executionMode: this.executionMode }, 'QA processing started');
     let worktreePath: string | undefined;
@@ -578,6 +578,9 @@ export class QARunner {
       } catch (routingError) {
         logger.error({ backlogId: id, error, routingError }, 'QA failure could not be routed to blocked');
         throw error;
+      }
+      if (callerSignal?.aborted && error === callerSignal.reason && error === controller.signal.reason) {
+        return complete({ success: false, cancelled: true, summary: message });
       }
       logger.error({ backlogId: id, error }, 'QA execution failed');
       return complete({ success: false, summary: message, failureCode: 'qa_execution_failed' });

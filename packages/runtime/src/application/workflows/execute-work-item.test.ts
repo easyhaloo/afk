@@ -555,6 +555,35 @@ describe('executeWorkItem', () => {
     });
   });
 
+  it('records one cancelled outcome when the caller interrupts managed QA', async () => {
+    const { deps, get, current, directory } = await setup();
+    deps.createQA = undefined;
+    const store = new JsonlEventStore({ root: join(directory, 'events') });
+    const observer = new RunObserver({ events: store });
+    deps.recordAudit = (context, data) => observer.record(context, data);
+    const caller = new AbortController();
+    const reason = new Error('Workflow cancelled by SIGINT');
+    get.mockImplementation(async () => {
+      if (getObservationSignal()) caller.abort(reason);
+      return current;
+    });
+    const context = await deps.createContext!({} as any, input, {} as any);
+    const transition = vi.fn(async () => { current.state = 'blocked'; });
+    context.providers.backlog.transition = transition;
+    deps.createContext = vi.fn(async () => context);
+
+    await expect(executeWorkItem({ ...input, signal: caller.signal }, deps)).resolves.toMatchObject({ status: 'blocked' });
+
+    const events = [];
+    for await (const event of store.read(input.executionId)) events.push(event.data);
+    expect(events.filter(event => ['qa.started', 'qa.failed', 'run.finished'].includes(event.kind))).toEqual([
+      { kind: 'qa.started' },
+      { kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: `QA execution failed: ${reason.message}` },
+    ]);
+    expect(transition).toHaveBeenCalledWith('42', 'blocked', { reason: `QA execution failed: ${reason.message}` });
+    expect(await store.verify(input.executionId)).toMatchObject({ valid: true });
+  });
+
   it.each(['returns', 'throws'] as const)('keeps caller audits cancelled when the default QA backlog read %s after its deadline', async outcome => {
     const { deps, get, current, directory } = await setup();
     vi.stubEnv('HOME', directory);

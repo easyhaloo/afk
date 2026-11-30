@@ -45,6 +45,7 @@ export interface ExecuteWorkItemInput {
   manifestPath?: string;
   template?: string;
   project?: string;
+  signal?: AbortSignal;
   runOptions?: Omit<WorkflowRunCliInput, 'backlogId'> & { backlogId?: string };
 }
 
@@ -548,7 +549,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           const implementation = (dependencies.createImplementation ?? ((bundle, workflowConfig, runRequest) =>
             new WorkflowRunner(bundle, { config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template, agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins) })))(providers, config, request);
           const implementationResult = await implementation.run({ ...request, template: input.template ?? request.template, session: executionId,
-            purpose: input.purpose,
+            purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,
             observationRunId: executionId, observationWorkItemId: workItemId, observationRunOwner: 'caller', auditRequired: true });
           if (!implementationResult.success) {
@@ -595,13 +596,20 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
                 accepted: true, reason: JSON.stringify(context) }),
               onSession: audit,
             })))(management, config, request);
-          const qaResult = await qa.process(request.backlogId).catch(async error => {
+          const qaAttempt = input.signal ? qa.process(request.backlogId, { signal: input.signal }) : qa.process(request.backlogId);
+          const qaResult = await qaAttempt.catch(async error => {
             await audit({
               kind: 'qa.failed', reason: 'blocked',
               summary: `QA execution failed: ${error instanceof Error ? error.message : String(error)}`,
             }).catch(() => undefined);
             throw error;
           });
+          if (qaResult.cancelled) {
+            await audit({ kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: qaResult.summary });
+            auditConcluded = true;
+            await record('cancelled', { reason: qaResult.summary });
+            return { executionId, workItemId, status: 'blocked' };
+          }
           if (qaResult.success) await auditQAPass();
           else await audit({
             kind: 'qa.failed',

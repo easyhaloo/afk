@@ -87,7 +87,8 @@ export async function prepareRepositoryRun(root: string, host: string, entry: st
   const env = { HOME: root, USERPROFILE: root, PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'http',
     GIT_TERMINAL_PROMPT: '0', GITLAB_URL: `http://${host}`, GITLAB_TOKEN: 'loopback-fixture', NO_COLOR: '1' };
   const git = async (...args: string[]) => (await execute('git', args, { cwd: root, env })).stdout.trim();
-  const cli = async (...args: string[]) => (await execute(process.execPath, [entry, ...args], { cwd: root, env, timeout: 45_000 })).stdout;
+  const startCli = (...args: string[]) => execute(process.execPath, [entry, ...args], { cwd: root, env, timeout: 45_000 });
+  const cli = async (...args: string[]) => (await startCli(...args)).stdout;
   await git('config', '--global', 'user.name', 'Template Fixture');
   await git('config', '--global', 'user.email', 'fixture@example.invalid');
   await writeFile(join(root, 'gitignore'), '/.afk/unowned.txt\n');
@@ -160,5 +161,5 @@ for checkout in "$HOME"/managed/*; do
 done
 echo '${result('task')}'
 `, { mode: 0o700 });
-  return { repositories, cli, git, managed, workItemId, manifest };
+  return { repositories, startCli, cli, git, managed, workItemId, manifest };
 }

@@ -222,7 +222,9 @@ describe.each(['standalone', 'managed'] as const)('QARunner bounded evidence can
       await new Promise<void>(resolve => setImmediate(resolve));
       const afterLatePut = await loadRun(runId, events);
 
-      expect(result).toMatchObject({ success: false, failureCode: 'qa_execution_failed' });
+      expect(result).toEqual(cancellation === 'caller'
+        ? { success: false, cancelled: true, summary: 'QA execution failed: controlled QA caller cancellation' }
+        : { success: false, failureCode: 'qa_execution_failed', summary: expect.stringContaining('QA deadline exceeded') });
       expect(onBeforeAgent).toHaveBeenCalledOnce();
       expect(onCleanup).toHaveBeenCalledOnce();
       expect(heldId).not.toBe('');

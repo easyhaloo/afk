@@ -60,6 +60,7 @@ import type { BranchHandle, BranchStrategyConfig } from '../domain/branches/type
 import type { ProviderBundle } from '../infrastructure/provider/providers.js';
 import type { BacklogClaim, BacklogItem, BacklogState } from '../domain/backlog/index.js';
 import { resolveItemExecutionBase } from '../domain/backlog/creation.js';
+import { ClaimInterruptedError } from '../domain/backlog/claim.js';
 import { blockBacklog } from '../domain/backlog/commands.js';
 import { parseWorkItemId } from '../domain/work-item/identity.js';
 import { TaskRuntimeManager } from './runtime/task-runtime.js';
@@ -527,7 +528,8 @@ export class WorkflowRunner {
         callerStoppedRun = this.failureChain.length === 0;
         controller.abort(options.signal?.reason);
       };
-      const isCallerCancellation = (error: unknown) => callerStoppedRun && error === controller.signal.reason;
+      const isCancellation = (error: unknown) => (callerStoppedRun && error === controller.signal.reason)
+        || (error instanceof ClaimInterruptedError && this.failureChain.length === 0);
       const stop = () => { void this.resourceScope?.stopExecutions().catch(error => logger.warn({ error }, 'failed to stop cancelled workflow')); };
       options.signal?.addEventListener('abort', abort, { once: true });
       if (options.signal?.aborted) abort();
@@ -561,14 +563,15 @@ export class WorkflowRunner {
         const context = this.createObservationContext(options.backlogId, options.session, options);
         return await withLogContext(context, async () => {
           try {
-            const result = await this.runObserved(options, context, controller, template, isCallerCancellation);
+            const result = await this.runObserved(options, context, controller, template, isCancellation);
             if (options.observationRunOwner !== 'caller' && result.success && this.implementationHandedOff) {
               await this.recordObservation({ kind: 'run.finished', outcome: 'succeeded', reason: 'implementation handed to QA' });
             }
             return result;
           } catch (error) {
-            if (isCallerCancellation(error) || (error instanceof WorkflowScopeCleanupError && isCallerCancellation(error.cause.runError))) {
-              await this.recordObservation({ kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: callerCancellationReason(controller.signal.reason) });
+            const cause = error instanceof WorkflowScopeCleanupError ? error.cause.runError : error;
+            if (isCancellation(cause)) {
+              await this.recordObservation({ kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: callerCancellationReason(cause) });
               cancelledExecution = error;
             }
             throw error;
@@ -592,7 +595,7 @@ export class WorkflowRunner {
             cause: new AggregateError([incompleteFailure, error], 'Learning workflow and finalization failed'),
           });
           if (cancelledExecution !== undefined) throw new AggregateError([cancelledExecution, error],
-            `${callerCancellationReason(controller.signal.reason)}; workflow finalization failed: ${String(error)}`,
+            `${String(cancelledExecution)}; workflow finalization failed: ${String(error)}`,
             { cause: cancelledExecution instanceof WorkflowScopeCleanupError ? cancelledExecution.cause : { runError: cancelledExecution } });
           throw error;
         }
@@ -697,7 +700,7 @@ export class WorkflowRunner {
   }
 
   private async runObserved(options: RunnerOptions, context: ObservationContext, controller: AbortController, loadedTemplate: WorkflowTemplate,
-    isCallerCancellation: (error: unknown) => boolean): Promise<WorkflowRunResult> {
+    isCancellation: (error: unknown) => boolean): Promise<WorkflowRunResult> {
     const {
       iid: requestedIid,
       session,
@@ -778,6 +781,7 @@ export class WorkflowRunner {
               if (this.operationOptions?.signal !== controller.signal) return;
               this.leaseLost = true;
               controller.abort(error);
+              if (error instanceof ClaimInterruptedError) return;
               await resourceScope.stopExecutions().catch(stopError => logger.warn({ stopError }, 'failed to stop execution after lease loss'));
               if (this.operationOptions?.signal !== controller.signal) return;
               try {
@@ -795,7 +799,7 @@ export class WorkflowRunner {
         }
         controller.signal.throwIfAborted();
       } catch (error) {
-        if (isCallerCancellation(error)) await this.markBacklogBlocked(callerCancellationReason(error));
+        if (isCancellation(error)) await this.markBacklogBlocked(callerCancellationReason(error));
         if (this.resourceScope === resourceScope) this.resourceScope = undefined;
         try { await resourceScope.finish({ status: 'failed' }); }
         catch (cleanupError) {
@@ -881,13 +885,13 @@ export class WorkflowRunner {
         await this.resourceScope?.finish({ status: 'failed' });
         throw error;
       }
-      const setup = isCallerCancellation(error) ? undefined : await this.classifyFailure(createFailureDiagnostic({
+      const setup = isCancellation(error) ? undefined : await this.classifyFailure(createFailureDiagnostic({
         code: 'workflow_setup',
         message: `workflow setup failed: ${(error as Error).message}`,
       }));
       const reason = setup?.message ?? callerCancellationReason(error);
       if (setup) await this.recordObservation({ kind: 'run.finished', outcome: 'failed', reason, reasonCode: setup.code });
-      await this.markBacklogBlocked(reason);
+      if (!(error instanceof ClaimInterruptedError)) await this.markBacklogBlocked(reason);
       try { await this.resourceScope?.finish({ status: 'failed' }); }
       catch (cleanupError) {
         const summary = `${reason}; cleanup ownership unconfirmed for run ${context.runId} at ${this.repoRoot}`;
@@ -928,6 +932,7 @@ export class WorkflowRunner {
           controller.signal.throwIfAborted();
           await this.resourceScope!.finish({ status: 'success' });
         } catch (error) {
+          if (isCancellation(error)) throw error;
           await this.classifyFailure(createFailureDiagnostic({
             code: 'repository_publication',
             message: `repository publication failed: ${(error as Error).message}`,
@@ -959,8 +964,8 @@ export class WorkflowRunner {
         await this.teardownSession(iid, session);
         throw error;
       }
-      if (isCallerCancellation(error)) {
-        await this.markBacklogBlocked(callerCancellationReason(error));
+      if (isCancellation(error)) {
+        if (!(error instanceof ClaimInterruptedError)) await this.markBacklogBlocked(callerCancellationReason(error));
         throw error;
       }
       logger.error({ iid, err: error }, 'workflow runBody threw unexpectedly');
@@ -989,7 +994,7 @@ export class WorkflowRunner {
       this.activeClaim = undefined;
       this.activeRework = undefined;
       const recovery = { runtimeRunId: this.runtimeRunId, worktreePath: (this.primaryHandle as BranchHandle | undefined)?.path ?? this.repoRoot, scope: this.resourceScope };
-      const runSummary = isCallerCancellation(runError) ? callerCancellationReason(runError) : this.runtimeErrorSummary;
+      const runSummary = isCancellation(runError) ? callerCancellationReason(runError) : this.runtimeErrorSummary;
       const cleanupSummary = scopeError === undefined ? undefined : [runSummary,
         `workflow terminal cleanup failed: ${scopeError instanceof Error ? scopeError.message : String(scopeError)}; cleanup ownership unconfirmed for run ${this.runtimeRunId ?? session} at ${recovery.worktreePath}; implementation handoff ${this.implementationHandedOff ? 'already performed' : 'not completed'}`,
       ].filter(Boolean).join('; ');
@@ -2095,7 +2100,9 @@ export class WorkflowRunner {
         await this.activeClaim.heartbeat();
       } catch (error) {
         this.leaseLost = true;
-        await this.markBacklogBlocked(`claim lease lost before verification: ${(error as Error).message}`);
+        if (!(error instanceof ClaimInterruptedError)) {
+          await this.markBacklogBlocked(`claim lease lost before verification: ${(error as Error).message}`);
+        }
         throw error;
       }
     }

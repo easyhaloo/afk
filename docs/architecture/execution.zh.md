@@ -24,7 +24,7 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 会话复盘及 Skill、workflow、CLI 沉淀由当前 Agent 调用 [`retro` Skill](plugins.zh.md#agent-学习工作流) 完成。以下列出 CLI 的执行入口。
 
 - `afk`：打开交互式 TUI。
-- `afk run`：在受管执行解析前，按 `--template`、配置、内置默认值的顺序选择模板。学习模板走下述学习生命周期；执行模板解析工作项后委托给实现 → 独立 QA → 发布的完整受管流程。运行时、超时、预算、扩展及显式执行模式参数对受管执行继续生效；`--target-branch` 指工作分支，MR 目标由条目基线计划声明。
+- `afk run`：在受管执行解析前，按 `--template`、配置、内置默认值的顺序选择模板。学习模板走下述学习生命周期；执行模板解析工作项后委托给实现 → 独立 QA → 发布的完整受管流程。运行时、超时、预算、扩展及显式执行模式参数对受管执行继续生效；`--target-branch` 指工作分支，MR 目标由条目基线计划声明。执行期间收到 `SIGINT` 或 `SIGTERM` 会请求取消，命令退出前等待运行器清理资源。
 - `afk execute --work-item-id <id>`：执行受管生命周期，包括资格与 manifest 校验、实现、独立 QA、变更请求处理，以及由人控制的合并闸门。`--agent <name>`、`--sandbox <name>` 和 `--execution-mode <batch|interactive>` 显式选择本次运行的 Provider 和模式；模板仍可为单个步骤单独选择 Provider。
 - `afk experience list --scope <platform:projectKey> [--status <candidate|verified|revoked>] [--limit <0..100>] [--json]`：查看项目经验；`recall --scope <scope> --query <text> [--context <file>] [--json]` 只返回相关、已验证且未过期的经验。可选context文件为至多32 KiB的UTF-8 JSON，只接受严格的applicability/target查询schema，项目必须与scope一致。非法context在打开存储前拒绝且不回显内容。查询上下文不授予执行来源、QA、采纳或发布资格。
 - `afk experience jobs --scope <scope> [--limit <0..100>] [--offset <非负安全整数>] [--json]` 与相同参数的 `candidates`：按完整 ID 升序读取已持久化的学习任务或候选；精确 scope 过滤后再分页，默认 offset 0 / limit 100。`inspect <64位小写十六进制候选ID> --scope <scope> [--json]` 读取单个候选。注入插件运行时时优先调用学习 action，否则使用共享账本查询；只读命令不启动分析，也不创建缺失账本。偏移量针对当前结果，不保证跨次查询快照一致。

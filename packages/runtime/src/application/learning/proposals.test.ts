@@ -287,6 +287,19 @@ describe('controlled asset preparation', () => {
     expect(prepared.proposal).toMatchObject({ payload: { inputSchema: tool().payload.inputSchema, outputSchema: tool().payload.outputSchema } });
   });
 
+  it('preserves reviewed tool source bytes for the validation digest', () => {
+    const candidate = tool();
+    const source = `  ${candidate.payload.source}\r\n`;
+    candidate.payload.source = source;
+    expect(prepareAssetProposal(candidate, inventory()).artifact).toMatchObject({ content: source, digest: digest(source) });
+  });
+
+  it.each([' \r\n', 'return\0', '界'.repeat(8193)])('rejects blank, NUL or oversized tool source (%#)', source => {
+    const candidate = tool();
+    candidate.payload.source = source;
+    expect(() => prepareAssetProposal(candidate, inventory())).toThrow();
+  });
+
   it('rejects absolute valid parameters and unsafe schema regexes without evaluating them', () => {
     const candidate = tool();
     candidate.payload.inputSchema.properties.job.pattern = '^(a+)+$';

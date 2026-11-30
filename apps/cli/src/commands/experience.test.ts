@@ -120,6 +120,39 @@ function learningFixture(composition: ExperienceCommandComposition = {}) {
   };
 }
 
+describe('experience replay', () => {
+  const sourceRequestKey = 'a'.repeat(64);
+  const receipt = { sourceRequestKey, scope, jobId: 'b'.repeat(64), evidenceDigest: 'd'.repeat(64) };
+  const args = ['replay', sourceRequestKey, '--scope', scope, '--revision', 'fact-versions-v2', '--json'];
+
+  it('dispatches the scoped replay and prints only the bound receipt', async () => {
+    const dispatchSystemAction = vi.fn().mockResolvedValue({ ...receipt, internalEvidence: ['private'] });
+    const test = learningFixture({ pluginRuntime: { dispatchSystemAction } as unknown as ExperienceCommandComposition['pluginRuntime'] });
+    await test.parse(...args);
+    expect(dispatchSystemAction).toHaveBeenCalledOnce();
+    expect(dispatchSystemAction).toHaveBeenCalledWith('learning.replay', { scope, requestKey: sourceRequestKey, revision: 'fact-versions-v2' });
+    expect(JSON.parse(test.printed())).toEqual(receipt);
+  });
+
+  it.each([[1, 'A'.repeat(64)], [3, 'unscoped'], [5, '../revision']] as const)('rejects invalid argument at %i before dispatch', async (index, value) => {
+    const dispatchSystemAction = vi.fn();
+    const test = learningFixture({ pluginRuntime: { dispatchSystemAction } as unknown as ExperienceCommandComposition['pluginRuntime'] });
+    const rejected = [...args];
+    rejected[index] = value;
+    await expect(test.parse(...rejected)).rejects.toMatchObject({ code: 'commander.invalidArgument' });
+    expect(dispatchSystemAction).not.toHaveBeenCalled();
+    expect(test.printed()).toBe('');
+  });
+
+  it.each([{ jobId: sourceRequestKey }, { sourceRequestKey: receipt.jobId }, { scope: 'github:other/project' }, { evidenceDigest: 'invalid' }])(
+    'rejects an unbound receipt %j without printing it', async override => {
+      const dispatchSystemAction = vi.fn().mockResolvedValue({ ...receipt, ...override });
+      const test = learningFixture({ pluginRuntime: { dispatchSystemAction } as unknown as ExperienceCommandComposition['pluginRuntime'] });
+      await expect(test.parse(...args)).rejects.toThrow('Learning replay failed');
+      expect(test.printed()).toBe('');
+    });
+});
+
 describe('execution review', () => {
   const reviewOutput = { scope, runId: 'source-run', requestKey: 'a'.repeat(64),
     processing: { requestKey: 'a'.repeat(64), outputDigest: 'd'.repeat(64), candidateIds: ['b'.repeat(64)], warnings: [] },
@@ -1098,6 +1131,31 @@ describe('read-only learning governance', () => {
     expect(test.query).not.toHaveBeenCalled();
     expect(runtime.learningDirectory).not.toHaveBeenCalled();
     expect(JSON.parse(test.printed())).toEqual(command === 'inspect' ? test.proposal : command === 'jobs' ? cliJobs(test.state.jobs) : test.state.candidates);
+  });
+
+  it.each([false, true].flatMap(foreign => [
+    { foreign, artifact: false }, { foreign, artifact: true },
+  ]))('projects a scoped receipt (foreign: $foreign, artifact: $artifact)', async ({ foreign, artifact }) => {
+    const dispatchSystemAction = vi.fn();
+    const pluginRuntime = { dispatchSystemAction } as unknown as NonNullable<ExperienceCommandComposition['pluginRuntime']>;
+    const test = learningFixture({ pluginRuntime });
+    const receipt = { kind: 'tool', scope: foreign ? `${scope}-foreign` : scope, candidateId: test.proposal.id,
+      candidateVersion: 1, validatedVersion: 2, candidateDigest: test.proposal.digest, evidenceDigest: test.proposal.evidenceDigest,
+      checkerId: 'behavior', executionId: 'e7669c6b-d9af-4a4d-9444-a98fad93062e', receiptDigest: 'a'.repeat(64),
+      repositoryDigest: 'b'.repeat(64), commit: 'c'.repeat(40), artifactPath: 'tools/verify.mjs', artifactDigest: 'd'.repeat(64),
+      originalArtifactDigest: null, ...(artifact ? { source: 'export default 42;' } : {}) };
+    dispatchSystemAction.mockResolvedValue({ ...receipt, configurationFile: '/private/checker.json' });
+    const result = test.parse('inspect', test.proposal.id, '--scope', scope, artifact ? '--proposal-artifact' : '--proposal-receipt', '--json');
+    if (foreign) {
+      await expect(result).rejects.toThrow(artifact ? 'Validated proposal artifact unavailable in scope' : 'Proposal validation receipt unavailable in scope');
+      expect(test.printed()).toBe('');
+    } else {
+      await result;
+      expect(JSON.parse(test.printed())).toEqual(receipt);
+    }
+    expect(dispatchSystemAction).toHaveBeenCalledOnce();
+    expect(dispatchSystemAction).toHaveBeenCalledWith('learning.proposal.receipt', { scope, candidateId: test.proposal.id, ...(artifact ? { artifact: {} } : {}) });
+    expect(test.query).not.toHaveBeenCalled();
   });
 
   it.each(['jobs', 'candidates'])('filters %s to the exact scope before sorting and pagination', async command => {

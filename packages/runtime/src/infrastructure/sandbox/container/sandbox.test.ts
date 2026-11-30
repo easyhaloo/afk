@@ -8,6 +8,7 @@ import { CodexProvider } from '../../../domain/agents/codex.js';
 import { ClaudeCodeProvider } from '../../../domain/agents/claude-code.js';
 import type { AgentStartOptions } from '../../../domain/agents/types.js';
 import { collectAgentTelemetry } from '../../observability/agent-telemetry.js';
+import { getAfkResourceRegistry } from '../../runtime/resource-registry.js';
 import { ContainerAgentExecution, ContainerSandbox } from './sandbox.js';
 import type { ContainerCreateOptions, ContainerEngine, ContainerProvider } from './types.js';
 
@@ -45,6 +46,34 @@ async function files(engine: ContainerEngine = 'docker') {
     },
   };
 }
+
+describe.each(['docker', 'podman'] as const)('container cleanup / %s', engine => {
+  it('shares a failed close, tracks the container until retry, and closes it only once', async () => {
+    const { root, provider } = await files(engine);
+    const sandbox = new ContainerSandbox({ worktreePath: root, image: 'test', user: '1000:1000' });
+    const remove = vi.fn<Parameters<ContainerProvider['remove']>, ReturnType<ContainerProvider['remove']>>()
+      .mockRejectedValueOnce(new Error('engine unavailable'))
+      .mockResolvedValue(undefined);
+    provider.create = async ({ name }) => ({ id: 'container', name, engine });
+    provider.remove = remove;
+    sandbox.bindProvider(provider);
+    await sandbox.createContainer();
+    const registry = getAfkResourceRegistry();
+
+    const closes = await Promise.allSettled([sandbox.close(), sandbox.close()]);
+    expect(closes).toEqual([
+      { status: 'rejected', reason: new Error('engine unavailable') },
+      { status: 'rejected', reason: new Error('engine unavailable') },
+    ]);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(registry.listActive(root)).toMatchObject([{ externalId: 'container', status: 'active' }]);
+
+    await sandbox.close();
+    await sandbox.close();
+    expect(remove.mock.calls).toEqual([['container', true], ['container', true]]);
+    expect(registry.listActive(root)).toEqual([]);
+  });
+});
 
 function nativeLines(name: 'cursor' | 'pi', root: string) {
   return name === 'cursor' ? [
@@ -104,10 +133,22 @@ async function containerHost(engine: ContainerEngine, name: 'cursor' | 'pi' | 'c
   const provider = name === 'cursor' ? new CursorProvider() : name === 'pi' ? new PiProvider() : new CodexProvider();
   const options = { sandbox, worktreePath, sessionId: 'logical', prompt: 'finish', generation: 1,
     signalType: 'goal_complete' as const, executionMode: 'batch' as const };
-  return { ...f, sandbox, start, provider, options, expectedCwd };
+  return { ...f, sandboxEngine: f.provider, sandbox, start, provider, options, expectedCwd };
 }
 
 describe.each(['docker', 'podman'] as const)('actual container path contract / %s', engine => {
+  it('rejects an interactive command before calling the engine', async () => {
+    const f = await containerHost(engine, 'pi', 'single');
+    try {
+      await expect(f.sandbox.startAgent({
+        command: { argv: ['sh', '-c', 'exit 0'] }, generation: 1, prompt: 'finish',
+        metadata: { provider: 'qualification-shell', transport: 'process' },
+        signalType: 'goal_complete', executionMode: 'interactive',
+      })).rejects.toThrow('container sandbox supports batch execution only');
+      expect(f.sandboxEngine.exec).not.toHaveBeenCalled();
+    } finally { await f.sandbox.close(); }
+  });
+
   describe.each(['cursor', 'pi', 'codex'] as const)('%s', name => {
     it.each(['single', 'nested', 'custom'] as const)('uses the %s execution cwd for commands, native identity and resume', async layout => {
       const f = await containerHost(engine, name, layout);

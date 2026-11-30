@@ -78,6 +78,42 @@ describe('shared validation configuration', () => {
     expect(module.validationConfigurationSchema.safeParse(v2(recoveryAsset(legacy))).success).toBe(true);
   });
 
+  it('includes the exact denied operation and target in the saved checker digest', async () => {
+    const module = await configuration();
+    const entry = asset();
+    const permissionDenial = { contractRevision: 'readonly-workspace-openat-v1', operation: 'openat-write',
+      target: '/workspace/guard', errno: 'EROFS' };
+    const configured = { ...experiment(), kind: 'permission-denied', input: 'Deny the declared permissions', callInput: '{}', permissionDenial };
+    const observer = `sha256:${'e'.repeat(64)}`;
+    type ExperimentFixture = Omit<typeof configured, 'permissionDenial' | 'callInput'>
+      & Partial<Pick<typeof configured, 'permissionDenial' | 'callInput'>>;
+    const save = (configuredExperiment: ExperimentFixture,
+      observerImageId = configuredExperiment.permissionDenial ? observer : undefined) => v2({ ...entry,
+      sandbox: { ...entry.sandbox, ...(observerImageId === undefined ? {} : { permissionObserverImageId: observerImageId }) }, semantic: { ...entry.semantic,
+      cases: [{ ...entry.semantic.cases[0], checkId: 'control-permission', experiment: configuredExperiment }] } });
+    const saved = save(configured);
+    expect(module.validationConfigurationSchema.parse(saved)).toEqual(saved);
+    const checkerDigest = (value: unknown) => createHash('sha256')
+      .update(canonicalLearningJson(module.validationConfigurationSchema.parse(value).checkers[0])).digest('hex');
+    expect(checkerDigest(saved)).not.toBe(checkerDigest(save({ ...configured, permissionDenial: { ...permissionDenial, target: '/workspace/other' } })));
+    expect(checkerDigest(saved)).not.toBe(checkerDigest(save(configured, image)));
+    const probe = { ...configured, callInput: undefined, permissionDenial: { ...permissionDenial, target: '/workspace', actor: 'isolation-probe' } };
+    expect(checkerDigest(saved)).not.toBe(checkerDigest(save(probe)));
+    expect(module.validationConfigurationSchema.safeParse(save({ ...probe, callInput: '{}' })).success).toBe(false);
+    expect(module.validationConfigurationSchema.safeParse(save(configured, 'observer:latest')).success).toBe(false);
+    expect(module.validationConfigurationSchema.safeParse(v2({ ...(saved.checkers[0] as typeof entry), sandbox: entry.sandbox })).success).toBe(false);
+    for (const target of ['/workspace', '/scratch/guard', '/workspace/../guard', '/workspace//guard', '/workspace/guard\n']) {
+      expect(module.validationConfigurationSchema.safeParse(save({ ...configured, permissionDenial: { ...permissionDenial, target } })).success)
+        .toBe(false);
+    }
+    for (const invalid of [{ ...configured, kind: 'normal' }, { ...configured, callInput: '' },
+      { ...configured, permissionDenial: { ...permissionDenial, operation: 'read' } }]) {
+      expect(module.validationConfigurationSchema.safeParse(save(invalid)).success).toBe(false);
+    }
+    expect(module.validationConfigurationSchema.safeParse(save({ ...configured, permissionDenial: undefined, callInput: undefined })).success)
+      .toBe(true);
+  });
+
   it('requires a helper only for cases with a recovery contract and preserves unbound legacy cases', async () => {
     const module = await configuration();
     const entry = recoveryAsset();
@@ -94,6 +130,25 @@ describe('shared validation configuration', () => {
     expect(semantics.prepareProposalExperiment('tool', 'asset.js', { id: 'behavior-1', kind: 'recovery',
       input: configured.input, expected: 'Candidate claim is not the oracle' }, configured))
       .toEqual({ status: 'unsupported', reason: 'recovery_contract_unavailable' });
+  });
+
+  it('binds stateless recovery without a helper and requires a valid read-only tool call', async () => {
+    const module = await configuration();
+    const configured = { ...experiment(), kind: 'recovery' as const, input: 'Retry after interruption', callInput: '{"key":"alpha"}',
+      statelessRecovery: { contractRevision: 'stateless-output-retry-v1', afterMs: 500 } };
+    const entry = (value: unknown) => v2({ ...recoveryAsset(value), sandbox: asset().sandbox });
+    expect(module.validationConfigurationSchema.parse(entry(configured))).toEqual(entry(configured));
+    for (const invalid of [{ ...configured, kind: 'normal' }, { ...configured, callInput: undefined },
+      { ...configured, callInput: 'invalid JSON' }, { ...configured, recovery: recoveryExperiment().recovery }]) {
+      expect(module.validationConfigurationSchema.safeParse(entry(invalid)).success).toBe(false);
+    }
+    const { prepareProposalExperiment } = await import('./proposal-semantics.js');
+    const check = { id: 'behavior-1', kind: 'recovery' as const, input: configured.input, expected: 'Retry' };
+    const toolSchema = { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] };
+    expect(prepareProposalExperiment('tool', 'asset.js', check, configured, toolSchema, 'none'))
+      .toMatchObject({ status: 'prepared', experiment: { argv: ['node', '/workspace/asset.js', configured.callInput] } });
+    expect(() => prepareProposalExperiment('tool', 'asset.js', check, configured, toolSchema, 'filesystem')).toThrow(/stateless/);
+    expect(() => prepareProposalExperiment('tool', 'asset.js', check, { ...configured, callInput: '{}' }, toolSchema, 'none')).toThrow(/schema/);
   });
 
   it('rejects malformed helper provenance identically in configuration and grant', async () => {
@@ -346,6 +401,13 @@ describe('shared validation configuration', () => {
     const parsed = (await configuration()).validationConfigurationSchema.parse(v2({ ...entry,
       semantic: { ...entry.semantic, cases: [{ ...entry.semantic.cases[0], experiment: control }] } }));
     expect(parsed.checkers[0]).toMatchObject({ semantic: { cases: [{ experiment: { input: control.input, callInput: control.callInput } }] } });
+    const schema = (await configuration()).validationConfigurationSchema;
+    const parseFixture = (fixture: object) => schema.safeParse(v2({ ...entry,
+      semantic: { ...entry.semantic, cases: [{ ...entry.semantic.cases[0], experiment: fixture }] } }));
+    expect(parseFixture({ ...control, controlFixture: 'stdout-pause-v1' }).success).toBe(true);
+    expect(parseFixture({ ...control, controlFixture: 'custom' }).success).toBe(false);
+    expect(parseFixture({ ...control, controlFixture: 'stdout-pause-v1', callInput: undefined }).success).toBe(false);
+    expect(parseFixture({ ...experiment(), controlFixture: 'stdout-pause-v1' }).success).toBe(false);
     for (const callInput of ['not JSON', '{"key":"alpha"}\0', '"' + 'x'.repeat(2048) + '"', JSON.stringify(Array.from({ length: 34 }).reduce(value => [value], [] as unknown[]))]) {
       expect((await configuration()).validationConfigurationSchema.safeParse(v2({ ...entry,
         semantic: { ...entry.semantic, cases: [{ ...entry.semantic.cases[0], experiment: { ...control, callInput } }] } })).success).toBe(false);

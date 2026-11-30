@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { FrozenExecutionResult } from '../../infrastructure/sandbox/container/frozen-execution.js';
+import { buildFrozenContext, captureFrozenInput } from '../../infrastructure/sandbox/container/frozen-input.js';
 import type { ProposalCheck } from './proposals.js';
 import { canonicalLearningJson } from './requests.js';
 
@@ -327,6 +331,97 @@ describe('proposal semantic observations', () => {
       .toMatchObject({ status: 'unsupported' });
   });
 
+  it('requires a schema-valid permission input and a bound witness, and treats zero matching writes as failure', async () => {
+    const module = await implementation();
+    const denied = { ...check, kind: 'permission-denied' as const, input: 'Deny the declared permissions' };
+    const configured = { ...experiment(), kind: denied.kind, input: denied.input, callInput: '{"key":"protected"}',
+      permissionDenial: { contractRevision: 'readonly-workspace-openat-v1', operation: 'openat-write',
+        target: '/workspace/guard', errno: 'EROFS' } };
+    const prepared = module.prepareProposalExperiment('tool', 'asset.js', denied, configured, inputSchema);
+    if (prepared.status !== 'prepared') throw new Error('Missing permission experiment');
+    expect(() => module.prepareProposalExperiment('tool', 'asset.js', denied, { ...configured, callInput: '{}' }, inputSchema))
+      .toThrow('does not satisfy tool input schema');
+    const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'permission-semantic-')));
+    try {
+      writeFileSync(join(temporary, 'asset.js'), '');
+      writeFileSync(join(temporary, 'guard'), 'protected');
+      const input = captureFrozenInput(temporary);
+      const baseImageId = `sha256:${'a'.repeat(64)}`;
+      const observerImageId = `sha256:${'b'.repeat(64)}`;
+      const imageId = `sha256:${'c'.repeat(64)}`;
+      const operationId = '61751660-93d2-4845-a877-65bd4351e3f4';
+      const containerId = 'd'.repeat(64);
+      const context = { operationId, containerId, options: { input, baseImageId, argv: prepared.experiment.argv, timeoutMs: 500,
+        permissionDenial: { target: configured.permissionDenial.target, observerImageId } } };
+      const execution = result();
+      const evidence: FrozenExecutionResult['evidence'] = { ...execution.evidence, operationId, containerId, imageId, baseImageId,
+        inputDigest: input.digest, contextDigest: buildFrozenContext(input, baseImageId, operationId).digest,
+        mechanism: 'docker-frozen-image', cwd: '/workspace', argv: [...execution.evidence.argv.slice(0, -1), configured.callInput],
+        policy: { ...execution.evidence.policy, id: containerId, operationId, imageId, status: 'exited', exitCode: 0 } };
+      const observe = (witness?: FrozenExecutionResult['evidence']['permissionDenial']) =>
+        module.observeProposalExperiment(prepared.experiment, { ...execution, evidence: { ...evidence, permissionDenial: witness } }, context);
+      const witness = { ...prepared.experiment.permissionDenial!, operationId, containerId, observerImageId, cgroupId: '123', deniedWrites: 1 };
+      expect(observe(witness)).toMatchObject({ passed: true, permissionDenial: witness });
+      expect(observe({ ...witness, deniedWrites: 0 })).toMatchObject({ passed: false, permissionDenial: { deniedWrites: 0 } });
+      expect(() => observe()).toThrow('requires a trusted operation witness');
+      for (const replaced of [{ ...witness, observerImageId: baseImageId }, { ...witness, containerId: 'f'.repeat(64) },
+        { ...witness, target: '/workspace/asset.js' }, { ...witness, deniedWrites: -1 }]) {
+        expect(() => observe(replaced)).toThrow('requires a trusted operation witness');
+      }
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
+  });
+
+  it('qualifies a read-only tool through a fixed isolation probe and a single kernel denial', async () => {
+    const module = await implementation();
+    const denied = { ...check, kind: 'permission-denied' as const, input: 'Deny the declared permissions' };
+    const permission = { contractRevision: 'readonly-workspace-openat-v1' as const, operation: 'openat-write' as const,
+      target: '/workspace', errno: 'EROFS' as const };
+    const configured = { ...experiment(), kind: denied.kind, input: denied.input,
+      permissionDenial: { ...permission, actor: 'isolation-probe' },
+      assertions: [{ id: 'exit', source: 'exit-code', expected: 0 }, { id: 'output', source: 'stdout', expected: '' }] };
+    const prepare = (candidate: unknown, effects = 'none') =>
+      module.prepareProposalExperiment('tool', 'asset.js', denied, candidate, inputSchema, effects);
+    expect(() => prepare(configured, 'filesystem')).toThrow('Invalid read-only tool isolation probe');
+    expect(() => prepare({ ...configured, callInput: check.input })).toThrow('Invalid read-only tool isolation probe');
+    expect(() => prepare({ ...configured, permissionDenial: { ...configured.permissionDenial, target: '/workspace/asset.js' } }))
+      .toThrow('Isolation probe must target the workspace directory');
+    const prepared = prepare(configured);
+    if (prepared.status !== 'prepared') throw new Error('Missing prepared isolation probe');
+    const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'isolation-probe-')));
+    try {
+      writeFileSync(join(temporary, 'asset.js'), 'throw Error("candidate should not run")');
+      const executionArgv = prepared.experiment.argv;
+      expect(executionArgv.slice(3)).toEqual(['--', permission.target]);
+      const input = captureFrozenInput(temporary);
+      const baseImageId = `sha256:${'a'.repeat(64)}`;
+      const observerImageId = `sha256:${'b'.repeat(64)}`;
+      const imageId = `sha256:${'c'.repeat(64)}`;
+      const operationId = '61751660-93d2-4845-a877-65bd4351e3f4';
+      const containerId = 'd'.repeat(64);
+      const context = { operationId, containerId, options: { input, baseImageId, argv: executionArgv, timeoutMs: 500,
+        permissionDenial: { target: permission.target, observerImageId } } };
+      const execution = result('');
+      const witness = { ...permission, observerImageId, operationId, containerId, cgroupId: '123', deniedWrites: 1 };
+      const policy = { ...execution.evidence.policy, id: containerId, operationId, imageId, status: 'exited' as const,
+        exitCode: 0, readOnlyRoot: true };
+      const evidence: FrozenExecutionResult['evidence'] = { ...execution.evidence, operationId, containerId, imageId, baseImageId,
+        inputDigest: input.digest, contextDigest: buildFrozenContext(input, baseImageId, operationId).digest,
+        argv: [...execution.evidence.argv.slice(0, 5), ...executionArgv], cwd: '/workspace', mechanism: 'docker-frozen-image',
+        policy, permissionDenial: witness };
+      const observe = (mutated = evidence, stdout = '') => module.observeProposalExperiment(prepared.experiment,
+        { ...execution, stdout, evidence: mutated }, context);
+      expect(observe()).toMatchObject({ passed: true, permissionActor: 'isolation-probe', permissionDenial: witness,
+        deliveredInputDigest: createHash('sha256').update(permission.target).digest('hex') });
+      for (const deniedWrites of [0, 2]) {
+        expect(() => observe({ ...evidence, permissionDenial: { ...witness, deniedWrites } })).toThrow(/trusted operation witness/);
+      }
+      expect(() => observe({ ...evidence, policy: { ...policy, readOnlyRoot: false } })).toThrow(/trusted operation witness/);
+      expect(() => observe({ ...evidence, argv: execution.evidence.argv })).toThrow(/input delivery/);
+      expect(() => observe(evidence, 'EROFS')).toThrow(/trusted operation witness/);
+      expect(() => observe({ ...evidence, permissionDenial: undefined })).toThrow(/trusted operation witness/);
+    } finally { rmSync(temporary, { recursive: true, force: true }); }
+  });
+
   it.each(['cancellation', 'timeout'] as const)('requires actual host %s control rather than a printed claim', async kind => {
     const module = await implementation();
     const controlled = { ...experiment(), kind, callInput: check.input, control: { kind, afterMs: 10 }, assertions: [
@@ -338,6 +433,24 @@ describe('proposal semantic observations', () => {
       control: { kind, afterMs: 10, outcome: 'triggered', trigger: kind === 'timeout' ? 'host-deadline' : 'host-cancellation', signal: 'SIGKILL',
         operationId: 'owned-operation', containerId: 'owned-container', exitCode: 137, runningObservedMs: 1, triggeredMs: 12, terminatedMs: 13 } } };
     expect(module.observeProposalExperiment(prepared.experiment, execution).passed).toBe(true);
+    const withPause = { ...controlled, controlFixture: 'stdout-pause-v1' };
+    const prepareWithPause = (effects: 'none' | 'filesystem') => module.prepareProposalExperiment(
+      'tool', 'asset.js', { ...check, kind }, withPause, inputSchema, effects);
+    expect(() => prepareWithPause('filesystem')).toThrow(/read-only tool control fixture/);
+    const paused = prepareWithPause('none');
+    if (paused.status !== 'prepared') throw new Error('Missing prepared pause experiment');
+    expect(paused.experiment.argv).toEqual(module.statelessInterruptionArgv(prepared.experiment.argv));
+    const evidence = { ...execution.evidence, argv: [...execution.evidence.argv.slice(0, 5), ...paused.experiment.argv] };
+    const context = { operationId: evidence.operationId, containerId: evidence.containerId,
+      options: { input: captureFrozenInput(realpathSync(import.meta.dirname), { paths: [] }),
+        baseImageId: `sha256:${'a'.repeat(64)}`, argv: paused.experiment.argv, timeoutMs: 100, control: paused.experiment.control } };
+    expect(() => module.observeProposalExperiment(paused.experiment, { ...execution, evidence })).toThrow(/trusted execution context/);
+    expect(module.observeProposalExperiment(paused.experiment, { ...execution, evidence }, context)).toMatchObject({
+      passed: false, controlFixture: { revision: 'stdout-pause-v1', outputPaused: false },
+    });
+    expect(module.observeProposalExperiment(paused.experiment, { ...execution, evidence, stderr: 'AFK_STATELESS_OUTPUT_READY\n' }, context)).toMatchObject({
+      passed: true, controlFixture: { revision: 'stdout-pause-v1', outputPaused: true },
+    });
     for (const change of [{ operationId: 'foreign' }, { containerId: 'foreign' }, { afterMs: 9 }, { triggeredMs: 2 }, { terminatedMs: 0 }, { triggeredMs: NaN }]) {
       expect(() => module.observeProposalExperiment(prepared.experiment, { ...execution, evidence: { ...execution.evidence,
         control: { ...execution.evidence.control!, ...change } as FrozenExecutionResult['evidence']['control'] } })).toThrow(/control/i);

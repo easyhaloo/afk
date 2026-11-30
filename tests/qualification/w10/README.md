@@ -5,9 +5,9 @@
 | 证据等级 | 行数 | 判定依据 |
 | --- | ---: | --- |
 | `account` | 6 | 有真实账户侧操作或用户收件记录，含 GitHub 工单查询和 [Codex 开发与独立 QA](agent-codex.md) |
-| `service` | 20 | 有独立工具进程、引擎、接收服务或远端主机的回执，含[JumpServer](jumpserver.receipt.json)、[Pi 本地推理](pi-local-inference.receipt.json)、[Podman](podman-native.md)、[知识库](knowledge-base-meili.md)、[OAuth 客户端授权](oauth/README.md)、[OIDC 令牌交换](oidc-keycloak.md)、[Grafana 报告读回](report-platform.md)、[Kubernetes Exec](kubernetes-exec.receipt.json)及[共享挂载工作区](mounted-workspace.receipt.json) |
-| `native` | 14 | 产品实际驱动本机进程、Git、时钟、事件文件或[隔离钥匙串](system-keychain.md)，可核对效果 |
-| `local` | 9 | 本地实现的文件、规则、映射或检索断言通过 |
+| `service` | 21 | 有独立工具进程、引擎、接收服务或远端主机的回执，含[JumpServer](jumpserver.receipt.json)、[Pi 历史本地推理回执](pi-local-inference.receipt.json)、[Podman](podman-native.md)、[知识库](knowledge-base-meili.md)、[OAuth 客户端授权](oauth/README.md)、[OIDC 令牌交换](oidc-keycloak.md)、[Grafana 报告读回](report-platform.md)、[Kubernetes Exec](kubernetes-exec.receipt.json)及[共享挂载工作区](mounted-workspace.receipt.json) |
+| `native` | 16 | 产品实际驱动本机进程、Git、时钟、事件文件或[隔离钥匙串](system-keychain.md)，可核对效果 |
+| `local` | 6 | 本地实现的文件、规则、映射或检索断言通过 |
 | `partial` | 0 | 有关联的真实操作，仍缺本行目标入口的直接回执 |
 | `fixture` | 6 | 证据止于替身、合成输入或模拟服务，目标集成待验 |
 
@@ -15,7 +15,23 @@
 
 ## 核对行清单与历史用例
 
+本地模型验收入口已退役。下文的本地推理回执及桌面回执仅保留为历史证据。
+
 2026-11-22，从仓库外安装 macOS arm64 CLI 0.2.189，通过 `plugin configure context.retrieval --builtin --file` 导入三份真实 Markdown 摘录。相同输入在 0.2.188 被配置校验拒绝。修复后通过 `plugin invoke context.provider context.retrieval gather --input <文件> --json` 查询工作项关系、PRD 基线和中文桌面设计，分别命中预期首条来源，分数为 2、3、2，正文与输入逐字一致（去除首尾空白）。未命中查询返回 `[]`。同一安装版通过 17 项上下文与记忆回归。归档 SHA-256 为 `889fd413a8fe55f8e73fa7cfb1a15ea01e50d1017bec802c8cd7b643728e6bdf`，语料 SHA-256 为 `7576d829b54de19576d98942c96c0a810890541990c2eede780c12715ac814d7`。
+
+macOS arm64 的 `0.2.224` 离线安装版在 `6198fbbe` 的 27 篇 ADR 和 10 段中文文档上复验。12 条查询各指定一个预期来源。Top-1 为 2/12，Top-5 为 5/12。6 条英文查询的预期来源均未进入前五。所有返回片段保留配置正文，遵守 5 条上限，无匹配对照返回 `[]`。0.2.224 按词项的子串出现次数排序，常见词可以反复推高长文档的分数。[查询及排序回执](retrieval-ranking.receipt.json)
+
+从仓库根运行 `node tests/qualification/w10/retrieval-ranking.mjs "$PWD" <0.2.224归档目录>` 可重放。归档目录包含对应平台的压缩包、校验文件和 `install.sh`。
+
+同一安装包和语料上的第二组查询在运行前已固定预期来源。12 条查询中，预期来源排名首位 **4/12**，进入前五 **6/12**（英文 2/6，中文 4/6）。无匹配对照返回 `[]`，两次重放回执逐字节一致。在原命令末尾追加 `tests/qualification/w10/retrieval-ranking.holdout.json` 可复跑。每条查询只标注了一个预期来源，数字衡量的是这个来源的排名。[固定查询集](retrieval-ranking.holdout.json) · [回执](retrieval-ranking.holdout.receipt.json)
+
+macOS arm64 离线安装的 `0.2.225` 候选（`6d6263b8`）优先排列命中不同查询词更多的文档。原始组首位由 2/12 提升到 7/12，前五由 5/12 提升到 12/12。第二组首位由 4/12 提升到 5/12，前五由 6/12 提升到 10/12。两版共同返回的片段分数一致，两组无匹配对照均为空。第二组候选回执两次重放逐字节一致。正式发布版和目标部署待复验。[候选对比回执](retrieval-ranking.candidate.receipt.json)
+
+在 `6198fbbe` 冻结的 58 份未归档 Markdown 上，16 条中英文查询各有一个指定来源。macOS arm64 的 `0.2.224` 本地离线制品（`6198fbbe`）首位 0/16、前五 1/16，`0.2.225` CI 制品（`6d6263b8`）首位 1/16、前五 5/16。候选有 13/16 条的首位来自实施计划目录。切成 1,098 个标题段后，候选首位 0/16、前五 4/16。三组无匹配对照均返回空结果。 [冻结查询](retrieval-ranking.expanded.json) · [制品、语料清单散列及排名回执](retrieval-ranking.expanded.receipt.json)。全篇复跑在第二组命令的归档目录和查询集对应替换后，于末尾传入版本及 `expanded`。
+
+`0.2.226`（`62567ca5`）按词项文档频率和文章长度调整排序。在同一 58 份文档上，扩展集首位由 1/16 升至 6/16，前五由 5/16 升至 12/16。调参前固定的第二组 10 条查询，首位由 2/10 升至 3/10，前五由 8/10 升至 10/10。两组本地回执分别逐字节复现，macOS arm64 CI 安装版重现所有排序和分数。两组版本共同返回的片段分数一致。37 份片段上较早两组的前五仍为 12/12、10/12，四组无匹配对照均为空。四平台通过离线安装、升级和回退验证。正式发布与目标部署待复验。 [留出查询](retrieval-ranking.expanded-holdout.json) · [排序、制品和回放回执](retrieval-ranking.normalized.receipt.json) · [打包验证](https://github.com/easyhaloo/afk/actions/runs/45819678954)。留出组使用同一 `expanded` 命令，替换查询文件。
+
+macOS arm64 的 `0.2.228` CI 安装版（`234e312b`）复跑四组共 50 条标注查询和四条无匹配对照。四组的来源顺序、分数和排名与 `0.2.226` 对照一致，无匹配结果均为空。Top-5 从历史组、37 篇留出组、扩展组到 58 篇留出组分别为 12/12、10/12、12/16、10/10。同一安装版通过 `local-artifact-audit.mjs` 核对报告和证据包的事件绑定及导出摘要，通过 `local-logs.mjs` 验证日志目录失效与恢复后的时间线。正式发布版和目标部署仍待复验。 [CI 归档绑定与回执](ci-0228-local.receipt.json)
 
 2026-11-21，使用 macOS arm64 的 `0.2.182` 安装包分别从真实 GitHub 和 GitLab 账户执行 `tracker.provider getIssue`。独立的 `gh` 和 `glab` 查询与 AFK 返回的编号、标题、状态和 URL 一致。GitLab 回环服务在写标签前返回一次 HTTP 409。另一个 CLI 进程重试成功，服务端共应用一次写入，读回确认目标标签及原有无关标签。真实服务上的写回恢复仍待验。Cursor 原生只读批处理和 AFK 的本地 Sandbox 入口均返回 `Authentication required`，没有产出原生会话事件。[Tracker 回执](tracker-182.receipt.json)
 
@@ -87,13 +103,15 @@ macOS arm64 安装版 `0.2.176` 经 Docker Desktop Linux VM 中的 Nginx 向 Ope
 
 同一安装包的本地审计重放通过 3 项。两项双仓门禁用例通过 `observe verify` 校验事件链，用 `observe replay --json` 重放，并和原运行视图核对工单、序列及状态。拒绝用例停在 `failed`，两个远端保持原引用。放行用例读回两个远端公布的提交，重放停在 `awaiting_human` 的 `merge:2`，与末事件一致。第三项独立检查核对失败事件绑定的验证证据。场景使用真实 Git 仓库、回环 Tracker 和脚本 Agent。将 `AFK_E2E_CLI_ENTRY` 指向仓库外安装的 `dist/index.js` 后，可运行 `pnpm exec vitest run tests/e2e/repository-verification-{batch,replay}.test.ts` 复验。同一安装包也复验了开发等待人工合并、冲突修复成功及成功复盘预览三个状态。参见 [W07 三套模板](../w07/README.md)。
 
-macOS arm64 仓库外安装版 `0.2.174` 通过 Local Sandbox 启动 OpenCode `2.2.7` 独立进程和私有 server，推理由回环 Ollama 的 Qwen3.5-2B 执行。两个批处理用例的会话 ID、最终结构化输出、正常退出和累计用量均与 OpenCode 原生导出一致。读文件用例返回正确答案 `41`，实际读取两次，未满足一次读取的断言。直接作答用例尝试了被拒绝的 `skill` 调用，答案也未满足固定模板。取消用例在生成出现增量后中断，CLI 和 server 在 Sandbox 关闭前退出，旧句柄返回 `404 SANDBOX_MISSING`。严格批处理为 0/2，取消为 1/1。[复跑脚本](opencode-local-inference.py) · [安装包与结果回执](opencode-local-inference.receipt.json)
+macOS arm64 仓库外安装版 `0.2.174` 通过 Local Sandbox 启动 OpenCode `2.2.7` 独立进程和私有 server，推理由回环 Ollama 的 Qwen3.5-2B 执行。两个批处理用例的会话 ID、最终结构化输出、正常退出和累计用量均与 OpenCode 原生导出一致。读文件用例返回正确答案 `41`，实际读取两次，未满足一次读取的断言。直接作答用例尝试了被拒绝的 `skill` 调用，答案也未满足固定模板。取消用例在生成出现增量后中断，CLI 和 server 在 Sandbox 关闭前退出，旧句柄返回 `404 SANDBOX_MISSING`。严格批处理为 0/2，取消为 1/1。[安装包与结果回执](opencode-local-inference.receipt.json)
 
 macOS arm64 仓库外安装版 `0.2.176` 使用 OpenCode `2.2.7` 与隔离回环 Ollama 的 `qwen3.5:4b`，严格批处理通过 2/2。`--template` 显式禁用模型工具，`--read` 观察到恰好一次成功读取。两项均返回 `41`，原生会话、退出状态及累计用量与 AFK 记录一致。[批处理回执](opencode-batch-176.receipt.json)
 
 同宿主安装版 `0.2.180` 经真实 OpenCode、本地模型、真实双仓 Git 和回环 GitLab Tracker 运行 `issue-implementation`。实施与只读验证使用独立会话配置。首次独立 QA 的原生回复多出一个 JSON 右花括号，严格解析返回 `MISSING_RESULT` 并保留含未发布提交的 QA 工作树。批处理提示加入显式的 JSON 闭合检查后，使用同一驱动和模型复跑，实施、需求核验、独立 QA 均通过，三条会话 ID 与含缓存的用量匹配原生记录。CLI 退出 0，两个工作分支读回预期字节，两个 `main` 保持原提交，审计链有效，运行停在 `awaiting_human` 的 `merge:2`，工作树及 claim 均归零。目标 GitLab 账户和其他宿主待验。[双仓回执](opencode-managed-180.receipt.json)
 
 安装版 0.2.170 在 macOS arm64 上驱动原生 Copilot CLI 和本地 Ollama。首次在 90 秒内未观察到取消前的文本增量。第二次回答 `16 + 22 = 38`，原生会话、输入 13,326 和输出 49 token 均与 AFK 匹配。下一段生成出现文本增量后，AFK 中断执行，进程在 Sandbox 关闭前退出。账号托管推理及完整工单待验。[两版安装包回执](copilot-local-inference.receipt.json)
+
+Linux arm64 的 `0.2.227` CI 安装版通过真实回环 OpenSSH 验证主机发现、正常输出及退出 `42` 的 stdout 和 stderr。客户端 `--timeout 1s` 返回 `unreachable` 后，远端命令仍写出了完成标记。需要限制远端执行时，在目标主机使用其执行期限工具，并独立观察进程和完成标记。此次夹具使用 GNU `timeout`，返回 `124`，远端 shell 已退出且完成标记未出现。下一次调用成功。[SSH 验收回执](ssh-timeout.receipt.json)
 
 仓库外安装的 0.2.169 复验了两种 `jms` 的发现结果。SSH 型客户端列出 16 个资产，安装版 `afk host exec --provider jumpserver` 在唯一匹配的 Wiki 资产上运行 `echo`，返回本次随机标记及退出码 0。OpenAPI 型客户端的资产发现返回退出码 1。[安装版回执](jumpserver.receipt.json)
 
@@ -107,7 +125,7 @@ macOS arm64 仓库外安装版 `0.2.176` 使用 OpenCode `2.2.7` 与隔离回环
 
 Pi 1.5.2 的 `pi auth check --provider anthropic --no-refresh` 返回 `not_ready`。使用 Anthropic 时可通过 `pi auth login anthropic` 配置。
 
-安装版 0.2.168 经 Local Sandbox、Pi 1.5.2 和临时 Ollama 服务运行 Qwen3.5-2B。Pi 正确回答随机算术题，AFK 会话 ID 与 Pi 原生记录一致，输入 513、输出 80、合计 593 token，工具调用为零。加 `--cancel` 可复验流式输出中的取消。同版本 macOS arm64 CI 发行包复验时，Pi 在关闭 Sandbox 前退出，关闭后原句柄返回 `404 SANDBOX_MISSING`。云端 `wiscode-aiproxy` 的独立请求曾返回 HTTP 402。[复跑脚本](pi-local-inference.py) · [推理回执](pi-local-inference.receipt.json) · [取消回执](pi-local-cancel.receipt.json) · [云端回执](agent-pi.receipt.json)
+安装版 0.2.168 经 Local Sandbox、Pi 1.5.2 和临时 Ollama 服务运行 Qwen3.5-2B。Pi 正确回答随机算术题，AFK 会话 ID 与 Pi 原生记录一致，输入 513、输出 80、合计 593 token，工具调用为零。同版本 macOS arm64 CI 发行包复验时，Pi 在关闭 Sandbox 前退出，关闭后原句柄返回 `404 SANDBOX_MISSING`。云端 `wiscode-aiproxy` 的独立请求曾返回 HTTP 402。[推理回执](pi-local-inference.receipt.json) · [取消回执](pi-local-cancel.receipt.json) · [云端回执](agent-pi.receipt.json)
 
 2026-11-20，安装版 0.2.162 通过 `plugin invoke repository.provider special-git-backend run` 驱动独立 Git 命令后端。首次执行因动作查询失败而清理工作树，裸仓库只有 `main`。同一 runId 重试后，裸仓库的 `review` 指向 `9e3aabe46203670a9a56bf61b08e2ac61ce91e92`，读回 `parcel.txt` 的内容为 `ready for review`。基线 `main` 仍指向 `d7e85a8f44cb3bb06a302f3b8c970e37176adeea`，临时工作树已移除。运行 `python3 tests/qualification/w10/special-git-backend.py <安装版 CLI 可执行文件>` 可在独立临时仓库复验。
 
@@ -127,6 +145,8 @@ Linux 桌面通知的安装验收通过 Docker 将 `notify-send` 的参数原样
 
 同日使用 Release CLI `44790689971` 的 macOS arm64 `0.2.182` 安装包复验。CLI 返回 `delivered: true`。主显示器右上角的 14 帧均未匹配本次随机标题与正文，采样结束后检查到桌面锁定。解锁后的展示验收仍开放。[macOS 展示采样回执](desktop-notify-darwin-182.receipt.json)
 
+2026-11-29 使用 CI `46143005521` 的 macOS arm64 `0.2.227` 在解锁的 macOS 15.2 上试验两次。CLI 均退出 0 并返回 `delivered: true`，主显示器右上角分别采样 29 帧和 23 帧，均未检出标记。首次通知中心 AX 查询在约五分钟后未检出标记。第二次在隔离安装期间打开通知中心，调用开始后 12.846 秒的屏幕 OCR 仍未检出。在同一桌面会话绕过 AFK 直接运行系统 `osascript` 作为对照，命令也退出 0，14 帧横幅和约 7.5 秒后的通知中心采样均未检出合成标记。正式展示验收需在 macOS 和 Windows 上分别观察到标记横幅或通知中心条目，绑定正式制品并登记 CLI 回执。[试验与对照回执](desktop-notify-darwin-227.receipt.json)
+
 ```sh
 docker build -t w10-notifier-qual:local - <<'DOCKER'
 FROM node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
@@ -145,15 +165,17 @@ W10_AUDIT_DIR="$A" node_modules/.bin/tsx tests/qualification/w10/check.mjs
 jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidence-index.json"
 ```
 
-`audit_cases` 的 I/N/S 加数字均为 `installedPassedCases` 键，`resultPath` 相对原验证工作树。`—` 表示原审计未列该行的安装用例。脚本逐行核对 case ID、索引状态及 `provider-matrix.json` 的 SHA-256。11 月 13 日的 Repository 接线结论由后续 [R] 更新。
+`audit_cases` 的 I/N/S 加数字均为 `installedPassedCases` 键，`resultPath` 相对原验证工作树。`—` 表示原审计未列该行的安装用例。脚本检查 `provider-matrix.json` 的 SHA-256，并按测试文件和完整用例名逐条核对原始 Vitest 报告中的通过状态。使用独立归档时，将 `W10_REPORT_ROOT` 指向保留了 `resultPath` 相对目录结构的归档根。11 月 13 日的 Repository 接线结论由后续 [R] 更新。
 
 用 `uv run --no-project --with boto3==1.44.7 -- python tests/qualification/w10/object-storage-presigned.py <MinIO 可执行文件> <安装包内 artifacts.js 路径> --cli <安装后的 afk>` 复跑预签名上传。脚本使用 CLI 配置环境引用并发起 PUT，独立读回对象。省略 `--cli` 可单独验证 Runtime URL resolver。
+
+复跑 CI 归档时，安装命令同时设置临时 `AFK_HOME` 和临时 `--prefix`，确保解包后的 `artifacts.js` 与 `afk` 来自本次隔离安装。`0.2.227`（`0f29c65ef3a2c87f5785131e6301feb0d3dda27a`）macOS arm64 CI 归档的 SHA-256 是 `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`。Apache 2.4.62 WebDAV 两轮均记录 `PUT 201`、重启后 `GET 200`、拒绝覆盖 `PUT 403` 和再次 `GET 200`，三个存储与读回摘要均匹配 4,099 字节输入。MinIO 的 `RELEASE.2025-04-22T22-12-26Z` 使用 [GitHub 发布页](https://github.com/minio/minio/releases/tag/RELEASE.2025-04-22T22-12-26Z) 中校验过的 Darwin arm64 可执行文件。CLI 用有效签名上传，过期后退出 1 并报告 403。Runtime 独立确认服务端返回 `AccessDenied` 和过期信息。拒绝后独立读回原始字节，返回 URI、CLI 输出及本地配置记录均未出现签名。正式分发归档和获准目标对象存储需复验写入授权、拒绝和独立读回。
 
 | 引用 | 相对定位 | 核对内容 |
 | --- | --- | --- |
 | [OIDC] | [脚本说明](oidc-keycloak.md) · [脱敏回执](oidc-keycloak.receipt.json) | 0.2.159 经 Keycloak 交换凭据后上传报告。显式撤销后，报告服务在令牌到期前 15 秒返回 401，随后新交换成功。另有禁用目标客户端以及自然到期的独立用例。 |
 | [PUT] | `python3 tests/qualification/w10/object-storage.py release/cli` · [MinIO 脚本](object-storage-presigned.py) · [Runtime 回执](object-storage-presigned.receipt.json) · [CLI 回执](object-storage-presigned-cli.receipt.json) | Apache WebDAV 正常上传在重启后可读，拒绝覆盖后原内容完整。MinIO 上 0.2.180 Runtime 及 0.2.181 本地安装 CLI 均验证有效签名可上传，8 秒后返回 403。CLI 路径还核对输出和本地记录均无签名，独立读回 4,099 字节且摘要一致。 |
-| [SMTP] | `email-loopback.py`、`email-receipt.json` | 0.2.148 经 BusyBox sendmail 将测试邮件交给回环 SMTP；收端逐字节核对换行、点转义和信封地址 |
+| [SMTP] | [复跑脚本](email-loopback.py) · [0.2.227 两轮回执](email-227.receipt.json) · [0.2.148 回执](email-receipt.json) | macOS arm64 CI 安装版 `0.2.227` 两轮通过，每轮核对唯一邮件、信封、CRLF、前导点转义和收端正文。安装使用临时 `AFK_HOME` 和 `--prefix`，通过 `SENDMAIL_IMAGE` 和 `SMTP_IMAGE` 复用缓存夹具，两容器只共享回环 |
 | [ISSUE] | `issue-event.md`、`issue-event.receipt.json` | 本地 Gitea 直送三个签名事件；仅打开事件执行一次，重复投递复用原收据 |
 | [G] | `docs/architecture/plugins.zh.md` 的 Gmail OAuth 手工记录 | 2026-11-07 浏览器授权后 CLI 发信、Gmail API 接受、用户确认收到 |
 | [T] | `docs/guides/testing.zh.md` 的“插件矩阵与源码覆盖率” | 11-09 安装版 0.2.44 复验刷新、scope、身份与 discovery HTTP 200，发信次数为零。另有真实 Claude、Docker、认证 HTTP/Docker/Claude 和 SSH 的范围 |
@@ -162,13 +184,81 @@ jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidenc
 | [S] | `../../w11-skill01-consumer/plugin-architecture/.codex/validation/skill-01/REPORT.md` 及同目录 `consumer-4/{workflow,session,scored}.json` | OpenCode 独立进程、历史 edition 2、宿主评分。新候选有单独的门禁记录 |
 | [P] | `$O/docs/superpowers/plans/2026-11-09-session-distillation.zh.md` 的“安装版与真实复用” | #704 的误差由 4 mm 降至 0 mm，因受测与发布提交不同，产品拒绝显式采纳 |
 | [R] | `$O/.codex/validation/request-lifecycle-20261118/release-142.saPyl47d/{installed.log,batch-gate-rerun.log}` | 0.2.142 的 6 + 2 项覆盖真 Git、回环 Git HTTP、替身 Agent、双仓门禁和挂载工作区。见 `$O/tests/e2e/repository-{managed-local,managed-remote,verification-hook,verification-batch}.test.ts` |
-| [RC] | `$O/.codex/validation/remote-container-installed-20261118/attempt-zzvkne/events.ndjson` 的 `verdict` | 安装服务通过回环调用真实 Docker，最终 PASS，跨物理机部署待验 |
+| [RC] | [跨来宾机复跑](remote-container-guest.md) · [0.2.227 回执](remote-container-guest.receipt.json) | 独立 Colima 来宾机真实 Docker，401 零分配，断连失败后原句柄重连关闭，旧句柄 404，完整 ID 及标签无残留 |
 | [O] | [P] 同文“W10 真实本地 OTLP Collector” | 0.2.118 的 `collector-smoke-14750` 由官方 Collector 0.164.0 解码 span、Sum、Histogram，受管任务标记为 `not_claimed` |
-| [ES] | `sh tests/qualification/w10/evidence-store.sh "$(command -v afk)"` | macOS arm64 安装版 0.2.147 经独立 SQLite 进程写入并读取证据。单独的只读连接核对 115 字节和 SHA-256。范围外项目保留三个本地事件，向后端传输零字节。 |
+| [ES] | `sh tests/qualification/w10/evidence-store.sh <安装版CLI绝对路径> 0.2.227` | macOS arm64 与 Colima Linux arm64 安装版均经独立 SQLite 进程写入并读取证据，使用只读连接核对字节和摘要。范围外调用数为零。SQLite 写入损坏字节时，镜像记录失败，本地加密证据仍可读取。移除故障触发器后，新运行的镜像读回与本地证据一致。写入进程退出后，新进程通过 CLI 核对原时间线，并用只读 SQLite 连接与本地加密存储复验三条记录的字节和 SHA-256。 |
 | [E] | [P] 同文“W10 Evidence 安装版验收”，以及 `$O/.codex/validation/installed-learning-0.2.126.UJkt32/installed-observe-routing-validation.log` | 选择路由、回读、保全本地数据，后端为测试 Provider |
 | [U] | `../verification/runtime-suite.log` | 本表引用 `logger.test.ts` 的 9 项及 `knowledge-base-configuration.test.ts` 的 16 项 |
 
-## 本轮两项实测
+## D07 发布记忆安装复验
+
+2026-11-26，macOS arm64 预演安装版 CLI `0.2.223`（`a31e29b1`，归档 SHA-256 `a6a1a92fd18a47e39d2df08bc61ab52536a65fee090d6cb481b3d920a7745095`）使用合成证据、隔离知识库和确定性 Agent 传输通过 16/16。安装版验证、发布和 `ExperienceStore` 投影绑定来源、版本、证据与发布键。匹配的工作流收到经验和知识两个来源的引用。错误版本和否定适用性查询返回空。发布授权撤回后，`context.experience` 和 `context.knowledge` 均停止召回。`experience knowledge reconcile` 持久化撤回，恢复授权并重启后也没有召回。另一个用例在独立 QA 状态变化后撤回发布，旧采纳回执无法重放。
+
+从 `a31e29b1` 检出运行已存在的用例。`AFK_E2E_CLI_ENTRY` 指向 `0.2.223` 安装版解析后的 `dist/index.js`。
+
+```sh
+AFK_E2E_CLI_ENTRY=/absolute/path/to/dist/index.js pnpm exec vitest run --no-file-parallelism \
+  tests/e2e/plugin-learning-validation.test.ts tests/e2e/plugin-lesson-lifecycle.test.ts \
+  tests/e2e/w11/installed-lesson.test.ts
+```
+
+D07 的受管记忆走 `ExperienceStore`。同一安装版上，Pi 1.6.0 和 OpenCode 2.2.7 在两个独立工作项中分别原生读取了一次 `.afk/experience-context.md`。两次工具结果均含同一发布的经验与知识片段，两个会话都返回正确的合成恢复码。撤权对照在第三个独立工作项中清除了预置旧上下文，两路召回均未选中内容。Pi 的一次原生读取返回 `ENOENT`，会话以 `WITHDRAWN` 完成。重启和旧采纳回执拒绝见上面的确定性用例。目标部署待验。[D07 原生回执](lesson-publication-native.receipt.json)
+
+## 项目记忆安装复验
+
+`context.project-memory` 注册读取配置 JSON 的 `gather` 能力。AFK 的 CLI 和运行时没有调用 `remember()` 的生产接线，隔离复验中的写入由测试脚本直接调用。正式验收需要记录目标部署配置的文件、实际写入方和业务记录来源，再由已配置 Agent 在独立工作项中读回获准记录。
+
+2026-11-26，macOS arm64 离线预演安装版 CLI 0.2.223 通过项目记忆复验。12 个独立 Node 进程调用安装包内的 `ProjectMemoryProvider.remember()` 写入同一隔离项目，两个独立 CLI 进程均读回全部 12 条，未命中查询返回空列表。另两个独立进程各自运行安装版的 `WorkflowRunner`，通过 `integrations.contexts` 把 12 条记录及来源写入各自工作区，并在 Agent 派发时提供文件指针。确定性的 Agent 替身读回完整文件，两次运行都清理了上下文。停用插件后，CLI 返回 `Capability provider is not registered`，保留该选择的工作流在派发前失败，记忆文件字节保持一致。运行 `node tests/qualification/w10/project-memory-installed.mjs <安装版 CLI 入口>` 可复验。生产工作流写入接线及目标部署的消费待验。[回执](project-memory-installed.receipt.json)
+
+2026-11-29，macOS arm64 的 `0.2.227` CI 制品用同一脚本完成两轮隔离复跑。每轮 12 个并发写入全部保留，两次 CLI 查询和两个独立工作流各读回 12 条。未命中返回空列表，停用后查询被拒且工作流零派发，记忆文件保持原字节。两个工作流使用确定性 Agent 替身核对来源与正文。使用归档 SHA-256 确认制品，安装时设置临时 `AFK_HOME` 和 `--prefix`。运行 `plugin configure` 前还要设置独立临时 `HOME`。插件配置位于 `$HOME/.afk/plugins.yml`，单独设置 `AFK_HOME` 不会隔离它。运行前后核对用户配置摘要。
+
+同一 CI 制品经现有 HTTPS 路由驱动 Claude Code 2.1.332。两个独立工作项各用一个原生会话读取一次 `.afk/plugin-context.md`。校验器核对两份原生工具返回的字节、不同的 Claude 会话 ID 和 AFK run ID，以及只含计算结果 `1450` 的完成回执。两份上下文均已清理。停用对照零派发，未生成会话。复验只向 Agent 提供只读的合成工作项，明确要求完成回执的 `summary` 只包含十进制结果。正式分发归档、目标部署的 JSON 来源和业务记录仍待验。[0.2.227 回执](project-memory-227.receipt.json)
+
+2026-11-26 的历史 `0.2.224` 回执记录了 Pi 和 OpenCode 各读取一次同一条合成项目记忆并返回 `93`。停用对照在派发前失败。旧试验的本地推理配方已退役。[历史原生回执](project-memory-native.receipt.json)
+
+## 代码上下文安装复验
+
+2026-11-26，macOS arm64 本地离线安装版 CLI `0.2.224`（`6198fbbe`）验证 `context.code` 的默认根。两个独立进程各自创建真实 Git worktree，确定性 Agent 替身均从 `.afk/plugin-context.md` 读到各自工作树的内容。工作流只将文件指针交给 Agent，结束后清理上下文文件。显式 `config.root` 和独立 CLI 仍读取源检出。停用插件后，CLI 查询被拒，工作流在派发前失败。正式发布版和目标部署待验。[安装回执](code-context-installed.receipt.json)
+
+同一安装版用本地 Ollama 驱动 Pi 和 OpenCode。两个独立工作项和原生会话各读取一次 `.afk/plugin-context.md`，分别返回各自工作树的随机值。第三个独立会话验证显式根读取源检出。停用后工作流零派发，未产生原生会话，CLI 查询被拒。所有执行工作树均已清理。[双 Agent 原生回执](code-context-native.receipt.json)
+
+在 macOS arm64 上从 `6198fbbe` 构建 `0.2.224` 归档时，可使用 `pnpm release:cli --output <归档目录>`。将 `ARCHIVE` 设为归档的绝对路径，在本树根运行安装复验。标准输出为新的 JSON 回执。
+
+```sh
+node tests/qualification/w10/code-context-installed.mjs \
+  "$ARCHIVE" "$ARCHIVE.sha256" "$(dirname "$ARCHIVE")/install.sh"
+```
+
+2026-11-26，从同一源码提交构建 Linux arm64 `0.2.224` 并离线安装。UID `10001` 和 `10002` 共用 CLI 安装，各有独立 AFK profile 和权限为 `0700` 的工作区。两者分别读取自己的正文，拒绝相对或绝对跨根路径和直读符号链接，目录扫描排除链接。显式根指向另一用户的私有目录时，Linux 权限检查拒绝访问。恢复各自的根后，读取再次成功。[双用户回执](code-context-users.receipt.json)
+
+从仓库根运行。`PACKAGE_DIR` 为包含 `afk-linux-arm64.tar.gz`、校验文件和 `install.sh` 的绝对路径。先准备回执中固定的 ARM64 镜像，复验容器禁网且仅以只读方式挂载输入。
+
+```sh
+IMAGE=node@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34
+docker pull --platform linux/arm64 "$IMAGE"
+docker run --rm --pull=never --platform linux/arm64 --network none \
+  -v "$PWD/tests/qualification/w10/code-context-users.mjs:/check.mjs:ro" \
+  -v "$PACKAGE_DIR:/package:ro" "$IMAGE" \
+  node /check.mjs /package/afk-linux-arm64.tar.gz /package/afk-linux-arm64.tar.gz.sha256 /package/install.sh 0.2.224
+```
+
+2026-11-26，从 `6d6263b8` 构建的 CLI `0.2.225` 通过四平台 CI 离线打包验证。校验归档散列后，macOS arm64 复现两组排名，并确认 Pi、OpenCode 各读取一次本工作树中的上下文。固定根依然读取源检出，停用后零派发。禁网的 Linux arm64 和 x64 容器中，两个独立 UID 都能读取各自的工作区，跨根路径、符号链接直读和对方私有根访问均被拒绝。同一 macOS 归档在禁网环境用 `local-logs.mjs` 复验，CLI 时间线记录一次预期的日志写入失败，恢复后的事件链完整且无失败事件。正式发布和目标部署待验。[打包验证](https://github.com/easyhaloo/afk/actions/runs/45796167299) · [散列和验收回执](retrieval-ranking.candidate.receipt.json)
+
+macOS arm64 的 `0.2.226` CI 归档（`62567ca5`）通过同一原生复验。Pi 和 OpenCode 在两个独立工作项中各读取一次上下文并返回各自工作树的随机值。第三个会话读到固定根，停用对照为零派发。独立核验将三份原生读取结果与上下文文件逐字节比对，并确认文件和执行工作树清理。[归档及原生回执](code-context-native-0226.receipt.json)
+
+同一 CI 运行的 Linux arm64 和 x64 `0.2.226` 归档在禁网 Colima 容器中离线安装并各执行两次双用户复验。两名独立 UID 均能读取自己的工作区，跨根路径、符号链接直读及配置到对方私有根的访问均被拒绝。每个平台两次回执逐字节相同。正式发布和目标部署待验。[双平台回执](code-context-users-0226.receipt.json)
+
+## 合规规则发布阶段复验
+
+2026-11-26 在 macOS arm64 离线安装版 `0.2.224`（`6198fbbe`）中，确定性的 Agent 替身在写入两个仓库后，通过安装版 CLI 将匹配项目的规则从允许改为拒绝。两个场景均完成实现和验收检查。
+
+配置为 `tool.source.read` 的生命周期检查在 `before-publish` 读到拒绝。两个回环 Git 裸仓均仅保留原 `main`，`receive-pack` 和 MR 创建请求均为零。通用 `publish` 检查沿用运行启动时的规则，产生 8 次 `receive-pack` 请求和 1 次 MR 创建请求，停在人工合并状态。两个场景均由新进程重新评估并读到拒绝，运行审计完整。
+
+运行 `node tests/qualification/w10/compliance-publish.mjs <安装版 CLI 入口>` 可复验。目标部署的规则生效时点和通用发布撤权需求待确认。[安装版回执](compliance-publish.receipt.json)
+
+## Docker 容器补验
+
+macOS arm64 安装版 `0.2.215` 通过 `sandbox.docker` 启动隔离的本机 Docker `28.3.2` 容器。`docker top` 确认负载正在运行。手动中断发送 `SIGINT`，500 ms 后容器仍运行。`agent.wait` 触发 `SIGKILL` 并返回 `aborted`。关闭后旧句柄返回 `404 SANDBOX_MISSING`，独立 Docker 查询按完整 ID 确认容器移除，共通过 10 项检查，兜底清理数为零。[取消回执](docker-cancel.receipt.json)
 
 2026-11-19，Node 24.18.0。**[D]** 通过本机 Unix socket 连接 Docker 28.3.2，使用预存 Alpine。真实容器写 `/workspace/from-container.txt`，宿主读回 `hello`，1 项通过，27 项未选。**[J]** 本树 CLI 0.2.141 和 Git 2.53.0 检查两个真实临时仓库的别名、分支、提交及脏状态，1 项通过，100 项未选。
 
@@ -196,6 +286,16 @@ jq '.installedPassedCases.I108 | {suite,fullName,status,resultPath}' "$A/evidenc
 | [D] `$V/docker.log` | `3bcc0bc69c85a1c45a7406ce6631cc2c12fb1ec311ad0b755d7f829c30f7c42c` |
 | [J] `$V/git-final.log` | `89554fa2b730a2203b9a8db0a9fbe1fa3cc1874d0c4b7b691aba415d83163350` |
 | [J] 本树 `apps/cli/dist/index.js` | `0e93c41b8f53ebb7c3ac5a48fcaa67a715f8378a20f053931b7a5143c748ce4c` |
+
+## [R] 安装版测试运行器执行位置
+
+从归档提交检出测试树，若该提交尚无探针则应用测试补丁。运行 `AFK_E2E_CLI_ENTRY=<安装后的 afk> pnpm exec vitest run --no-file-parallelism tests/e2e/repository-verification-hook.test.ts tests/e2e/repository-managed-remote.test.ts`。探针用子进程的主机名和工作目录核对执行位置，并以启动计数核对缺失目录返回 `ENOENT` 且未启动子进程。内置 `test-runner` 由 CLI 宿主启动，使用调用进程可访问的目录。远程 Repository 的 mounted 用例验证挂载工作区的生命周期，handle-only 用例验证生命周期能力不足时在远端调用前拒绝。远程 Sandbox 内运行测试需要显式的远程执行入口和远端独立回执。
+
+2026-11-29，macOS arm64 CI 安装版 `0.2.227`（`0f29c65e`）通过原有 12 项和新增宿主探针。归档 SHA-256 为 `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef`。正式制品到位后，在目标项目复验测试通过、失败阻断发布以及执行位置。
+
+## [PSS] 安装版密钥扫描发布门禁
+
+沿用上节的归档提交和安装版，运行 `tests/e2e/repository-verification-hook.test.ts`。两组使用相同的双仓库夹具和显式 `files: ["shared.txt"]`，第二仓库提交同一份 16 字节的普通文本。只改变 `maxFileBytes`。`16` 允许两个仓库发布，第二仓库读回预期内容；`15` 在实施后阻止发布，两仓库引用不变，推送和 MR 请求均为零。两组审计链有效。macOS arm64 CI 安装版 `0.2.227` 的该套件 13/13 通过。正式制品到位后，在获准目标项目核对配置的文件范围和大小上限，再复跑发布门禁对照。
 
 ## [TS] 安装版静态扫描补验
 
@@ -230,6 +330,16 @@ browser="$HOME/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-
 bash tests/qualification/w10/browser-check.sh "$O/.codex/validation/request-lifecycle-20261118/release-142.saPyl47d/profile/bin/afk" "$browser" "$V"
 ```
 
+## 独立 Webhook 发送方复验
+
+2026-11-29，macOS arm64 CI 安装版 `0.2.227`（`0f29c65ef3a2c87f5785131e6301feb0d3dda27a`）在回环端口启动监听器。Colima Linux arm64 来宾机经 `host.lima.internal` 发送请求。正确的监听器令牌缺少 Webhook 签名时返回 401，队列为空且动作未执行。正确签名返回 202，CLI 独立读回一次 `delivered`，执行记录只含一条标记。监听器退出后用同一个 SQLite 队列重启。来宾机原样重投，HTTP 202 复用原 delivery ID，动作记录仍只有一条。[安装版回执](webhook-guest-227.receipt.json)
+
+复跑使用已有 Colima 来宾机、Python 3.11+、已安装的 AFK CLI 和匹配的归档。运行器核对归档 SHA-256 及五个已安装文件。核对 `@afk/runtime` 时，先解析安装目录中的 pnpm 符号链接，再用相对真实路径定位归档成员。配置和队列均在临时目录。目标部署复验使用正式制品和获准发送方。
+
+```sh
+python3 -B tests/qualification/w10/webhook-guest.py <已安装的-afk> <制品归档.tar.gz> <Colima-配置名>
+```
+
 ## [GP] 裸仓接收真实推送
 
 Git 2.39.5 向自建裸仓推送。验收脚本安装的 `post-receive` 钩子读取 Git 交给它的 `before after ref`，生成事件 ID，用一次性 HMAC 密钥向回环上的 AFK 0.2.142 `plugin listen` 投递。两次推送均先用错误签名得到 401，再用正确签名得到 202。原样重投得到同一 delivery ID 和 `duplicate=true`。
@@ -246,3 +356,51 @@ receipts=$(mktemp -d)
 node tests/qualification/w10/git-push.mjs "$(command -v afk)" "$receipts"
 git --git-dir="$(find "$receipts" -type d -name parcel.git)" show-ref --heads
 ```
+
+## [LP] 安装包依赖的许可证策略
+
+AFK `0.2.227` 的 macOS arm64 和 Colima Linux arm64 CI 安装包均绑定提交 `0f29c65ef3a2c87f5785131e6301feb0d3dda27a`。同一脚本读取安装包中 7 个直接第三方依赖的 `package.json`，两端清单摘要一致，声明均为 MIT。调用前后 npm 清单字节相同。
+
+| 对照 | 两端退出码 | 策略决定 |
+| --- | ---: | --- |
+| 工作区有清单，策略无显式许可证输入 | 1 | 拒绝，`no package license supplied` |
+| 显式传入清单声明，allowlist 为 MIT | 0 | 放行 |
+| 显式传入同一声明，allowlist 为 Apache-2.0 | 1 | 拒绝，`license is not allowlisted: MIT` |
+
+策略的输入来自 `context.license` 或配置 `licenses`。目标部署复验时，先确认审批使用的许可证清单来源，再把声明显式传给策略并核对允许和拒绝的发布结果。此夹具的覆盖范围是安装包中的直接第三方依赖。
+
+```sh
+python3 tests/qualification/w10/license-manifests.py /absolute/path/to/afk > license-manifests.json
+```
+
+| 平台 | 安装归档 SHA-256 | JSON 回执 SHA-256 |
+| --- | --- | --- |
+| macOS arm64 | `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef` | `6c46d8b80e414bf0a913c980f11cc5f6bed8c6de0e6b2b3b862a01856876d521` |
+| Colima Linux arm64 | `2f9da4f6952bd7ee3da2b9b03100cece263a59b2c5be3b64317649f1d1bf7628` | `80ce82ee5fcd50d878cbee76876ad6410128906446acdbd8c79aa2b0948aa178` |
+
+夹具 SHA-256 `fdfd7e55c6cd3157faee82048448853a9ee05b1c33da58886432b1c7479ed2f1`。
+
+## 发布阶段合规策略复验
+
+使用回环 Git 后端、合成 GitLab 和两个隔离裸仓。实施夹具通过 `afk plugin configure` 将同一项目的规则从 `allow` 改为 `deny`，写入成功后才返回。两个对照各把一个动作设为发布前必经的策略检查。独立 CLI 进程再次评估时均返回 `deny`。
+
+| 发布前检查的动作 | 当前进程结果 | 裸仓推送与合成合并请求 |
+| --- | --- | --- |
+| `tool.source.read` | 退出 1，审计状态 `failed` | 零 `receive-pack` 请求，零 MR，两个裸仓仅保留原 `main` |
+| `publish` | 退出 0，审计状态 `awaiting_human` | 观测到 Git `receive-pack`，创建 1 条 MR，两个裸仓的 `main` 未变 |
+
+两份审计链均有效。`tool.source.read` 重新读取规则，`publish` 使用当前进程启动时的规则。目标部署的 `publish` 运行中撤权要求仍需确认。
+
+从仓库根运行。先核对受信任归档的 SHA-256，再解包到临时目录，将路径指向解包后的 CLI。
+
+```sh
+pnpm exec tsx tests/qualification/w10/compliance-publish.mjs /path/to/afk/dist/index.js > compliance-publish.json
+```
+
+2026-11-29 在 macOS arm64 上执行上述对照。CLI 版本 `0.2.227`，CI 构建提交 `0f29c65ef3a2c87f5785131e6301feb0d3dda27a`。
+
+| 输入或结果 | SHA-256 |
+| --- | --- |
+| macOS arm64 归档 | `3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef` |
+| [验收脚本](compliance-publish.mjs) | `15d6a0752bbb87b91184196f53c5dc7ad445fa040944b4a61d2f07e5821c33c8` |
+| 初次 JSON 回执 | `20a6ff5971d1ce5d62ef13ec9abc7752dbab2ba520cee6cff5bb23412ae326d2` |

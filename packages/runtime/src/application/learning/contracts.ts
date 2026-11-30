@@ -72,9 +72,13 @@ export const evidenceRefSchema = z.object({
   authority: z.enum(['observed', 'declared', 'inferred']),
 }).strict();
 
+export const learningReplayRevisionSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+
 export const distillationRequestSchema = z.object({
   version: z.literal(1), scope: learningScopeSchema, sourceId: identity,
   sourceRunId: identity.optional(), workItemId: identity.optional(), evidenceDigest: digest,
+  candidateKind: z.enum(['skill', 'tool']).optional(),
+  replay: z.object({ sourceRequestKey: digest, revision: learningReplayRevisionSchema }).strict().optional(),
   analyzerVersion: identity, reason: z.enum(['completed', 'failed', 'repaired', 'correction', 'import']),
 }).strict().superRefine((value, context) => {
   if (value.workItemId === undefined) return;
@@ -134,7 +138,10 @@ export const candidateProposalSchema = z.discriminatedUnion('kind', [
     existingTools: strings, inputSchema: z.record(z.unknown()), outputSchema: z.record(z.unknown()),
     dependencies: strings, permissions: strings, timeoutMs: z.number().int().positive().max(120_000),
     sideEffects: z.enum(['none', 'filesystem', 'network', 'process', 'mixed']),
-    idempotency: text(2048), recovery: text(2048), source: text(24 * 1024),
+    idempotency: text(2048), recovery: text(2048),
+    source: z.string().max(24 * 1024).regex(/\S/u, 'Tool source must not be blank')
+      .refine(value => Buffer.byteLength(value, 'utf8') <= 24 * 1024, 'UTF-8 text exceeds limit')
+      .refine(value => !value.includes('\0'), 'NUL is not allowed'),
     tests: z.array(evaluationCase).min(3).max(12),
   }).strict() }),
 ]);
@@ -155,6 +162,8 @@ export function distillationKey(input: DistillationRequest): string {
   const request = distillationRequestSchema.parse(input);
   return createHash('sha256').update(JSON.stringify([
     request.scope, request.sourceId, request.evidenceDigest, request.analyzerVersion,
+    ...(request.candidateKind ? [request.candidateKind] : []),
+    ...(request.replay ? [[request.replay.sourceRequestKey, request.replay.revision]] : []),
   ])).digest('hex');
 }
 
@@ -166,6 +175,7 @@ export function parseDistillationOutput(input: unknown, source: DistillationRequ
   const available = new Set(evidence.map(entry => evidenceRefSchema.parse(entry).id));
   if (available.size !== evidence.length) throw new Error('Duplicate evidence IDs');
   for (const candidate of output.candidates) {
+    if (request.candidateKind && candidate.kind !== request.candidateKind) throw new Error('Candidate kind differs from request kind');
     if (candidate.applicability.project !== request.scope) throw new Error('Candidate project differs from request scope');
     const refs = [...candidate.evidenceIds, ...(candidate.kind === 'process' ? candidate.payload.steps.flatMap(step => step.evidenceIds) : [])];
     if (refs.some(ref => !available.has(ref))) throw new Error('Unknown evidence reference');

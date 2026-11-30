@@ -104,11 +104,17 @@ try {
   receipt.mounts = mounts.map(([source, destination]) => [source.replace(root, '$RUN'), destination.replace(root, '$RUN')]);
   const marker = randomUUID();
   writeFileSync(join(worktree, 'input'), `${marker}\n`);
+  const startOptions = (generation, script) => ({ command: { argv: ['sh', '-ec', script] }, generation,
+    prompt: `prompt-${marker}`, metadata: { provider: 'qualification-shell', transport: 'process' }, signalType: 'goal_complete' });
   const run = async (generation, script) => {
-    const execution = await sandbox.startAgent({ command: { argv: ['sh', '-ec', script] }, generation,
-      prompt: `prompt-${marker}`, metadata: { provider: 'qualification-shell', transport: 'process' }, signalType: 'goal_complete' });
+    const execution = await sandbox.startAgent(startOptions(generation, script));
     return execution.waitForResult({ completionTimeoutMs: 10_000 });
   };
+  if (!installed) {
+    await assert.rejects(sandbox.startAgent({ ...startOptions(1, 'exit 0'), executionMode: 'interactive' }),
+      /container sandbox supports batch execution only/);
+    receipt.interactive = 'rejected';
+  }
   const success = await run(1, `test "$(id -u):$(id -g)" = 1000:1000
     read -r prompt; read -r input < input; test "$prompt" = "prompt-$input"
     printf '%s' "$prompt" > returned; printf '{"type":"goal_complete","input":"%s"}\\n' "$input"`);

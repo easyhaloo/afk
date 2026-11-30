@@ -222,13 +222,16 @@ export abstract class CliContainerProvider implements ContainerProvider {
     return this.frozenRun(['start', '--attach', containerId], options, FROZEN_EXECUTION_MAX_MS + 2 * FROZEN_CONTROL_OBSERVATION_MS);
   }
 
-  async killFrozenContainer(operationId: string, containerId: string, options: FrozenCommandOptions): Promise<void> {
+  async killFrozenContainer(operationId: string, containerId: string, options: FrozenCommandOptions): Promise<void | 'already-exited'> {
     this.frozenOwner(operationId);
     if (!/^[a-f0-9]{64}$/.test(containerId)) throw new Error('Invalid frozen container identifier');
     const deadline = performance.now() + options.timeoutMs;
     const inspected = await this.inspectFrozenContainer(containerId, options);
-    if (inspected.id !== containerId || inspected.operationId !== operationId || inspected.name !== `afk-frozen-${operationId}`
-      || inspected.status !== 'running') throw new Error('Frozen control requires exact running ownership identity');
+    if (inspected.id !== containerId || inspected.operationId !== operationId || inspected.name !== `afk-frozen-${operationId}`) {
+      throw new Error('Frozen control requires exact running ownership identity');
+    }
+    if (inspected.status === 'exited') return 'already-exited';
+    if (inspected.status !== 'running') throw new Error('Frozen control requires exact running ownership identity');
     const result = await this.frozenRun(['kill', '--signal=KILL', containerId], { ...options, timeoutMs: Math.floor(deadline - performance.now()) });
     if (result.code !== 0) throw new Error('Frozen container host kill failed');
   }
@@ -323,15 +326,10 @@ export abstract class CliContainerProvider implements ContainerProvider {
   }
 
   async remove(containerId: string, force = false): Promise<void> {
-    const argv = force
-      ? [this.binary, 'rm', '-f', containerId]
-      : [this.binary, 'rm', containerId];
-    const r = await this.run(argv);
-    if (r.code !== 0) {
-      // ENOENT is fine — remove is idempotent.
-      if (!/No such container/i.test(r.stderr) && !/no such container/i.test(r.stderr)) {
-        throw new ContainerError(`rm failed: ${r.stderr}`, this.engine);
-      }
+    const result = await this.run([this.binary, 'rm',
+      ...(this.engine === 'podman' ? ['--ignore'] : []), ...(force ? ['-f'] : []), containerId]);
+    if (result.code !== 0 && !(this.engine === 'docker' && /No such container/i.test(result.stderr))) {
+      throw new ContainerError(`rm failed: ${result.stderr}`, this.engine);
     }
   }
 

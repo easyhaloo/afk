@@ -2,8 +2,10 @@ import { Command, InvalidArgumentError, Option } from 'commander';
 import { constants, promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { ExperienceStore, experienceScope, experienceStorePath, learningDirectory, queryLearningState,
-  candidateProposalSchema, candidateStateSchema, experienceQueryContextSchema, learningIdentitySchema, learningScopeSchema, verifyAdoptionRun, verifyExperienceRun,
+import { ExperienceStore, experienceScope, experienceStorePath, learningDirectory, queryLearningState, queryProposalValidationReceipt,
+  candidateProposalSchema, candidateStateSchema, experienceQueryContextSchema, learningIdentitySchema, learningReplayRevisionSchema, learningScopeSchema, proposalValidationReceiptSchema,
+  proposalValidationArtifactSchema,
+  verifyAdoptionRun, verifyExperienceRun,
   LearningReviewIncompleteError, learningReviewIncompleteSchema,
   type LearningCandidate, type LearningJob, type LearningState, type LearningValidationResult,
   type ExperienceQueryContext, type publishConfiguredKnowledge, type reconcileConfiguredKnowledge } from '@afk/runtime/execution';
@@ -219,12 +221,53 @@ export function registerExperienceCommands(program: Command, composition: Experi
     .description('Read one learning candidate in its exact project scope')
     .argument('<candidateId>', '64 lowercase hexadecimal characters', parseCandidateId)
     .requiredOption('--scope <project>', 'Canonical platform:projectKey', parseScope)
-    .option('--json', 'Emit the existing candidate DTO as JSON')
+    .addOption(new Option('--proposal-receipt', 'Read the saved validation identity for a skill or tool proposal').conflicts('proposalArtifact'))
+    .option('--proposal-artifact [baseline-file]', 'Read the saved receipt and matching source; skill patches require their original file')
+    .option('--json', 'Emit compact JSON')
     .action(async (candidateId, options) => {
+      if (options.proposalReceipt || options.proposalArtifact !== undefined) {
+        try {
+          const input = { scope: options.scope, candidateId, ...(options.proposalArtifact === undefined ? {} : {
+            artifact: typeof options.proposalArtifact === 'string' ? { baseline: await readExchange(options.proposalArtifact, 64 * 1024) } : {},
+          }) };
+          const schema = input.artifact ? proposalValidationArtifactSchema : proposalValidationReceiptSchema;
+          const receipt = schema.parse(composition.pluginRuntime
+            ? await composition.pluginRuntime.dispatchSystemAction('learning.proposal.receipt', input)
+            : queryProposalValidationReceipt({ ...input, directory: learningDirectory() }));
+          if (receipt.scope !== input.scope || receipt.candidateId !== input.candidateId) throw new Error('Receipt identity differs');
+          process.stdout.write(`${JSON.stringify(receipt, null, options.json ? undefined : 2)}\n`);
+          return;
+        } catch {
+          throw new Error(options.proposalArtifact === undefined ? 'Proposal validation receipt unavailable in scope'
+            : 'Validated proposal artifact unavailable in scope or does not match the supplied baseline');
+        }
+      }
       const records = await queryLearning('candidates', options.scope);
       const record = records.find(candidate => candidate.id === candidateId);
       if (!record) throw new Error('Candidate not found in scope');
       emitLearning([record], options.json, true);
+    });
+
+  experience.command('replay')
+    .description('Queue a new analysis of an existing request’s frozen evidence')
+    .argument('<requestKey>', '64 lowercase hexadecimal original request key', parseCandidateId)
+    .requiredOption('--scope <project>', 'Canonical platform:projectKey', parseScope)
+    .requiredOption('--revision <id>', 'Replay revision for idempotent submission', value => {
+      const parsed = learningReplayRevisionSchema.safeParse(value);
+      if (!parsed.success) throw new InvalidArgumentError('expected 1–64 letters, digits, dots, underscores or hyphens, starting with a letter or digit');
+      return parsed.data;
+    })
+    .option('--json', 'Emit compact JSON')
+    .action(async (requestKey: string, options: { scope: string; revision: string; json?: boolean }) => {
+      const { scope, revision } = options;
+      const receipt = await withRuntime('Learning replay failed', async plugins => {
+        const digest = z.string().regex(/^[a-f0-9]{64}$/);
+        return z.object({ jobId: digest.refine(value => value !== requestKey), scope: z.literal(scope),
+          sourceRequestKey: z.literal(requestKey), evidenceDigest: digest })
+          .parse(await plugins.dispatchSystemAction('learning.replay', { scope, requestKey, revision }));
+      }, error => error instanceof Error && ['learning_disabled', 'learning_request_not_found', 'learning_replay_source_unavailable']
+        .includes(error.message) ? error.message : undefined);
+      process.stdout.write(`${JSON.stringify(receipt, null, options.json ? undefined : 2)}\n`);
     });
 
   experience.command('correct')

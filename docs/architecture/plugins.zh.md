@@ -861,6 +861,8 @@ integrations:
 策略条目结构为 `{ provider, input }`，上下文条目为
 `{ provider, query: { scope, prompt, limit? } }`。此片段只选择现有 Provider；
 具体文件系统根、参数和 transport 仍由 configured factory 构造。
+工作流绑定了宿主授权的执行 worktree 时，默认 `context.code` 读取该 worktree。
+独立 CLI 调用读取 CLI 工作区。设置 `config.root` 后，两种入口均使用该固定根目录。
 不要把 constructor 字段塞入 `integrations`，也不能假定它会创建不存在的 Provider。
 
 `verifications` 默认为空，最多 32 项；每项仅接受 `{ provider, command?, timeoutMs? }`。
@@ -1018,6 +1020,19 @@ SDK 提供 `currentTriggerDeliveryId()`、`TriggerQueueOptions`、
 2. 将所选行的 JSON 保存为 `settings.json`，运行 `afk plugin configure <插件 ID> --builtin --file settings.json`。
 3. 对工单插件，将 `{}` 保存为 `empty.json`。运行 `afk plugin invoke tracker.issue <linear 或 jira> health --input empty.json --json`，确认 `status` 为 `ok`。再将 `{"issueId":"DEMO-123"}` 保存为 `issue.json`（替换为获授权的已知测试工单），运行 `afk plugin invoke tracker.issue <linear 或 jira> getIssue --input issue.json --json`，核对返回的工单。这两个操作均为只读。
 4. 对通知插件，先确认 webhook 绑定的群或频道允许试发。将 `{"title":"插件接入测试","body":"测试编号 CHECK-001"}` 保存为 `message.json`，替换为本次唯一编号。运行 `afk plugin invoke notification.provider <完整插件 ID> notify --input message.json --json`。核对 `delivered: true`，并在目标群或频道核对相同编号。
+
+### 首次连接 Cursor 和 AWS SSM
+
+**Cursor（`agent.cursor`）**
+
+1. 安装 Cursor CLI，运行 `cursor-agent login`，在浏览器授权账号。无人值守运行时，可创建用户 API key，通过 AFK 进程环境中的 `CURSOR_API_KEY` 提供。[安装](https://cursor.com/docs/cli/installation) · [认证和 API key](https://cursor.com/docs/cli/reference/authentication)
+2. 在同一环境运行 `afk plugin doctor --probe --plugin agent.cursor`、`cursor-agent status` 和 `cursor-agent models`。若模型列表返回 `Authentication required`，先重新完成浏览器授权或检查 API key，再通过 AFK 执行一个只读 Cursor 任务。
+
+**AWS SSM（`host.aws-ssm`）**
+
+1. 安装 AWS CLI v2。在 Systems Manager 中选择获准的 Linux 测试节点，记录实例 ID 和区域。使用有权限在该节点运行 `AWS-RunShellScript`、读取或取消调用的 profile。若使用 IAM Identity Center，先执行 `aws configure sso --profile ssm-test`，再执行 `aws sso login --profile ssm-test`。[安装 CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) · [配置 SSO](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html) · [配置 Run Command](https://docs.aws.amazon.com/systems-manager/latest/userguide/run-command-setting-up.html)
+2. 将 `{"hosts":[{"alias":"ssm-test","instanceId":"i-0123456789abcdef0"}],"region":"us-east-1","profile":"ssm-test"}` 保存为 `settings.json`，替换实例 ID、区域和本地 profile 名称。运行 `afk plugin configure host.aws-ssm --builtin --file settings.json`。
+3. 运行 `afk plugin doctor --probe --plugin host.aws-ssm` 检查 CLI。执行 `afk host exec ssm-test --provider aws-ssm --timeout 30s --json -- echo CHECK-001`，替换为本次唯一编号。核对退出码 `0` 与标准输出中的编号。交接配置时只需提供测试节点 ID、区域和 profile 名称。
 
 ### 完整配置与定时调用示例
 
@@ -1188,7 +1203,7 @@ lifecycle 策略闸门。
 
 引用上下文保留来源，每个文件最多 32,000 字符；生命周期每个工作树最多保留 64 个有界片段。经验检索最多五条，序列化记录预算 8,000 字符。提示词携带短文件引用，仍遵循 Provider 的提示词预算。只有同一规范项目内相关、已验证且未过期的经验能够进入上下文。实现引擎通过 `decision.made`、`command=experience.recall` 审计经验供应。
 
-Code、Retrieval 与 Project Memory 的本地词项排序支持中文分词及英文查询，共用经验检索的分词函数，新增中文词项过滤通用疑问词。经验召回在分词后执行自身的相关性、否定条件和适用范围过滤；通用 Context 的词项命中不授予经验验证或发布资格。
+Code、Retrieval 与 Project Memory 的本地词项排序支持中文分词及英文查询，共用经验检索的分词函数，新增中文词项过滤通用疑问词。经验召回在分词后执行自身的相关性、否定条件和适用范围过滤；通用 Context 的词项命中不授予经验验证或发布资格。 Retrieval 按逆文档频率对不同查询词的命中加权，再按文档长度调整排序分。同分时按子串命中总数和来源名称排序。返回的 `score` 仍为命中总数，Code 与 Project Memory 也按该总数排序。
 
 结构化失败（含中途可重试失败）自动形成候选经验，保留运行和工作项身份。共享 SQLite 账本跨工作树使用、按项目隔离，保存有界且脱敏的诊断及证据引用，不复制原始会话。限制为 1,000 条、逻辑负载与来源收据合计 8 MiB、单条 32 KiB、每条 256 个来源，默认有效期 90 天；容量淘汰优先处理过期和未验证记录。
 
@@ -1232,6 +1247,11 @@ Workflow 和 QA 传播，不能降为可选上下文警告。
 执行器分发和 SQLite 写入不构成跨系统事务，selected 不证明
 模型已读取、采纳或产生收益。该能力当前仅接内建经验 Provider，未增加通用插件反馈协议或新 CLI。
 
+内建 `context.knowledge` 在运行审计中记录 `knowledge.retrieved` 和 `knowledge.selected`。
+两者都将发布键、候选版本、发布目标摘要和召回内容摘要绑定到运行及工作项。
+执行器接受任务且引用文件通过完整性检查后，`selected` 还会记录最终保留的片段摘要。
+判断模型是否采纳知识、工作流是否受益，仍需独立证据。
+
 持久化的 `run.finished`、`qa.failed`、`failure.classified` 事件现为实际选中的内建经验派生
 version-1 outcome 收据。收据保存完整历史 `selected` 快照、事件 run/sequence/hash/type/outcome、
 发生及观察时间、复发标记和 `benefit: 'unknown'`。必须匹配准确项目、运行、工作项和完整本地审计，
@@ -1269,6 +1289,40 @@ workflow/commit/change 引用；仅实现成功仍不能产生已验证建议。
 实现工作流执行编译后的 Agent / System 计划。专用的 `pre-merge-qa-verification` 与 `merge-conflict-resolution` 模板分别只接受一个 inline Agent 步骤；多步骤、System 或文件提示词形态会在复核 Agent 启动前报错，不能静默省略检查。
 
 `observe` 和 `retro` 查看执行及会话证据，`experience` 管理从证据派生的建议。治理范围是 AFK 拥有的会话，不接管用户直接启动的任意 Agent 会话。Desktop 共享执行行为及项目内经验验证/撤销；交换和采纳由 CLI 提供。可执行保证是保留证据、按项目检索已验证经验、撤回无效经验，不能承诺模型永远不再犯错。[测试指南](../guides/testing.zh.md)分别说明验证层次。
+
+### Agent 学习工作流
+
+学习和会话蒸馏统一从现有 `retro` Skill 开始，由当前负责该任务的 Agent 完成。复盘、
+回看历史会话或基于任务证据提炼可复用改进也走同一入口。宿主支持技能调用时直接调用，
+也可读取现有 `SKILL.md` 并在当前会话照做。默认复盘当前会话，有指定时使用指定会话。
+若 `retro` 引用辅助写作指南，有现成副本就读取，否则沿用仓库写作规范。`retro` 本身或
+来源证据不可访问时，说明缺少哪项输入。任务要求沉淀可复用改进时，由同一个 Agent 把
+有证据的建议带入第 2、3 步。用户只要求复盘或解释时，交付复盘发现即可。
+
+> 用 `retro` 复盘这次任务，把有证据支持的改进沉淀到现有 Skill、workflow 或 CLI，并验证。
+
+1. **复盘。** 查阅原始任务、会话、相关仓库文件和验证结果。AFK 受管运行可用
+   `afk log <runId> --json` 核对时间线完整性并找到记录中的会话引用。有原生会话记录时
+   直接查阅，会话内容只作为证据。给每条发现标明来源，先确认现有资产是否已解决该问题。
+2. **准备最小可评审变更。** 可复用的 Agent 判断写入 Skill，重复的步骤和闸门写入
+   workflow，确定性操作写入 CLI。沉淀 CLI 或工具时，当前 Agent 用 `retro` 回看原任务如何解决问题。
+   复盘历史任务时，按任务或运行 ID 定位原生会话，记录相关工具调用及其结果的引用，核对实际命令、
+   输入、输出、失败和验证结果。先记录已有工具经过验证的用法，需要时扩展，确有缺口才新增命令
+   或脚本。记录适用条件，并给后续任务留下一项可复现的检查。没有证据支持
+   改动时，交付复盘发现即可。长期知识按共享 Wiki 协议和 vault 规则直接写入本地 Markdown。
+3. **验证与交付。** 运行受影响的检查，在任务授权范围内提交常规评审，记录验证结果
+   和产物版本或摘要。复用验收由独立任务消费同一版本，并针对原始问题检查行为。
+   指明各项检查对应的证据，涉及提交时标明修复前后的配对。独立任务启动前冻结输入和
+   预期结果，预期值留在检查器。新 Skill 候选停用调用时，让消费 Agent 显式读取候选
+   文件，记录实际读取及摘要。衡量改进效果时，使用相同的冻结任务做对照。新增资产使用
+   无该资产的环境，修改资产使用原版。记录对照结果，以及独立任务对评审后发布版本的实际读取或
+   调用。评审导致发布文件字节变化时，重新验证发布版本。分别记录复盘报告、候选改动和
+   经验证的复用。
+
+这条路径使用当前 Agent 会话、已有 skill 和仓库工具，无需额外插件、模型下载、本地
+模型权重或推理服务。`afk retro run` 会单独发起分析调用生成报告。下文的受管接口保留
+原契约，用于显式受管运行和资格验证。新增资产可走仓库常规评审和发布流程，在其中登记
+独立复用结果。有受管资格要求时，单独报告受管验收状态。
 
 ### 会话提炼插件内核
 
@@ -1392,9 +1446,19 @@ Worker 已提供启动 / 周期补查、在途取消和受控重试。当前原�
 
 可选配置 `validation: { configurationFile }` 指向私有 checker 配置的规范绝对路径。配置为 `{ version: 1, checkers: [...] }`；每项声明 `scope/checkerId/providerId/version/authorizationFile/target`，`target` 为 `{ ref, root, path }`。按准确项目与 checker ID 唯一选择已注册的 Verification Provider。受管来源从账本扫描身份、审计链和已记录会话恢复；未注册导入需可信配置提供匹配证据摘要的来源清单，客户端不能补充该清单。
 
-验证器必须支持 `learning-validation-v1` 独立断言协议及稳定身份，普通 test-runner 不具备该资格。fact/process 使用领域断言；lesson 还要求保存配置显式设置 `allowLessonValidation: true` 和 `qa: { scope, workItemId, runId, targetRevision, root, auditDigest }`，并保留当前授权的项目、目标与撤销检查。先核验原始来源身份及独立 QA 的完整审计链、系统事件与修复版本，再独立观察根因、修复、预防及适用范围；QA 成功不能替代语义验证。oracle 的快照摘要与 QA 的 Git revision 分别绑定。该许可仅用于 lesson 验证，发布另需显式 lesson 目标授权；skill/tool 使用提案验证，真实生产资格仍受未实现的 skill 解释器及 tool 权限拒绝实验阻断。复盘路由不绕过这些闸门，也不证明发布/安装完成。
+验证器必须支持 `learning-validation-v1` 独立断言协议及稳定身份，普通 test-runner 不具备该资格。fact/process 使用领域断言；lesson 还要求保存配置显式设置 `allowLessonValidation: true` 和 `qa: { scope, workItemId, runId, targetRevision, root, auditDigest }`，并保留当前授权的项目、目标与撤销检查。先核验原始来源身份及独立 QA 的完整审计链、系统事件与修复版本，再独立观察根因、修复、预防及适用范围；QA 成功不能替代语义验证。oracle 的快照摘要与 QA 的 Git revision 分别绑定。该许可仅用于 lesson 验证，发布另需显式 lesson 目标授权。skill 和 tool 提案及其复盘路由都需要受支持的语义合同和独立执行许可。发布与安装各有独立验收条件。
 
 私有提案目录 v1 支持按技能选填 `resources: [{ path, digest }]`。路径相对于所属 `SKILL.md` 所在目录，`digest` 为资源字节的 SHA-256。填写时列表不得为空，路径不得重复、归属其他技能或指向技能入口。原有有界扫描同样对资源执行文件和 UTF-8 检查，拒绝未声明、缺失或发生变化的文件。声明纳入目录摘要，冻结前与 Git 提交的字节核对，原版和提案版共享相同资源。声明不授予工具权限，也不证明技能解释器加载或执行了资源。
+
+仓库资产验证读取当前检出的快照。配置的 `repository.ref` 必须与当前分支一致。省略 `ref` 时，Provider 可在准备工作区时补全当前分支。两种方式均要求匹配固定提交，并在检出过程中保持仓库身份一致。
+
+仓库工具的修订使用资产记录中的准确逻辑引用 `targetRef`。独立验证要求完整的观测证据。纠正日志为草案提供声明信息。仓库资产 checker 接受可独立执行且 `dependencies` 与 `permissions` 均为空的脚本。写入 checker 提供的暂存空间须声明 `sideEffects: "filesystem"`，并配置恢复实验。
+
+工具的 `inputSchema` 同时覆盖普通输入，以及配置的取消、超时、权限拒绝和恢复实验实际传入的 JSON 参数，包括恢复的两个阶段。普通输入与控制输入的结构不同时使用 `anyOf`。拒绝用例的输入必须无法通过 schema 校验。
+
+提案的普通用例覆盖成功调用及其 JSON 输出。独立 checker 执行取消、超时、权限拒绝和多步恢复实验。提案源码及恢复说明应描述工具如何处理这些情况。
+
+失败或修复分析超时后，重试至多生成一个候选。观测证据明确标识仓库资产及其行为变化时，优先提炼资产修订。缺少此类观测时，可根据经验证的修复提炼经验教训。
 
 修复复盘还要求 `qa` 包含上述固定的 `repair: { failure, fix }`。验证绑定失败来源
 审计、在 `qa.targetRevision` 成功完成的实现修复，以及同版本的独立 QA；收据增加
@@ -1411,12 +1475,25 @@ Worker 已提供启动 / 周期补查、在途取消和受控重试。当前原�
 适配器持有的 captured helper 及 operation/container 身份，重算片段而不信任布尔标志。
 最高资格为 `qualified-bounded-returns-and-state`，副作用历史始终未观察；缺少返回断言或
 要求完整历史时保持 unsupported。该合同已接入保存的生产提案配置、执行授权、Runtime
-和最终验收。宿主执行授权使用 v3，旧授权不得继承；保存配置及授权必须绑定 helper
+和最终验收。宿主 revision 为 `proposal-validation-runtime-v5`。保存配置及授权须绑定 helper
 路径与摘要，宿主持有 capture API 返回的自有对象并重验文件身份。每次执行独立保存
 实际限额、operation 和 container 身份；最终重新核验合同、wrapper、helper、阶段字节
-及输出，可信 context 不写入持久报告。语义证据重验异常返回 invalid_receipt，保留取消
-和超时优先级。必需权限拒绝实验仍在仓库选择前阻断；这不授予工具发布资格，也不证明
-外围隔离、清理、观察来源或完整副作用。当前测试使用合成观察，不是容器或原生执行验收。
+及输出，可信 context 不写入持久报告。语义证据重验异常返回 `invalid_receipt`，保留取消
+和超时优先级。恢复证据的资格限于合同约定的返回值与状态。`allowed.sideEffects` 须与提案
+一致。只有绑定 scratch helper 且配置恢复实验的工具提案可使用 `filesystem`，许可范围限于
+沙箱内受限的 scratch 写入。
+
+只读 Node 工具可能在控制触发前完成。检查器可在取消或超时用例中显式配置 `controlFixture: "stdout-pause-v1"`，将现有标准输出暂停夹具加入冻结命令。通过需观察到暂停标记、宿主 `SIGKILL`、退出码 137 和资源回收。收据记录所用夹具。直接调用若在触发前退出，该控制用例仍失败。
+
+工具的 `permission-denied` 实验支持 `readonly-workspace-openat-v1`。`callInput` 须通过
+工具输入 schema，目标须精确匹配冻结 `/workspace` 清单中的文件。保存配置与独立执行许可
+须绑定同一个 `sandbox.permissionObserverImageId`。缺少受支持的配置时，预检在选择仓库前
+阻断。验收须取得匹配的 operation、container 和 cgroup 收据，观察到至少一次内核以 `EROFS`
+拒绝对精确目标的写入，并通过退出与输出断言。完整候选验收还须通过其余检查。
+
+提案收据在 base64 编码前最多为 32 KiB。恢复观察收据时，依次合并报告级 `observationBinding`、
+对照级 `binding` 和观察级 `receipt.binding`。从对照恢复 `expected`，语义观察从
+`receipt.semantic.assertions` 恢复 `actual`。重算恢复后收据的摘要并核对 `receiptDigest`。
 
 ### 知识发布与读取接线
 
@@ -1430,7 +1507,7 @@ Worker 已提供启动 / 周期补查、在途取消和受控重试。当前原�
 
 lesson 目标的 kinds 必须显式包含 lesson；既有 fact/process 默认不扩大。准备、发布、读取及补查核对当前独立 QA、来源、配置与收据，正文保存验证及修复版本引用。授权规则和必须不存在的目录规则进入最终读取快照，普通文件摘要读取上限64MiB、私有 grant 上限1MiB。准备、导航替换及 applied/committed 晋级获得数据库写锁后再次同步复核；漂移回滚。QA 单独失效只使对应 lesson 冲突并安排撤回，不失效同请求的 fact/process；未配置 knowledge 时仍补查 lesson 资格。
 
-committed lesson 自动幂等投影到同一学习目录的 ExperienceStore，绑定实际发布 key（包括导航更新后的 successor）、候选 ID/摘要、验证版本、证据摘要及验证器版本。重试保留原经验 ID、有效期、指标和采纳收据；撤销的经验不会因补查重新启用。每次召回和采纳（包括旧收据重放）重查当前来源、QA、配置、授权、正文及适用条件；历史记录可查看不代表当前可消费。版本标签及环境按已验证范围匹配，新的消费 revision 不必等于来源 QA revision；尚无具名 productVersions/runtimeVersions 兼容证明时拒绝携带这些映射的上下文。
+committed lesson 自动幂等投影到同一学习目录的 ExperienceStore，绑定实际发布 key（包括导航更新后的 successor）、候选 ID/摘要、验证版本、证据摘要及验证器版本。重试保留原经验 ID、有效期、指标和采纳收据。撤销的经验不会因补查重新启用。每次召回和采纳（包括旧收据重放）都重查当前来源、QA、配置、授权、正文及适用条件。版本和环境须匹配已验证范围，消费 revision 可以与来源 QA revision 不同。具备已验证 `productId` 的 lesson 要求 `target.productVersions` 仅包含该产品。同时提供 `applicability.version` 时，两处版本必须一致。没有已验证产品的 lesson 使用标量版本，并拒绝非空产品版本映射。已发布 lesson 暂不支持非空 `target.runtimeVersions` 映射。
 
 生产调用方传入可信 home，每次消费重读其中唯一启用的内置 learning.distiller 配置；config.enabled:false 只关闭自动学习，仍允许有效资产读取。显式自定义经验文件未提供 home 或可信 knowledge 配置时，不回退真实用户目录。发布经验不进入 v1 导出，copy 和普通 verify 不能移植或授予其发布证明。Wiki 已提交而经验投影失败时，保留提交结果并返回 experienceProjection.blocked；reconcile 报 experience_projection_blocked 并可修复缺失投影。发布后取消保留原取消原因，已提交发布由后续补查恢复投影。
 

@@ -7,11 +7,12 @@ import type { AgentProvider } from '../../domain/agents/types.js';
 import type { PluginManifest } from '../../plugin-sdk/profile.js';
 import { DISTILLATION_LIMITS, distillationRequestSchema, learningScopeSchema, LearningReviewIncompleteError, normalizeLearningActionInput } from '../learning/contracts.js';
 import { validateEvidencePack } from '../learning/evidence.js';
-import { LearningWorker, learningDirectory, queryLearningRequest, queryLearningState, submitDistillation } from '../learning/worker.js';
+import { LearningWorker, learningDirectory, learningReplayTargetSchema, queryLearningRequest, queryLearningState, queryProposalValidationReceipt, submitDistillation, submitLearningReplay } from '../learning/worker.js';
 import { CandidateStore } from '../learning/candidate-store.js';
+import { proposalArtifactInputSchema } from '../learning/proposal-validation.js';
 import { assertCurrentKnowledgePublication } from '../learning/knowledge-publication-guard.js';
 import { verifyLessonPublication } from '../learning/lesson-publication-guard.js';
-import { reconcileDistillationSources, submitLearningCorrection } from '../learning/intake.js';
+import { reconcileDistillationSources, submitLearningCorrection, type ReconcileDistillationOptions } from '../learning/intake.js';
 import { learningDigestSchema, learningIdentitySchema } from '../learning/requests.js';
 import { experienceQueryContextSchema } from '../learning/experience-store.js';
 import { validateConfiguredLearningCandidate } from '../learning/validation-runtime.js';
@@ -99,7 +100,7 @@ export function createLearningPlugin(options: { homeDir?: string; config?: unkno
     }
   };
   const eventRootSchema = z.string().min(1).max(4096).refine(isAbsolute).optional();
-  const captureSources = async (input: { scope?: string; runId?: string; workItemId?: string; eventRoot?: string; includeFailed?: boolean } = {}) => {
+  const captureSources = async (input: Omit<ReconcileDistillationOptions, 'directory' | 'homeDir'> = {}) => {
     const reconciliation = await reconcileDistillationSources({ directory, homeDir: options.homeDir, ...input });
     const root = resolve(input.eventRoot ?? process.env.AFK_EVENT_STORE_DIR ?? join(options.homeDir ?? homedir(), '.afk', 'events'));
     for (const source of reconciliation.checkedSources) {
@@ -163,6 +164,10 @@ export function createLearningPlugin(options: { homeDir?: string; config?: unkno
         const parsed = z.object({ request: distillationRequestSchema, pack: z.unknown() }).strict().parse(input);
         return submitDistillation({ directory, request: parsed.request, pack: validateEvidencePack(parsed.pack) });
       });
+      registerAction('learning.replay', input => {
+        assertEnabled();
+        return submitLearningReplay({ directory, ...learningReplayTargetSchema.parse(input) });
+      });
       registerAction('learning.correct', async input => {
         assertEnabled();
         const parsed = z.object({ scope: learningScopeSchema, candidateId: learningDigestSchema,
@@ -186,6 +191,11 @@ export function createLearningPlugin(options: { homeDir?: string; config?: unkno
       registerAction('learning.candidates', input => {
         const parsed = z.object({ scope: learningScopeSchema }).strict().parse(input);
         return queryLearningState({ directory, scope: parsed.scope }).candidates;
+      });
+      registerAction('learning.proposal.receipt', input => {
+        const parsed = z.object({ scope: learningScopeSchema, candidateId: learningDigestSchema,
+          artifact: proposalArtifactInputSchema.optional() }).strict().parse(input);
+        return queryProposalValidationReceipt({ directory, ...parsed });
       });
       registerAction('learning.request', input => {
         const parsed = z.object({ scope: learningScopeSchema, requestKey: learningDigestSchema }).strict().parse(input);
@@ -260,7 +270,9 @@ export function createLearningPlugin(options: { homeDir?: string; config?: unkno
         const parsed = z.object({ scope: learningScopeSchema, runId: learningIdentitySchema,
           kind: z.enum(['process', 'lesson', 'skill', 'tool']), checkerId: learningIdentitySchema, workItemId: z.string().optional(),
           repair: z.literal(true).optional() }).strict().parse(input);
-        const proposalKind = parsed.kind === 'skill' || parsed.kind === 'tool';
+        const { kind } = parsed;
+        const candidateKind = kind === 'skill' || kind === 'tool' ? kind : undefined;
+        const proposalKind = candidateKind !== undefined;
         let repairRoot: string | undefined;
         if (!proposalKind && !knowledge) throw new Error('knowledge_not_configured');
         if (!config.validation) throw new Error('validation_not_configured');
@@ -274,7 +286,8 @@ export function createLearningPlugin(options: { homeDir?: string; config?: unkno
             || new Set([qa.repair.failure.runId, qa.repair.fix.runId, qa.runId]).size !== 3) throw new Error('repair_checker_unavailable');
           repairRoot = qa.repair.failure.root;
         }
-        const source = { scope: parsed.scope, runId: parsed.runId,
+        const source = { scope: parsed.scope, runId: parsed.runId, retryAnalysis: true,
+          ...(candidateKind ? { candidateKind } : {}),
           ...(parsed.repair ? { includeFailed: true, eventRoot: repairRoot } : {}),
           ...(parsed.workItemId === undefined ? {} : { workItemId: parseWorkItemId(parsed.workItemId).id }) };
         const capture = await captureSources(source);

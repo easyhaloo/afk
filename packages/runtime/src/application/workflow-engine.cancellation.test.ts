@@ -15,6 +15,7 @@ import type { ProviderAbortSignal, ProviderOperationOptions } from '../plugin-sd
 import type { LifecycleContext, InitContext } from './workflows/lifecycle.js';
 import { LifecycleDispatcher } from './workflows/lifecycle.js';
 import { RunResourceScope } from './workflows/resource-scope.js';
+import { BudgetStore } from './workflows/budget-store.js';
 import type { WorkflowRunRepository } from './workflows/run-request.js';
 import type { BranchHandle } from '../domain/branches/types.js';
 import type { ExecutionResult } from '../domain/agents/types.js';
@@ -216,9 +217,10 @@ async function fixture(kind: Kind, phase: Phase, processHook: boolean | 'verific
   const observer = { record: vi.fn(async (...[context, data, options]: Parameters<NonNullable<typeof liveObserver>['record']>) => {
     await liveObserver?.record(context, data, options);
   }) };
+  const onSession = vi.fn();
   const runner = kind === 'workflow'
     ? new WorkflowRunner(providers as unknown as ProviderBundle, { ...common, observer, watchdog: { arm: vi.fn(), disarm: vi.fn() } } as never)
-    : new QARunner(providers as unknown as ProviderBundle, config, common as never);
+    : new QARunner(providers as unknown as ProviderBundle, config, { ...common, onSession } as never);
   const run = (options: ProviderOperationOptions = {}) => kind === 'workflow'
     ? (runner as WorkflowRunner).run({ backlogId: '42', session: 'cancellation-42', targetBranch: 'main', baseBranchExplicit: true,
       repoRoot: root, template: 'cancellation-local', ...(mirror ? { observationRunId: 'evidence-deadline', observationWorkItemId: 'github:org/repo#42' } : {}),
@@ -227,8 +229,41 @@ async function fixture(kind: Kind, phase: Phase, processHook: boolean | 'verific
   return { runner, run, config, providers, heartbeat, release, commit, push, create, notify, execution, agentProvider, entered, gate, plugins, pidFile, sandbox, sandboxProvider, runtimeManager, observer,
     repositoryHeartbeat, prepareRepositories, finishWorkspace, releaseWorkspace,
     contexts, providerSignals, cleanupSignals, processExited, child: () => child, stopHanging: () => { hang = false; gate.resolve(); },
-    mirrorEntered, mirrorRelease, mirrorGet, eventRoot };
+    mirrorEntered, mirrorRelease, mirrorGet, eventRoot, onSession };
 }
+
+it.each<Kind>(['workflow', 'qa'])('records observed usage once when cancelling a running %s agent', async kind => {
+  const f = await fixture(kind, 'init');
+  f.stopHanging();
+  const budget = new BudgetStore(f.sandbox.worktreePath, '42');
+  await budget.save({ used: 0, tokens: 10, sessions: { 'local-agent': 10 } });
+  const caller = new AbortController();
+  const stopped = deferred<void>();
+  const entered = deferred<void>();
+  const usage = { inputTokens: 5, outputTokens: 3, totalTokens: 8 };
+  f.execution.kill.mockImplementation(async () => { stopped.resolve(); });
+  f.execution.waitForResult.mockImplementationOnce(async () => {
+    entered.resolve();
+    await stopped.promise;
+    return { version: 1, runId: 'local-agent', status: 'aborted', provider: 'batch', commits: [], usage, cumulativeSessionTokens: 18 };
+  });
+
+  const pending = f.run({ signal: caller.signal });
+  expect(await bounded(entered.promise)).toBeUndefined();
+  const reason = new Error('operator cancelled the active agent');
+  caller.abort(reason);
+  expect(await pending).toMatchObject({ success: false });
+  expect(await budget.load()).toMatchObject({ used: 0, tokens: 18, sessions: { 'local-agent': 18 } });
+  const events = f.observer.record.mock.calls.map(([, event]) => event);
+  const sessions = kind === 'workflow' ? events.filter(event => event.kind === 'agent.session_recorded') : f.onSession.mock.calls.flat();
+  expect(sessions).toEqual([expect.objectContaining({ kind: 'agent.session_recorded', sessionId: 'local-agent', usage })]);
+  if (kind === 'workflow') expect(events.filter(event => event.kind === 'run.finished')).toEqual([
+    { kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: reason.message },
+  ]);
+  expect(f.commit).not.toHaveBeenCalled();
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.create).not.toHaveBeenCalled();
+});
 
 it('preserves Tracker interruption as the single cancelled outcome and releases the claim', async () => {
   const f = await fixture('workflow', 'before-agent');

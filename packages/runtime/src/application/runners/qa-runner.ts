@@ -518,12 +518,16 @@ export class QARunner {
       await this.heartbeatRuntime(runtimeRunId, { progress: 'QA agent running' });
       logger.info({ backlogId: id, session, event: 'qa-start' }, 'QA verification started');
 
-      const result = await withCancellation(() => execution!.waitForResult({
-        completionTimeoutMs: this.config.qaTimeout ?? this.config.completionTimeout,
-        idleTimeoutMs: this.config.idleTimeout,
-      }), options);
+      const activeExecution = execution;
+      const result = await withCancellation(async () => {
+        const result = await activeExecution.waitForResult({
+          completionTimeoutMs: this.config.qaTimeout ?? this.config.completionTimeout,
+          idleTimeoutMs: this.config.idleTimeout,
+        });
+        await this.recordBudgetUsage(budgetStore, budget, activeExecution, result);
+        return result;
+      }, options);
       controller.signal.throwIfAborted();
-      await this.recordBudgetUsage(budgetStore, budget, execution, result);
       await this.logWorktreeDiagnostics(id, 'agent-completed', worktreePath);
       await this.writeRuntimeDiagnostics(runtimeRunId, result, execution);
       logger.info({ backlogId: id, diagnostics: formatExecutionFailure(result) }, 'QA execution result received');

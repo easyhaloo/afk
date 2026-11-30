@@ -1855,11 +1855,17 @@ export class WorkflowRunner {
       logger.info({ iid: p.iid, round, signalType: p.signalType }, 'goal sent');
 
       assertCanStart();
-      const result = await withCancellation(() => execution!.waitForResult({
-        completionTimeoutMs: p.completionTimeoutMs,
-        contextHighTokens: p.contextHighTokens,
-        idleTimeoutMs: p.idleTimeoutMs,
-      }), this.operationOptions);
+      const result = await withCancellation(async () => {
+        const result = await execution.waitForResult({
+          completionTimeoutMs: p.completionTimeoutMs,
+          contextHighTokens: p.contextHighTokens,
+          idleTimeoutMs: p.idleTimeoutMs,
+        });
+        // A cancelled execution can still return observed usage.
+        const telemetry = await this.recordAgentTelemetry(execution, result);
+        if (telemetry && p.budget.recordSession(telemetry.sessionId, telemetry.totalTokens)) await p.persistBudget();
+        return result;
+      }, this.operationOptions);
       assertCanStart();
       const diagnosis = result.status === 'completed' || result.status === 'context_high'
         ? undefined
@@ -1867,12 +1873,6 @@ export class WorkflowRunner {
       const retry = diagnosis?.retryable && agentFailures < this.config.maxRetries;
       const failure = diagnosis && !retry ? await this.classifyFailure(diagnosis) : undefined;
       await this.writeRuntimeDiagnostics(result, execution);
-
-      const telemetry = await this.recordAgentTelemetry(execution, result);
-      if (telemetry) {
-        p.budget.recordSession(telemetry.sessionId, telemetry.totalTokens);
-        await p.persistBudget();
-      }
 
       // A failure that says nothing about the work is not a verdict on the
       // work. The attempt is repeated in the same worktree, where the work

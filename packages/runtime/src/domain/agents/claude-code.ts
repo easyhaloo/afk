@@ -107,6 +107,10 @@ export class ClaudeCodeProvider extends ProcessAgentProvider {
     // so reading it is reading the final state — no separate flush wait.
     try {
       const parsed = JSON.parse(line);
+      if (parsed.type === 'system' && parsed.subtype === 'init'
+        && typeof parsed.session_id === 'string' && parsed.session_id.length > 0) {
+        return [{ type: 'session', sessionId: parsed.session_id }];
+      }
       if (parsed.type === 'usage' && parsed.usage) {
         return [{ type: 'usage', usage: toTokenUsage(parsed.usage) }];
       }

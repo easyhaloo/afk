@@ -242,7 +242,9 @@ export class StreamingAgentExecution implements AgentExecution {
             break;
           case 'session':
             // Providers (e.g. Codex) emit the runtime thread/session id once discovered.
-            if (event.sessionId) this._mutableMetadata.threadId = event.sessionId;
+            if (event.sessionId && (this.analysisSessionId === undefined || event.sessionId === this.analysisSessionId)) {
+              this._mutableMetadata.threadId = event.sessionId;
+            }
             break;
           default:
             break;

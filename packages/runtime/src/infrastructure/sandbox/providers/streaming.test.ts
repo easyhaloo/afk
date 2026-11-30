@@ -393,6 +393,23 @@ describe('StreamingAgentExecution', () => {
         if (outcome === 'non-zero') expect(observed).toMatchObject({ status: 'failed', exitCode: 7, error: { code: 'NON_ZERO_EXIT' } });
       });
 
+    it.skipIf(process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'))('requires independent session confirmation on the guarded result', async () => {
+      const init = JSON.stringify({ type: 'system', subtype: 'init', session_id: analysisSessionId });
+      const result = JSON.stringify({ type: 'result', session_id: 'different-session', result: '<goal_complete>{}</goal_complete>' });
+      const provider = new ClaudeCodeProvider();
+      const execution = new StreamingAgentExecution({
+        command: command(`console.log(${JSON.stringify(init)}); console.log(${JSON.stringify(result)});`),
+        prompt: 'synthetic guarded completion', signalType: 'goal_complete', worktreePath: process.cwd(),
+        metadata: { ...PROCESS_METADATA }, parseLine: provider.parseLine.bind(provider), analysisSessionId,
+      });
+      executions.push(execution);
+      execution.start();
+      expect(await execution.waitForResult({ completionTimeoutMs: 5_000 })).toMatchObject({
+        status: 'failed', error: { code: 'ANALYSIS_SESSION_MISMATCH' },
+      });
+      expect(execution.metadata.threadId).toBe(analysisSessionId);
+    });
+
     it.skipIf(process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'))('does not qualify a guarded result after the drain timer destroys an unfinished pipe', async () => {
       const payload = JSON.stringify({ type: 'result', session_id: analysisSessionId, result: '<goal_complete>{}</goal_complete>' }) + '\n';
       const provider = new ClaudeCodeProvider();
@@ -671,6 +688,27 @@ describe('StreamingAgentExecution', () => {
       usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 },
     });
     expect(execution.metadata).toEqual({ provider: 'codex', transport: 'exec' });
+  });
+
+  it('attributes Claude Code cancellation before a terminal result to the native session', async () => {
+    const sessionId = '47444657-aaaa-4000-8000-000000000000';
+    const init = JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId });
+    const provider = new ClaudeCodeProvider();
+    const execution = new StreamingAgentExecution({
+      command: command(`console.log(${JSON.stringify(init)}); setInterval(() => {}, 10_000);`),
+      prompt: 'synthetic cancellation', signalType: 'goal_complete', worktreePath: process.cwd(),
+      sessionId: 'logical-run', metadata: { ...PROCESS_METADATA },
+      parseLine: provider.parseLine.bind(provider),
+    });
+    execution.start();
+    const child = (execution as unknown as { proc: ChildProcessWithoutNullStreams }).proc;
+    try {
+      await once(child.stdout, 'data', { signal: AbortSignal.timeout(5_000) });
+      await execution.interrupt('manual');
+      const result = await execution.waitForResult({ completionTimeoutMs: 5_000 });
+      expect(result.status).toBe('aborted');
+      expect(await collectAgentTelemetry(execution, result, 'local')).toMatchObject({ sessionId, usage: undefined });
+    } finally { await execution.kill(); }
   });
 
   it('captures thread_id from thread.started and surfaces it in metadata', async () => {

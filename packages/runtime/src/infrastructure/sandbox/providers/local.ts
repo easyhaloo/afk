@@ -15,11 +15,11 @@ import { workspaceDataDirectory } from '../../workspace.js';
  */
 
 import { randomUUID } from 'crypto';
-import { promises as fs, realpathSync } from 'fs';
-import { join } from 'path';
+import { promises as fs } from 'fs';
+import { isAbsolute, join } from 'path';
 import { WorktreeManager } from '../../git/index.js';
 import { TmuxClient } from '../../tmux/tmux.js';
-import { clearSignal, getTokenUsage, readSignal, preacceptClaudeProjectTrust, isClaudeCodeArgv, logger } from '../../io/index.js';
+import { clearSignal, configureStatusline, extractTokenUsage, readClaudeStatus, readSignal, preacceptClaudeProjectTrust, isClaudeCodeArgv, logger } from '../../io/index.js';
 import { StreamingAgentExecution } from './streaming.js';
 import { normalizeTmuxSessionName } from '../../tmux/session-name.js';
 import {
@@ -38,11 +38,12 @@ import {
   type IsolationLevel,
   type WorktreeInfo,
 } from '../types.js';
-import type { AgentCommand, AgentExecutionMetadata, SessionSnapshot } from '../../../domain/agents/types.js';
+import type { AgentCommand, AgentExecutionMetadata, SessionSnapshot, TokenUsage } from '../../../domain/agents/types.js';
 import { ActivityWatch } from '../../../domain/agents/activity.js';
+import { readAgentTelemetry } from '../../observability/agent-telemetry.js';
 import { CodexTurnWatcher } from '../../../infrastructure/codex/turn-failure.js';
 import { getAfkResourceRegistry, workspaceRootForWorktree } from '../../runtime/resource-registry.js';
-import { claudeProjectSlug } from '../../../shared/agent-transcript-path.js';
+import { claudeTranscriptPath } from '../../../shared/agent-transcript-path.js';
 import { repositoryClaimIds } from '../../git/repository-lease.js';
 
 const SANDBOX_CAPABILITIES: ReadonlySet<SandboxCapability> = new Set([
@@ -77,16 +78,21 @@ const POLL_INTERVAL_MS = 2_000;
  * the tmux session within an existing worktree.
  */
 export class LocalSandbox implements Sandbox {
+  get localProcessWorkspace(): boolean { return !this.analysis; }
   readonly id: string;
   readonly worktreePath: string;
   readonly workspacePath: string;
   private readonly tmux: TmuxClient;
   private readonly sessionName: string;
+  private readonly processOwner = randomUUID();
   private readonly branch?: string;
   private readonly workspaceRoot: string;
   private readonly runtimeRunId?: string;
+  private readonly analysis?: { executable: string; sessionId: string; verifyExecutable(): void };
   private _closed = false;
-  private sessionCreated = false;
+  private sessionCreation?: Promise<void>;
+  private sessionCreationAttempted = false;
+  private closing?: Promise<void>;
 
   constructor(opts: {
     id: string;
@@ -96,6 +102,7 @@ export class LocalSandbox implements Sandbox {
     tmux?: TmuxClient;
     workspaceRoot?: string;
     runtimeRunId?: string;
+    analysis?: LocalSandbox['analysis'];
   }) {
     this.id = opts.id;
     this.worktreePath = opts.worktreePath;
@@ -105,23 +112,29 @@ export class LocalSandbox implements Sandbox {
     this.branch = opts.branch;
     this.workspaceRoot = opts.workspaceRoot ?? workspaceRootForWorktree(opts.worktreePath);
     this.runtimeRunId = opts.runtimeRunId;
+    this.analysis = opts.analysis;
   }
 
   async startAgent(options: AgentStartOptions): Promise<AgentExecution> {
     if (this._closed) throw new Error('sandbox already closed');
+    const analysis = this.analysis;
+    if (analysis && (!isAbsolute(analysis.executable)
+      || options.executionMode !== 'batch' || options.command.argv[0] !== 'claude')) throw new Error('analysis_unsupported');
 
     // Batch mode: spawn child process directly, parse stream-json stdout.
     // No tmux involvement; StreamingAgentExecution manages its own process.
     if (options.executionMode === 'batch') {
       const execution = new StreamingAgentExecution({
-        command: options.command,
+        command: analysis ? { ...options.command, argv: [analysis.executable, ...options.command.argv.slice(1)] } : options.command,
         prompt: options.prompt,
         signalType: options.signalType,
         worktreePath: this.worktreePath,
         sessionId: this.sessionName,
         metadata: options.metadata,
         parseLine: options.parseLine,
+        analysisSessionId: analysis?.sessionId,
       });
+      analysis?.verifyExecutable();
       execution.start();
       return execution;
     }
@@ -129,58 +142,18 @@ export class LocalSandbox implements Sandbox {
     if (options.executionMode !== 'interactive') throw new Error('execution mode is required');
     if (!this.tmux) throw new Error('interactive local execution requires tmux');
     await clearSignal(this.worktreePath);
-    if (!this.sessionCreated) {
-      // The marker belongs to a Claude process, not the worktree. A prior
-      // phase's file must not make a freshly-created tmux session look ready.
-      await fs.unlink(join(workspaceDataDirectory(this.worktreePath), 'claude-status.json')).catch(error => {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      });
-      // Claude Code blocks on a "Quick safety check" dialog in any directory it
-      // has never seen — which is every fresh worktree. The dialog stops the
-      // statusline from rendering and turns the run into a false
-      // `blocked/hitl`. Persist the trust answer before the process starts.
-      if (isClaudeCodeArgv(options.command.argv)) {
-        const trust = await preacceptClaudeProjectTrust(this.worktreePath);
-        if (!trust.trusted) {
-          logger.warn(
-            { worktree: this.worktreePath, configFilePath: trust.configFilePath },
-            'claude workspace trust could not be pre-accepted',
-          );
-        }
-      }
-      const repositoryClaims = repositoryClaimIds();
-      if (repositoryClaims.length) getAfkResourceRegistry().register({
-        workspacePath: this.workspaceRoot, runId: this.runtimeRunId, worktreePath: this.worktreePath,
-        kind: 'tmux', origin: 'local-sandbox', name: this.sessionName, metadata: { repositoryClaims },
-      });
-      const created = await this.tmux.createSession(this.sessionName, this.worktreePath, options.command.argv.map(shellQuote).join(' '));
-      if (repositoryClaims.length) await this.tmux.setSessionOwnership(this.sessionName, repositoryClaims.join(','));
-      this.sessionCreated = true;
-      const paneId = created.paneId
-        ?? await this.tmux.firstPaneId?.(created.name, created.window).catch(() => undefined);
-      getAfkResourceRegistry().register({
-        workspacePath: this.workspaceRoot,
-        runId: this.runtimeRunId,
-        worktreePath: this.worktreePath,
-        kind: 'tmux',
-        origin: 'local-sandbox',
-        name: this.sessionName,
-        detail: 'interactive tmux session',
-        metadata: {
-          repositoryClaims,
-          branch: this.branch,
-          generation: options.generation,
-          ...(paneId
-            ? { tmuxSession: created.name, tmuxWindowName: created.window, tmuxPaneId: paneId }
-            : {}),
-        },
-      });
-    }
+    if (this._closed) throw new Error('sandbox already closed');
+    this.sessionCreation ??= this.createInteractiveSession(options);
+    const creation = this.sessionCreation;
+    await creation;
+    if (this._closed) throw new Error('sandbox already closed');
 
     // Interactive mode (default): use tmux session to drive the agent.
     const execution = new LocalAgentExecution({
       worktreePath: this.worktreePath,
       sessionName: this.sessionName,
+      processOwner: this.processOwner,
+      onStop: () => { if (this.sessionCreation === creation) this.sessionCreation = undefined; },
       command: options.command,
       generation: options.generation,
       prompt: options.prompt,
@@ -191,12 +164,71 @@ export class LocalSandbox implements Sandbox {
     await execution.sendPrompt();
     return execution;
   }
-  async close(): Promise<void> {
-    if (this._closed) return;
+
+  private async createInteractiveSession(options: AgentStartOptions): Promise<void> {
+    const isClaude = isClaudeCodeArgv(options.command.argv);
+    if (isClaude) await configureStatusline(this.worktreePath);
+    // The marker belongs to a Claude process, not the worktree. A prior
+    // phase's file must not make a freshly-created tmux session look ready.
+    await fs.unlink(join(workspaceDataDirectory(this.worktreePath), 'claude-status.json')).catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    });
+    // Claude Code blocks on a "Quick safety check" dialog in any directory it
+    // has never seen — which is every fresh worktree. The dialog stops the
+    // statusline from rendering and turns the run into a false
+    // `blocked/hitl`. Persist the trust answer before the process starts.
+    if (isClaude) {
+      const trust = await preacceptClaudeProjectTrust(this.worktreePath);
+      if (!trust.trusted) {
+        logger.warn(
+          { worktree: this.worktreePath, configFilePath: trust.configFilePath },
+          'claude workspace trust could not be pre-accepted',
+        );
+      }
+    }
+    if (this._closed) throw new Error('sandbox already closed');
+    const repositoryClaims = repositoryClaimIds();
+    if (repositoryClaims.length) getAfkResourceRegistry().register({
+      workspacePath: this.workspaceRoot, runId: this.runtimeRunId, worktreePath: this.worktreePath,
+      kind: 'tmux', origin: 'local-sandbox', name: this.sessionName, metadata: { repositoryClaims, processOwner: this.processOwner },
+    });
+    this.sessionCreationAttempted = true;
+    const created = await this.tmux.createSession(this.sessionName, this.worktreePath, options.command.argv.map(shellQuote).join(' '), this.processOwner);
+    if (repositoryClaims.length) await this.tmux.setSessionOwnership(this.sessionName, repositoryClaims.join(','));
+    const paneId = created.paneId
+      ?? await this.tmux.firstPaneId?.(created.name, created.window).catch(() => undefined);
+    getAfkResourceRegistry().register({
+      workspacePath: this.workspaceRoot,
+      runId: this.runtimeRunId,
+      worktreePath: this.worktreePath,
+      kind: 'tmux',
+      origin: 'local-sandbox',
+      name: this.sessionName,
+      detail: 'interactive tmux session',
+      metadata: {
+        repositoryClaims,
+        processOwner: this.processOwner,
+        branch: this.branch,
+        generation: options.generation,
+        ...(paneId
+          ? { tmuxSession: created.name, tmuxWindowName: created.window, tmuxPaneId: paneId }
+          : {}),
+      },
+    });
+  }
+
+  close(): Promise<void> {
     this._closed = true;
-    try {
-      await this.tmux.killSession(this.sessionName);
-    } catch { /* ignore if session already gone */ }
+    return this.closing ??= this.closeInteractiveSession().catch(error => {
+      this.closing = undefined;
+      throw error;
+    });
+  }
+
+  private async closeInteractiveSession(): Promise<void> {
+    await this.sessionCreation?.catch(() => undefined);
+    if (!this.sessionCreationAttempted) return;
+    await this.tmux.killSession(this.sessionName, this.processOwner);
     getAfkResourceRegistry().markClosed({
       workspacePath: this.workspaceRoot,
       worktreePath: this.worktreePath,
@@ -204,9 +236,7 @@ export class LocalSandbox implements Sandbox {
       origin: 'local-sandbox',
       name: this.sessionName,
     });
-    try {
-      await this.tmux.closeSession();
-    } catch { /* ignore */ }
+    this.tmux.closeSession();
   }
 }
 
@@ -227,6 +257,7 @@ export class LocalAgentExecution implements AgentExecution {
   readonly metadata: AgentExecutionMetadata;
   private readonly worktreePath: string;
   private readonly sessionName: string;
+  private readonly processOwner?: string;
   private readonly tmux: TmuxClient;
   private readonly generation: number;
   private readonly prompt: string;
@@ -239,11 +270,15 @@ export class LocalAgentExecution implements AgentExecution {
    */
   private readonly turnWatcher: CodexTurnWatcher | undefined;
   private done = false;
+  private stopping?: Promise<void>;
+  private readonly onStop?: () => void;
   private interruptAcked = false;
 
   constructor(opts: {
     worktreePath: string;
     sessionName: string;
+    processOwner?: string;
+    onStop?: () => void;
     command: AgentCommand;
     generation: number;
     prompt: string;
@@ -260,6 +295,8 @@ export class LocalAgentExecution implements AgentExecution {
     this.id = randomUUID();
     this.worktreePath = opts.worktreePath;
     this.sessionName = opts.sessionName;
+    this.processOwner = opts.processOwner;
+    this.onStop = opts.onStop;
     this.tmux = opts.tmux;
     this.generation = opts.generation;
     this.prompt = opts.prompt;
@@ -296,6 +333,7 @@ export class LocalAgentExecution implements AgentExecution {
   async waitForResult(options?: {
     completionTimeoutMs?: number;
     contextHighTokens?: number;
+    handoffTimeoutMs?: number;
     idleTimeoutMs?: number;
   }): Promise<ExecutionResult> {
     const completionTimeoutMs = options?.completionTimeoutMs ?? 600_000;
@@ -348,16 +386,18 @@ export class LocalAgentExecution implements AgentExecution {
       try {
         const sig = await readSignal(this.worktreePath);
         if (sig?.type === 'goal_complete') {
+          const usage = await this.finalUsage();
           this.done = true;
           return {
             version: 1,
             runId: this.id,
             status: 'completed',
             provider: 'local',
-            sessionId: this.sessionId,
+            sessionId: this.metadata.threadId ?? this.id,
             commits: [],
             branch: this.sessionName,
             structuredOutput: sig,
+            usage,
           };
         }
       } catch { /* ignore */ }
@@ -410,27 +450,31 @@ export class LocalAgentExecution implements AgentExecution {
         };
       }
 
-      // Check token threshold (context near limit → return context_high result).
-      // Only checked after confirming goal is not yet complete.
-      try {
-        const rawUsage = await getTokenUsage(this.worktreePath);
-        if (rawUsage.total >= contextHighTokens) {
-          return {
-            version: 1,
-            runId: this.id,
-            status: 'context_high',
-            provider: 'local',
-            sessionId: this.sessionId,
-            usage: {
-              inputTokens: rawUsage.input,
-              outputTokens: rawUsage.output,
-              totalTokens: rawUsage.total,
-            },
-            commits: [],
-            branch: this.sessionName,
-          };
+      const usage = await this.readUsage();
+      if (usage && usage.totalTokens >= contextHighTokens) {
+        const request = 'AFK Token 阈值已达到。请立即停止新增工作并保存进度。已完成则提交原定完成信号，否则运行 afk signal handoff-ready --summary "已完成事项、未完成事项、下一步"（替换为实际进度）。';
+        let signal: Awaited<ReturnType<TmuxClient['waitForAnySignal']>> = null;
+        try {
+          await this.tmux.sendPrompt(this.worktreePath, this.sessionName, 'main', request, 'handoff_ready', this.metadata.provider);
+          signal = await this.tmux.waitForAnySignal(this.sessionName, 'main', ['goal_complete', 'handoff_ready'], this.worktreePath, options?.handoffTimeoutMs ?? 60_000);
+        } catch (error) {
+          logger.warn({ session: this.sessionName, error }, 'agent did not acknowledge handoff');
         }
-      } catch { /* ignore polling errors */ }
+        signal = await readSignal(this.worktreePath).catch(() => null) ?? signal;
+        const finalUsage = await this.finalUsage(usage);
+        return {
+          version: 1,
+          runId: this.id,
+          status: signal?.type === 'goal_complete' ? 'completed' : 'context_high',
+          provider: 'local',
+          sessionId: this.metadata.threadId ?? this.id,
+          usage: finalUsage,
+          commits: [],
+          branch: this.sessionName,
+          ...(signal?.type === 'goal_complete' ? { structuredOutput: signal } : {}),
+          ...(signal?.type === 'handoff_ready' ? { handoffSummary: signal.summary } : {}),
+        };
+      }
 
       // The idle watchdog: an agent that says nothing for too long is not
       // working, and the pane is what it says it with.
@@ -487,16 +531,37 @@ export class LocalAgentExecution implements AgentExecution {
   }
 
   async kill(): Promise<void> {
+    if (this.stopping) return this.stopping;
     if (this.done) return;
-    this.done = true;
-    try {
-      await this.tmux.killSession(this.sessionName);
-    } catch { /* ignore */ }
+    this.stopping = this.tmux.killSession(this.sessionName, this.processOwner).then(() => {
+      this.done = true;
+      this.onStop?.();
+    }).finally(() => {
+      this.stopping = undefined;
+    });
+    return this.stopping;
   }
 
   async captureOutput(options?: CaptureOptions): Promise<string> {
     const { lines = 50, history = 100 } = options ?? {};
     return this.tmux.capturePane(this.sessionName, 'main', { lines, history });
+  }
+
+  private async readUsage(): Promise<TokenUsage | undefined> {
+    if (this.metadata.provider !== 'claude-code') return undefined;
+    const status = await readClaudeStatus(this.worktreePath);
+    if (status?.session_id) this.metadata.threadId = status.session_id;
+    if (!status?.context_window?.current_usage) return undefined;
+    const { input, output, cacheCreation, cacheRead, total } = extractTokenUsage(status);
+    return { inputTokens: input + cacheCreation + cacheRead, outputTokens: output, totalTokens: total };
+  }
+
+  private async finalUsage(previous?: TokenUsage): Promise<TokenUsage | undefined> {
+    const statusUsage = await this.readUsage() ?? previous;
+    const transcriptPath = this.metadata.provider === 'claude-code' && this.metadata.threadId ? await this.telemetryPath : undefined;
+    if (!transcriptPath) return statusUsage;
+    const usage = await readAgentTelemetry({ provider: 'claude-code', transcriptPath, sandboxKind: 'local' });
+    return usage && usage.totalTokens >= (statusUsage?.totalTokens ?? 0) ? usage : statusUsage;
   }
 
   async captureSession(): Promise<SessionSnapshot | undefined> {
@@ -505,17 +570,13 @@ export class LocalAgentExecution implements AgentExecution {
         lines: 200,
         history: 500,
       });
-      const rawUsage = await getTokenUsage(this.worktreePath);
+      const usage = await this.readUsage();
       return {
-        sessionId: this.sessionId ?? this.id,
+        sessionId: this.metadata.threadId ?? this.sessionId ?? this.id,
         generation: this.generation,
         checkpoint: null, // tmux does not support native session checkpoint
         summary: output,
-        usage: {
-          inputTokens: rawUsage.input,
-          outputTokens: rawUsage.output,
-          totalTokens: rawUsage.total,
-        },
+        usage: usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
         capturedAt: new Date().toISOString(),
       };
     } catch {
@@ -535,17 +596,11 @@ export class LocalAgentExecution implements AgentExecution {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
-  /**
-   * Path to the Claude Code transcript for this session.
-   * Returns undefined if the session has no sessionId or the transcript
-   * does not exist (caller decides whether to read it).
-   */
-  get telemetryPath(): string | undefined {
-    if (!this.sessionId) return undefined;
-    let base = this.worktreePath;
-    try { base = realpathSync(this.worktreePath); } catch { /* path may not exist yet */ }
-    const slug = claudeProjectSlug(base);
-    return join(process.env.HOME ?? '', '.claude', 'projects', slug, `${this.sessionId}.jsonl`);
+  get telemetryPath(): Promise<string | undefined> {
+    return readClaudeStatus(this.worktreePath).then(status => {
+      const sessionId = this.metadata.threadId ?? status?.session_id ?? this.sessionId;
+      return sessionId ? claudeTranscriptPath(this.worktreePath, sessionId) : undefined;
+    });
   }
 }
 

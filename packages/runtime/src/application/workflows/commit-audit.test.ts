@@ -10,11 +10,13 @@ import { createAgentProvider } from '../../domain/agents/index.js';
 import type { BacklogClaim, BacklogItem } from '../../domain/backlog/index.js';
 import { TemplateLoader } from '../../domain/templates/loader.js';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
+import { withLogContext } from '../../infrastructure/io/index.js';
 import type { ProviderBundle } from '../../infrastructure/provider/providers.js';
 import type { Sandbox, SandboxProvider } from '../../infrastructure/sandbox/types.js';
 import { RunObserver } from '../../observability/run-observer.js';
 import { WorkflowRunner } from '../workflow-engine.js';
 import { BudgetStore } from './budget-store.js';
+import { PluginRuntime } from '../plugins/runtime.js';
 
 vi.mock('../runners/project-resolver.js', () => ({ default: () => ({ name: 'project-resolver' }) }));
 
@@ -30,13 +32,16 @@ async function readEvents(store: JsonlEventStore, runId: string): Promise<RunEve
 
 describe('WorkflowRunner default template commit audit', () => {
   it.each([
-    { createsCommit: true, codexOverride: false, sandboxName: 'local' as const, scenario: 'records the full local implementation SHA at publish' },
-    { createsCommit: false, codexOverride: false, sandboxName: 'local' as const, scenario: 'does not record a baseline or agent-reported SHA without a new commit', failsPublication: false },
-    { createsCommit: false, codexOverride: false, sandboxName: 'local' as const, scenario: 'records a failed publication and leaves dependent QA pending', failsPublication: true },
-    { createsCommit: false, codexOverride: false, sandboxName: 'local' as const, scenario: 'audits publication and QA after AC recovery', recoverAc: true },
-    { createsCommit: false, codexOverride: true, sandboxName: 'local' as const, scenario: 'records native telemetry and budget for a Codex step in a Claude workflow' },
-    { createsCommit: false, codexOverride: false, sandboxName: 'docker' as const, scenario: 'records normalized container telemetry and budget without host transcripts' },
-  ])('$scenario', async ({ createsCommit, codexOverride, sandboxName, failsPublication, recoverAc }) => {
+    { createsCommit: true, codexOverride: false, recoverAc: false, sandboxName: 'local' as const, scenario: 'records the full local implementation SHA at publish' },
+    { createsCommit: false, codexOverride: false, recoverAc: false, sandboxName: 'local' as const, scenario: 'does not record a baseline or agent-reported SHA without a new commit' },
+    { createsCommit: false, codexOverride: true, recoverAc: false, sandboxName: 'local' as const, scenario: 'records native telemetry and budget for a Codex step in a Claude workflow' },
+    { createsCommit: false, codexOverride: false, recoverAc: false, sandboxName: 'docker' as const, scenario: 'records normalized container telemetry and budget without host transcripts' },
+    { createsCommit: false, codexOverride: false, recoverAc: true, sandboxName: 'local' as const, scenario: 'verifies and audits publication and QA after AC recovery' },
+    { createsCommit: false, codexOverride: false, recoverAc: false, sandboxName: 'local' as const, scenario: 'records a failed publication and leaves dependent QA pending', failsPublication: true },
+    { createsCommit: true, codexOverride: false, recoverAc: false, sandboxName: 'local' as const, log: 'other', scenario: 'finishes its own run inside an unrelated log context' },
+    { createsCommit: true, codexOverride: false, recoverAc: false, sandboxName: 'local' as const, log: 'same', scenario: 'finishes its own run when the caller only binds matching logs' },
+    { createsCommit: true, codexOverride: false, recoverAc: false, sandboxName: 'local' as const, callerOwned: true, scenario: 'leaves the run open for its explicit caller even without a log context' },
+  ])('$scenario', async ({ createsCommit, codexOverride, sandboxName, recoverAc, log, callerOwned, failsPublication }) => {
     const repoRoot = join(directory, 'repository');
     const worktreePath = join(directory, 'implementation');
     const runId = 'commit-audit-42';
@@ -85,6 +90,16 @@ describe('WorkflowRunner default template commit audit', () => {
     };
     const store = new JsonlEventStore({ root: join(directory, 'events') });
     let eventsAtPush: RunEvent[] = [];
+    let reviewedHead = '';
+    const preparePush = vi.fn(async () => (await simpleGit(worktreePath).revparse(['HEAD'])).trim());
+    const onBeforePublish = vi.fn(async () => {
+      expect(preparePush).toHaveBeenCalledWith(item.branchName, worktreePath);
+      expect((await simpleGit(worktreePath).revparse(['HEAD'])).trim()).toBe(reviewedHead);
+    });
+    const plugins = new PluginRuntime();
+    await plugins.activate({ id: 'publication-policy', version: '1.0.0', setup(context) {
+      context.registerLifecycle({ name: 'publication-policy', failureMode: 'required', onBeforePublish });
+    } });
     const providers = {
       backlog: {
         claim: vi.fn(async () => claim), transition: vi.fn(async () => undefined),
@@ -98,6 +113,7 @@ describe('WorkflowRunner default template commit audit', () => {
           return { branchName: backlog.branchName, worktreePath };
         }),
         createVerificationWorktree: vi.fn(),
+        preparePush,
         push: vi.fn(async () => {
           eventsAtPush = await readEvents(store, runId);
           if (failsPublication) throw new Error('push rejected');
@@ -114,12 +130,12 @@ describe('WorkflowRunner default template commit audit', () => {
       name: sandboxName, isolation: 'workspace', capabilities: new Set(), createWorktree: vi.fn(),
       create: vi.fn(async () => sandbox),
     };
+    let verifications = 0;
     const agent: AgentProvider = {
       name: 'claude-code', capabilities: new Set(),
       createExecution: vi.fn(async (options: AgentExecutionOptions) => {
-        const executionNumber = vi.mocked(agent.createExecution).mock.calls.length;
-        const implementing = executionNumber % 2 === 1;
-        const acFailure = recoverAc && executionNumber === 2;
+        expect(preparePush).toHaveBeenCalledOnce();
+        const implementing = vi.mocked(agent.createExecution).mock.calls.length % 2 === 1;
         const execution: AgentExecution = {
           id: options.sessionId, metadata: {
             provider: implementing && codexOverride ? 'codex' : 'claude-code', transport: 'process',
@@ -128,12 +144,14 @@ describe('WorkflowRunner default template commit audit', () => {
           ...(sandboxName === 'docker' ? { telemetryPath: hostTranscriptPath } : {}),
           waitForEvent: vi.fn(async () => null),
           waitForResult: vi.fn(async () => {
+            const acFailure = !implementing && recoverAc && ++verifications === 1;
             if (implementing && createsCommit) {
               await writeFile(join(options.worktreePath, 'implementation.txt'), 'implemented\n');
               const worktreeGit = simpleGit(options.worktreePath);
               await worktreeGit.add('implementation.txt');
               await worktreeGit.commit('fixture implementation');
             }
+            if (!implementing && !acFailure) reviewedHead = (await simpleGit(worktreePath).revparse(['HEAD'])).trim();
             return {
               version: 1 as const, runId: options.sessionId, status: 'completed' as const, provider: 'test', commits: [fakeSha],
               usage: sandboxName === 'docker' ? { inputTokens: 10, outputTokens: 5, totalTokens: 15 } : undefined,
@@ -153,7 +171,7 @@ describe('WorkflowRunner default template commit audit', () => {
     };
     if (codexOverride) vi.spyOn(createAgentProvider('codex'), 'createExecution').mockImplementation(options => agent.createExecution(options));
     const runner = new WorkflowRunner(providers, {
-      agentProvider: agent, sandboxProvider, observer: new RunObserver({ events: store }),
+      plugins, agentProvider: agent, sandboxProvider, observer: new RunObserver({ events: store }),
       watchdog: { arm: vi.fn(), disarm: vi.fn() } as never,
       runtimeManager: {
         start: vi.fn(async () => undefined), heartbeat: vi.fn(async () => undefined), finish: vi.fn(async () => undefined),
@@ -161,11 +179,15 @@ describe('WorkflowRunner default template commit audit', () => {
       } as never,
     });
 
-    await expect(runner.run({
+    const execute = () => runner.run({
       backlogId: item.id, session: 'worker-42', targetBranch: item.branchName, baseBranch: 'main',
       repoRoot, workspaceRoot: directory, executionMode: 'batch',
       observationRunId: runId, observationWorkItemId: workItemId,
-    })).resolves.toEqual({ success: !failsPublication });
+      ...(callerOwned ? { observationRunOwner: 'caller' as const } : {}),
+    });
+    const logIdentity = log === 'other' ? { runId: 'parent-run', workItemId: 'github:acme/api#99' } : { runId, workItemId };
+    await expect(log ? withLogContext(logIdentity, execute) : execute()).resolves.toEqual({ success: !failsPublication });
+    await plugins.dispose();
 
     const head = (await simpleGit(worktreePath).revparse(['HEAD'])).trim();
     const events = await readEvents(new JsonlEventStore({ root: store.root }), runId);
@@ -200,6 +222,11 @@ describe('WorkflowRunner default template commit audit', () => {
         ] : []),
         { kind: 'step.completed', stepId: 'verify-ac', outcome: 'succeeded' },
       ]);
+    expect(preparePush).toHaveBeenCalledOnce();
+    expect(preparePush.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(agent.createExecution).mock.invocationCallOrder[0]);
+    expect(onBeforePublish).toHaveBeenCalledOnce();
+    expect(preparePush.mock.invocationCallOrder[0]).toBeLessThan(onBeforePublish.mock.invocationCallOrder[0]);
+    expect(onBeforePublish.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(providers.branches.push).mock.invocationCallOrder[0]);
     expect(providers.branches.push).toHaveBeenCalledTimes(1);
     expect(providers.branches.push).toHaveBeenCalledWith(item.branchName, worktreePath);
     const publication = events.find(event => event.data.kind === 'step.completed' && event.data.stepId === 'publish');
@@ -210,7 +237,7 @@ describe('WorkflowRunner default template commit audit', () => {
       { id: 'publish', status: failsPublication ? 'failed' : 'succeeded' },
       { id: 'queue-qa', status: failsPublication ? 'pending' : 'succeeded' },
     ]);
-    expect(replay(events)).toMatchObject({ activeSystemSteps: [], terminal: !!failsPublication });
+    expect(replay(events)).toMatchObject({ activeSystemSteps: [], terminal: !callerOwned });
     if (failsPublication) {
       expect(providers.backlog.transition).not.toHaveBeenCalledWith(item.id, 'verification', undefined);
       expect(claim.release).toHaveBeenCalledTimes(1);
@@ -223,6 +250,11 @@ describe('WorkflowRunner default template commit audit', () => {
     expect(claim.release).toHaveBeenCalledTimes(1);
     expect(events.find(event => event.type === 'implementation.completed')?.data)
       .toEqual({ kind: 'implementation.completed' });
+    expect(events.filter(event => event.type === 'implementation.completed' || event.type === 'run.finished').map(event => event.type))
+      .toEqual(callerOwned ? ['implementation.completed'] : ['implementation.completed', 'run.finished']);
+    expect(events.filter(event => event.type === 'run.finished').map(event => event.data)).toEqual(callerOwned ? [] : [
+      { kind: 'run.finished', outcome: 'succeeded', reason: 'implementation handed to QA' },
+    ]);
 
     if (createsCommit) {
       expect(head).not.toBe(baselineSha);

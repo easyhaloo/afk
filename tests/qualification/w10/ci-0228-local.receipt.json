@@ -1,0 +1,79 @@
+{
+  "qualification": "W10 context.retrieval",
+  "scope": "isolated macOS arm64 CI installation",
+  "ciRunId": 46277234247,
+  "buildCommit": "234e312b8791dcc2804ba8371ecb6387a3787944",
+  "archiveSha256": "9d20276e296f10fd539cfef04e4bd8340836fa1a21aa425df411d034c5ac685a",
+  "version": "0.2.228",
+  "corpusCommit": "6198fbbec9b4c4e0980b1c24d2abbaeab9046c19",
+  "runs": {
+    "historical": {
+      "corpusSize": 37,
+      "labeledQueries": 12,
+      "top1": 9,
+      "top5": 12,
+      "noMatchReturned": 0,
+      "orderedHitsAndScoresMatchPrior0226": true,
+      "querySetSha256": "743842cccc31122952fe79a69a717d6a279b04e58cbf67536ea1ce2ee75517e6",
+      "receiptSha256": "dd58eda71c44c3d778c232f6ca7ff2f3b5342e3a76c13286f00c01d73b08369a"
+    },
+    "holdout37": {
+      "corpusSize": 37,
+      "labeledQueries": 12,
+      "top1": 9,
+      "top5": 10,
+      "noMatchReturned": 0,
+      "orderedHitsAndScoresMatchPrior0226": true,
+      "querySetSha256": "0899dbb8ff648ea3cd9891ca097acb636a27401ec749086fc808e4c2a1c53842",
+      "receiptSha256": "b407fe7d7f3509ea97f29a30a1d8c243b79705f5d943a1fd66152e5372fa41fe"
+    },
+    "expanded": {
+      "corpusSize": 58,
+      "labeledQueries": 16,
+      "top1": 6,
+      "top5": 12,
+      "noMatchReturned": 0,
+      "orderedHitsAndScoresMatchPrior0226": true,
+      "querySetSha256": "872e6deed4a6ba48659bac749af69f06957c7a14f8df666b06ab6290f623a3a4",
+      "receiptSha256": "bf34b0634a02455f27ad2eb229562efcc33a66e998bd72698623fa9c63210c96"
+    },
+    "holdout58": {
+      "corpusSize": 58,
+      "labeledQueries": 10,
+      "top1": 3,
+      "top5": 10,
+      "noMatchReturned": 0,
+      "orderedHitsAndScoresMatchPrior0226": true,
+      "querySetSha256": "09531d74d9a1177234c0b24c9fcc931e73cdefeb148b82b22d984d1cc857cb41",
+      "receiptSha256": "58475401883cadb13722d4ef2269061678f09f6ddf48415bbb690fff0d981ad3"
+    }
+  },
+  "formalReleaseVerified": false,
+  "artifactChecks": {
+    "reports": [
+      {
+        "provider": "test-report-local",
+        "version": "0.2.228",
+        "sourceSha256": "6cca5a7c97af01dae5fd83dd917c5b4354ba3316142aa9a941fc5335c81841c2",
+        "receiptSha256": "6cca5a7c97af01dae5fd83dd917c5b4354ba3316142aa9a941fc5335c81841c2",
+        "fileSha256": "6cca5a7c97af01dae5fd83dd917c5b4354ba3316142aa9a941fc5335c81841c2",
+        "size": 1211
+      },
+      {
+        "provider": "evidence-bundle",
+        "version": "0.2.228",
+        "sourceSha256": "b3957d0e8b5c36d731ef013ed1a08f3a52de8c75339dbcc2e4208967d71531a6",
+        "receiptSha256": "074fd6dab781f249b915c84437dfc08b845b8b44801f657fd7d0c5bf05cdfb20",
+        "fileSha256": "074fd6dab781f249b915c84437dfc08b845b8b44801f657fd7d0c5bf05cdfb20",
+        "size": 429
+      }
+    ],
+    "rawOutputSha256": "0297aa7a5b11b39fcd31c622ff573927d598f50179ea669d4a5c15acd757f922"
+  },
+  "logChecks": {
+    "failureEventsWithBlockedDirectory": 1,
+    "failureEventsInNextRunWithHealthyDirectory": 0,
+    "timelineIntegrityVerified": true,
+    "rawOutputSha256": "4372992bf4ba6e6b29c74d08478a755fb28f308aab216e016e9c7f4fbd74c5c1"
+  }
+}

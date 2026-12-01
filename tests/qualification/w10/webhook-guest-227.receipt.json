@@ -1,0 +1,64 @@
+{
+  "version": "0.2.227",
+  "archiveSha256": "3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef",
+  "boundMembers": [
+    "dist/index.js",
+    "dist/commands/plugin.js",
+    "release.json",
+    "node_modules/.pnpm/@afk+runtime@file+packages+runtime_supports-color@8.1.1/node_modules/@afk/runtime/dist/application/plugins/listener.js",
+    "node_modules/.pnpm/@afk+runtime@file+packages+runtime_supports-color@8.1.1/node_modules/@afk/runtime/dist/infrastructure/providers/triggers.js"
+  ],
+  "receiverHost": "macOS loopback",
+  "senderRoute": "Colima Linux guest to host.lima.internal",
+  "sourceId": "f72d389ad44575f2ccf290d5725b0296",
+  "unsigned": {
+    "http": 401,
+    "body": {
+      "error": "Trigger authentication failed"
+    },
+    "source": "192.168.5.1",
+    "sender": "Linux aarch64",
+    "payloadSha256": "e6db2a31659e094d3a75c85bd3bba52c30fd0664471769cdacd64ff6e06b79ff"
+  },
+  "accepted": {
+    "http": 202,
+    "body": {
+      "deliveryId": "a84dc90ff76189ae176329395cb90ae4e0d7e53788ebe4685247e4fd1b4075f9",
+      "providerId": "trigger.webhook",
+      "status": "pending",
+      "attempts": 0,
+      "receivedAt": 1795902986191,
+      "nextAttemptAt": 1795902986191,
+      "duplicate": false
+    },
+    "source": "192.168.5.1",
+    "sender": "Linux aarch64",
+    "payloadSha256": "e6db2a31659e094d3a75c85bd3bba52c30fd0664471769cdacd64ff6e06b79ff"
+  },
+  "duplicateAfterRestart": {
+    "http": 202,
+    "body": {
+      "deliveryId": "a84dc90ff76189ae176329395cb90ae4e0d7e53788ebe4685247e4fd1b4075f9",
+      "providerId": "trigger.webhook",
+      "status": "delivered",
+      "attempts": 1,
+      "receivedAt": 1795902986191,
+      "nextAttemptAt": 1795902987199,
+      "duplicate": true
+    },
+    "source": "192.168.5.1",
+    "sender": "Linux aarch64",
+    "payloadSha256": "e6db2a31659e094d3a75c85bd3bba52c30fd0664471769cdacd64ff6e06b79ff"
+  },
+  "finalDelivery": {
+    "deliveryId": "a84dc90ff76189ae176329395cb90ae4e0d7e53788ebe4685247e4fd1b4075f9",
+    "providerId": "trigger.webhook",
+    "status": "delivered",
+    "attempts": 1,
+    "receivedAt": 1795902986191,
+    "nextAttemptAt": 1795902987199
+  },
+  "effects": [
+    "f72d389ad44575f2ccf290d5725b0296"
+  ]
+}

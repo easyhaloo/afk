@@ -43,6 +43,15 @@ export class BudgetManager {
     return null;
   }
 
+  /** A settled turn may finish exactly at the limit; no new turn may start there. */
+  isOverTokenLimit(): boolean {
+    return this.tokens > this.maxTotalTokens;
+  }
+
+  remainingTokens(): number {
+    return Math.max(0, this.maxTotalTokens - this.tokens);
+  }
+
   recordHandoff(): void {
     this.used++;
   }

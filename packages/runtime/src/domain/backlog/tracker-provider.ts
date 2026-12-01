@@ -1,5 +1,5 @@
 import type { BacklogChangeRequest, BacklogClaim, BacklogCreateInput, BacklogExecutionMode, BacklogItem, BacklogKind, BacklogListOptions, BacklogProvider, BacklogState } from './index.js';
-import { FilesystemClaimLock, type ExpiredClaim } from './claim.js';
+import { ClaimInterruptedError, FilesystemClaimLock, type ExpiredClaim } from './claim.js';
 import {
   NativeOrLockedClaimStrategy,
   type AtomicClaim,
@@ -237,7 +237,7 @@ export class TrackerBacklogProvider implements BacklogProvider {
       const item = await this.get(id);
       if (item.state !== 'in_progress' || item.executionMode !== 'afk') {
         await claim.release();
-        throw new Error(`claim for ${id} was interrupted`);
+        throw new ClaimInterruptedError(id);
       }
       await claim.heartbeat();
     } };

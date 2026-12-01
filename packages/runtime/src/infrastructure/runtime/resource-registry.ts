@@ -1,25 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
-import { requireNodeSqlite } from '../storage/sqlite.js';
-
-type SQLiteStatement = {
-  run(...params: unknown[]): unknown;
-  all(...params: unknown[]): unknown[];
-  get(...params: unknown[]): unknown;
-};
-
-type SQLiteDatabase = {
-  exec(sql: string): void;
-  prepare(sql: string): SQLiteStatement;
-  close(): void;
-};
-
-const requireNode = createRequire(import.meta.url);
-// Constructing the specifier avoids Vite versions that do not yet recognise node:sqlite as a builtin.
-const { DatabaseSync } = requireNodeSqlite<{ DatabaseSync: new (path: string) => SQLiteDatabase }>(requireNode);
+import { join, resolve } from 'node:path';
+import { openSqlite, type SqliteDatabase } from '../storage/sqlite.js';
 
 export type AfkResourceKind = 'tmux' | 'container' | 'isolate-service';
 export type AfkResourceOrigin = 'local-sandbox' | 'container-sandbox' | 'isolate';
@@ -93,14 +75,45 @@ type ResourceRow = {
  */
 export class AfkResourceRegistry {
   readonly databasePath: string;
-  private readonly db: SQLiteDatabase;
+  private readonly db: SqliteDatabase;
 
   constructor(options: AfkResourceRegistryOptions = {}) {
     this.databasePath = resolve(options.databasePath ?? join(homedir(), '.afk', 'runtime', 'resources.sqlite'));
-    mkdirSync(dirname(this.databasePath), { recursive: true });
-    this.db = new DatabaseSync(this.databasePath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
-    this.migrate();
+    this.db = openSqlite({
+      file: this.databasePath,
+      durability: 'FULL',
+      schema: `
+        CREATE TABLE IF NOT EXISTS afk_schema_migrations (
+          version INTEGER PRIMARY KEY,
+          applied_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS afk_resources (
+          id TEXT PRIMARY KEY,
+          resource_key TEXT NOT NULL UNIQUE,
+          workspace_path TEXT NOT NULL,
+          run_id TEXT,
+          worktree_path TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('tmux', 'container', 'isolate-service')),
+          origin TEXT NOT NULL CHECK(origin IN ('local-sandbox', 'container-sandbox', 'isolate')),
+          engine TEXT CHECK(engine IN ('docker', 'podman')),
+          name TEXT NOT NULL,
+          external_id TEXT,
+          status TEXT NOT NULL CHECK(status IN ('active', 'closed', 'missing', 'failed')),
+          detail TEXT,
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          closed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS afk_resources_workspace_active_idx
+          ON afk_resources(workspace_path, status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS afk_resources_run_idx
+          ON afk_resources(run_id, updated_at DESC);
+      `,
+      initialize(database) {
+        database.prepare('INSERT OR IGNORE INTO afk_schema_migrations(version, applied_at) VALUES (?, ?)').run(1, new Date().toISOString());
+      },
+    });
   }
 
   register(input: RegisterAfkResource): AfkResourceRecord {
@@ -189,38 +202,6 @@ export class AfkResourceRegistry {
   private getByKey(resourceKey: string): AfkResourceRecord | undefined {
     const row = this.db.prepare('SELECT * FROM afk_resources WHERE resource_key = ?').get(resourceKey) as ResourceRow | undefined;
     return row ? rowToRecord(row) : undefined;
-  }
-
-  private migrate(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS afk_schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS afk_resources (
-        id TEXT PRIMARY KEY,
-        resource_key TEXT NOT NULL UNIQUE,
-        workspace_path TEXT NOT NULL,
-        run_id TEXT,
-        worktree_path TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('tmux', 'container', 'isolate-service')),
-        origin TEXT NOT NULL CHECK(origin IN ('local-sandbox', 'container-sandbox', 'isolate')),
-        engine TEXT CHECK(engine IN ('docker', 'podman')),
-        name TEXT NOT NULL,
-        external_id TEXT,
-        status TEXT NOT NULL CHECK(status IN ('active', 'closed', 'missing', 'failed')),
-        detail TEXT,
-        metadata_json TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        closed_at TEXT
-      );
-      CREATE INDEX IF NOT EXISTS afk_resources_workspace_active_idx
-        ON afk_resources(workspace_path, status, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS afk_resources_run_idx
-        ON afk_resources(run_id, updated_at DESC);
-    `);
-    this.db.prepare('INSERT OR IGNORE INTO afk_schema_migrations(version, applied_at) VALUES (?, ?)').run(1, new Date().toISOString());
   }
 }
 

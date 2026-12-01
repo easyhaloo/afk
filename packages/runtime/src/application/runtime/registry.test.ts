@@ -33,7 +33,9 @@ describe('AfkResourceRegistry', () => {
       const moduleUrl = new URL('../../infrastructure/runtime/resource-registry.ts', import.meta.url).href;
       const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
         const { AfkResourceRegistry } = await import(${JSON.stringify(moduleUrl)});
-        const { DatabaseSync } = await import('node:sqlite');
+        const { createRequire } = await import('node:module');
+        const { requireNodeSqlite } = await import(${JSON.stringify(new URL('../../infrastructure/storage/sqlite.ts', import.meta.url).href)});
+        const { DatabaseSync } = requireNodeSqlite(createRequire(import.meta.url));
         const exec = DatabaseSync.prototype.exec;
         DatabaseSync.prototype.exec = function (sql) {
           try { return exec.call(this, sql); }

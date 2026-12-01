@@ -29,7 +29,8 @@ set -eu
 case "$1" in --version|-v) echo '2.1.0'; exit 0;; esac
 echo "$$" >> "$HOME/launches"
 if ! test -f "$HOME/release"; then
-  cat >/dev/null
+  # Claude stream-json keeps stdin open for follow-up messages.
+  IFS= read -r message
   for delay in $(seq 1 200); do test -f "$HOME/release" && exit 1; sleep 0.1; done
   exit 2
 fi

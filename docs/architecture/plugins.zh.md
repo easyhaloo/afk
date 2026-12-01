@@ -322,6 +322,10 @@ afk plugin enable context.project-note
 afk plugin remove context.project-note
 ```
 
+对于内置 Agent 插件，`afk plugin doctor --plugin agent.claude-code --json`
+在本机运行 CLI 的 `--version`，超时为五秒。找不到 CLI 时返回 `degraded`，
+版本检查失败时返回 `unhealthy`。登录、模型访问和沙箱执行需分别验证。
+
 `project-note.settings.json` 内容是 `{"note":"Use the repository contribution guide."}`，
 即配置对象本身，不是外层 `plugins` 文档。安装后默认启用；新建 Runtime 前应补齐必需配置。
 `remove` 禁用并删除已安装包，保留配置。Enable/disable/configure 在下次构造 Runtime 时
@@ -473,6 +477,9 @@ afk plugin configure notification.gmail --builtin --file ./gmail.settings.json
 `connected: true` 本身不证明能成功发信。`logout` 同样不需要客户端文件：Runtime
 先撤销 Google 授权，撤销成功后才移除 Keychain 记录；撤销失败保留记录供重试。
 退出保留插件配置，不会禁用其他已配置 Provider。
+
+Google 以 `invalid_grant` 拒绝刷新时，Gmail 返回 `token.reauthorize`。重新登录
+即可恢复通知。重新授权成功前保留已保存的账号。
 
 External OAuth 应用保持 Testing 时，包含此 Gmail scope 的 refresh token 会在
 **7 天**后过期，需要重新授权。发布到 Production 及 Google 要求的验证属于独立配置

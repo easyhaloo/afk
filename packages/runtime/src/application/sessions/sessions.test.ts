@@ -113,7 +113,7 @@ describe('HandoffSessionStore', () => {
     const store = new HandoffSessionStore(wtPath);
     for (const gen of [2, 'terminal'] as const) {
       const file = path.join(workspaceDataDirectory(wtPath), 'handoff', `handoff-${encoded}-${gen}.md`);
-      expect(handoffDocPath(wtPath, id, gen === 'terminal' ? 1 : gen).replace(/-1\.md$/, '-terminal.md')).toBe(file);
+      expect(handoffDocPath(wtPath, id, gen)).toBe(file);
       fs.writeFileSync(file, `# Handoff ${id}\noutput ${gen}`, 'utf8');
       const runId = `issue-${id}-${gen === 'terminal' ? 'terminal' : `gen-${gen}`}`;
       expect(await store.list()).toContainEqual(expect.objectContaining({ runId }));

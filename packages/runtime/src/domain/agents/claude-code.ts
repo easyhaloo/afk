@@ -63,7 +63,7 @@ interface ClaudeUsageBlock {
   output_tokens?: number;
 }
 
-function toTokenUsage(usage: ClaudeUsageBlock): TokenUsage {
+export function toTokenUsage(usage: ClaudeUsageBlock): TokenUsage {
   const num = (key: keyof ClaudeUsageBlock): number => (typeof usage[key] === 'number' ? usage[key]! : 0);
   const inputTokens = num('input_tokens') + num('cache_creation_input_tokens') + num('cache_read_input_tokens');
   const outputTokens = num('output_tokens');

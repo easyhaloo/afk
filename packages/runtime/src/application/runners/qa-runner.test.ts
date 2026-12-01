@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetStore } from '../workflows/budget-store.js';
+import { handoffDocPath } from '../workflows/handoff.js';
 import { getLogContext, withLogContext } from '../../infrastructure/io/index.js';
 import { PluginRuntime } from '../plugins/runtime.js';
 import { createDefaultPluginRuntime } from '../plugins/default-runtime.js';
@@ -1214,7 +1215,7 @@ describe('QARunner execution boundary', () => {
     });
 
     await expect(runner.process('60')).resolves.toMatchObject({ success: true });
-    expect(f.execution.waitForResult).toHaveBeenCalledWith({ completionTimeoutMs: 2000 });
+    expect(f.execution.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ completionTimeoutMs: 2000 }));
     expect(f.sandboxProvider.create).toHaveBeenCalledWith(expect.objectContaining({ executionMode: 'batch' }));
     expect(f.sandboxProvider.create.mock.calls[0][0].tmux).toBeUndefined();
     const session = f.sandboxProvider.create.mock.calls[0][0].session;
@@ -1359,7 +1360,7 @@ describe('QARunner execution boundary', () => {
         success: false,
         failureCode: 'agent_completion_timeout',
       });
-      expect(f.execution.waitForResult).toHaveBeenCalledWith({ completionTimeoutMs: 25 });
+      expect(f.execution.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ completionTimeoutMs: 25 }));
       // The snapshot belongs under the AFK log root — not a second root.
       const snapshots = await readdir(join(logRoot, 'qa'));
       expect(snapshots).toEqual([expect.stringMatching(/^timeout-60-\d+\.log$/)]);
@@ -1935,6 +1936,42 @@ describe('QARunner execution boundary', () => {
     await runner.process('60');
 
     expect(onCommit).toHaveBeenCalledWith('commit-60', 'qa-60');
+  });
+
+  it.each([false, true])('checks the verified checkout before starting a fresh QA session (moved=%s)', async moved => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-qa-handoff-'));
+    try {
+      const f = fixture(root);
+      const store = new BudgetStore(root, '60');
+      await store.save({ used: 0, tokens: 50, sessions: { implementation: 50 } });
+      const completion = await f.execution.waitForResult();
+      f.execution.waitForResult.mockResolvedValueOnce({
+        ...completion, status: 'context_high', structuredOutput: undefined, sessionId: 'qa-first',
+        handoffSummary: 'Continue the acceptance check', usage: { inputTokens: 10, outputTokens: 0, totalTokens: 10 },
+      });
+      if (moved) f.execution.kill.mockImplementation(async () => {
+        f.branches.verificationRevision.mockResolvedValue('unexpected-commit');
+      });
+      const checkpoint = handoffDocPath(root, '60', 1);
+      f.agentProvider.createExecution.mockResolvedValueOnce(f.execution).mockImplementationOnce(async (options: { prompt: string; generation: number }) => {
+        expect(f.execution.kill).toHaveBeenCalledOnce();
+        expect(await readFile(checkpoint, 'utf8')).toContain('Continue the acceptance check');
+        expect(await store.load()).toMatchObject({ used: 1, tokens: 60 });
+        expect(options).toMatchObject({ generation: 2, prompt: expect.stringContaining(checkpoint) });
+        return { ...f.execution, id: 'execution-qa-next', waitForResult: async () => completion };
+      });
+      const runner = new QARunner(f.providers, { ...config, goalBudget: 100 }, {
+        sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
+        executionMode: 'batch', mergeFeatureIntoBaseline: f.branches.mergeFeatureIntoBaseline,
+      });
+      const result = await runner.process('60');
+      expect(result.success).toBe(!moved);
+      expect(f.agentProvider.createExecution).toHaveBeenCalledTimes(moved ? 1 : 2);
+      expect(f.changes.create).toHaveBeenCalledTimes(moved ? 0 : 1);
+      if (moved) expect(result.summary).toContain('QA checkout moved');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it.each(['tokens', 'handoffs', 'corrupt'] as const)('blocks QA before starting an agent for a %s budget ledger', async condition => {

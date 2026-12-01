@@ -11,13 +11,13 @@ import type { Step, StepResult } from '../domain/templates/types.js';
 import type { SessionSaveOptions, SessionStoreChain } from './sessions/types.js';
 import { BudgetManager } from './workflows/budget.js';
 import { WorkflowRunner } from './workflow-engine.js';
-import { createHandoffCoordinator } from './workflows/handoff.js';
+import { createHandoffCoordinator, handoffDocPath } from './workflows/handoff.js';
 
 describe('workflow step session provider provenance', () => {
   it.each([
     { name: 'cursor', create: () => new CursorProvider(), flag: '--resume' },
     { name: 'pi', create: () => new PiProvider(), flag: '--session' },
-  ])('saves and resumes the actual $name step provider when the request provider differs', async ({ name, create, flag }) => {
+  ])('saves and starts a new session using the actual $name step provider when the request provider differs', async ({ name, create, flag }) => {
     const provider = create();
     let stopped = false;
     let saved: SessionSnapshot | undefined;
@@ -74,7 +74,9 @@ describe('workflow step session provider provenance', () => {
     expect(requestCreate).not.toHaveBeenCalled();
     expect(startAgent).toHaveBeenCalledTimes(2);
     expect(startAgent.mock.calls[0][0].command.argv).not.toContain(flag);
-    expect(startAgent.mock.calls[1][0].command.argv.slice(-2)).toEqual([flag, 'native-step-session']);
+    expect(startAgent.mock.calls[1][0].command.argv).not.toContain(flag);
+    expect(startAgent.mock.calls[1][0].prompt).toContain(handoffDocPath('/tmp/afk-step-session-fixture', '42', 1));
+    expect(chain.loadFirst).not.toHaveBeenCalled();
     expect(budget.used).toBe(1);
     expect(persistBudget).toHaveBeenCalledOnce();
   });

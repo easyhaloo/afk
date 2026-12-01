@@ -19,7 +19,7 @@ import { promises as fs } from 'fs';
 import { isAbsolute, join } from 'path';
 import { WorktreeManager } from '../../git/index.js';
 import { TmuxClient } from '../../tmux/tmux.js';
-import { clearSignal, configureStatusline, getTokenUsage, readClaudeStatus, readSignal, preacceptClaudeProjectTrust, isClaudeCodeArgv, logger } from '../../io/index.js';
+import { clearSignal, configureStatusline, extractTokenUsage, readClaudeStatus, readSignal, preacceptClaudeProjectTrust, isClaudeCodeArgv, logger } from '../../io/index.js';
 import { StreamingAgentExecution } from './streaming.js';
 import { normalizeTmuxSessionName } from '../../tmux/session-name.js';
 import {
@@ -38,8 +38,9 @@ import {
   type IsolationLevel,
   type WorktreeInfo,
 } from '../types.js';
-import type { AgentCommand, AgentExecutionMetadata, SessionSnapshot } from '../../../domain/agents/types.js';
+import type { AgentCommand, AgentExecutionMetadata, SessionSnapshot, TokenUsage } from '../../../domain/agents/types.js';
 import { ActivityWatch } from '../../../domain/agents/activity.js';
+import { readAgentTelemetry } from '../../observability/agent-telemetry.js';
 import { CodexTurnWatcher } from '../../../infrastructure/codex/turn-failure.js';
 import { getAfkResourceRegistry, workspaceRootForWorktree } from '../../runtime/resource-registry.js';
 import { claudeTranscriptPath } from '../../../shared/agent-transcript-path.js';
@@ -143,7 +144,8 @@ export class LocalSandbox implements Sandbox {
     await clearSignal(this.worktreePath);
     if (this._closed) throw new Error('sandbox already closed');
     this.sessionCreation ??= this.createInteractiveSession(options);
-    await this.sessionCreation;
+    const creation = this.sessionCreation;
+    await creation;
     if (this._closed) throw new Error('sandbox already closed');
 
     // Interactive mode (default): use tmux session to drive the agent.
@@ -151,6 +153,7 @@ export class LocalSandbox implements Sandbox {
       worktreePath: this.worktreePath,
       sessionName: this.sessionName,
       processOwner: this.processOwner,
+      onStop: () => { if (this.sessionCreation === creation) this.sessionCreation = undefined; },
       command: options.command,
       generation: options.generation,
       prompt: options.prompt,
@@ -268,12 +271,14 @@ export class LocalAgentExecution implements AgentExecution {
   private readonly turnWatcher: CodexTurnWatcher | undefined;
   private done = false;
   private stopping?: Promise<void>;
+  private readonly onStop?: () => void;
   private interruptAcked = false;
 
   constructor(opts: {
     worktreePath: string;
     sessionName: string;
     processOwner?: string;
+    onStop?: () => void;
     command: AgentCommand;
     generation: number;
     prompt: string;
@@ -291,6 +296,7 @@ export class LocalAgentExecution implements AgentExecution {
     this.worktreePath = opts.worktreePath;
     this.sessionName = opts.sessionName;
     this.processOwner = opts.processOwner;
+    this.onStop = opts.onStop;
     this.tmux = opts.tmux;
     this.generation = opts.generation;
     this.prompt = opts.prompt;
@@ -327,6 +333,7 @@ export class LocalAgentExecution implements AgentExecution {
   async waitForResult(options?: {
     completionTimeoutMs?: number;
     contextHighTokens?: number;
+    handoffTimeoutMs?: number;
     idleTimeoutMs?: number;
   }): Promise<ExecutionResult> {
     const completionTimeoutMs = options?.completionTimeoutMs ?? 600_000;
@@ -379,16 +386,18 @@ export class LocalAgentExecution implements AgentExecution {
       try {
         const sig = await readSignal(this.worktreePath);
         if (sig?.type === 'goal_complete') {
+          const usage = await this.finalUsage();
           this.done = true;
           return {
             version: 1,
             runId: this.id,
             status: 'completed',
             provider: 'local',
-            sessionId: this.sessionId,
+            sessionId: this.metadata.threadId ?? this.id,
             commits: [],
             branch: this.sessionName,
             structuredOutput: sig,
+            usage,
           };
         }
       } catch { /* ignore */ }
@@ -441,27 +450,31 @@ export class LocalAgentExecution implements AgentExecution {
         };
       }
 
-      // Check token threshold (context near limit → return context_high result).
-      // Only checked after confirming goal is not yet complete.
-      try {
-        const rawUsage = await getTokenUsage(this.worktreePath);
-        if (rawUsage.total >= contextHighTokens) {
-          return {
-            version: 1,
-            runId: this.id,
-            status: 'context_high',
-            provider: 'local',
-            sessionId: this.sessionId,
-            usage: {
-              inputTokens: rawUsage.input,
-              outputTokens: rawUsage.output,
-              totalTokens: rawUsage.total,
-            },
-            commits: [],
-            branch: this.sessionName,
-          };
+      const usage = await this.readUsage();
+      if (usage && usage.totalTokens >= contextHighTokens) {
+        const request = 'AFK Token 阈值已达到。请立即停止新增工作并保存进度。已完成则提交原定完成信号，否则运行 afk signal handoff-ready --summary "已完成事项、未完成事项、下一步"（替换为实际进度）。';
+        let signal: Awaited<ReturnType<TmuxClient['waitForAnySignal']>> = null;
+        try {
+          await this.tmux.sendPrompt(this.worktreePath, this.sessionName, 'main', request, 'handoff_ready', this.metadata.provider);
+          signal = await this.tmux.waitForAnySignal(this.sessionName, 'main', ['goal_complete', 'handoff_ready'], this.worktreePath, options?.handoffTimeoutMs ?? 60_000);
+        } catch (error) {
+          logger.warn({ session: this.sessionName, error }, 'agent did not acknowledge handoff');
         }
-      } catch { /* ignore polling errors */ }
+        signal = await readSignal(this.worktreePath).catch(() => null) ?? signal;
+        const finalUsage = await this.finalUsage(usage);
+        return {
+          version: 1,
+          runId: this.id,
+          status: signal?.type === 'goal_complete' ? 'completed' : 'context_high',
+          provider: 'local',
+          sessionId: this.metadata.threadId ?? this.id,
+          usage: finalUsage,
+          commits: [],
+          branch: this.sessionName,
+          ...(signal?.type === 'goal_complete' ? { structuredOutput: signal } : {}),
+          ...(signal?.type === 'handoff_ready' ? { handoffSummary: signal.summary } : {}),
+        };
+      }
 
       // The idle watchdog: an agent that says nothing for too long is not
       // working, and the pane is what it says it with.
@@ -522,6 +535,7 @@ export class LocalAgentExecution implements AgentExecution {
     if (this.done) return;
     this.stopping = this.tmux.killSession(this.sessionName, this.processOwner).then(() => {
       this.done = true;
+      this.onStop?.();
     }).finally(() => {
       this.stopping = undefined;
     });
@@ -533,23 +547,36 @@ export class LocalAgentExecution implements AgentExecution {
     return this.tmux.capturePane(this.sessionName, 'main', { lines, history });
   }
 
+  private async readUsage(): Promise<TokenUsage | undefined> {
+    if (this.metadata.provider !== 'claude-code') return undefined;
+    const status = await readClaudeStatus(this.worktreePath);
+    if (status?.session_id) this.metadata.threadId = status.session_id;
+    if (!status?.context_window?.current_usage) return undefined;
+    const { input, output, cacheCreation, cacheRead, total } = extractTokenUsage(status);
+    return { inputTokens: input + cacheCreation + cacheRead, outputTokens: output, totalTokens: total };
+  }
+
+  private async finalUsage(previous?: TokenUsage): Promise<TokenUsage | undefined> {
+    const statusUsage = await this.readUsage() ?? previous;
+    const transcriptPath = this.metadata.provider === 'claude-code' && this.metadata.threadId ? await this.telemetryPath : undefined;
+    if (!transcriptPath) return statusUsage;
+    const usage = await readAgentTelemetry({ provider: 'claude-code', transcriptPath, sandboxKind: 'local' });
+    return usage && usage.totalTokens >= (statusUsage?.totalTokens ?? 0) ? usage : statusUsage;
+  }
+
   async captureSession(): Promise<SessionSnapshot | undefined> {
     try {
       const output = await this.tmux.capturePane(this.sessionName, 'main', {
         lines: 200,
         history: 500,
       });
-      const rawUsage = await getTokenUsage(this.worktreePath);
+      const usage = await this.readUsage();
       return {
-        sessionId: this.sessionId ?? this.id,
+        sessionId: this.metadata.threadId ?? this.sessionId ?? this.id,
         generation: this.generation,
         checkpoint: null, // tmux does not support native session checkpoint
         summary: output,
-        usage: {
-          inputTokens: rawUsage.input,
-          outputTokens: rawUsage.output,
-          totalTokens: rawUsage.total,
-        },
+        usage: usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
         capturedAt: new Date().toISOString(),
       };
     } catch {

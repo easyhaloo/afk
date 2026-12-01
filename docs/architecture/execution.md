@@ -214,6 +214,14 @@ The managed execution path validates the work item and its execution manifest, r
 
 In workflow templates, `when.step` establishes an ordering dependency even without an explicit `dependsOn`. A missing result never satisfies a condition, including `notEquals`. A matching condition may allow recovery from the referenced step's failure; every other explicit prerequisite must have completed successfully. Failed, aborted, timed-out or skipped prerequisites therefore still block dependent agent and system steps.
 
+### Token limits and fresh sessions
+
+`--context-high <tokens>` sets the per-session handoff threshold. `--max-total-tokens <tokens>` sets the shared usage budget across implementation and QA. AFK asks for a checkpoint when a supported transport reports usage at or above the lower of the session threshold and the remaining total. The agent has the configured `handoffTimeout` to report progress. A valid completion received during that window advances the workflow normally.
+
+For unfinished work, AFK saves the checkpoint, stops the old execution, and starts a fresh native session on the same work item, worktree, and phase. The new session reads the checkpoint. AFK records usage by native session, including reported usage during handoff. When the total budget or `--max-handoffs` is exhausted, AFK retains the checkpoint and blocks further dispatch. Usage arrives asynchronously, so an in-flight request and the checkpoint can take the final recorded total past the limit.
+
+Live handoff is supported by local Claude Code batch, Claude Code interactive with AFK statusline reporting, and Codex app-server. Codex `exec` reports usage when the turn ends. Container or other adapters without live usage and an input channel cannot send an in-session reminder.
+
 ### Execution readiness versus publication readiness
 
 Two kinds of backlog edge gate different stages:
@@ -244,17 +252,16 @@ The default runner constructs the shared handoff coordinator. In batch mode,
 `context_high` captures the active execution's output and repository revision,
 writes a recovery document, and awaits execution cleanup before starting a
 successor. Cleanup failure prevents the next start. The runner persists a
-handoff reservation before native resume or fresh startup; a failed native
-startup can fall back within that same reservation. Exhausted budgets retain a
-terminal recovery document and block the work item.
+handoff reservation before starting a fresh native session with the recovery
+document in its prompt. Exhausted budgets retain a terminal recovery document
+and block the work item.
 
 Local and container batch execution also check the context threshold after a
 clean Claude Code turn with a successful native result and final usage. A goal
 completion marker takes priority. A missing or failed native result does not
 trigger this terminal handoff.
 
-Recovery document paths and historical-document patterns use the same encoded
-canonical work-item identity. Numeric legacy identities retain their existing
+Recovery document paths are keyed by the encoded canonical work-item identity. Numeric legacy identities retain their existing
 file names. Cancellation is registered before the first asynchronous execution
 creation: an execution returned after cancellation is stopped before the phase
 rejects, and its late result cannot complete the work or start another round.

@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -24,7 +25,14 @@ if (binary === 'opencode' && argv[0] === 'session') {
   json([]);
 } else if (['claude', 'codex', 'cursor-agent', 'pi', 'opencode', 'copilot'].includes(binary)) {
   let prompt = '';
-  for await (const chunk of process.stdin) prompt += chunk;
+  if (argv.includes('--input-format') && argv.includes('stream-json')) {
+    for await (const line of createInterface({ input: process.stdin })) {
+      prompt = JSON.parse(line).message.content;
+      break;
+    }
+  } else {
+    for await (const chunk of process.stdin) prompt += chunk;
+  }
   const effect = { binary, argv, prompt, cwd: process.cwd(), pid: process.pid, simulated: true };
   writeFileSync(join(process.cwd(), 'matrix-agent.json'), JSON.stringify(effect));
   const mode = existsSync(join(root, 'agent-mode')) ? readFileSync(join(root, 'agent-mode'), 'utf8') : 'success';

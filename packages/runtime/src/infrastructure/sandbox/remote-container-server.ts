@@ -68,7 +68,7 @@ const requests = {
   'agent.resume': executionReference.extend({ options: z.object({ snapshot: sessionSchema, prompt: z.string().optional() }).strict() }).strict(),
   'agent.event.next': executionReference.strict(),
   'agent.wait': executionReference.extend({ options: z.object({
-    completionTimeoutMs: positive.optional(), contextHighTokens: positive.optional(), idleTimeoutMs: positive.optional(),
+    completionTimeoutMs: positive.optional(), contextHighTokens: positive.optional(), handoffTimeoutMs: positive.optional(), idleTimeoutMs: positive.optional(),
   }).strict().optional() }).strict(),
   'agent.interrupt': executionReference.extend({ reason: z.enum(['context-high', 'timeout', 'manual', 'error']) }).strict(),
   'agent.kill': executionReference.strict(),

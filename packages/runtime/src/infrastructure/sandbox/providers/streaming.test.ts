@@ -615,6 +615,41 @@ describe('StreamingAgentExecution', () => {
       if (processId) { try { process.kill(processId, 'SIGKILL'); } catch {} }
     }
   });
+  it.each([[12, false], [13, false], [12, true]])('compares live usage to %i tokens with completion during handoff set to %s', async (limit, completedDuringHandoff) => {
+    const script = `
+      const readline = require('node:readline');
+      const emit = data => console.log(JSON.stringify(data));
+      const stream = (type, extra = {}) => emit({type: 'stream_event', event: {type, ...extra}});
+      let messages = 0;
+      readline.createInterface({ input: process.stdin }).on('line', line => {
+        const { message } = JSON.parse(line);
+        if (++messages === 1) {
+          emit({type: 'system', subtype: 'init', session_id: 'claude-native'});
+          stream('message_start');
+          stream('message_delta', {usage: {input_tokens: 3, cache_read_input_tokens: 8, output_tokens: 1}});
+          stream('message_stop');
+          if (${limit} > 12) emit({type: 'result', result: '<goal_complete>{"summary":"done"}</goal_complete>'});
+        } else {
+          if (messages !== 2 || !message.content.includes('session token threshold')) process.exit(3);
+          emit({type: 'result', result: '<handoff_ready>check AC 2 next</handoff_ready>' + (${completedDuringHandoff} ? '<goal_complete>{"summary":"done"}</goal_complete>' : ''), usage: {input_tokens: 8, cache_read_input_tokens: 8, output_tokens: 2}});
+        }
+      });
+    `;
+    const provider = new ClaudeCodeProvider();
+    const child = command(script);
+    child.argv.push('--', '--print');
+    const execution = new StreamingAgentExecution({
+      command: child, prompt: 'go', signalType: 'goal_complete', worktreePath: process.cwd(),
+      metadata: { ...PROCESS_METADATA }, parseLine: provider.parseLine.bind(provider),
+    });
+    execution.start();
+    const result = await execution.waitForResult({ contextHighTokens: limit, completionTimeoutMs: 5_000, handoffTimeoutMs: 2_000 });
+    expect(result).toMatchObject(limit === 12 && !completedDuringHandoff ? {
+      status: 'context_high', handoffSummary: 'check AC 2 next', usage: { totalTokens: 18 },
+    } : { status: 'completed' });
+    expect(execution.metadata.threadId).toBe('claude-native');
+  });
+
   it('collects Codex tools per line before output truncation and deduplicates replayed items', async () => {
     const started = { type: 'item.started', item: { id: 'cmd-1', type: 'command_execution', command: 'private command', status: 'in_progress' } };
     const completed = { type: 'item.completed', item: { id: 'cmd-1', type: 'command_execution', exit_code: 3, status: 'completed', aggregated_output: 'success private output' } };

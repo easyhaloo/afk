@@ -292,7 +292,9 @@ describe('built WorkflowRunner Agent × Sandbox (simulated agent outputs)', () =
     const copilotUsageReport = agent === 'copilot' && (sandbox === 'local' || sandbox === 'remote-container');
     expect(report.effect.argv).toEqual(copilotUsageReport
       ? [...commands[agent], '--usage-output-file', expect.stringMatching(/\/afk-copilot-[^/]+\/usage\.json$/)]
-      : commands[agent]);
+      : agent === 'claude-code' && (sandbox === 'local' || sandbox === 'remote-container')
+        ? [...commands[agent], '--input-format', 'stream-json', '--include-partial-messages']
+        : commands[agent]);
     if (agent === 'cursor' || agent === 'pi' || agent === 'opencode') {
       expect(report.events.filter((event: { kind: string }) => event.kind === 'agent.session_recorded')).toEqual([
         expect.objectContaining({ kind: 'agent.session_recorded', sessionId: `matrix-${agent}-native`,

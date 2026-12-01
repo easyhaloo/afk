@@ -1,6 +1,6 @@
 import { prepareManagedRepositories } from './plugins/repository-lifecycle.js';
 import { promises as fs } from 'fs';
-import { basename, join } from 'path';
+import { join } from 'path';
 import { randomUUID } from 'node:crypto';
 import { simpleGit } from 'simple-git';
 import { WorktreeManager } from '../infrastructure/git/index.js';
@@ -24,8 +24,7 @@ import type { ModuleParams } from './runners/registry.js';
 import { LifecycleDispatcher, type LifecycleModule, type LifecycleContext } from './workflows/lifecycle.js';
 import { Watchdog, createWatchdog } from './workflows/watchdog.js';
 import type { WorkflowConfig } from '../infrastructure/config/manager.js';
-import { createHandoffCoordinator, type HandoffCoordinator, handoffDocPath } from './workflows/handoff.js';
-import { attemptNativeResume } from './workflows/resume.js';
+import { createHandoffCoordinator, type HandoffCoordinator, continueAfterHandoff } from './workflows/handoff.js';
 import { BudgetManager } from './workflows/budget.js';
 import { BudgetStore } from './workflows/budget-store.js';
 import type { InitContext } from './workflows/lifecycle.js';
@@ -228,12 +227,7 @@ export type WorkflowRunResult =
  */
 export interface RunnerDependencies {
   template?: WorkflowTemplate;
-  coordinatorFactory?: (deps: {
-    backlog: import('../domain/backlog/index.js').BacklogProvider;
-    tmux: TmuxClient;
-    watchdog: Watchdog;
-    config: WorkflowConfig;
-  }) => HandoffCoordinator;
+  coordinatorFactory?: typeof createHandoffCoordinator;
   /** Override the tmux client (tests). Defaults to a new TmuxClient. */
   tmux?: TmuxClient;
   /** Override the watchdog (tests). Defaults to a new Watchdog. */
@@ -278,23 +272,9 @@ export interface RunnerDependencies {
  *   Phase 2 (Verify):   run verify step -> wait goal_complete with QA payload
  *   autoWrapup:         push implementation branch, transition verification, cleanup worktree
  *
- * Each phase is a loop: send goal -> poll for the completion signal OR the
- * context threshold (statusline token usage). On context_high the session is
- * interrupted, the agent's summary is captured to a doc + issue comment, and
- * the session is relaunched with the summary injected - until the phase
- * completes or the handoff budget runs out.
- *
- * Context detection is done by the RUNNER, not the agent: the agent cannot
- * reliably sense its own context limit (Claude Code's TUI warnings are
- * rendering-layer only, and the compaction system message arrives too late),
- * so we poll `<worktree>/.afk/claude-status.json` token usage (written by the
- * statusline tee on every turn) against `contextHighTokens`.
- *
- * The handoff cluster (negotiate summary -> persist doc -> post comment ->
- * relaunch or terminate) lives behind the {@link HandoffCoordinator} seam;
- * the runner only decides WHEN to hand off (context_high, budget exhausted)
- * and routes the outcome. The hard-timeout {@link Watchdog} is a separate
- * module shared by both.
+ * Each phase waits for completion or a session token threshold. On a
+ * threshold, the coordinator saves progress and closes the old execution.
+ * The runner starts a fresh session in the same phase if the budget allows it.
  */
 
 interface StepRunCtx {
@@ -433,7 +413,7 @@ export class WorkflowRunner {
     this.executionProviders = providers;
     this.template = deps.template && structuredClone(deps.template);
     this.handoffCoordinator = providers && (deps?.coordinatorFactory ?? createHandoffCoordinator)({
-      backlog: providers.backlog, tmux: this.tmux, watchdog: this.watchdog, config: this.config,
+      watchdog: this.watchdog,
     });
     this.sandboxProviderRegistry = deps?.sandboxProviderRegistry ?? deps?.plugins?.getSandboxProviderRegistry() ?? defaultSandboxProviderRegistry;
     this.selectedSandboxProvider = deps?.sandboxProvider;
@@ -1762,8 +1742,7 @@ export class WorkflowRunner {
     completionKind: CompletionKind;
   }): Promise<PhaseResult> {
     const basePrompt = p.prompt ?? (p as unknown as { goalBase?: string }).goalBase ?? '';
-    let resumedExecution: AgentExecution | undefined;
-    let continuationGen: number | undefined;
+    let handoffPath: string | undefined;
     let cancelled = false;
     const assertCanStart = (): void => {
       const signal = this.operationOptions?.signal;
@@ -1774,7 +1753,7 @@ export class WorkflowRunner {
     let agentFailures = 0;
     for (let round = 1; ; round++) {
       assertCanStart();
-      if (!resumedExecution && p.budget.isExhausted() && round === 1) {
+      if (p.budget.remainingTokens() === 0 || (round === 1 && p.budget.isExhausted())) {
         const failure = await this.classifyFailure(createFailureDiagnostic({
           code: 'budget_exhausted',
           message: `work item budget exhausted: ${p.budget.exhaustionReason()}`,
@@ -1782,9 +1761,7 @@ export class WorkflowRunner {
         await this.markBacklogBlocked(failure.message);
         return { completed: false };
       }
-      const rawPrompt = continuationGen === undefined
-        ? basePrompt
-        : this.continuePrompt(basePrompt, p.iid, p.wtPath, continuationGen);
+      const rawPrompt = handoffPath ? continueAfterHandoff(basePrompt, handoffPath) : basePrompt;
       const goalSegments = round === 1 && p.segments ? p.segments : [{ label: 'goal', text: rawPrompt }];
       const segments = buildExecutionPromptSegments(goalSegments, p.executionMode, p.completionKind);
       const prompt = assemblePrompt(segments);
@@ -1833,7 +1810,7 @@ export class WorkflowRunner {
         cancelled = true;
         await execution?.kill();
       }, pending: () => creating });
-      try { execution = resumedExecution ?? await agentProvider.createExecution({
+      try { execution = await agentProvider.createExecution({
         sandbox,
         worktreePath: p.wtPath,
         sessionId: p.session,
@@ -1844,7 +1821,6 @@ export class WorkflowRunner {
         runtime: p.runtime,
         skillTask: p.skillTask,
       }); } finally { creating = false; }
-      resumedExecution = undefined;
       await p.recordSelection?.();
       if (this.leaseLost || cancelled) {
         await execution.kill();
@@ -1858,7 +1834,8 @@ export class WorkflowRunner {
       const result = await withCancellation(async () => {
         const result = await execution.waitForResult({
           completionTimeoutMs: p.completionTimeoutMs,
-          contextHighTokens: p.contextHighTokens,
+          contextHighTokens: Math.min(p.contextHighTokens, p.budget.remainingTokens()),
+          handoffTimeoutMs: this.config.handoffTimeout,
           idleTimeoutMs: p.idleTimeoutMs,
         });
         // A cancelled execution can still return observed usage.
@@ -1906,99 +1883,38 @@ export class WorkflowRunner {
         }
 
         case 'context_high': {
-          const hctx = {
-            backlogId: this.activeBacklog?.id ?? String(p.iid),
-            session: p.session,
-            wtPath: p.wtPath,
-            hardTimeoutMs: p.hardTimeoutMs,
-            gen: p.budget.used + 1,
-            tokens: result.usage?.totalTokens ?? 0,
-            executionMode: p.executionMode,
-            execution,
-          };
-
-          // Phase 4 — save session snapshot to the store chain before handing off.
-          // This allows future native-resume rounds to restore from the snapshot.
-          // Errors are best-effort and do not affect the handoff flow.
           const chain = this.sessionStoreChainFactory(p.wtPath);
           const runId = `issue-${p.iid}-gen-${p.budget.used + 1}`;
           if (sandbox && agentProvider.capabilities.has('resume')) {
             try {
               const snapshot = await execution.captureSession();
-              if (snapshot) {
-                await chain.saveFirst({ runId, provider: agentProvider.name, snapshot });
-                logger.info({ iid: p.iid, runId, provider: agentProvider.name }, 'session snapshot saved to store chain');
-              }
+              if (snapshot) await chain.saveFirst({ runId, provider: agentProvider.name, snapshot });
             } catch (err) {
               logger.info({ iid: p.iid, runId, err }, 'session snapshot save failed; proceeding with handoff');
             }
           }
-
-          if (p.budget.isExhausted()) {
-            await this.coordinator.handoff(hctx, 'terminal', p.budget.exhaustionReason()!);
-            return { completed: false };
-          }
-
-          const batch = p.executionMode === 'batch';
-          if (batch) {
-            if ((await this.coordinator.handoff(hctx, 'auto')) !== 'continued') return { completed: false };
-          }
-          let handoffReserved = false;
-          const reserveHandoff = async (): Promise<void> => {
-            assertCanStart();
-            if (batch && handoffReserved) return;
-            if (!p.budget.canHandoff()) throw new Error('work item handoff budget exhausted');
-            p.budget.recordHandoff();
-            handoffReserved = true;
-            await p.persistBudget();
-            assertCanStart();
-          };
-          resumedExecution = await attemptNativeResume(
-            {
-              iid: p.iid,
-              session: p.session,
-              sourceThreadId: execution.metadata.threadId,
-              wtPath: p.wtPath,
-              runId,
-              generation: p.budget.used + 2,
-              signalType: p.signalType,
-              prompt,
-              executionMode: p.executionMode,
-              runtime: p.runtime,
-            },
-            agentProvider,
-            sandbox,
-            () => chain,
-            reserveHandoff,
-          );
-          if (this.leaseLost || cancelled) {
-            await resumedExecution?.kill();
-            assertCanStart();
-          }
-          if (resumedExecution) continue;
-          if (!handoffReserved && !p.budget.canHandoff()) {
+          const exhaustion = p.budget.exhaustionReason();
+          handoffPath = await this.coordinator.handoff({
+            backlogId: this.activeBacklog?.workItemId ?? this.activeBacklog?.id ?? String(p.iid),
+            wtPath: p.wtPath,
+            gen: exhaustion ? 'terminal' : p.budget.used + 1,
+            execution,
+            result,
+          });
+          assertCanStart();
+          if (exhaustion) {
             const failure = await this.classifyFailure(createFailureDiagnostic({
-              code: 'handoff_budget_exhausted',
-              message: 'work item handoff budget exhausted',
+              code: 'budget_exhausted',
+              message: `work item budget exhausted: ${exhaustion}`,
             }));
             await this.markBacklogBlocked(failure.message);
             return { completed: false };
           }
-
-          // Coordinator.restartSession() creates a new tmux session.
-          // After it returns, the loop continues and sends the continued goal in the next iteration.
-          // This mirrors the original behavior exactly.
-          await reserveHandoff();
-          if (batch) {
-            continuationGen = hctx.gen;
-            continue;
-          }
-          if ((await this.coordinator.handoff(hctx, 'auto')) === 'continued') {
-            continuationGen = hctx.gen;
-            logger.info({ iid: p.iid, round, generation: p.budget.used + 1 }, 'handoff continued; looping to send continued goal');
-            continue;
-          }
-          return { completed: false }; // auto-handoff flipped to manual; phase over
+          p.budget.recordHandoff();
+          await p.persistBudget();
+          assertCanStart();
+          this.watchdog.arm(p.session, p.hardTimeoutMs, p.iid, p.wtPath);
+          continue;
         }
 
         default:
@@ -2057,14 +1973,6 @@ export class WorkflowRunner {
    * handoff); the watchdog's hardTimeoutMs - also re-armed per generation -
    * is the real ceiling on total phase duration.
    */
-
-  /** Prompt for a resumed round: read the handoff doc(s) before continuing. */
-  private continuePrompt(prompt: string, iid: number, wtPath: string, gen: number): string {
-    const docPath = handoffDocPath(wtPath, this.activeBacklog?.id ?? String(iid), gen);
-    const historyPattern = basename(docPath).replace(/-\d+\.md$/, '-*.md');
-    const continuation = prompt.replace(/^\/goal\s*/i, '');
-    return `继续${continuation}（上下文已交接，请先阅读交接文档 ${docPath}；若存在更早的交接文档（同目录 ${historyPattern}），请一并阅读以获取完整上下文，再继续）`;
-  }
 
   /**
    * Mark the issue for manual resume and kill the session. Used when sendGoal

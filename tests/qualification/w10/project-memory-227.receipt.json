@@ -1,0 +1,170 @@
+{
+  "sourceCommit": "0f29c65ef3a2c87f5785131e6301feb0d3dda27a",
+  "artifactKind": "CI verify-only",
+  "archiveSha256": "3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef",
+  "release": {
+    "version": "0.2.227",
+    "platform": "darwin",
+    "arch": "arm64",
+    "nodeMinimum": "22.16.0"
+  },
+  "nodeVersion": "v24.18.0",
+  "driverSha256": {
+    "project-memory-installed.mjs": "b155c2efc3409fb5a1ab836a9f754cf78440c891b6200191a0f3f2230ffd9f68",
+    "project-memory-workflow.mjs": "93c153b31d497374ea85e3a1fbff559b50a8fb87a9eb1cda9f77ec56d548914f"
+  },
+  "consumer": "deterministic agent stub",
+  "rounds": [
+    {
+      "version": "0.2.227",
+      "platform": "darwin-arm64",
+      "provider": "context.project-memory",
+      "runtimeSha256": "ca7e67de93f41f2548f2052284816116ae1b02cc9b7b99dcd0210e9aeec17bce",
+      "fileSha256": "3df8ade006153f15b91c00338b5d19d98fa277c7001c618bee3f582209f1899b",
+      "writes": 12,
+      "reads": [
+        12,
+        12,
+        0
+      ],
+      "initialRead": 0,
+      "remainingFiles": [
+        "memory.json"
+      ],
+      "fileMode": "0600",
+      "disabled": {
+        "exit": 1,
+        "diagnostic": "Capability provider is not registered"
+      },
+      "workflows": [
+        {
+          "runId": "project-memory-42c28101-7fe5-408b-8875-5635a92dc596",
+          "workItemId": "github:qualification/project-memory#13",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "61d97204c82670e73d20ca6548e6e50ded7c44ab60e4c665d2f5cc03e854ea9d",
+          "cleanup": true,
+          "outcome": "succeeded"
+        },
+        {
+          "runId": "project-memory-8ddf3001-a157-4d6e-a801-cfaab0a9a994",
+          "workItemId": "github:qualification/project-memory#14",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "61d97204c82670e73d20ca6548e6e50ded7c44ab60e4c665d2f5cc03e854ea9d",
+          "cleanup": true,
+          "outcome": "succeeded"
+        }
+      ],
+      "disabledWorkflow": {
+        "runId": "project-memory-644ccda9-f3fe-4a85-9a7e-3b32133ea1a4",
+        "workItemId": "github:qualification/project-memory#15",
+        "dispatches": 0,
+        "matchedRecords": 0,
+        "cleanup": true,
+        "outcome": "failed",
+        "diagnostic": "Capability provider is not registered"
+      }
+    },
+    {
+      "version": "0.2.227",
+      "platform": "darwin-arm64",
+      "provider": "context.project-memory",
+      "runtimeSha256": "ca7e67de93f41f2548f2052284816116ae1b02cc9b7b99dcd0210e9aeec17bce",
+      "fileSha256": "27faeb2b85095a4720ecc8cc6d15f00785204920f31b8f252726b387abe0950f",
+      "writes": 12,
+      "reads": [
+        12,
+        12,
+        0
+      ],
+      "initialRead": 0,
+      "remainingFiles": [
+        "memory.json"
+      ],
+      "fileMode": "0600",
+      "disabled": {
+        "exit": 1,
+        "diagnostic": "Capability provider is not registered"
+      },
+      "workflows": [
+        {
+          "runId": "project-memory-8aab10c2-add8-4df9-baf5-ee2280cf4c39",
+          "workItemId": "github:qualification/project-memory#13",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "dbee17a17ab2699bbe9e469607ac944bc2d01beb604fc6e3787ddf631a62e7d1",
+          "cleanup": true,
+          "outcome": "succeeded"
+        },
+        {
+          "runId": "project-memory-216fe457-5421-4fbb-9eb8-f408c58be736",
+          "workItemId": "github:qualification/project-memory#14",
+          "dispatches": 1,
+          "matchedRecords": 12,
+          "contextSha256": "dbee17a17ab2699bbe9e469607ac944bc2d01beb604fc6e3787ddf631a62e7d1",
+          "cleanup": true,
+          "outcome": "succeeded"
+        }
+      ],
+      "disabledWorkflow": {
+        "runId": "project-memory-f7fd1d41-0f4f-402a-904c-a8c7c12c2148",
+        "workItemId": "github:qualification/project-memory#15",
+        "dispatches": 0,
+        "matchedRecords": 0,
+        "cleanup": true,
+        "outcome": "failed",
+        "diagnostic": "Capability provider is not registered"
+      }
+    }
+  ],
+  "nativeReplay": {
+    "date": "2026-11-29",
+    "scope": "Isolated synthetic record and synthetic backlog adapter using installed AFK runtime and an existing HTTPS Claude Code route",
+    "memorySha256": "4256a3f14ad5c59bf84ea355dc100e929f2ec1a31dfcc89a494b968796980349",
+    "driversSha256": {
+      "run.py": "4b8060905f84495328f1f786d85da6a297b14dee7b4dba9074bbf7053b3a98ae",
+      "workflow.mjs": "938c22bf416ce63285fef6cbce153bcba0aef8b7939eadba967a2ae8feb27ae0",
+      "bin/claude": "bd423a853edb68cbf577ac39c13cdeeda259cc1a2babf9cdd7e6ff69f3abab22",
+      "check-native.py": "cf79d9a1938ce4cf5dfa9eaaa299756f1aab2d215f88fdd7920cc4c5584812d3"
+    },
+    "consumers": [
+      {
+        "workItemId": "github:qualification/project-memory#81",
+        "runId": "project-memory-da6c557b-5883-4ed8-90a1-2b6e26413aaf",
+        "nativeSessionId": "0b5e5840-10ab-42ef-b8ea-7115d620c94d",
+        "claudeCodeVersion": "2.1.332",
+        "streamSha256": "0785095eecf8ef0debfe9c5029ac0e0c1256a4bc5c22e369b43a1f1055ae0f19",
+        "transcriptSha256": "cef561af2dd3bc054c4b8977b6ab1e5583d61df8dff3b8c79628f7a2ea036bce",
+        "contextSha256": "3d2c870c34326dadeb230f7701ad72c8e55cdaed78c1a4514c5d3c39c96f5e4e",
+        "contextReads": 1,
+        "summary": "1450",
+        "dispatches": 1,
+        "cleanup": true
+      },
+      {
+        "workItemId": "github:qualification/project-memory#82",
+        "runId": "project-memory-37c0a229-2a4c-42eb-976b-c5cd6b4c663a",
+        "nativeSessionId": "50f2b1b2-0974-4a21-a999-d8cb01d9e6cc",
+        "claudeCodeVersion": "2.1.332",
+        "streamSha256": "c263ac5dba674054c69839680b3a0acf7b8ba797d850178f9c98070b97722e83",
+        "transcriptSha256": "435b2442b780a4b39c8a14a199da18c841ab416e7ff8c59fa13847ef52d55f94",
+        "contextSha256": "3d2c870c34326dadeb230f7701ad72c8e55cdaed78c1a4514c5d3c39c96f5e4e",
+        "contextReads": 1,
+        "summary": "1450",
+        "dispatches": 1,
+        "cleanup": true
+      }
+    ],
+    "disabledControl": {
+      "runId": "project-memory-09d0f9a6-8824-4a4e-b11c-b00c49ec4ea3",
+      "workItemId": "github:qualification/project-memory#83",
+      "agentName": "claude-code",
+      "dispatches": 0,
+      "matchedRecords": 0,
+      "cleanup": true,
+      "outcome": "failed",
+      "diagnostic": "Capability provider is not registered"
+    }
+  }
+}

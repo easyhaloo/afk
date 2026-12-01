@@ -349,7 +349,15 @@ Git 2.39.5 向自建裸仓推送。验收脚本安装的 `post-receive` 钩子�
 | 新建 `preview`，指向 `def5585` | `delivered`，1 次处理 | 分支过滤后 0 次 |
 | `main` 从 `5928e59` 快进至 `def5585` | `delivered`，1 次处理 | `capability.invoke` 经 `test-runner` 在裸仓读取 `refs/heads/main`，记录 1 次 `def5585` |
 
-`$V/git-push.cTC65J/` 保存 Git 钩子输入与 HTTP 回执 `post-receive.ndjson`、产品 CLI 导出的 `{preview,main}-deliveries.json`、动作记录 `actions.txt`、完整提交号 `verified.json` 和裸仓 `parcel.git`。本轮覆盖本地 Git 接收和产品消费。托管平台原生投递、平台项目身份、跨服务重试及 Issue 生命周期待验。
+`$V/git-push.cTC65J/` 保存 Git 钩子输入与 HTTP 回执 `post-receive.ndjson`、产品 CLI 导出的 `{preview,main}-deliveries.json`、动作记录 `actions.txt`、完整提交号 `verified.json` 和裸仓 `parcel.git`。本轮覆盖本地 Git 接收和产品消费。授权托管项目和正式分发版仍需复验。
+
+## [GP-Gitea] 托管仓库原生签名投递
+
+2026-11-29，macOS arm64 安装版 AFK `0.2.227` 接收本地 Gitea `28.4.0` 的原生签名 webhook。`preview` 推送未触发动作，`main` 推送触发一次。监听器重启后，重放原 UUID 复用原回执，篡改正文并沿用原签名返回 401。通过 Gitea 原生重投功能再次发送 `main` 时，正文相同但 UUID 不同，AFK 生成新回执并再次执行 `main` 动作。按目标工作流的幂等要求验收重投。归档、夹具和投递证据见[回执](git-push-gitea.receipt.json)。
+
+```sh
+python3 tests/qualification/w10/issue-event.py /path/to/installed/afk /path/to/gitea --git-push
+```
 
 ```sh
 receipts=$(mktemp -d)

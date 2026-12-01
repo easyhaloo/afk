@@ -1,0 +1,32 @@
+{
+  "date": "2026-11-29",
+  "cliVersion": "0.2.227",
+  "buildCommit": "0f29c65ef3a2c87f5785131e6301feb0d3dda27a",
+  "artifactKind": "CI",
+  "archives": {
+    "darwin-arm64": "3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef",
+    "linux-arm64": "2f9da4f6952bd7ee3da2b9b03100cece263a59b2c5be3b64317649f1d1bf7628"
+  },
+  "scope": "macOS host to Colima Linux arm64 guest on the same physical machine via SSH local forwarding",
+  "guestNode": "v24.18.0",
+  "docker": "29.5.2",
+  "image": "sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f",
+  "replayFixtureSha256": {
+    "remote-container-guest.mjs": "4ace01bb3d01777290f91b4d85df53440776c215a749c149cb509ab0159a5db7",
+    "remote-container-guest.sh": "9208427b95ea96ce8e287df7eb226d5f33de3acd42d7c74bc0601ab8ec6e3b06"
+  },
+  "passed": true,
+  "clientNode": "v24.18.0",
+  "checks": {
+    "invalidTokenNoAllocation": true,
+    "runningContainerOwnedByFixture": true,
+    "closeFailedDuringTunnelLossAndContainerRemained": true,
+    "originalHandleClosedAfterReconnect": true,
+    "serviceRejectedOldHandle": true,
+    "containerIdAndLabelAbsentAfterClose": true
+  },
+  "containerIdsByAttempt": [
+    "c1f23f2a5d97f3658008958df90dd4965482d6068bc908341b98a30fe670bec0",
+    "d639c55b23ae79e5380571a2619340a4a8f89b231c1ada2ea97cc38688af1cd0"
+  ]
+}

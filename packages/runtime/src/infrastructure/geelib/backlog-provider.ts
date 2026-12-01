@@ -1,4 +1,4 @@
-import { FilesystemClaimLock, type ClaimLease } from '../../domain/backlog/claim.js';
+import { ClaimInterruptedError, FilesystemClaimLock, type ClaimLease } from '../../domain/backlog/claim.js';
 import type { ClaimLock, ClaimLockFactory } from '../../domain/backlog/claim-strategy.js';
 import { NativeOrLockedClaimStrategy } from '../../domain/backlog/claim-strategy.js';
 import {
@@ -176,7 +176,7 @@ export class GeelibBacklogProvider implements BacklogProvider {
         const item = await this.get(id);
         if (item.state !== 'in_progress' || item.executionMode !== 'afk') {
           await claim.release();
-          throw new Error(`claim for ${id} was interrupted`);
+          throw new ClaimInterruptedError(id);
         }
         await claim.heartbeat();
       },

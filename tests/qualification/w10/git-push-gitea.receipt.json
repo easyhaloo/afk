@@ -1,0 +1,130 @@
+{
+  "observedDate": "2026-11-29",
+  "scope": "disposable loopback Gitea instance on macOS arm64",
+  "inputs": {
+    "afk": {
+      "version": "0.2.227",
+      "sourceCommit": "0f29c65ef3a2c87f5785131e6301feb0d3dda27a",
+      "archive": "afk-darwin-arm64.tar.gz",
+      "archiveSha256": "3b74686f4654d5d0894f5e1d624adf608169ee82e02625df52e562118ff868ef"
+    },
+    "gitea": {
+      "version": "28.4.0",
+      "bottle": "arm64_sequoia",
+      "bottleSha256": "03e0bed5292292371875d1a81566fdb507331e7b0377f66479720047bdab5777",
+      "binarySha256": "0a128e7ebc99ec86469764c4c13d79a276348deb5280b70597fa444f7564bc0f"
+    },
+    "fixtureSha256": "e5f17ae1300ee5ce5a0a0f9aeff245a339c9d714024f367f0e686f7d7f3b8226",
+    "resultSha256": "6f33ef3532f50f36a1739475cfd078cca5291de67615120595c5ba3375f8a928"
+  },
+  "result": {
+    "afk": "0.2.227",
+    "gitea": "gitea version 28.4.0 built with go1.27.4 : bindata, sqlite, sqlite_unlock_notify",
+    "repository": "qualifier/parcel",
+    "repositoryId": 1,
+    "events": [
+      {
+        "branch": "preview",
+        "ref": "refs/heads/preview",
+        "before": "0000000000000000000000000000000000000000",
+        "after": "9cc348bb03acd0e4d4998cbfb82f15151b40045d",
+        "sourceId": "1fde2364-71a3-4ba2-bb80-38566fcd57d5",
+        "bodySha256": "fe82225dec834ecd606c9b4209815573ef6919f85bfea2d9317d989369d36fb7",
+        "accepted": {
+          "deliveryId": "47db4808177d18d1de4ec8ca73f3ebc7f7d07b8e13a70bdb6682fc1f66decd2e",
+          "providerId": "trigger.git-push",
+          "status": "pending",
+          "attempts": 0,
+          "receivedAt": 1795893964776,
+          "nextAttemptAt": 1795893964776,
+          "duplicate": false
+        },
+        "actionTips": [],
+        "replay": {
+          "deliveryId": "47db4808177d18d1de4ec8ca73f3ebc7f7d07b8e13a70bdb6682fc1f66decd2e",
+          "providerId": "trigger.git-push",
+          "status": "delivered",
+          "attempts": 1,
+          "receivedAt": 1795893964776,
+          "nextAttemptAt": 1795893965777,
+          "duplicate": true
+        },
+        "modifiedBodyStatus": 401
+      },
+      {
+        "branch": "main",
+        "ref": "refs/heads/main",
+        "before": "e751f16fc1b55089bb0dcfb8770c7d998f42bf46",
+        "after": "9cc348bb03acd0e4d4998cbfb82f15151b40045d",
+        "sourceId": "cdba6a3f-83ec-445c-8d47-8052ab499e15",
+        "bodySha256": "9db8b9ae0cc4bac3f0326943ca95a2d4958bf363f5898e0d0866c97def51c80c",
+        "accepted": {
+          "deliveryId": "74c55134f9be78f06d067f85a0cd8573622784181dbf6638f667e9912bdb9469",
+          "providerId": "trigger.git-push",
+          "status": "pending",
+          "attempts": 0,
+          "receivedAt": 1795893965693,
+          "nextAttemptAt": 1795893965693,
+          "duplicate": false
+        },
+        "actionTips": [
+          "9cc348bb03acd0e4d4998cbfb82f15151b40045d"
+        ],
+        "replay": {
+          "deliveryId": "74c55134f9be78f06d067f85a0cd8573622784181dbf6638f667e9912bdb9469",
+          "providerId": "trigger.git-push",
+          "status": "delivered",
+          "attempts": 1,
+          "receivedAt": 1795893965693,
+          "nextAttemptAt": 1795893966753,
+          "duplicate": true
+        },
+        "modifiedBodyStatus": 401
+      }
+    ],
+    "queue": [
+      {
+        "deliveryId": "5a0037f039de297c582f190b588c9fb108e4b41719607722d2df9850298325c1",
+        "providerId": "trigger.git-push",
+        "status": "delivered",
+        "attempts": 1,
+        "receivedAt": 1795893966523,
+        "nextAttemptAt": 1795893967570
+      },
+      {
+        "deliveryId": "74c55134f9be78f06d067f85a0cd8573622784181dbf6638f667e9912bdb9469",
+        "providerId": "trigger.git-push",
+        "status": "delivered",
+        "attempts": 1,
+        "receivedAt": 1795893965693,
+        "nextAttemptAt": 1795893966753
+      },
+      {
+        "deliveryId": "47db4808177d18d1de4ec8ca73f3ebc7f7d07b8e13a70bdb6682fc1f66decd2e",
+        "providerId": "trigger.git-push",
+        "status": "delivered",
+        "attempts": 1,
+        "receivedAt": 1795893964776,
+        "nextAttemptAt": 1795893965777
+      }
+    ],
+    "replayAfterListenerRestart": true,
+    "upstreamReplay": {
+      "sourceId": "4c34afb8-42f1-448e-aa3c-59c9c9aeb4ce",
+      "bodySha256": "9db8b9ae0cc4bac3f0326943ca95a2d4958bf363f5898e0d0866c97def51c80c",
+      "receipt": {
+        "deliveryId": "5a0037f039de297c582f190b588c9fb108e4b41719607722d2df9850298325c1",
+        "providerId": "trigger.git-push",
+        "status": "pending",
+        "attempts": 0,
+        "receivedAt": 1795893966523,
+        "nextAttemptAt": 1795893966523,
+        "duplicate": false
+      }
+    },
+    "actionTips": [
+      "9cc348bb03acd0e4d4998cbfb82f15151b40045d",
+      "9cc348bb03acd0e4d4998cbfb82f15151b40045d"
+    ]
+  }
+}

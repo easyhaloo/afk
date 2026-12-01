@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EnvVarAllowlist } from './env-allowlist.js';
 import { DockerContainerProvider } from './docker.js';
 import { PodmanContainerProvider } from './podman.js';
@@ -124,6 +124,22 @@ describe('CliContainerProvider — argv construction', () => {
     expect(tail[0]).toBe('alpine:3.20');
     expect(tail[1]).toBe('sleep');
     expect(tail[2]).toBe('infinity');
+  });
+});
+
+describe.each([DockerContainerProvider, PodmanContainerProvider])('container removal through $name', Provider => {
+  it('accepts an absent container and propagates real engine errors', async () => {
+    const provider = new Provider();
+    const run = vi.spyOn(provider as unknown as {
+      run(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+    }, 'run');
+    const podman = provider.engine === 'podman';
+    run.mockResolvedValueOnce({ code: podman ? 0 : 1, stdout: '', stderr: podman ? '' : 'No such container: cid' });
+    run.mockResolvedValueOnce({ code: 125, stdout: '', stderr: 'cannot connect to the container engine' });
+
+    await expect(provider.remove('cid', true)).resolves.toBeUndefined();
+    expect(run).toHaveBeenCalledWith([provider.binary, 'rm', ...(podman ? ['--ignore'] : []), '-f', 'cid']);
+    await expect(provider.remove('cid', true)).rejects.toThrow(/cannot connect to the container engine/);
   });
 });
 
@@ -423,11 +439,13 @@ describe('Container sandbox integration — write/read inside bind mount', () =>
 
   it.skipIf(!enabled)('a file written inside /workspace is visible on the host worktree', async () => {
     const wtPath = fs.mkdtempSync(join(os.tmpdir(), 'afk-docker-e2e-'));
+    let sb: ContainerSandbox | undefined;
+    let testFailed = false;
     try {
       const provider = new DockerContainerProvider();
-      if (!(await provider.isAvailable())) return; // silently skip
+      expect(await provider.isAvailable(), 'AFK_DOCKER_E2E=1 requires Docker: install the docker CLI and start or connect to a reachable Docker engine.').toBe(true);
 
-      const sb = new ContainerSandbox({ worktreePath: wtPath, image: 'alpine:3.20', user: '1000:1000' });
+      sb = new ContainerSandbox({ worktreePath: wtPath, image: 'alpine:3.20', user: '1000:1000' });
       sb.bindProvider(provider);
       await sb.createContainer();
 
@@ -440,20 +458,27 @@ describe('Container sandbox integration — write/read inside bind mount', () =>
       const hostFile = join(wtPath, 'from-container.txt');
       expect(fs.existsSync(hostFile)).toBe(true);
       expect(fs.readFileSync(hostFile, 'utf-8').trim()).toBe('hello');
-
-      await sb.close();
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      fs.rmSync(wtPath, { recursive: true, force: true });
+      try {
+        await sb?.close().catch(error => { if (!testFailed) throw error; });
+      } finally {
+        fs.rmSync(wtPath, { recursive: true, force: true });
+      }
     }
   });
 
   it.skipIf(!enabled)('runs a detached sandbox execution and observes goal_complete', async () => {
     const wtPath = fs.mkdtempSync(join(os.tmpdir(), 'afk-docker-agent-e2e-'));
+    let sb: ContainerSandbox | undefined;
+    let testFailed = false;
     try {
       const provider = new DockerContainerProvider();
-      if (!(await provider.isAvailable())) return;
+      expect(await provider.isAvailable(), 'AFK_DOCKER_E2E=1 requires Docker: install the docker CLI and start or connect to a reachable Docker engine.').toBe(true);
 
-      const sb = new ContainerSandbox({
+      sb = new ContainerSandbox({
         worktreePath: wtPath,
         image: process.env.AFK_SANDBOX_IMAGE || 'afk-sandbox-claude:node22',
         user: '1000:1000',
@@ -476,9 +501,15 @@ describe('Container sandbox integration — write/read inside bind mount', () =>
         provider: 'container',
         structuredOutput: { type: 'goal_complete', summary: 'docker sandbox' },
       });
-      await sb.close();
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      fs.rmSync(wtPath, { recursive: true, force: true });
+      try {
+        await sb?.close().catch(error => { if (!testFailed) throw error; });
+      } finally {
+        fs.rmSync(wtPath, { recursive: true, force: true });
+      }
     }
   });
 });

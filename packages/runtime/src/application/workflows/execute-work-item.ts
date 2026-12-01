@@ -9,11 +9,12 @@ import { promisify } from 'node:util';
 import { loadWorkItemExecution, type WorkItemExecution } from '@afk/application';
 import { WorkflowRunner } from '../workflow-engine.js';
 import { QARunner } from '../runners/qa-runner.js';
-import { createGlobalWorkItemCatalogs } from '../../infrastructure/provider/tracker-provider-factory.js';
+import { createGlobalWorkItemCatalogs, createGeelibChangesTracker } from '../../infrastructure/provider/tracker-provider-factory.js';
 import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/inventory.js';
 import { asManagementProviders, type ProviderBundle, type ManagementProviderBundle } from '../../infrastructure/provider/providers.js';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { parseWorkItemId, encodeWorkItemIdForPath, type BacklogItem } from '../../domain/backlog/index.js';
+import type { TrackerProvider } from '../../domain/tracker/types.js';
 import { createExecutionPlan, parseExecutionPlan } from '../../domain/backlog/execution-plan.js';
 import { resolveParentPrdBaseline, resolvePrdExecutionPlan } from '../../domain/backlog/prd-baseline.js';
 import { BACKLOG_METADATA } from '../../domain/backlog/initialization.js';
@@ -23,6 +24,7 @@ import { getWorkflowConfig, repositoryExecutionDefaults, type WorkflowConfig } f
 import type { ObservationContext, RunEventData } from '@afk/core';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
+import { withObservationSignal } from '../../observability/run-observer.js';
 import { projectWorkItemExecution } from '../../observability/work-item-execution-projection.js';
 import { parseExecutionManifest, readExecutionManifest, type ResolvedExecutionManifest } from './execution-manifest.js';
 import { executionManifestPath, executionWorkspacePath } from '../../infrastructure/workspace.js';
@@ -30,16 +32,20 @@ import { resolveWorkflowRunRequest, type WorkflowRunRequest, type WorkflowRunCli
 import { withLogContext, logger } from '../../infrastructure/io/index.js';
 import { RepositoryLeases } from '../../infrastructure/git/repository-lease.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
+import type { LifecycleContext } from './lifecycle.js';
 import { WorktreeManager } from '../../infrastructure/git/worktree.js';
 import { recordExecutionExperience, recordSuccessfulExperience } from '../learning/runtime.js';
 import { createFailureDiagnostic } from './failure-diagnostic.js';
+import type { WorkflowTemplate } from '../../domain/templates/types.js';
 
 export interface ExecuteWorkItemInput {
   workItemId: string;
+  purpose?: ObservationContext['purpose'];
   executionId?: string;
   manifestPath?: string;
   template?: string;
   project?: string;
+  signal?: AbortSignal;
   runOptions?: Omit<WorkflowRunCliInput, 'backlogId'> & { backlogId?: string };
 }
 
@@ -248,16 +254,26 @@ async function openExecutionJournal(journalPath: string, workItemId: string, exe
 
 export interface ExecuteWorkItemDependencies {
   plugins?: PluginRuntime;
+  template?: WorkflowTemplate;
   agentProviderRegistry?: AgentProviderRegistry;
   readManifest?: typeof readExecutionManifest;
   lookupWorkItem?: (id: string) => Promise<GlobalWorkItem>;
+  /**
+   * The change-channel tracker of a geelib item's hybrid bundle.
+   *
+   * A geelib item's change requests live on the git platform that hosts the
+   * repository; the default resolves that platform from the execution
+   * repository's origin remote. Tests inject a fake here.
+   */
+  createChangesTracker?: (request: WorkflowRunRequest) => Promise<TrackerProvider>;
   createContext?: (manifest: ResolvedExecutionManifest, input: ExecuteWorkItemInput, config: WorkflowConfig) => Promise<{
     request: WorkflowRunRequest;
     providers: ProviderBundle;
   }>;
   createImplementation?: (providers: ProviderBundle, config: WorkflowConfig, request: WorkflowRunRequest) => Implementation;
   createQA?: (providers: ManagementProviderBundle, config: WorkflowConfig, request: WorkflowRunRequest) => Verification;
-  recordAudit?: (context: ObservationContext, data: RunEventData) => Promise<unknown>;
+  recordAudit?: (context: ObservationContext, data: RunEventData,
+    options?: Parameters<NonNullable<LifecycleContext['observation']>['record']>[1]) => Promise<unknown>;
   loadExecution?: (runId: string) => Promise<WorkItemExecution>;
   lockProbe?: LockProbe;
 }
@@ -368,7 +384,8 @@ function resolveAgentRegistry(dependencies: ExecuteWorkItemDependencies): AgentP
 }
 
 async function createContext(manifest: ResolvedExecutionManifest, input: ExecuteWorkItemInput, config: WorkflowConfig,
-  agentProviderRegistry: AgentProviderRegistry, plugins?: PluginRuntime) {
+  agentProviderRegistry: AgentProviderRegistry, plugins?: PluginRuntime,
+  createChangesTracker?: ExecuteWorkItemDependencies['createChangesTracker']) {
   const request = await resolveWorkflowRunRequest({
     ...input.runOptions,
     backlogId: input.workItemId,
@@ -379,10 +396,41 @@ async function createContext(manifest: ResolvedExecutionManifest, input: Execute
     // batch/exec. Do not "simplify" this back to 'batch'.
     executionMode: input.runOptions?.executionMode ?? 'interactive',
   }, config, { agentProviderRegistry });
-  const { providers } = await assembleProviders({ workItemId: input.workItemId,
+  const { providers } = await assembleProviders({
+    workItemId: input.workItemId,
     projectId: request.trackerProjectId ?? request.projectName, projectKey: request.trackerProjectKey,
-    cwd: request.repoRoot, platform: request.trackerPlatform, providerHost: request.trackerHost, plugins });
+    cwd: request.repoRoot, platform: request.trackerPlatform, providerHost: request.trackerHost, plugins,
+    // Hybrid assembly: a geelib item's backlog lives on geelib, but its
+    // change requests live on the git platform that hosts the repository.
+    // The change channel is therefore resolved from the repository's remote;
+    // a repository without one cannot publish a change request and fails
+    // with a readable error instead of reaching the refusing channel.
+    ...(request.trackerPlatform === 'geelib'
+      ? { options: { changesTracker: await (createChangesTracker
+        ?? ((runRequest: WorkflowRunRequest) => createGeelibChangesTracker(runRequest.repoRoot, runRequest.originalCwd)))(request) } }
+      : {}),
+  });
   return { request, providers };
+}
+
+/**
+ * Contract dependencies gate publication, never execution.
+ *
+ * A slice may be implemented against a frozen contract and a mock while the
+ * owning slice is still unmerged (see `depends-on-contract::`); what it may not
+ * do is publish a change that calls an endpoint nobody has shipped. Execution
+ * therefore proceeds, and publication stops here.
+ */
+async function unresolvedContractDependencies(
+  item: BacklogItem,
+  backlog: { get(id: string): Promise<BacklogItem> },
+): Promise<string[]> {
+  const unresolved: string[] = [];
+  for (const id of item.contractDependencies ?? []) {
+    const dependency = await backlog.get(id);
+    if (dependency.state !== 'done') unresolved.push(id);
+  }
+  return unresolved;
 }
 
 function validateItem(item: BacklogItem, inventoryItem: GlobalWorkItem, manifest: ResolvedExecutionManifest, workItemId: string): void {
@@ -420,6 +468,7 @@ export async function executeWorkItem(input: ExecuteWorkItemInput, dependencies:
   const context: ObservationContext = {
     traceId: executionId, runId: executionId, workItemId, profileId: process.env.AFK_PROFILE ?? 'default',
     attempt: 1, actor: { kind: 'system', id: 'execute' },
+    purpose: input.purpose,
   };
   return withLogContext(context, () => executeWorkItemObserved(input, dependencies, context));
 }
@@ -428,12 +477,17 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
   const workItemId = parseWorkItemId(context.workItemId).id;
   const executionId = context.runId;
   const observer = dependencies.recordAudit ? undefined : createPluginRunObserver(dependencies.plugins);
-  const recordAudit = dependencies.recordAudit ?? ((auditContext: ObservationContext, data: RunEventData) => observer!.record(auditContext, data));
-  const audit = async (data: RunEventData) => {
-    await recordAudit(context, data);
+  const recordAudit = dependencies.recordAudit ?? ((auditContext: ObservationContext, data: RunEventData,
+    options?: Parameters<NonNullable<LifecycleContext['observation']>['record']>[1]) => observer!.record(auditContext, data, options));
+  let qaObservationSignal: AbortSignal | undefined;
+  const audit = async (data: RunEventData, options?: Parameters<NonNullable<LifecycleContext['observation']>['record']>[1]) => {
+    const persist = () => options === undefined ? recordAudit(context, data) : recordAudit(context, data, options);
+    if (qaObservationSignal) await withObservationSignal(qaObservationSignal, persist);
+    else await persist();
+    if (context.purpose === 'learning') return;
     if (data.kind === 'qa.failed') {
       try {
-        recordExecutionExperience({ runId: context.runId, workItemId, sourceEvent: 'qa.failed',
+        recordExecutionExperience({ runId: context.runId, workItemId, sourceEvent: 'qa.failed', plugins: dependencies.plugins,
           failure: createFailureDiagnostic({ code: data.reasonCode ?? (data.reason === 'rework' ? 'qa_rework' : 'qa_execution_failed'),
             message: data.summary ?? `Independent QA ${data.reason ?? 'failed'}` }) });
       } catch { logger.warn({ workItemId, runId: context.runId }, 'QA failure experience could not be recorded'); }
@@ -464,7 +518,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           const agentProviderRegistry = resolveAgentRegistry(dependencies);
           const { request, providers } = await (dependencies.createContext
             ? dependencies.createContext(manifest, input, config)
-            : createContext(manifest, input, config, agentProviderRegistry, dependencies.plugins));
+            : createContext(manifest, input, config, agentProviderRegistry, dependencies.plugins, dependencies.createChangesTracker));
           if (request.backlogId !== manifest.providerBacklogId) throw new Error('resolved request backlog identity mismatch');
           const item = await providers.backlog.get(request.backlogId);
           const inventoryItem = await (dependencies.lookupWorkItem ?? lookupWorkItem)(workItemId);
@@ -493,10 +547,11 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           request.agentRuntime = await prepareAgentRuntime(request.agentRuntime);
           await record('implementing');
           const implementation = (dependencies.createImplementation ?? ((bundle, workflowConfig, runRequest) =>
-            new WorkflowRunner(bundle, { config: workflowConfig, plugins: dependencies.plugins, agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins) })))(providers, config, request);
+            new WorkflowRunner(bundle, { config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template, agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins) })))(providers, config, request);
           const implementationResult = await implementation.run({ ...request, template: input.template ?? request.template, session: executionId,
+            purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,
-            observationRunId: executionId, observationWorkItemId: workItemId, auditRequired: true });
+            observationRunId: executionId, observationWorkItemId: workItemId, observationRunOwner: 'caller', auditRequired: true });
           if (!implementationResult.success) {
             const status = implementationResult.skipped === 'not_claimed' ? 'not_claimed' : 'blocked';
             await record(status);
@@ -517,12 +572,17 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) =>
             new QARunner(bundle, workflowConfig, {
               plugins: dependencies.plugins,
+              observation: { context, record: audit },
+              onObservationSignal: signal => { qaObservationSignal = signal; },
               agentProviderRegistry,
               agentProvider: agentProviderRegistry.require(runRequest.agentProvider ?? workflowConfig.agentDefault ?? 'claude-code'),
               sandboxProvider: dependencies.plugins?.getSandboxProviderRegistry().create(runRequest.sandboxProvider ?? 'local', {
                 worktreeManager: new WorktreeManager(),
               }),
               agentRuntime: runRequest.agentRuntime, executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : runRequest.executionMode, projectRoot: runRequest.workspaceRoot,
+              contextHighTokens: runRequest.contextHighTokens,
+              maxTotalTokens: runRequest.maxTotalTokens,
+              maxHandoffs: runRequest.maxHandoffs,
               repositories: runRequest.repositories,
               executionBaseBranch: runRequest.executionBaseBranch,
               executionPlan: runRequest.executionPlan,
@@ -535,15 +595,24 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
                 await record('published', { changeId: change.id, changeUrl: change.url });
               },
               onCommit: (commitSha, branch) => audit({ kind: 'commit.recorded', phase: 'qa', commitSha, branch }),
+              onExperienceTarget: context => audit({ kind: 'decision.made', command: 'experience.qa-target',
+                accepted: true, reason: JSON.stringify(context) }),
               onSession: audit,
             })))(management, config, request);
-          const qaResult = await qa.process(request.backlogId).catch(async error => {
+          const qaAttempt = input.signal ? qa.process(request.backlogId, { signal: input.signal }) : qa.process(request.backlogId);
+          const qaResult = await qaAttempt.catch(async error => {
             await audit({
               kind: 'qa.failed', reason: 'blocked',
               summary: `QA execution failed: ${error instanceof Error ? error.message : String(error)}`,
             }).catch(() => undefined);
             throw error;
           });
+          if (qaResult.cancelled) {
+            await audit({ kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: qaResult.summary });
+            auditConcluded = true;
+            await record('cancelled', { reason: qaResult.summary });
+            return { executionId, workItemId, status: 'blocked' };
+          }
           if (qaResult.success) await auditQAPass();
           else await audit({
             kind: 'qa.failed',
@@ -555,6 +624,14 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             ...(qaResult.failedCriteria ? { failedCriteria: qaResult.failedCriteria } : {}),
             ...(qaResult.evidence ? { evidence: qaResult.evidence } : {}),
           });
+          if (qaResult.success) {
+            const unresolved = await unresolvedContractDependencies(item, providers.backlog);
+            if (unresolved.length) {
+              throw new Error(
+                `contract dependencies unresolved: ${unresolved.join(', ')} — publication waits for their implementation to land`,
+              );
+            }
+          }
           const change = qaResult.success ? await providers.changes.findForBacklog(item) : null;
           const finalItem = qaResult.success ? await providers.backlog.get(request.backlogId) : null;
           const published = change && change.id && change.url && change.url === qaResult.mrUrl
@@ -664,7 +741,7 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     const config = getWorkflowConfig();
     const { request, providers } = await (dependencies.createContext
       ? dependencies.createContext(manifest, input, config)
-      : createContext(manifest, input, config, resolveAgentRegistry(dependencies), dependencies.plugins));
+      : createContext(manifest, input, config, resolveAgentRegistry(dependencies), dependencies.plugins, dependencies.createChangesTracker));
     if (request.backlogId !== manifest.providerBacklogId) throw new Error('resolved request backlog identity mismatch');
     const item = await providers.backlog.get(request.backlogId);
     if (item.parentId || item.id !== workItemId

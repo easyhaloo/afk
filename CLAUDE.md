@@ -44,6 +44,8 @@ dependency direction. Do not import another workspace's source by relative path.
 | --- | --- |
 | Architecture, execution design, glossary | [`docs/architecture/`](docs/architecture/overview.md) |
 | Capability plugins, provider matrix, installation, runtime governance and experience reuse | [`plugins.md`](docs/architecture/plugins.md) · [中文](docs/architecture/plugins.zh.md) |
+| Retrospectives and reusable Skill, workflow or CLI improvements | [Agent learning workflow](docs/architecture/plugins.md#agent-learning-workflow) · [中文](docs/architecture/plugins.zh.md#agent-学习工作流) |
+| Session distillation into knowledge, skills and tools (in progress) | [Implementation plan](docs/superpowers/plans/2026-11-09-session-distillation.md) · [中文](docs/superpowers/plans/2026-11-09-session-distillation.zh.md) |
 | Task guides (workflows, skills, testing) | [`docs/guides/`](docs/guides/workflows.md) |
 | Architecture decision records | [`docs/adr/`](docs/adr/README.md) |
 | Desktop execution and interactive tmux access | [`ADR-0019`](docs/adr/0019-desktop-run-log-viewer-projection.md) |
@@ -114,9 +116,12 @@ and its shared dependencies.
 GITLAB_TOKEN=          # GitLab API token
 GITLAB_URL=            # GitLab instance URL
 GITHUB_TOKEN=          # GitHub API token
+GELIB_TOKEN=           # Geelib (集酷云) OpenAPI token
+GELIB_USER_MAIL=       # Geelib OpenAPI account mail (signs every request)
+GELIB_URL=             # Geelib instance URL (default: https://geelib.qihoo.net)
 AFK_WORKSPACE=         # Desktop project selection; does not relocate execution or system data
 AFK_TRACKER_PROJECT=   # Provider project fallback when cwd has no git remote
-AFK_TRACKER_PLATFORM=  # Provider platform fallback (github|gitlab)
+AFK_TRACKER_PLATFORM=  # Provider platform fallback (github|gitlab|geelib)
 AFK_TMUX_SESSION=      # tmux session name (default: afk)
 ```
 

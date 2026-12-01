@@ -60,7 +60,7 @@ describe('CLI command registry and dispatcher', () => {
     expect(adopt?.[0]?.options.filter(option => option.mandatory).map(option => option.long)).toEqual([
       '--id', '--project', '--platform',
     ]);
-    expect(adopt?.[0]?.options.find(option => option.long === '--platform')?.argChoices).toEqual(['github', 'gitlab']);
+    expect(adopt?.[0]?.options.find(option => option.long === '--platform')?.argChoices).toEqual(['github', 'gitlab', 'geelib']);
     expect(adopt?.[0]?.options.some(option => option.long === '--json')).toBe(true);
     expect(inventory?.[0]?.options.map(option => option.long)).toEqual(expect.arrayContaining([
       '--platform', '--state', '--mode', '--tag', '--project', '--json',
@@ -132,6 +132,8 @@ describe('CLI command registry and dispatcher', () => {
     ['observe', ['timeline', '--help'], 'Show ordered audit events for a run'],
     ['log', ['--help'], 'Show one observed run and its verified timeline'],
     ['experience', ['verify', '--help'], 'Verify a scoped experience with correction evidence'],
+    ['experience', ['worker', 'once', '--help'], 'Process one exact learning request'],
+    ['experience', ['worker', 'watch', '--help'], 'Watch the saved learning queue until stopped'],
   ] as const)('runs the nested parser for %s %j', async (command, args, expectedHelp) => {
     const captured: string[] = [];
     const originalWrite = process.stdout.write.bind(process.stdout);

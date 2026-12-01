@@ -31,6 +31,10 @@ const TRUST_KEY = 'hasTrustDialogAccepted';
 const DISABLE_ENV = 'AFK_CLAUDE_TRUST_PRESEED';
 const MAX_ATTEMPTS = 3;
 
+export function isClaudeTrustPreseedEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[DISABLE_ENV]?.trim() !== '0';
+}
+
 export interface ClaudeTrustOptions {
   /** Override the config file location (tests). */
   configFilePath?: string;
@@ -96,7 +100,7 @@ export async function preacceptClaudeProjectTrust(
   const env = options.env ?? process.env;
   const configFilePath = options.configFilePath ?? resolveClaudeConfigFilePath(env);
   const projectKeys = claudeProjectKeys(worktreeDir);
-  const disabled = env[DISABLE_ENV]?.trim() === '0';
+  const disabled = !isClaudeTrustPreseedEnabled(env);
   if (disabled) {
     return { trusted: false, wrote: false, configFilePath, projectKeys };
   }

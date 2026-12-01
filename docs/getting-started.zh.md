@@ -20,12 +20,12 @@ bash /tmp/afk-install.sh
 ```
 
 已有源码仓库也可以直接运行 `./install.sh`，同样下载发布包，不构建当前源码。
-升级时会保留本次安装的版本和它替换掉的那个版本（留作手动回滚），更早的版本会被删除——
-每个版本都是 `~/.afk/cli/versions/` 下约 36 MB 的完整副本。常用参数：
+升级时保留旧版本，其他安装入口和运行中的进程可以继续使用。将 `AFK_HOME` 设为绝对路径可隔离发布包和下载缓存，使用 `--prefix` 指定可执行文件目录。
+CLI 运行时根据 `HOME` 定位 `~/.afk/plugins.yml`。测试 `afk plugin configure` 等命令时，请使用独立的 `HOME`。
 
 ```bash
 bash /tmp/afk-install.sh --version 0.1.0 --skip-completion
-bash /tmp/afk-install.sh --prefix "$HOME/bin"
+AFK_HOME="$HOME/test-profile" bash /tmp/afk-install.sh --prefix "$HOME/test-profile/bin"
 bash /tmp/afk-install.sh --archive ./afk-darwin-arm64.tar.gz --checksum ./afk-darwin-arm64.tar.gz.sha256
 ```
 
@@ -95,7 +95,15 @@ export GITHUB_TOKEN=ghp_xxxxxxxxxxxxx
 # GitLab：GITLAB_TOKEN 加可选的 GITLAB_URL，或 `glab auth login`
 export GITLAB_TOKEN=glpat_xxxxxxxxxxxxx
 export GITLAB_URL=https://gitlab.company.com   # 可选，默认 gitlab.com
+
+# 集酷云（Geelib）：OpenAPI token 及其所属账号邮箱
+export GELIB_TOKEN=xxxxxxxxxxxxxxxx
+export GELIB_USER_MAIL=you@company.com
+export GELIB_URL=https://geelib.qihoo.net      # 可选，此为默认值
 ```
+
+集酷云 OpenAPI 的每个请求都用签名查询认证（账号邮箱 + 时间戳 + 摘要），
+而非 Bearer 头，因此两个变量都必须配置。
 
 ### Tracker 目标
 
@@ -165,6 +173,7 @@ AFK 默认从当前仓库探测 Provider；需要时可显式选择：
 ```bash
 afk backlog list --platform github
 afk backlog show --id 42 --platform gitlab
+afk backlog show --id 42 --platform geelib   # 集酷云：签名 backlog provider 的平台
 ```
 
 在 git 仓库之外执行时，显式给出项目名：
@@ -175,7 +184,14 @@ afk backlog show --id 42 --project my-org/my-repo --platform github
 
 `--project` 既接受裸 provider 路径，也接受规范项目键（`platform:projectKey`；实例
 不是默认实例时，键里带实例主机名）。两者指的是同一个仓库，因此手里已经拿着规范
-键的调用方不必再剥前缀。
+键的调用方不必再剥前缀。集酷云的项目键是数字项目 ID：`--project geelib:1843`。
+
+要把仓库目录钉到一个项目——此后在该目录内执行的命令无需 flag 即可解析项目——
+把关联写入本地索引一次即可：
+
+```bash
+afk backlog associate --project geelib:1843   # 在仓库目录内执行
+```
 
 Provider 分配规范 Backlog ID；变更单创建与合并由类型化工作流步骤完成，不再提供独立 MR 公共命令。
 

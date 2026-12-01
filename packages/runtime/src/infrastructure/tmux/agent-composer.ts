@@ -113,7 +113,7 @@ const MODAL_RULES: Readonly<Record<string, readonly AgentModalRule[]>> = {
     // Claude Code's "Quick safety check" highlights "No, exit" by default:
     // Enter closes the agent and the worktree stays untouched. The option
     // AFK wants is the second one, so the selection moves down first.
-    { name: 'folder trust', markers: ['I trust this folder'], select: ['Down'], confirm: 'C-m' },
+    { name: 'folder trust', markers: ['No, exit', 'I trust this folder'], select: ['Down'], confirm: 'C-m' },
   ],
 };
 
@@ -126,7 +126,7 @@ const MODAL_RULES: Readonly<Record<string, readonly AgentModalRule[]>> = {
  */
 export function agentModalInPane(provider: string, paneText: string): AgentModal | undefined {
   for (const rule of MODAL_RULES[provider] ?? []) {
-    if (!rule.markers.some(marker => paneText.includes(marker))) continue;
+    if (!rule.markers.every(marker => paneText.includes(marker))) continue;
     return { name: rule.name, select: rule.select, confirm: rule.confirm };
   }
   return undefined;

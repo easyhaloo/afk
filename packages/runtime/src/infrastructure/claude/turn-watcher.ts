@@ -15,61 +15,16 @@
  * module only reports what the transcript says.
  */
 
-import { readdir, stat } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { stat } from 'node:fs/promises';
 import type { AgentTurnVerdict } from '../../domain/agents/types.js';
-import { claudeProjectSlug } from '../../shared/agent-transcript-path.js';
+import { claudeTranscriptPath } from '../../shared/agent-transcript-path.js';
+import { readClaudeStatus } from '../io/status.js';
 
 /** How much of the transcript tail is read. */
 const TAIL_BYTES = 512 * 1024;
 
 /** How much of the agent's last words is kept as the reason. */
 const LAST_WORDS_LIMIT = 300;
-
-/**
- * Find the transcript Claude Code wrote for a directory.
- *
- * Claude Code keeps one directory per project, named after the working
- * directory, and one file per session inside it. A worktree can be visited
- * more than once, so the newest file wins.
- *
- * `sinceMs` matters: a worktree that was visited before still has its older
- * transcript on disk, and an attempt must not be judged by the attempt before
- * it. Only a transcript written at or after that moment belongs to this
- * attempt.
- */
-export async function findClaudeTranscriptForDirectory(
-  workingDirectory: string,
-  options: { sinceMs?: number; rootDir?: string } = {},
-): Promise<string | undefined> {
-  const { sinceMs, rootDir } = options;
-  let base = workingDirectory;
-  try {
-    base = realpathSync(workingDirectory);
-  } catch {
-    /* the path may not exist yet — the plain form is enough */
-  }
-  const directory = join(rootDir ?? homedir(), '.claude', 'projects', claudeProjectSlug(base));
-  let files: string[];
-  try {
-    files = await readdir(directory);
-  } catch {
-    return undefined;
-  }
-
-  let newest: { path: string; modifiedAt: number } | undefined;
-  for (const file of files) {
-    if (!file.endsWith('.jsonl')) continue;
-    const path = join(directory, file);
-    const info = await stat(path).catch(() => undefined);
-    if (!info) continue;
-    if (sinceMs !== undefined && info.mtimeMs < sinceMs) continue;
-    if (!newest || info.mtimeMs > newest.modifiedAt) newest = { path, modifiedAt: info.mtimeMs };
-  }
-  return newest?.path;
-}
 
 /**
  * Read what a Claude Code transcript says about the turn.
@@ -153,36 +108,22 @@ export class ClaudeTurnWatcher {
    * Returns the verdict when the turn is over, undefined otherwise —
    * including when the verdict is not known yet.
    */
-  async check(
-    workingDirectory: string,
-    sinceMs?: number,
-    rootDir?: string,
-  ): Promise<AgentTurnVerdict | undefined> {
-    const path = await this.resolvePath(workingDirectory, sinceMs, rootDir);
-    if (!path) return this.lastVerdict;
-
-    const size = (await stat(path).catch(() => undefined))?.size ?? 0;
-    if (path === this.path && size === this.lastSize) return this.lastVerdict;
-
-    this.path = path;
-    this.lastSize = size;
-    this.lastVerdict = await readClaudeTurnVerdict(path);
-    return this.lastVerdict;
-  }
-
-  private async resolvePath(
-    workingDirectory: string,
-    sinceMs?: number,
-    rootDir?: string,
-  ): Promise<string | undefined> {
-    if (this.path) {
-      const stillThere = await stat(this.path).catch(() => undefined);
-      if (stillThere) return this.path;
+  async check(workingDirectory: string, sinceMs?: number): Promise<AgentTurnVerdict | undefined> {
+    const sessionId = (await readClaudeStatus(workingDirectory))?.session_id;
+    const path = sessionId ? claudeTranscriptPath(workingDirectory, sessionId) : undefined;
+    const info = path ? await stat(path).catch(() => undefined) : undefined;
+    if (!path || !info?.isFile() || (sinceMs !== undefined && info.mtimeMs < sinceMs)) {
       this.path = undefined;
       this.lastSize = -1;
+      this.lastVerdict = undefined;
+      return undefined;
     }
-    this.path = await findClaudeTranscriptForDirectory(workingDirectory, { sinceMs, rootDir });
-    return this.path;
+    if (path === this.path && info.size === this.lastSize) return this.lastVerdict;
+
+    this.path = path;
+    this.lastSize = info.size;
+    this.lastVerdict = await readClaudeTurnVerdict(path);
+    return this.lastVerdict;
   }
 }
 

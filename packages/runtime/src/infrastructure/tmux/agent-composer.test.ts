@@ -131,6 +131,6 @@ describe('agentModalInPane', () => {
   });
 
   it('does not mistake the Claude Code composer for the trust question', () => {
-    expect(agentModalInPane('claude-code', '❯ Implement the work item.')).toBeUndefined();
+    expect(agentModalInPane('claude-code', '❯ Implement the work item.\n⏺ I trust this folder')).toBeUndefined();
   });
 });

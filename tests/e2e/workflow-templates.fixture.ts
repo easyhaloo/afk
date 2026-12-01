@@ -66,21 +66,23 @@ export async function withRepositoryFixture<Result>(repair: boolean, passingVeri
       result: `<goal_complete>${JSON.stringify({ type: 'goal_complete', kind, result: 'PASS', summary: 'Verified shared.txt' })}</goal_complete>` });
     await writeFile(join(bin, 'claude'), `#!/bin/sh
 set -eu
+IFS= read -r message
+prompt=$(printf '%s' "$message" | "${process.execPath}" -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).message.content')
 if test -f "$HOME/verify-prompt"; then
-  cat > "$HOME/qa-prompt"
+  printf '%s\\n' "$prompt" > "$HOME/qa-prompt"
   test "$(git show HEAD:shared.txt)" = applied
   echo '${pass('qa')}'
   exit 0
 fi
 if test -f "$HOME/first-prompt"; then
-  cat > "$HOME/verify-prompt"
+  printf '%s\\n' "$prompt" > "$HOME/verify-prompt"
   git show HEAD:shared.txt > "$HOME/verified-content"
   git show -s --format=%P HEAD > "$HOME/verified-parents"
   ${passingVerification ? `test "$(cat "$HOME/verified-content")" = applied
   echo '${pass(repair ? 'qa' : 'ac_verification')}'
   exit 0` : 'exit 1'}
 fi
-cat > "$HOME/first-prompt"
+printf '%s\\n' "$prompt" > "$HOME/first-prompt"
 git diff --name-only --diff-filter=U > "$HOME/conflicts"
 echo applied > shared.txt
 git add shared.txt

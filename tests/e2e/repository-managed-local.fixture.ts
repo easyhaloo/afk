@@ -130,7 +130,9 @@ export async function prepareRepositoryRun(root: string, host: string, entry: st
     result: `<goal_complete>${JSON.stringify({ type: 'goal_complete', kind, result: 'PASS', summary: 'Checked shared.txt' })}</goal_complete>` });
   await writeFile(join(bin, 'claude'), `#!/bin/sh
 set -eu
-context=$(sed -n 's/.*written to \\([^ ]*\\) in this worktree.*/\\1/p')
+IFS= read -r message
+prompt=$(printf '%s' "$message" | "${process.execPath}" -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).message.content')
+context=$(printf '%s\\n' "$prompt" | sed -n 's/.*written to \\([^ ]*\\) in this worktree.*/\\1/p')
 grep -Fxq 'Check shared.txt in both published branches.' "$context"
 if test "$(git branch --show-current)" = '${branch}-qa'; then
   echo qa >> "$HOME/context-readers"

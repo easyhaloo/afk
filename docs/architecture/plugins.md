@@ -399,6 +399,11 @@ afk plugin enable context.project-note
 afk plugin remove context.project-note
 ```
 
+For builtin Agent plugins, `afk plugin doctor --plugin agent.claude-code --json`
+runs the local CLI's `--version` check with a five-second timeout. A missing CLI
+is `degraded`. A failed version check is `unhealthy`. Check authentication,
+model access and sandbox execution separately.
+
 `project-note.settings.json` is `{"note":"Use the repository contribution guide."}`.
 It is the configuration object itself, not an enclosing `plugins` document.
 Installation enables the module; configure required settings before starting a
@@ -605,6 +610,10 @@ not prove that sending will succeed. `logout` also needs no client file. The
 runtime first revokes Google authorization, then removes the Keychain record
 only after successful revocation. A failed revocation retains the record for
 retry. Logout retains plugin settings and does not disable other providers.
+
+When Google rejects refresh with `invalid_grant`, Gmail reports
+`token.reauthorize`. Sign in again to restore notifications. The saved account
+is retained until reauthorization succeeds.
 
 For an External OAuth app left in Testing, refresh tokens for this Gmail scope
 expire after **7 days**; authorize again when needed. Production publishing and

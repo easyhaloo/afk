@@ -1,0 +1,47 @@
+{
+  "provider": "sandbox.podman",
+  "mode": "workspace-build",
+  "commit": "c3d124059dc89fdcfe088c42068a19037f671380",
+  "cli": "0.2.189",
+  "runId": "46196946590",
+  "attempt": "1",
+  "engine": {
+    "version": "podman version 5.7.0",
+    "arch": "amd64",
+    "oci": "crun",
+    "local": true,
+    "rootless": true
+  },
+  "image": "d9a2660b136ace12829b719c9e8830b097067d25a574a6c8d22cf7a6c6974ac2",
+  "container": "a37effdaf900131240e03d7d37e11adc2072f794eac1b9ff7dc5ffc576d9f9e8",
+  "mounts": [
+    [
+      "$RUN/home/.afk/workspaces/e7fc6f375453b89a3c11793a3d8eb9565ea0105472fb7d7557a874c8d2cfb9fe",
+      "$RUN/home/.afk/workspaces/e7fc6f375453b89a3c11793a3d8eb9565ea0105472fb7d7557a874c8d2cfb9fe"
+    ],
+    [
+      "$RUN/home/.afk/workspaces/e7fc6f375453b89a3c11793a3d8eb9565ea0105472fb7d7557a874c8d2cfb9fe/result",
+      "/afk/result"
+    ],
+    [
+      "$RUN/home/.afk/workspaces/e7fc6f375453b89a3c11793a3d8eb9565ea0105472fb7d7557a874c8d2cfb9fe/session",
+      "/afk/session"
+    ],
+    [
+      "$RUN/workspace",
+      "/workspace"
+    ]
+  ],
+  "interactive": "rejected",
+  "commands": {
+    "uidGid": "1000:1000",
+    "success": 0,
+    "failure": 23,
+    "error": "NON_ZERO_EXIT",
+    "returnedSha256": "31ded3982d4664f0594cf568243bd89f59d611174c0ec2d2316e39347adc3ee9"
+  },
+  "afterClose": {
+    "existsExit": 1,
+    "engineResponsive": true
+  }
+}

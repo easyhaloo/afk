@@ -9,6 +9,7 @@ import { WorkflowRunner } from '../workflow-engine.js';
 import type { AgentProvider } from '../../domain/agents/types.js';
 import type { ProviderBundle } from '../../infrastructure/provider/providers.js';
 import type { RunObserver } from '../../observability/run-observer.js';
+import { handoffDocPath } from './handoff.js';
 
 describe('BudgetStore', () => {
   it('persists a work item budget and deduplicates sessions', async () => {
@@ -108,39 +109,61 @@ describe('WorkflowRunner budget guard', () => {
     }
   });
 
-  it('resumes once, reserves the last handoff before launch, and records native session totals once', async () => {
-    const budget = new BudgetManager(1, 1000);
-    const completion = { type: 'goal_complete', kind: 'ac', result: 'PASS', summary: 'verified' };
-    const execution = (status: 'context_high' | 'completed', tokens: number) => ({
-      id: `execution-${tokens}`, metadata: { provider: 'claude-code' },
-      waitForResult: vi.fn(async () => ({ version: 1, runId: `execution-${tokens}`, provider: 'batch', status, sessionId: 'native-session',
-        usage: { inputTokens: tokens, outputTokens: 0, totalTokens: tokens }, commits: [], structuredOutput: completion })),
-      captureSession: vi.fn(async () => ({ capturedAt: new Date().toISOString() })),
-    });
-    const initial = execution('context_high', 10);
-    const resumed = execution('completed', 20);
-    const persisted: Array<ReturnType<BudgetManager['snapshot']>> = [];
-    const createExecution = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(async () => {
-      expect(persisted.at(-1)?.used).toBe(1);
-      return resumed;
-    });
-    const runner = new WorkflowRunner({} as ProviderBundle, {
-      observer: { record: vi.fn() } as unknown as RunObserver,
-      agentProvider: { name: 'claude-code', capabilities: new Set(['resume']), createExecution, restoreSession: vi.fn() } as unknown as AgentProvider,
-    }) as any;
-    runner.heartbeatRuntime = vi.fn();
-    runner.writeRuntimeDiagnostics = vi.fn();
-    runner.sessionStoreChainFactory = () => ({ saveFirst: vi.fn(), loadFirst: vi.fn(async () => ({ snapshot: {}, storeName: 'file' })) });
-    const result = await runner.runPhase({
-      iid: 42, session: 'session-42', wtPath: '/tmp/worktree', hardTimeoutMs: 1000, completionTimeoutMs: 1000,
-      contextHighTokens: 100, budget, persistBudget: async () => { persisted.push(budget.snapshot()); },
-      prompt: 'verify', signalType: 'goal_complete', executionMode: 'batch', completionKind: 'ac', sandbox: {},
-    });
-    expect(result).toEqual({ completed: true, output: completion });
-    expect(createExecution).toHaveBeenCalledTimes(2);
-    expect(initial.waitForResult).toHaveBeenCalledOnce();
-    expect(resumed.waitForResult).toHaveBeenCalledOnce();
-    expect(budget.snapshot()).toMatchObject({ used: 1, tokens: 20, sessions: { 'native-session': 20 } });
-    expect(persisted.at(-1)).toEqual(budget.snapshot());
+  it.each([100, 10])('saves progress and closes the old session before any fresh dispatch with %i tokens remaining', async maxTokens => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-budget-handoff-'));
+    try {
+      const budget = new BudgetManager(1, maxTokens);
+      const completion = { type: 'goal_complete', kind: 'ac', result: 'PASS', summary: 'verified' };
+      const execution = (status: 'context_high' | 'completed', tokens: number) => ({
+        id: `execution-${tokens}`, metadata: { provider: 'claude-code' },
+        waitForResult: vi.fn(async () => ({ version: 1, provider: 'batch', status, sessionId: `native-${tokens}`,
+          usage: { inputTokens: tokens, outputTokens: 0, totalTokens: tokens }, commits: [], structuredOutput: completion,
+          handoffSummary: 'saved progress' })),
+        captureOutput: vi.fn(async () => ''),
+        kill: vi.fn(async () => {}),
+      });
+      const initial = execution('context_high', 10);
+      const next = execution('completed', 20);
+      const persisted: Array<ReturnType<BudgetManager['snapshot']>> = [];
+      const checkpoint = join(workspaceDataDirectory(root), 'handoff', `handoff-42-${maxTokens === 10 ? 'terminal' : 1}.md`);
+      const createExecution = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(async options => {
+        expect(initial.kill).toHaveBeenCalledOnce();
+        expect(await readFile(checkpoint, 'utf8')).toContain('saved progress');
+        expect(options).toMatchObject({ worktreePath: root, signalType: 'goal_complete', generation: 2 });
+        expect(options.prompt).toContain(checkpoint);
+        expect(options.prompt).toContain('verify');
+        expect(persisted.at(-1)?.used).toBe(1);
+        return next;
+      });
+      const setExecutionMode = vi.fn();
+      const runner = new WorkflowRunner({ backlog: { transition: vi.fn(), setExecutionMode } } as unknown as ProviderBundle, {
+        observer: { record: vi.fn() } as unknown as RunObserver,
+        agentProvider: { name: 'claude-code', capabilities: new Set(['resume']), createExecution } as unknown as AgentProvider,
+      }) as any;
+      runner.activeBacklog = { id: '42' };
+      runner.heartbeatRuntime = vi.fn();
+      runner.writeRuntimeDiagnostics = vi.fn();
+      const result = await runner.runPhase({
+        iid: 42, session: 'session-42', wtPath: root, hardTimeoutMs: 1000, completionTimeoutMs: 1000,
+        contextHighTokens: 50, budget, persistBudget: async () => { persisted.push(budget.snapshot()); },
+        prompt: 'verify', signalType: 'goal_complete', executionMode: 'batch', completionKind: 'ac', sandbox: {},
+      });
+      expect(await readFile(checkpoint, 'utf8')).toContain('saved progress');
+      expect(initial.kill).toHaveBeenCalledOnce();
+      expect(initial.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ contextHighTokens: Math.min(50, maxTokens) }));
+      if (maxTokens === 10) {
+        expect(result).toEqual({ completed: false });
+        expect(createExecution).toHaveBeenCalledOnce();
+        expect(setExecutionMode).toHaveBeenCalledWith('42', 'hitl');
+        expect(budget.snapshot()).toEqual({ used: 0, tokens: 10, sessions: { 'native-10': 10 } });
+      } else {
+        expect(result).toEqual({ completed: true, output: completion });
+        expect(createExecution).toHaveBeenCalledTimes(2);
+        expect(budget.snapshot()).toEqual({ used: 1, tokens: 30, sessions: { 'native-10': 10, 'native-20': 20 } });
+      }
+      expect(persisted.at(-1)).toEqual(budget.snapshot());
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

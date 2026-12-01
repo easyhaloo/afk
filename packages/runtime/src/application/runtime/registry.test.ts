@@ -1,7 +1,11 @@
-import { mkdtemp } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { requireNodeSqlite } from '../../infrastructure/storage/sqlite.js';
 import { AfkResourceRegistry, getAfkResourceRegistry, workspaceRootForWorktree } from './registry.js';
 import { AfkResourceRegistry as InfrastructureRegistry, getAfkResourceRegistry as getInfrastructureRegistry } from '../../infrastructure/runtime/resource-registry.js';
 
@@ -14,6 +18,53 @@ describe('AfkResourceRegistry', () => {
   it('shares the same registry implementation and singleton across layers', () => {
     expect(AfkResourceRegistry).toBe(InfrastructureRegistry);
     expect(getAfkResourceRegistry).toBe(getInfrastructureRegistry);
+  });
+
+  it('opens a legacy registry after a concurrent reader releases the WAL transition', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-resource-registry-wal-'));
+    const file = join(root, 'resources.sqlite');
+    const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
+    const reader = new DatabaseSync(file);
+    let released = false;
+    try {
+      reader.exec(`CREATE TABLE afk_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        INSERT INTO afk_schema_migrations VALUES (1, 'legacy'); BEGIN;`);
+      reader.prepare('SELECT * FROM afk_schema_migrations').get();
+      const moduleUrl = new URL('../../infrastructure/runtime/resource-registry.ts', import.meta.url).href;
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
+        const { AfkResourceRegistry } = await import(${JSON.stringify(moduleUrl)});
+        const { createRequire } = await import('node:module');
+        const { requireNodeSqlite } = await import(${JSON.stringify(new URL('../../infrastructure/storage/sqlite.ts', import.meta.url).href)});
+        const { DatabaseSync } = requireNodeSqlite(createRequire(import.meta.url));
+        const exec = DatabaseSync.prototype.exec;
+        DatabaseSync.prototype.exec = function (sql) {
+          try { return exec.call(this, sql); }
+          catch (error) {
+            if (sql.includes('PRAGMA journal_mode = WAL') && error.errcode === 5) process.send('wal-busy');
+            throw error;
+          }
+        };
+        new AfkResourceRegistry({ databasePath: process.argv[1] });
+        process.disconnect();
+      `, file], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+      let stderr = '';
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('message', message => {
+        if (!released && message === 'wal-busy') {
+          reader.exec('ROLLBACK');
+          released = true;
+        }
+      });
+      const [code] = await once(child, 'close');
+      expect(released).toBe(true);
+      expect(code, stderr).toBe(0);
+      expect(stderr).not.toContain('SQLite is an experimental feature');
+      expect(reader.prepare('SELECT applied_at FROM afk_schema_migrations WHERE version = 1').get()?.applied_at).toBe('legacy');
+      expect(reader.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
+    } finally {
+      reader.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('retains registered resource metadata when reading it from storage', async () => {

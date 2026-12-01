@@ -1,0 +1,124 @@
+{
+  "ciRun": 46143005521,
+  "sourceCommit": "0f29c65ef3a2c87f5785131e6301feb0d3dda27a",
+  "archiveSha256": "0d21093c9d4bb93ed4aa88b86048e1f19c054c0a4408689dd7f6dfbc10580eb7",
+  "artifactKind": "CI",
+  "platform": "darwin-arm64",
+  "macOS": "15.2",
+  "version": "0.2.227",
+  "runs": [
+    {
+      "observedAt": "2026-11-29T17:50:34+08:00",
+      "input": {
+        "title": "AFK Display 322432",
+        "body": "AFK Notification 322432"
+      },
+      "cli": {
+        "exit": 0,
+        "result": {
+          "delivered": true,
+          "channel": "desktop"
+        },
+        "stderrPresent": false
+      },
+      "observation": {
+        "method": "Vision OCR of the main display upper-right crop",
+        "baseline": {
+          "title": false,
+          "body": false
+        },
+        "displayObserved": false,
+        "screenLockedBefore": false,
+        "screenLockedAfter": false,
+        "frameCount": 29,
+        "firstFrameMs": 263,
+        "lastFrameMs": 10894,
+        "titleMatches": 0,
+        "bodyMatches": 0
+      },
+      "hostPluginConfigurationUnchanged": true,
+      "isolatedInstallationRemoved": true,
+      "notificationCenter": {
+        "observedAt": "2026-11-29T17:55:08+08:00",
+        "method": "macOS accessibility tree",
+        "windowCount": 1,
+        "elementCount": 5,
+        "title": false,
+        "body": false,
+        "closedAfterward": true
+      }
+    },
+    {
+      "notificationCenter": {
+        "method": "Vision OCR of the Notification Center window",
+        "rect": "0,0,1512,982",
+        "sample": {
+          "title": false,
+          "body": false
+        },
+        "msAfterStart": 12846,
+        "closedAfterward": false,
+        "windowsAfterEscape": 0
+      },
+      "observedAt": "2026-11-29T17:56:15+08:00",
+      "input": {
+        "title": "AFK Display 211698",
+        "body": "AFK Notification 211698"
+      },
+      "cli": {
+        "exit": 0,
+        "result": {
+          "delivered": true,
+          "channel": "desktop"
+        },
+        "stderrPresent": false
+      },
+      "observation": {
+        "method": "Vision OCR of the main display upper-right crop",
+        "baseline": {
+          "body": false,
+          "title": false
+        },
+        "displayObserved": false,
+        "screenLockedBefore": false,
+        "screenLockedAfter": false,
+        "frameCount": 23,
+        "firstFrameMs": 292,
+        "lastFrameMs": 11037,
+        "titleMatches": 0,
+        "bodyMatches": 0
+      },
+      "hostPluginConfigurationUnchanged": true,
+      "isolatedInstallationRemoved": true
+    }
+  ],
+  "directNativeControl": {
+    "observedAt": "2026-11-29T18:02:26+08:00",
+    "command": "/usr/bin/osascript display notification",
+    "input": {
+      "title": "AFK Control 233712",
+      "body": "AFK Native Control 233712"
+    },
+    "exit": 0,
+    "stderrPresent": false,
+    "baseline": {
+      "title": false,
+      "body": false
+    },
+    "notificationCenter": {
+      "body": false,
+      "title": false,
+      "ms": 7519
+    },
+    "windowsAfterEscape": 1,
+    "screenLockedAfter": false,
+    "banner": {
+      "frameCount": 14,
+      "firstFrameMs": 407,
+      "lastFrameMs": 6051,
+      "titleMatches": 0,
+      "bodyMatches": 0
+    },
+    "windowsAtFollowUp": 0
+  }
+}

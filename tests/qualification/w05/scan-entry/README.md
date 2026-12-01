@@ -14,6 +14,8 @@ A native Docker diagnostic compared a program that received `EROFS` while writin
 
 ## Synthetic W06 controls
 
+The [recovery scanner](scan-manifest-recovery.mjs) retains the exact candidate bytes from the AFK 0.2.220 qualification in #335. Its fault and resume inputs exercise the checkpoint in a separate fixture. The 0.2.162 replay continues to use the original `scan-manifest.mjs` bytes.
+
 Run `pnpm exec vitest run tests/qualification/w05/scan-entry/control-fixtures.test.ts` from a built workspace. On a POSIX filesystem, the non-root permission test issues the same write to a writable control and to a `0444` synthetic asset. The host confirms `EACCES` for the exact protected path and reads back the original bytes. The tool checker still needs a binding for this witness.
 
 The recovery fixture scans two lines. A controlled exit after the first line leaves a partial checkpoint. Recovery and replay return the same result and preserve the final checkpoint bytes. The host test prepares the case with the product schema. The native Docker test checks the same frozen returns and checkpoint bytes under one owned operation. Docker 28.3.2 on Linux arm64 observed exits `23`, `0`, and `0`, with quiescence confirmed at each checkpoint. The run left zero operation containers, images, or compiler containers.

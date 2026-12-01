@@ -176,6 +176,19 @@ async function fixture(options: {
 }
 
 describe('batch context handoff lifecycle', () => {
+  it.each([99, 100])('handles a completed turn using 100 tokens against a %i token cap', async maxTokens => {
+    const host = await fixture({ maxTokens, highRounds: 0 });
+
+    expect((await host.run()).completed).toBe(maxTokens === 100);
+    expect(host.persisted).toEqual([{ used: 0, tokens: 100, sessions: { 'native-fixture-1': 100 } }]);
+    expect(host.startAgent).toHaveBeenCalledOnce();
+    if (maxTokens === 99) {
+      expect(host.backlog.transition).toHaveBeenCalledWith('42', 'blocked', { reason: 'work item budget exhausted: tokens' });
+    } else {
+      expect(host.backlog.transition).not.toHaveBeenCalled();
+    }
+  });
+
   it.each(['github:fixture/repo#42', 'gitlab:fixture/subgroup/repo#42', '42'])(
     'selects earlier handoff documents using the complete work identity: %s', async id => {
       const host = await fixture({ id, highRounds: 2, native: false });

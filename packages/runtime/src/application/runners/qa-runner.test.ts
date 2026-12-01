@@ -1699,6 +1699,34 @@ describe('QARunner execution boundary', () => {
     expect(f.providers.backlog.transition).toHaveBeenCalledWith('60', 'merge_ready', expect.anything());
   });
 
+  it.each([99, 100])('blocks verification when conflict resolution uses 100 shared tokens against a %i cap', async maxTotalTokens => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-qa-conflict-budget-'));
+    try {
+      const store = new BudgetStore(root, '60');
+      await store.save({ used: 0, tokens: 50, sessions: { implementation: 50 } });
+      const f = fixture(root);
+      f.providers.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['shared.txt'] });
+      const completion = await f.execution.waitForResult();
+      f.execution.waitForResult.mockResolvedValue({
+        ...completion, sessionId: 'qa-conflict', usage: { inputTokens: 45, outputTokens: 5, totalTokens: 50 },
+      });
+      const runner = new QARunner(f.providers, config, {
+        sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
+        executionMode: 'batch', maxTotalTokens,
+      });
+
+      await expect(runner.process('60')).resolves.toMatchObject({ success: false, failureCode: 'budget_exhausted' });
+      expect(await store.load()).toMatchObject({ used: 0, tokens: 100, sessions: { implementation: 50, 'qa-conflict': 50 } });
+      expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
+      expect(f.providers.backlog.setExecutionMode).toHaveBeenCalledWith('60', 'hitl');
+      expect(f.providers.branches.commit).toHaveBeenCalledTimes(maxTotalTokens === 100 ? 1 : 0);
+      expect(f.providers.branches.push).not.toHaveBeenCalled();
+      expect(f.changes.create).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reports a conflict nobody can resolve to a person', async () => {
     const f = fixture();
     f.providers.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['notes.bin'] });
@@ -1969,6 +1997,38 @@ describe('QARunner execution boundary', () => {
       expect(f.agentProvider.createExecution).toHaveBeenCalledTimes(moved ? 1 : 2);
       expect(f.changes.create).toHaveBeenCalledTimes(moved ? 0 : 1);
       if (moved) expect(result.summary).toContain('QA checkout moved');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([99, 100])('settles QA PASS using 100 shared tokens against a %i token cap', async maxTotalTokens => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-qa-budget-'));
+    try {
+      const store = new BudgetStore(root, '60');
+      await store.save({ used: 0, tokens: 50, sessions: { implementation: 50 } });
+      const f = fixture(root);
+      const completion = await f.execution.waitForResult();
+      f.execution.waitForResult.mockResolvedValue({
+        ...completion, sessionId: 'qa-pass', usage: { inputTokens: 45, outputTokens: 5, totalTokens: 50 },
+      });
+      const runner = new QARunner(f.providers, config, {
+        sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
+        executionMode: 'batch', maxTotalTokens, mergeFeatureIntoBaseline: f.branches.mergeFeatureIntoBaseline,
+      });
+
+      const result = await runner.process('60');
+      expect(await store.load()).toMatchObject({ used: 0, tokens: 100, sessions: { implementation: 50, 'qa-pass': 50 } });
+      expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
+      if (maxTotalTokens === 99) {
+        expect(result).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
+        expect(f.providers.backlog.setExecutionMode).toHaveBeenCalledWith('60', 'hitl');
+        expect(f.changes.create).not.toHaveBeenCalled();
+        expect(f.branches.push).not.toHaveBeenCalled();
+      } else {
+        expect(result).toMatchObject({ success: true });
+        expect(f.changes.create).toHaveBeenCalledOnce();
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

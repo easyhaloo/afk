@@ -406,12 +406,22 @@ export class QARunner {
       // request's own branch — so the resolution lands exactly where the
       // change request is published from.
       if (!merge.merged) {
-        const resolution = await this.resolveMergeConflicts(id, worktreePath, session, merge.conflicts, baselineBranch, options, leaseScope);
+        const resolution = await this.resolveMergeConflicts(
+          id, worktreePath, session, merge.conflicts, baselineBranch, budget, budgetStore, options, leaseScope,
+        );
         if (!resolution.resolved) {
           runtimeErrorSummary = resolution.summary;
           await this.markBlocked(id, resolution.summary);
           return complete({ success: false, summary: resolution.summary, failureCode: resolution.failureCode ?? 'merge_conflict' });
         }
+      }
+
+      const exhaustion = budget.exhaustionReason();
+      if (exhaustion) {
+        const summary = `work item budget exhausted: ${exhaustion}`;
+        runtimeErrorSummary = summary;
+        await this.markBlocked(id, summary);
+        return complete({ success: false, summary, failureCode: 'budget_exhausted' });
       }
 
       const description = backlog.description?.trim();
@@ -581,6 +591,13 @@ export class QARunner {
         return complete({ success: false, summary, failureCode: diagnosis.code });
       }
 
+      if (budget.isOverTokenLimit()) {
+        const summary = 'work item budget exhausted: tokens';
+        runtimeErrorSummary = summary;
+        await this.markBlocked(id, summary);
+        return complete({ success: false, summary, failureCode: 'budget_exhausted' });
+      }
+
       const signal = asQAResult(result.structuredOutput);
       if (!signal) {
         const summary = `${formatExecutionFailure(result)}; missing QA completion payload`;
@@ -745,6 +762,8 @@ export class QARunner {
     session: string,
     conflicts: string[],
     targetBranch: string,
+    budget: BudgetManager,
+    budgetStore: BudgetStore,
     options?: ProviderOperationOptions,
     leaseScope?: RunResourceScope,
   ): Promise<{ resolved: boolean; summary: string; failureCode?: RunFailureReasonCode }> {
@@ -804,10 +823,17 @@ export class QARunner {
         throw options?.signal?.aborted ? options.signal.reason : this.leaseFailure;
       }
       try {
-        const result = await withCancellation(() => execution.waitForResult({
-          completionTimeoutMs: this.config.qaTimeout ?? this.config.completionTimeout,
-          idleTimeoutMs: this.config.idleTimeout,
-        }), options);
+        const result = await withCancellation(async () => {
+          const observed = await execution.waitForResult({
+            completionTimeoutMs: this.config.qaTimeout ?? this.config.completionTimeout,
+            idleTimeoutMs: this.config.idleTimeout,
+          });
+          await this.recordBudgetUsage(budgetStore, budget, execution, observed);
+          return observed;
+        }, options);
+        if (budget.isOverTokenLimit()) {
+          return { resolved: false, summary: 'work item budget exhausted: tokens', failureCode: 'budget_exhausted' };
+        }
         const remaining = await this.providers.branches.listUnresolvedConflicts(worktreePath);
         await withCancellation(() => undefined, options);
         if (remaining.length > 0) {

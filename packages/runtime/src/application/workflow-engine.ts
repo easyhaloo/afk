@@ -1518,6 +1518,7 @@ export class WorkflowRunner {
       executeSystem: async step => {
         const startedAt = new Date().toISOString();
         try {
+          if (budget.isOverTokenLimit()) throw new Error('work item budget exhausted: tokens');
           const output = await systemActions.execute(step.action, { iid, worktreePath: wt.path, branch: wt.branch, targetBranch, step, input: step.input }, { ...this.operationOptions, authorizedWorkspace: wt.path });
           return { stepId: step.id, status: 'completed', output, startedAt, completedAt: new Date().toISOString() };
         } catch (error) {
@@ -1530,7 +1531,7 @@ export class WorkflowRunner {
     await withCancellation(() => undefined, this.operationOptions);
     Object.assign(stepResults, executedResults);
     const verification = stepResults['verify-ac'];
-    if (verification?.status === 'failed') {
+    if (verification?.status === 'failed' && !budget.isOverTokenLimit()) {
       const recovered = await this.retryFailedAcVerification(loadedTemplate, {
         iid, session, baseSession: session, primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
         hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, contextHighTokens, budget, executionMode, persistBudget,
@@ -1872,6 +1873,14 @@ export class WorkflowRunner {
       assertCanStart();
       switch (result.status) {
         case 'completed':
+          if (p.budget.isOverTokenLimit()) {
+            const failure = await this.classifyFailure(createFailureDiagnostic({
+              code: 'budget_exhausted',
+              message: 'work item budget exhausted: tokens',
+            }));
+            await this.markBacklogBlocked(failure.message);
+            return { completed: false };
+          }
           return { completed: true, output: result.structuredOutput };
 
         case 'timed_out': {

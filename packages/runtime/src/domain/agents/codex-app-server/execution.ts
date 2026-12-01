@@ -15,6 +15,7 @@ import type {
 import { extractGoalComplete, type GoalCompletePayload } from '../../../shared/goal-complete.js';
 import { AppServerClient } from './client.js';
 import { normalizeAppServerNotification } from './events.js';
+import { HANDOFF_REQUEST, extractHandoffSummary } from '../handoff-message.js';
 import { collectAgentToolEvent } from '../tool-telemetry.js';
 import { createAppServerTransport, type AppServerTransport } from './transport.js';
 
@@ -40,6 +41,10 @@ export class CodexAppServerExecution implements AgentExecution {
   private readonly tools = new Map<string, AgentToolCallSummary>();
   private threadId?: string;
   private turnId?: string;
+  private contextHighTokens = Infinity;
+  private handoffTimeoutMs = 60_000;
+  private handoffTimer?: NodeJS.Timeout;
+  private handoffSummary?: string;
   /** Re-arms the idle watchdog whenever the agent says something. */
   private onActivity?: () => void;
   /** When the agent last said something. */
@@ -96,10 +101,14 @@ export class CodexAppServerExecution implements AgentExecution {
     return next.done ? null : next.value;
   }
 
-  async waitForResult(options?: { completionTimeoutMs?: number; contextHighTokens?: number; idleTimeoutMs?: number }): Promise<ExecutionResult> {
+  async waitForResult(options?: { completionTimeoutMs?: number; contextHighTokens?: number; idleTimeoutMs?: number; handoffTimeoutMs?: number }): Promise<ExecutionResult> {
+    this.contextHighTokens = options?.contextHighTokens ?? Infinity;
+    this.handoffTimeoutMs = options?.handoffTimeoutMs ?? this.handoffTimeoutMs;
+    this.maybeRequestHandoff();
     const timeoutMs = options?.completionTimeoutMs ?? 600_000;
     const idleTimeoutMs = options?.idleTimeoutMs;
     const timer = setTimeout(() => {
+      if (this.handoffTimer) return;
       void this.finish(this.buildResult('timed_out', undefined, {
         timeout: {
           kind: 'completion',
@@ -116,6 +125,7 @@ export class CodexAppServerExecution implements AgentExecution {
       const arm = (): void => {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
+          if (this.handoffTimer) return;
           void this.finish(this.buildResult('timed_out', {
             code: 'AGENT_IDLE',
             message: `the agent produced no output for ${Math.round(idleTimeoutMs / 1000)}s`,
@@ -194,19 +204,24 @@ export class CodexAppServerExecution implements AgentExecution {
       for (const event of normalizeAppServerNotification(notification)) {
         if (event.type === 'result') {
           this.output.push(event.text);
-          this.structuredOutput = extractGoalComplete(event.text);
+          if (this.handoffTimer) this.handoffSummary = extractHandoffSummary(event.text) ?? this.handoffSummary;
+          this.structuredOutput ??= extractGoalComplete(event.text);
           this.emit({ type: 'text', text: event.text });
         } else if (event.type === 'usage') {
           this.usage = event.usage;
           this.emit({ type: 'usage', usage: event.usage });
+          this.maybeRequestHandoff();
         } else if (event.type === 'error') {
           this.emit({ type: 'error', error: event.error });
-          await this.finish(this.buildResult('failed', { code: 'AGENT_ERROR', message: event.error.message }));
+          if (this.handoffTimer && notification.method !== 'turn/completed') continue;
+          await this.finish(this.buildResult(this.handoffTimer ? 'context_high' : 'failed', { code: 'AGENT_ERROR', message: event.error.message }));
           return;
         } else if (event.type === 'completed') {
           this.structuredOutput ??= extractGoalComplete(this.output.join(''));
-          if (this.structuredOutput?.type === this.options.signalType) {
+          if (event.status === 'completed' && this.structuredOutput?.type === this.options.signalType) {
             await this.finish(this.buildResult('completed'));
+          } else if (this.handoffTimer) {
+            await this.finish(this.buildResult('context_high'));
           } else {
             await this.finish(this.buildResult('failed', {
               code: 'MISSING_RESULT',
@@ -224,6 +239,29 @@ export class CodexAppServerExecution implements AgentExecution {
     }
   }
 
+  private maybeRequestHandoff(): void {
+    const { threadId, turnId } = this;
+    if (this.result || this.handoffTimer || !threadId || !turnId || !this.usage) return;
+    if (this.usage.totalTokens < this.contextHighTokens) return;
+    this.handoffTimer = setTimeout(() => {
+      this.handoffTimer = setTimeout(() => {
+        void this.finish(this.buildResult('failed', {
+          code: 'HANDOFF_INTERRUPT_FAILED', message: 'Codex app-server did not confirm the old turn ended',
+        }));
+      }, this.runtime.startupTimeoutMs);
+      // The RPC response is not a turn/completed notification. In particular,
+      // a remote thread must be confirmed stopped before the worktree is reused.
+      void this.client.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+    }, this.handoffTimeoutMs);
+    // If the turn ended just before steering, the completion notification
+    // still closes the old execution and the captured output is the checkpoint.
+    void this.client.request('turn/steer', {
+      threadId,
+      expectedTurnId: turnId,
+      input: [{ type: 'text', text: HANDOFF_REQUEST, text_elements: [] }],
+    }).catch(() => {});
+  }
+
   private buildResult(status: ExecutionResult['status'], error?: ExecutionResult['error'], diagnostics?: ExecutionResult['diagnostics']): ExecutionResult {
     return {
       version: 1,
@@ -233,6 +271,7 @@ export class CodexAppServerExecution implements AgentExecution {
       sessionId: this.sessionId,
       ...(status === 'completed' ? { structuredOutput: this.structuredOutput } : {}),
       ...(this.usage ? { usage: this.usage } : {}),
+      ...(status === 'context_high' && this.handoffSummary ? { handoffSummary: this.handoffSummary } : {}),
       ...(this.tools.size ? { tools: [...this.tools.values()] } : {}),
       ...(error ? { error } : {}),
       ...(diagnostics ? { diagnostics } : {}),
@@ -242,6 +281,7 @@ export class CodexAppServerExecution implements AgentExecution {
 
   private finish(result: ExecutionResult): Promise<void> {
     if (this.finishPromise) return this.finishPromise;
+    if (this.handoffTimer) clearTimeout(this.handoffTimer);
     this.result = result;
     for (const reader of this.eventReaders.splice(0)) reader({ done: true, value: undefined });
     this.finishPromise = (async () => {

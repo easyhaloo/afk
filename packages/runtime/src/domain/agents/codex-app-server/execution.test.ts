@@ -60,6 +60,43 @@ const options = (): AgentExecutionOptions => ({
 });
 
 describe('CodexAppServerExecution', () => {
+  it.each([false, true])('steers once, then waits for the old turn to end (completed=%s)', async complete => {
+    const transport = new ScriptedTransport();
+    const execution = await CodexAppServerExecution.start(options(), runtime, () => transport);
+    const pending = execution.waitForResult({ contextHighTokens: 10, handoffTimeoutMs: 50 });
+    const methods = () => transport.sent.map(message => message.method);
+    const reportUsage = (totalTokens: number) => transport.push({
+      jsonrpc: '2.0', method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { totalTokens } } },
+    });
+    reportUsage(10);
+    reportUsage(13);
+    await vi.waitFor(() => expect(methods().filter(method => method === 'turn/steer')).toHaveLength(1));
+    const steer = transport.sent.find(message => message.method === 'turn/steer');
+    expect(steer).toMatchObject({ params: { threadId: 'thread-1', expectedTurnId: 'turn-1', input: [{ text: expect.stringContaining('save current progress') }] } });
+    transport.push({ jsonrpc: '2.0', method: 'error', params: { willRetry: false, message: 'a turn error is not a terminal notification' } });
+    if (!complete) await vi.waitFor(() => expect(methods()).toContain('turn/interrupt'));
+    expect(transport.closeCalls).toBe(0);
+    transport.push({ jsonrpc: '2.0', method: 'item/completed', params: { item: {
+      type: 'agentMessage', text: '<handoff_ready>next step</handoff_ready>' + (complete ? '<goal_complete>{"summary":"done"}</goal_complete>' : ''),
+    } } });
+    reportUsage(17);
+    transport.push({ jsonrpc: '2.0', method: 'turn/completed', params: { turn: { id: 'turn-1', status: complete ? 'completed' : 'interrupted' } } });
+    await expect(pending).resolves.toMatchObject({
+      status: complete ? 'completed' : 'context_high', usage: { totalTokens: 17 },
+      ...(complete ? {} : { handoffSummary: 'next step' }),
+    });
+    expect(methods().filter(method => method === 'turn/steer')).toHaveLength(1);
+    expect(transport.closeCalls).toBe(1);
+  });
+
+  it('fails instead of restarting if the app-server does not confirm interruption', async () => {
+    const transport = new ScriptedTransport();
+    const execution = await CodexAppServerExecution.start(options(), { ...runtime, startupTimeoutMs: 50 }, () => transport);
+    const pending = execution.waitForResult({ contextHighTokens: 1, handoffTimeoutMs: 10 });
+    transport.push({ jsonrpc: '2.0', method: 'thread/tokenUsage/updated', params: { tokenUsage: { total: { totalTokens: 1 } } } });
+    await expect(pending).resolves.toMatchObject({ status: 'failed', error: { code: 'HANDOFF_INTERRUPT_FAILED' } });
+  });
+
   it('collects native command and MCP notifications without retaining their bodies', async () => {
     const transport = new ScriptedTransport();
     const execution = await CodexAppServerExecution.start(options(), runtime, () => transport);

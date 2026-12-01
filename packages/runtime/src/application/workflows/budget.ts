@@ -43,6 +43,10 @@ export class BudgetManager {
     return null;
   }
 
+  remainingTokens(): number {
+    return Math.max(0, this.maxTotalTokens - this.tokens);
+  }
+
   recordHandoff(): void {
     this.used++;
   }

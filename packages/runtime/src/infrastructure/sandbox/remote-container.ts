@@ -56,6 +56,7 @@ const executionInfo = z.object({ id: text, sessionId: text.optional(), metadata 
 const resultSchema = z.object({
   version: z.literal(1), runId: text,
   status: z.enum(['completed', 'blocked', 'failed', 'aborted', 'timed_out', 'context_high']),
+  handoffSummary: z.string().optional(),
   provider: text, sessionId: text.optional(), exitCode: z.number().int().optional(),
   structuredOutput: z.unknown().optional(), usage: usage.optional(), commits: z.array(text), branch: text.optional(),
   tools: z.array(z.object({

@@ -212,6 +212,7 @@ export interface ExecutionResult {
   sessionId?: string;
   exitCode?: number;
   structuredOutput?: unknown;
+  handoffSummary?: string;
   usage?: TokenUsage;
   tools?: AgentToolCallSummary[];
   commits: string[];
@@ -229,6 +230,7 @@ export interface AgentExecution {
   waitForResult(options?: {
     completionTimeoutMs?: number;
     contextHighTokens?: number;
+    handoffTimeoutMs?: number;
     /**
      * How long the agent may stay silent before the wait gives up on it.
      *

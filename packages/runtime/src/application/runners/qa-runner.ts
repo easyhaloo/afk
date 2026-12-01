@@ -31,6 +31,7 @@ import { prepareExperienceContext } from '../learning/runtime.js';
 import { measurePromptBudget } from '../../domain/agents/prompt-budget.js';
 import { TaskRuntimeManager } from '../runtime/task-runtime.js';
 import { runtimeFieldsFromExecution, runtimeFieldsFromSelection } from '../runtime/agent-metadata.js';
+import { HandoffCoordinator, continueAfterHandoff } from '../workflows/handoff.js';
 import { BudgetManager } from '../workflows/budget.js';
 import { MultiRepositoryPreparer, type MultiRepositoryPreparationService, type PreparedRepositorySet } from '../workflows/multi-repository-preparer.js';
 import type { WorkflowRunRepository } from '../workflows/run-request.js';
@@ -74,6 +75,9 @@ export interface QARunnerDependencies {
   agentRuntime?: AgentRuntimeSelection;
   tmux?: TmuxClient;
   executionMode?: ExecutionMode;
+  contextHighTokens?: number;
+  maxTotalTokens?: number;
+  maxHandoffs?: number;
   projectRoot?: string;
   /** Managed workspace to run QA against; QA prepares it if it is gone. */
   repositories?: readonly WorkflowRunRepository[];
@@ -145,12 +149,18 @@ export class QARunner {
   private readonly onSession?: QARunnerDependencies['onSession'];
   private readonly agentProviderRegistry: AgentProviderRegistry;
   private readonly plugins?: PluginRuntime;
+  private readonly contextHighTokens: number;
+  private readonly maxTotalTokens: number;
+  private readonly maxHandoffs: number;
   private activeConflictExecution?: AgentExecution;
   private leaseFailure?: unknown;
 
   constructor(providers: ManagementProviderBundle, config?: WorkflowConfig, deps: QARunnerDependencies = {}) {
     this.logDir = resolveQaTimeoutSnapshotDir();
     this.config = config ?? getWorkflowConfig();
+    this.contextHighTokens = deps.contextHighTokens ?? this.config.contextThreshold;
+    this.maxTotalTokens = deps.maxTotalTokens ?? this.config.goalBudget;
+    this.maxHandoffs = deps.maxHandoffs ?? Math.min(Math.ceil(this.maxTotalTokens / 1_000_000), 20);
     this.providers = providers;
     this.executionMode = deps.executionMode ?? 'batch';
     this.projectRoot = deps.projectRoot ?? process.cwd();
@@ -226,10 +236,9 @@ export class QARunner {
       if (backlog.state !== 'verification') throw new Error(`QA for ${id} requires verification state`);
       const budgetStore = new BudgetStore(this.projectRoot, backlog.workItemId ?? backlog.providerRef);
       const savedBudget = await budgetStore.load();
-      const maxHandoffs = Math.min(Math.ceil(this.config.goalBudget / 1_000_000), 20);
       const budget = savedBudget
-        ? BudgetManager.fromSnapshot(savedBudget, maxHandoffs, this.config.goalBudget)
-        : new BudgetManager(maxHandoffs, this.config.goalBudget);
+        ? BudgetManager.fromSnapshot(savedBudget, this.maxHandoffs, this.maxTotalTokens)
+        : new BudgetManager(this.maxHandoffs, this.maxTotalTokens);
       if (budget.isExhausted()) {
         const summary = `work item budget exhausted: ${budget.exhaustionReason()}`;
         await this.markBlocked(id, summary);
@@ -391,26 +400,54 @@ export class QARunner {
         await this.markBlocked(id, overBudget.message);
         return { success: false, summary: overBudget.message, failureCode: 'prompt_budget_exceeded', evidence: overBudget.evidence };
       }
-      execution = await this.agentProvider.createExecution({
-        sandbox,
-        worktreePath,
-        sessionId: session,
-        prompt,
-        signalType: 'goal_complete',
-        generation: 1,
-        executionMode: this.executionMode,
-        runtime: this.agentRuntime,
-      });
-      if (leaseError) throw leaseError;
-      await this.heartbeatRuntime(runtimeRunId, runtimeFieldsFromExecution(execution.metadata));
-      await this.heartbeatRuntime(runtimeRunId, { progress: 'QA agent running' });
-      logger.info({ backlogId: id, session, event: 'qa-start' }, 'QA verification started');
-
-      const result = await execution.waitForResult({
-        completionTimeoutMs: this.config.qaTimeout ?? this.config.completionTimeout,
-        idleTimeoutMs: this.config.idleTimeout,
-      });
-      await this.recordBudgetUsage(budgetStore, budget, execution, result);
+      let result: ExecutionResult;
+      let sessionPrompt = prompt;
+      const handoff = new HandoffCoordinator();
+      for (;;) {
+        if (leaseError) throw leaseError;
+        execution = await this.agentProvider.createExecution({
+          sandbox,
+          worktreePath,
+          sessionId: session,
+          prompt: sessionPrompt,
+          signalType: 'goal_complete',
+          generation: budget.used + 1,
+          executionMode: this.executionMode,
+          runtime: this.agentRuntime,
+        });
+        if (leaseError) throw leaseError;
+        await this.heartbeatRuntime(runtimeRunId, runtimeFieldsFromExecution(execution.metadata));
+        await this.heartbeatRuntime(runtimeRunId, { progress: 'QA agent running' });
+        logger.info({ backlogId: id, session, event: 'qa-start' }, 'QA verification started');
+        result = await execution.waitForResult({
+          completionTimeoutMs: this.config.qaTimeout ?? this.config.completionTimeout,
+          idleTimeoutMs: this.config.idleTimeout,
+          contextHighTokens: Math.min(this.contextHighTokens, budget.remainingTokens()),
+          handoffTimeoutMs: this.config.handoffTimeout,
+        });
+        if (result.status !== 'context_high') {
+          await this.recordBudgetUsage(budgetStore, budget, execution, result);
+          break;
+        }
+        if (leaseError) throw leaseError;
+        const docPath = await handoff.handoff({ backlogId: id, wtPath: worktreePath, gen: budget.used + 1, execution, result });
+        await this.recordBudgetUsage(budgetStore, budget, execution, result);
+        if (!budget.canHandoff()) {
+          const summary = `work item budget exhausted: ${budget.exhaustionReason()}`;
+          runtimeErrorSummary = summary;
+          await this.markBlocked(id, summary);
+          return { success: false, summary, failureCode: 'budget_exhausted' };
+        }
+        sessionPrompt = continueAfterHandoff(prompt, docPath);
+        const continuationBudget = this.checkPromptBudget(sessionPrompt, [{ label: 'QA continuation', text: sessionPrompt }], 'QA');
+        if (continuationBudget) {
+          runtimeErrorSummary = continuationBudget.message;
+          await this.markBlocked(id, continuationBudget.message);
+          return { success: false, summary: continuationBudget.message, failureCode: 'prompt_budget_exceeded' };
+        }
+        budget.recordHandoff();
+        await budgetStore.save(budget.snapshot());
+      }
       await this.logWorktreeDiagnostics(id, 'agent-completed', worktreePath);
       await this.writeRuntimeDiagnostics(runtimeRunId, result, execution);
       logger.info({ backlogId: id, diagnostics: formatExecutionFailure(result) }, 'QA execution result received');

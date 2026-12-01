@@ -92,6 +92,14 @@ Only the first half is recoverable — a manifest records its `workItemId`, so t
 
 The managed execution path validates the work item and its execution manifest, runs implementation, records branch and run evidence, performs independent QA, and prepares or verifies the provider-backed change request. A successful run does not merge code. The final merge is human-controlled; the work item reaches its terminal completed state only after merge and reconciliation.
 
+### Token limits and fresh sessions
+
+`--context-high <tokens>` sets the per-session handoff threshold. `--max-total-tokens <tokens>` sets the shared usage budget across implementation and QA. AFK asks for a checkpoint when a supported transport reports usage at or above the lower of the session threshold and the remaining total. The agent has the configured `handoffTimeout` to report progress. A valid completion received during that window advances the workflow normally.
+
+For unfinished work, AFK saves the checkpoint, stops the old execution, and starts a fresh native session on the same work item, worktree, and phase. The new session reads the checkpoint. AFK records usage by native session, including reported usage during handoff. When the total budget or `--max-handoffs` is exhausted, AFK retains the checkpoint and blocks further dispatch. Usage arrives asynchronously, so an in-flight request and the checkpoint can take the final recorded total past the limit.
+
+Live handoff is supported by local Claude Code batch, Claude Code interactive with AFK statusline reporting, and Codex app-server. Codex `exec` reports usage when the turn ends. Container or other adapters without live usage and an input channel cannot send an in-session reminder.
+
 ### Execution readiness versus publication readiness
 
 Two kinds of backlog edge gate different stages:

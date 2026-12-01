@@ -35,6 +35,8 @@ import type {
 } from '../types.js';
 import { extractGoalComplete } from '../../../shared/goal-complete.js';
 import { collectAgentToolEvent } from '../../../domain/agents/tool-telemetry.js';
+import { toTokenUsage } from '../../../domain/agents/claude-code.js';
+import { HANDOFF_REQUEST, extractHandoffSummary } from '../../../domain/agents/handoff-message.js';
 import { ActivityWatch } from '../../../domain/agents/activity.js';
 import { claudeProjectSlug } from '../../../shared/agent-transcript-path.js';
 
@@ -63,6 +65,14 @@ export class StreamingAgentExecution implements AgentExecution {
   private stdoutTail = '';
   private stderrBuffer = '';
   private lastResultOutput = '';
+  private readonly claudeStreamInput: boolean;
+  private contextHighTokens = Infinity;
+  private handoffTimeoutMs = 60_000;
+  private handoffDeadline?: number;
+  private handoffSummary?: string;
+  private liveUsage?: TokenUsage;
+  private currentUsage?: TokenUsage;
+  private exited?: Promise<void>;
 
   constructor(opts: {
     command: AgentCommand;
@@ -82,6 +92,7 @@ export class StreamingAgentExecution implements AgentExecution {
     this.signalType = opts.signalType;
     this.worktreePath = opts.worktreePath;
     this.parseLine = opts.parseLine;
+    this.claudeStreamInput = opts.metadata.provider === 'claude-code' && opts.command.argv.includes('--print');
   }
 
   /**
@@ -92,9 +103,10 @@ export class StreamingAgentExecution implements AgentExecution {
     if (this.proc) return;
 
     // prompt already contains the `/goal ` prefix (from the template).
-    const argv = this.command.argv;
+    const [program, ...argv] = this.command.argv as [string, ...string[]];
+    if (this.claudeStreamInput) argv.push('--input-format', 'stream-json', '--include-partial-messages');
 
-    this.proc = spawn(this.command.argv[0]!, this.command.argv.slice(1), {
+    this.proc = spawn(program, argv, {
       cwd: this.command.cwd ?? this.worktreePath,
       env: { ...process.env, ...this.command.env },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -104,11 +116,10 @@ export class StreamingAgentExecution implements AgentExecution {
       detached: process.platform !== 'win32',
     });
 
-    // Send prompt via stdin
-    if (this.proc.stdin) {
-      this.proc.stdin.write(`${this.prompt}\n`);
-      this.proc.stdin.end();
-    }
+    this.exited = new Promise(resolve => this.proc!.once('close', () => resolve()));
+    this.proc.stdin?.on('error', () => { /* the child can close stdin during cleanup */ });
+    if (this.claudeStreamInput) this.sendUserMessage(this.prompt);
+    else this.proc.stdin?.end(`${this.prompt}\n`);
 
     if (this.proc.stdout) {
       this.proc.stdout.on('data', (chunk: Buffer) => {
@@ -127,7 +138,7 @@ export class StreamingAgentExecution implements AgentExecution {
       });
     }
 
-    this.proc.on('exit', (code, signal) => {
+    this.proc.on('close', (code, signal) => {
       if (this.stdoutBuffer.trim()) this.handleLine(this.stdoutBuffer);
       this.stdoutBuffer = '';
       this.exitCode = code ?? undefined;
@@ -164,6 +175,7 @@ export class StreamingAgentExecution implements AgentExecution {
         event = undefined;
       }
       collectAgentToolEvent(this.metadata.provider, event, this.tools);
+      if (this.claudeStreamInput && !this.done) this.observeClaudeStream(event);
     }
     if (this.done) return;
 
@@ -185,9 +197,9 @@ export class StreamingAgentExecution implements AgentExecution {
             const raw = String(event.result ?? '');
             this.lastResultOutput = raw.trim().slice(-4000);
             const extracted = this.extractSignal(raw);
-            if (extracted) {
+            if (extracted && !this.hasExpectedSignal()) {
               this.structuredOutput = extracted;
-              if (this.hasExpectedSignal()) this.done = true;
+              if (this.handoffDeadline === undefined && this.hasExpectedSignal()) this.done = true;
             }
             break;
           }
@@ -221,9 +233,9 @@ export class StreamingAgentExecution implements AgentExecution {
         const raw = String(parsed.result ?? '');
         this.lastResultOutput = raw.trim().slice(-4000);
         const extracted = this.extractSignal(raw);
-        if (extracted) {
+        if (extracted && !this.hasExpectedSignal()) {
           this.structuredOutput = extracted;
-          if (this.hasExpectedSignal()) this.done = true;
+          if (this.handoffDeadline === undefined && this.hasExpectedSignal()) this.done = true;
         }
         break;
       }
@@ -264,9 +276,8 @@ export class StreamingAgentExecution implements AgentExecution {
     }
   }
 
-  private hasExpectedSignal(): boolean {
-    if (!this.structuredOutput || typeof this.structuredOutput !== 'object') return false;
-    return (this.structuredOutput as { type?: unknown }).type === this.signalType;
+  private hasExpectedSignal(output: unknown = this.structuredOutput): boolean {
+    return !!output && typeof output === 'object' && (output as { type?: unknown }).type === this.signalType;
   }
 
   async waitForEvent(): Promise<ExecutionEvent | null> {
@@ -279,7 +290,11 @@ export class StreamingAgentExecution implements AgentExecution {
     completionTimeoutMs?: number;
     contextHighTokens?: number;
     idleTimeoutMs?: number;
+    handoffTimeoutMs?: number;
   }): Promise<ExecutionResult> {
+    this.contextHighTokens = options?.contextHighTokens ?? Infinity;
+    this.handoffTimeoutMs = options?.handoffTimeoutMs ?? this.handoffTimeoutMs;
+    this.maybeRequestHandoff();
     const completionTimeoutMs = options?.completionTimeoutMs ?? 600_000;
     const idleTimeoutMs = options?.idleTimeoutMs;
     const start = Date.now();
@@ -288,8 +303,13 @@ export class StreamingAgentExecution implements AgentExecution {
     // eslint-disable-next-line no-constant-condition
     while (true) {
       if (this.done) break;
+      if (this.handoffDeadline !== undefined) {
+        if (Date.now() >= this.handoffDeadline) break;
+        await this.sleep(100);
+        continue;
+      }
       if (Date.now() - start >= completionTimeoutMs) {
-        this.kill();
+        await this.kill();
         return {
           version: 1,
           runId: this.id,
@@ -313,7 +333,7 @@ export class StreamingAgentExecution implements AgentExecution {
       if (idleTimeoutMs !== undefined && idleTimeoutMs > 0) {
         activity.observe(`${this.stdoutTail.length}:${this.tools.size}`);
         if (activity.idleMs() >= idleTimeoutMs) {
-          this.kill();
+          await this.kill();
           return {
             version: 1,
             runId: this.id,
@@ -354,6 +374,17 @@ export class StreamingAgentExecution implements AgentExecution {
       };
     }
 
+    if (this.handoffDeadline !== undefined) await this.kill();
+    if (this.handoffDeadline !== undefined && !this.hasExpectedSignal()) {
+      const observed = this.observedUsage();
+      const usage = this.usage && this.usage.totalTokens >= observed.totalTokens ? this.usage : observed;
+      return {
+        version: 1, runId: this.id, status: 'context_high', provider: 'batch',
+        sessionId: this.sessionId, commits: [], usage, handoffSummary: this.handoffSummary,
+        tools: this.tools.size ? [...this.tools.values()] : undefined,
+      };
+    }
+
     if (this.error || (this.exitCode !== undefined && this.exitCode !== 0)) {
       return {
         version: 1,
@@ -387,6 +418,8 @@ export class StreamingAgentExecution implements AgentExecution {
       };
     }
 
+    const observed = this.observedUsage();
+    const finalUsage = observed.totalTokens > (this.usage?.totalTokens ?? 0) ? observed : this.usage;
     const completed: ExecutionResult = {
       version: 1,
       runId: this.id,
@@ -395,11 +428,11 @@ export class StreamingAgentExecution implements AgentExecution {
       sessionId: this.sessionId,
       exitCode: this.exitCode,
       structuredOutput: this.structuredOutput,
-      usage: this.usage,
+      usage: finalUsage,
       tools: this.tools.size ? [...this.tools.values()] : undefined,
       commits: [],
     };
-    this.terminateProcess();
+    await this.kill();
     return completed;
   }
 
@@ -416,11 +449,9 @@ export class StreamingAgentExecution implements AgentExecution {
   }
 
   async kill(): Promise<void> {
-    if (this.done) return;
+    this.terminateProcess();
+    await this.exited;
     this.done = true;
-    try {
-      this.signalProcess('SIGKILL');
-    } catch { /* ignore */ }
   }
 
   async captureOutput(_options?: CaptureOptions): Promise<string> {
@@ -465,6 +496,56 @@ export class StreamingAgentExecution implements AgentExecution {
     return `${process.env.HOME ?? ''}/.claude/projects/${slug}/${harnessSessionId}.jsonl`;
   }
 
+  private sendUserMessage(content: string): void {
+    this.proc?.stdin?.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`);
+  }
+
+  private observeClaudeStream(event: unknown): void {
+    if (typeof event !== 'object' || event === null) return;
+    const message = event as { type?: string; session_id?: string; result?: unknown; subtype?: string;
+      event?: { type?: string; usage?: Parameters<typeof toTokenUsage>[0]; message?: { usage?: Parameters<typeof toTokenUsage>[0] } } };
+    if (message.type === 'system' && message.subtype === 'init' && message.session_id) {
+      this._mutableMetadata.threadId = message.session_id;
+    }
+    if (message.type === 'stream_event') {
+      const stream = message.event;
+      if (stream?.type === 'message_start' && stream.message?.usage) this.currentUsage = toTokenUsage(stream.message.usage);
+      if (stream?.type === 'message_delta' && stream.usage) {
+        const usage = toTokenUsage(stream.usage);
+        this.currentUsage = {
+          inputTokens: usage.inputTokens || this.currentUsage?.inputTokens || 0,
+          outputTokens: usage.outputTokens,
+          totalTokens: (usage.inputTokens || this.currentUsage?.inputTokens || 0) + usage.outputTokens,
+        };
+      }
+      this.maybeRequestHandoff();
+      if (stream?.type === 'message_stop' && this.currentUsage) {
+        this.liveUsage = this.observedUsage();
+        this.currentUsage = undefined;
+      }
+    }
+    if (message.type === 'result') {
+      if (this.handoffDeadline === undefined) this.proc?.stdin?.end();
+      else if (typeof message.result === 'string') {
+        this.handoffSummary = extractHandoffSummary(message.result) ?? this.handoffSummary;
+        if (this.handoffSummary || this.hasExpectedSignal(this.extractSignal(message.result))) this.proc?.stdin?.end();
+      }
+    }
+  }
+
+  private observedUsage(): TokenUsage {
+    const inputTokens = (this.liveUsage?.inputTokens ?? 0) + (this.currentUsage?.inputTokens ?? 0);
+    const outputTokens = (this.liveUsage?.outputTokens ?? 0) + (this.currentUsage?.outputTokens ?? 0);
+    return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens };
+  }
+
+  private maybeRequestHandoff(): void {
+    if (!this.claudeStreamInput || this.done || this.handoffDeadline !== undefined) return;
+    if (this.observedUsage().totalTokens < this.contextHighTokens) return;
+    this.handoffDeadline = Date.now() + this.handoffTimeoutMs;
+    this.sendUserMessage(HANDOFF_REQUEST);
+  }
+
   private drainStdoutLines(): void {
     let newline: number;
     while ((newline = this.stdoutBuffer.indexOf('\n')) >= 0) {
@@ -483,14 +564,15 @@ export class StreamingAgentExecution implements AgentExecution {
     } catch {
       // The buffer may instead contain a provider's raw completion marker.
     }
+    if (this.handoffDeadline !== undefined) return;
     const extracted = extractGoalComplete(this.stdoutBuffer);
     if (!extracted) return;
     this.structuredOutput = extracted;
-    if (this.hasExpectedSignal()) this.done = true;
+    if (this.handoffDeadline === undefined && this.hasExpectedSignal()) this.done = true;
   }
 
   private terminateProcess(): void {
-    if (this.exitCode !== undefined) return;
+    if (!this.proc || this.proc.exitCode !== null || this.proc.signalCode !== null) return;
     try {
       this.signalProcess('SIGKILL');
     } catch { /* process already exited */ }

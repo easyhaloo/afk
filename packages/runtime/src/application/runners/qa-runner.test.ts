@@ -563,7 +563,7 @@ describe('QARunner execution boundary', () => {
     });
 
     await expect(runner.process('60')).resolves.toMatchObject({ success: true });
-    expect(f.execution.waitForResult).toHaveBeenCalledWith({ completionTimeoutMs: 2000 });
+    expect(f.execution.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ completionTimeoutMs: 2000 }));
     expect(f.sandboxProvider.create).toHaveBeenCalledWith(expect.objectContaining({ executionMode: 'batch' }));
     expect(f.sandboxProvider.create.mock.calls[0][0].tmux).toBeUndefined();
     const session = f.sandboxProvider.create.mock.calls[0][0].session;
@@ -700,7 +700,7 @@ describe('QARunner execution boundary', () => {
         success: false,
         failureCode: 'agent_completion_timeout',
       });
-      expect(f.execution.waitForResult).toHaveBeenCalledWith({ completionTimeoutMs: 25 });
+      expect(f.execution.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ completionTimeoutMs: 25 }));
       // The snapshot belongs under the AFK log root — not a second root.
       const snapshots = await readdir(join(logRoot, 'qa'));
       expect(snapshots).toEqual([expect.stringMatching(/^timeout-60-\d+\.log$/)]);

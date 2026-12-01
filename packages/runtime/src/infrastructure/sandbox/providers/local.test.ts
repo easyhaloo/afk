@@ -1,5 +1,5 @@
 import { workspaceDataDirectory } from '../../workspace.js';
-import { access, mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { describe, expect, it, vi } from 'vitest';
@@ -303,6 +303,34 @@ describe('LocalSandboxProvider', () => {
       tmux: tmux as never,
       paneIntervalMs: 1,
       pollIntervalMs: 1,
+    });
+
+    it('uses Claude native session usage after the interactive handoff acknowledgement', async () => {
+      const worktreePath = await mkdtemp(join(tmpdir(), 'afk-local-handoff-'));
+      const workspaceData = workspaceDataDirectory(worktreePath);
+      const statusPath = join(workspaceData, 'claude-status.json');
+      const reportUsage = (output_tokens: number) => writeFile(statusPath, JSON.stringify({
+        session_id: 'native-claude', context_window: { current_usage: { cache_read_input_tokens: 10, output_tokens } },
+      }));
+      try {
+        await mkdir(workspaceData, { recursive: true });
+        await reportUsage(1);
+        const sendPrompt = vi.fn(async () => {});
+        const waitForAnySignal = vi.fn(async () => {
+          await reportUsage(5);
+          return { type: 'handoff_ready', summary: 'next step' };
+        });
+        const execution = localExecution(worktreePath, { sendPrompt, waitForAnySignal });
+        await expect(execution.waitForResult({ contextHighTokens: 11, handoffTimeoutMs: 500 })).resolves.toMatchObject({
+          status: 'context_high', handoffSummary: 'next step', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        });
+        expect(sendPrompt).toHaveBeenCalledOnce();
+        expect(waitForAnySignal).toHaveBeenCalledWith('watchdog-session', 'main', ['goal_complete', 'handoff_ready'], worktreePath, 500);
+        expect(execution.metadata.threadId).toBe('native-claude');
+      } finally {
+        await rm(workspaceData, { recursive: true, force: true });
+        await rm(worktreePath, { recursive: true, force: true });
+      }
     });
 
     it('fails as soon as the agent session is gone instead of waiting for the hard timeout', async () => {

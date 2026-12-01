@@ -288,7 +288,9 @@ describe('built WorkflowRunner Agent × Sandbox (simulated agent outputs)', () =
       pi: ['--non-interactive'], opencode: ['run', '--format', 'json'], copilot: ['--allow-all'],
     };
     expect(report.effect.binary).toBe({ 'claude-code': 'claude', codex: 'codex', cursor: 'cursor-agent', pi: 'pi', opencode: 'opencode', copilot: 'copilot' }[agent]);
-    expect(report.effect.argv).toEqual(commands[agent]);
+    expect(report.effect.argv).toEqual(agent === 'claude-code' && (sandbox === 'local' || sandbox === 'remote-container')
+      ? [...commands[agent], '--input-format', 'stream-json', '--include-partial-messages']
+      : commands[agent]);
     expect(report.events).toContainEqual(expect.objectContaining({ kind: 'step.completed', stepId: 'implement', outcome: 'succeeded' }));
     expect(report.events).toContainEqual(expect.objectContaining({ kind: 'implementation.completed' }));
     expect(report.transitions).toContain('verification');

@@ -1699,6 +1699,44 @@ describe('QARunner execution boundary', () => {
     expect(f.providers.backlog.transition).toHaveBeenCalledWith('60', 'merge_ready', expect.anything());
   });
 
+  it('admits a legacy resume only when a verified QA budget run matches the latest ledger session', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-qa-legacy-resume-'));
+    vi.stubEnv('AFK_EVENT_STORE_DIR', join(root, 'events'));
+    try {
+      const f = fixture(root);
+      const workItemId = 'github:acme/api#60';
+      const runId = 'legacy-budget-qa';
+      const ledger = new BudgetStore(root, workItemId);
+      await ledger.save({ used: 1, tokens: 100, sessions: { implementation: 60, 'qa-legacy': 40 } });
+      const item = await f.providers.backlog.get('60');
+      f.providers.backlog.get.mockResolvedValue({ ...item, workItemId, state: 'blocked', executionMode: 'hitl' });
+      const observer = createPluginRunObserver();
+      const context = { runId, traceId: runId, workItemId, profileId: 'test', attempt: 1, actor: { kind: 'system' as const, id: 'qa' } };
+      await observer.record(context, { kind: 'run.requested', run: { id: runId, workItemId, profileId: 'test', attempt: 1, status: 'pending' } });
+      await observer.record(context, { kind: 'run.started' });
+      await observer.record(context, { kind: 'qa.started' });
+      await observer.record(context, { kind: 'agent.session_recorded', sessionId: 'qa-legacy', usage: { inputTokens: 35, outputTokens: 5, totalTokens: 40 } });
+      await observer.record(context, { kind: 'qa.failed', reason: 'blocked', reasonCode: 'budget_exhausted' });
+      await observer.record(context, { kind: 'run.finished', outcome: 'failed', reasonCode: 'budget_exhausted' });
+      const runner = new QARunner(f.providers, config, { projectRoot: root, sandboxProvider: f.sandboxProvider,
+        agentProvider: f.agentProvider, maxTotalTokens: 110, maxHandoffs: 2 });
+      expect(await runner.process('60', { resume: true, resumeFromRun: 'unknown-run' })).toMatchObject({ success: false });
+      expect(f.branches.createVerificationWorktree).not.toHaveBeenCalled();
+      expect(f.providers.backlog.transition).not.toHaveBeenCalled();
+      const completion = await f.execution.waitForResult();
+      f.execution.waitForResult.mockResolvedValueOnce({
+        ...completion, sessionId: 'qa-recovered', usage: { inputTokens: 5, outputTokens: 1, totalTokens: 6 },
+      });
+      expect(await runner.process('60', { resume: true, resumeFromRun: runId })).toMatchObject({ success: true });
+      expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
+      expect(f.agentProvider.createExecution.mock.calls[0][0].prompt).not.toContain('previous session');
+      expect(await ledger.load()).toMatchObject({ used: 2, tokens: 106, sessions: { 'qa-legacy': 40, 'qa-recovered': 6 } });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([99, 100])('blocks verification when conflict resolution uses 100 shared tokens against a %i cap', async maxTotalTokens => {
     const root = await mkdtemp(join(tmpdir(), 'afk-qa-conflict-budget-'));
     try {
@@ -1999,6 +2037,73 @@ describe('QARunner execution boundary', () => {
       if (moved) expect(result.summary).toContain('QA checkout moved');
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['same', 'baseline', 'feature', 'tree'] as const)('recovers standalone QA with %s Git inputs', async change => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-qa-resume-'));
+    const fresh = await mkdtemp(join(tmpdir(), 'afk-qa-resume-worktree-'));
+    try {
+      const f = fixture(root);
+      const inputs = { baseline: 'a'.repeat(40), feature: 'b'.repeat(40), tree: 'c'.repeat(40) };
+      const merge = vi.fn(async () => ({ merged: true, conflicts: [], inputs }));
+      const dependencies = { sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider,
+        projectRoot: root, mergeFeatureIntoBaseline: merge };
+      const store = new BudgetStore(root, '60');
+      await store.save({ used: 1, tokens: 50, sessions: { implementation: 50 } });
+      const completion = await f.execution.waitForResult();
+      f.execution.waitForResult.mockResolvedValueOnce({
+        ...completion, status: 'context_high', structuredOutput: undefined, sessionId: 'qa-first',
+        handoffSummary: 'Continue the integration check', usage: { inputTokens: 50, outputTokens: 0, totalTokens: 50 },
+      });
+      const original = new QARunner(f.providers, config, { ...dependencies, maxTotalTokens: 100, maxHandoffs: 2 });
+      expect(await original.process('60')).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
+      expect(await store.load()).toMatchObject({ used: 1, tokens: 100, qaCheckpoint: {
+        phase: 'qa', reason: 'tokens', checkout: 'commit-60', inputs, markdown: expect.stringContaining('Continue the integration check'),
+      } });
+      const blocked = { ...await f.providers.backlog.get('60'), state: 'blocked', executionMode: 'hitl' };
+      f.providers.backlog.get.mockResolvedValue(blocked);
+      for (const limits of [{ maxTotalTokens: 100, maxHandoffs: 2 }, { maxTotalTokens: 101, maxHandoffs: 1 }]) {
+        const exhausted = new QARunner(f.providers, config, { ...dependencies, ...limits });
+        expect(await exhausted.process('60', { resume: true })).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
+      }
+      expect(f.branches.createVerificationWorktree).toHaveBeenCalledOnce();
+      expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
+      const newer = change === 'same' ? inputs : { ...inputs, [change]: 'd'.repeat(40) };
+      merge.mockResolvedValue({ merged: true, conflicts: [], inputs: newer });
+      f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: fresh });
+      f.branches.verificationRevision.mockResolvedValue('new-merge-commit');
+      const resume = () => new QARunner(f.providers, config, { ...dependencies, maxTotalTokens: 120, maxHandoffs: change === 'same' ? 3 : 2 })
+        .process('60', { resume: true });
+      if (change === 'same') {
+        f.agentProvider.createExecution.mockRejectedValueOnce(new Error('provider failed to start'));
+        expect(await resume()).toMatchObject({ success: false, summary: expect.stringContaining('provider failed to start') });
+        expect(await store.load()).toMatchObject({ used: 2, tokens: 100, qaCheckpoint: { phase: 'qa' } });
+      }
+      const used = change === 'same' ? 3 : 2;
+      f.agentProvider.createExecution.mockImplementationOnce(async ({ prompt, generation }: { prompt: string; generation: number }) => {
+        const checkpoint = handoffDocPath(fresh, '60', used);
+        if (change === 'same') {
+          expect(prompt).toContain(checkpoint);
+          expect(await readFile(checkpoint, 'utf8')).toContain('Continue the integration check');
+        } else expect(prompt).not.toContain('previous session');
+        expect(generation).toBe(used + 1);
+        expect(await store.load()).toMatchObject({ used, qaCheckpoint: { phase: 'qa' } });
+        expect(await resume()).toMatchObject({ success: false, summary: expect.stringContaining('quarantined') });
+        return { ...f.execution, waitForResult: async () => ({
+          ...completion, sessionId: 'qa-resumed', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        }) };
+      });
+      expect(await resume()).toMatchObject({ success: true });
+      expect(await resume()).toMatchObject({ success: false });
+      expect(await store.load()).toMatchObject({ used, tokens: 115,
+        sessions: { implementation: 50, 'qa-first': 50, 'qa-resumed': 15 }, qaCheckpoint: undefined });
+      expect(f.agentProvider.createExecution).toHaveBeenCalledTimes(used);
+      expect(f.changes.create).toHaveBeenCalledOnce();
+      expect(f.providers.backlog.transition).toHaveBeenLastCalledWith('60', 'merge_ready', { changeId: 'pr-60' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(fresh, { recursive: true, force: true });
     }
   });
 

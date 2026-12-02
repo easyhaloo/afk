@@ -467,9 +467,19 @@ describe('GitBranchProvider', () => {
     await git.push('origin', 'main');
 
     const provider = new GitBranchProvider(repoPath);
-    const merge = await provider.mergeFeatureIntoBaseline(repoPath, 'main', 'afk/backlog-42');
+    const prepared = join(repoPath, '.git', 'qa-prepared');
+    const hook = join(repoPath, '.git', 'hooks', 'pre-commit');
+    await writeFile(hook, '#!/bin/sh\ntest -f .git/qa-prepared\n', { mode: 0o755 });
+    const merge = await provider.mergeFeatureIntoBaseline(repoPath, 'main', 'afk/backlog-42', async () => {
+      expect(await readFile(join(repoPath, 'feature.txt'), 'utf8')).toBe('feature\n');
+      await writeFile(prepared, 'prepared in the merged tree');
+    });
 
-    expect(merge).toEqual({ merged: true, conflicts: [] });
+    expect(merge).toEqual({ merged: true, conflicts: [], inputs: {
+      baseline: (await git.revparse(['HEAD^1'])).trim(),
+      feature: (await git.revparse(['HEAD^2'])).trim(),
+      tree: (await git.revparse(['HEAD^{tree}'])).trim(),
+    } });
     expect((await git.status()).isClean()).toBe(true);
     expect((await git.revparse(['HEAD^2'])).trim()).toBe((await git.revparse(['origin/afk/backlog-42'])).trim());
     expect(await provider.listUnresolvedConflicts(repoPath)).toEqual([]);

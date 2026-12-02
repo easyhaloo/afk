@@ -1,5 +1,6 @@
 import { prepareManagedRepositories } from '../plugins/repository-lifecycle.js';
 import { promises as fs } from 'fs';
+import { createHash } from 'node:crypto';
 import { join } from 'path';
 import { WorktreeManager } from '../../infrastructure/git/index.js';
 import { captureWorktreeDiagnostics } from '../../infrastructure/git/worktree-diagnostics.js';
@@ -33,12 +34,14 @@ import { experienceQueryContextSchema, type ExperienceQueryContext } from '../le
 import { measurePromptBudget } from '../../domain/agents/prompt-budget.js';
 import { TaskRuntimeManager } from '../runtime/task-runtime.js';
 import { runtimeFieldsFromExecution, runtimeFieldsFromSelection } from '../runtime/agent-metadata.js';
-import { HandoffCoordinator, continueAfterHandoff } from '../workflows/handoff.js';
+import { HandoffCoordinator, continueAfterHandoff, handoffDocPath, writeHandoffCheckpoint } from '../workflows/handoff.js';
 import { BudgetManager } from '../workflows/budget.js';
 import { MultiRepositoryPreparer, type MultiRepositoryPreparationService, type PreparedRepositorySet } from '../workflows/multi-repository-preparer.js';
 import type { WorkflowRunRepository } from '../workflows/run-request.js';
-import { BudgetStore } from '../workflows/budget-store.js';
+import { BudgetStore, type BudgetSnapshot } from '../workflows/budget-store.js';
 import { RunResourceScope } from '../workflows/resource-scope.js';
+import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
+import { loadRunTimeline } from '@afk/application';
 import { collectAgentTelemetry } from '../../infrastructure/observability/agent-telemetry.js';
 import { runQaPreflight } from './qa-preflight.js';
 import { LifecycleDispatcher, type LifecycleContext } from '../workflows/lifecycle.js';
@@ -50,6 +53,7 @@ import type { ProviderOperationOptions } from '../../plugin-sdk/capabilities.js'
 import type { ObservationContext, RunEventData, RunFailureReasonCode } from '@afk/core';
 
 type QAResultObject = { [key: string]: unknown };
+type QAProcessOptions = ProviderOperationOptions & { resume?: boolean; resumeFromRun?: string };
 type QAFailureCriterion = { id: string; expected: string; actual: string };
 type QAProcessResult = { success: boolean; cancelled?: true; mrUrl?: string; rework?: boolean; summary?: string; failureCode?: RunFailureReasonCode; failedCriteria?: QAFailureCriterion[]; evidence?: FailureEvidence[] };
 
@@ -83,6 +87,8 @@ export interface QARunnerDependencies {
   experienceContext?: ExperienceQueryContext;
   onExperienceTarget?: (context: ExperienceQueryContext) => Promise<void>;
   agentRuntime?: AgentRuntimeSelection;
+  /** Probe this selected runtime after QA admission. */
+  probeAgentRuntime?: boolean;
   tmux?: TmuxClient;
   executionMode?: ExecutionMode;
   contextHighTokens?: number;
@@ -211,12 +217,12 @@ export class QARunner {
       codex: this.config.agents?.codex,
     });
     this.agentRuntime = bound;
-    this.runtimeNeedsProbe = bound !== undefined && bound !== deps.agentRuntime;
+    this.runtimeNeedsProbe = bound !== undefined && (bound !== deps.agentRuntime || deps.probeAgentRuntime === true);
     this.prepareRuntime = deps.prepareRuntime ?? prepareAgentRuntime;
     this.tmux = deps.tmux ?? (this.executionMode === 'interactive' ? createTmuxClient() : undefined);
   }
 
-  async process(backlogId: string, options?: ProviderOperationOptions): Promise<QAProcessResult> {
+  async process(backlogId: string, options?: QAProcessOptions): Promise<QAProcessResult> {
     const timeout = this.config.qaTimeout ?? this.config.completionTimeout;
     if (!Number.isInteger(timeout) || timeout <= 0 || timeout > 2_147_483_647) {
       throw new Error('QA timeout must be a positive integer at most 2147483647');
@@ -233,7 +239,7 @@ export class QARunner {
       return await withObservationSignal(controller.signal, () => {
         this.onObservationSignal?.(getObservationSignal()!);
         return withLogContext(source ?? { runId: `${session}-runtime`, workItemId: id },
-          () => this.processObserved(id, session, controller, source, options?.signal));
+          () => this.processObserved(id, session, controller, source, options));
       });
     } finally {
       clearTimeout(timer);
@@ -254,8 +260,10 @@ export class QARunner {
   }
 
   private async processObserved(id: string, session: string, controller: AbortController,
-    source?: { runId: string; workItemId: string }, callerSignal?: ProviderOperationOptions['signal']): Promise<QAProcessResult> {
+    source?: { runId: string; workItemId: string }, request?: QAProcessOptions): Promise<QAProcessResult> {
     const options = { signal: controller.signal };
+    const callerSignal = request?.signal;
+    const expectedState = request?.resume ? 'blocked' : 'verification';
     logger.info({ backlogId: id, executionMode: this.executionMode }, 'QA processing started');
     let worktreePath: string | undefined;
     let sandbox: Sandbox | undefined;
@@ -273,6 +281,7 @@ export class QARunner {
     let standaloneObserver: ReturnType<typeof createPluginRunObserver> | undefined;
     let standaloneStarted = false;
     let processResult: QAProcessResult | undefined;
+    let admitted = false;
     const complete = (result: QAProcessResult): QAProcessResult => { processResult = result; return result; };
     this.leaseFailure = undefined;
     const leaseScope = new RunResourceScope({ repoRoot: this.projectRoot, baseBranch: 'main', managePrimary: false,
@@ -282,9 +291,36 @@ export class QARunner {
 
     try {
       controller.signal.throwIfAborted();
+      // State, the cumulative ledger and checkpoint consumption share the
+      // ownership lock with regular QA and implementation.
+      await leaseScope.acquireOwnership();
+      admitted = !request?.resume;
+      controller.signal.throwIfAborted();
       const backlog = await this.providers.backlog.get(id);
       controller.signal.throwIfAborted();
-      if (backlog.state !== 'verification') throw new Error(`QA for ${id} requires verification state`);
+      if (backlog.state !== expectedState || (request?.resume && backlog.executionMode !== 'hitl')) {
+        return complete({ success: false, summary: `QA for ${id} requires ${request?.resume ? 'blocked / hitl' : 'verification'} state` });
+      }
+      const budgetStore = new BudgetStore(this.projectRoot, backlog.workItemId ?? backlog.providerRef);
+      const savedBudget = await budgetStore.load();
+      const budget = savedBudget
+        ? BudgetManager.fromSnapshot(savedBudget, this.maxHandoffs, this.maxTotalTokens)
+        : new BudgetManager(this.maxHandoffs, this.maxTotalTokens);
+      const resume = request?.resume ? savedBudget?.qaCheckpoint : undefined;
+      if (request?.resume) {
+        if (savedBudget && budget.isExhausted()) {
+          return complete({ success: false, failureCode: 'budget_exhausted',
+            summary: `QA resume requires token and handoff headroom (used ${budget.tokens} / ${this.maxTotalTokens} tokens and ${budget.used} / ${this.maxHandoffs} handoffs)` });
+        }
+        if (!resume) {
+          if (!savedBudget || !request.resumeFromRun) {
+            return complete({ success: false, summary: `No pending QA budget checkpoint for ${id}` });
+          }
+          await this.verifyLegacyBudgetRun(request.resumeFromRun, savedBudget);
+          controller.signal.throwIfAborted();
+        }
+        admitted = true;
+      }
       const canonicalId = backlog.workItemId ?? (backlog.id.includes(':') ? backlog.id : undefined);
       if (!source && canonicalId) {
         standaloneContext = { runId: runtimeRunId, traceId: runtimeRunId, workItemId: parseWorkItemId(canonicalId).id,
@@ -298,22 +334,16 @@ export class QARunner {
         standaloneStarted = true;
         await standaloneObserver.record(standaloneContext, { kind: 'qa.started' });
       }
-      const budgetStore = new BudgetStore(this.projectRoot, backlog.workItemId ?? backlog.providerRef);
-      const savedBudget = await budgetStore.load();
-      const budget = savedBudget
-        ? BudgetManager.fromSnapshot(savedBudget, this.maxHandoffs, this.maxTotalTokens)
-        : new BudgetManager(this.maxHandoffs, this.maxTotalTokens);
       if (budget.isExhausted()) {
         const summary = `work item budget exhausted: ${budget.exhaustionReason()}`;
         await this.markBlocked(id, summary);
-        return complete({ success: false, summary });
+        return complete({ success: false, summary, failureCode: 'budget_exhausted' });
       }
       const baselineBranch = await this.resolveExecutionBranch(backlog);
       controller.signal.throwIfAborted();
       await this.startRuntime(runtimeRunId, backlog, session);
       runtimeStarted = true;
       controller.signal.throwIfAborted();
-      await leaseScope.acquireOwnership();
       workspace = await this.prepareWorkspace(id, leaseScope, runtimeRunId, `${backlog.branchName}-qa`, options);
       if (workspace) leaseScope.registerExternalResource({ finish: outcome => runtimeErrorSummary || outcome.status !== 'success'
         ? workspace!.finish({ status: 'failed' }) : workspace!.release() });
@@ -338,7 +368,8 @@ export class QARunner {
       const heartbeat = async () => {
         await workspace?.heartbeat?.();
         const current = await this.providers.backlog.get(id);
-        if (current.state !== 'verification') throw new Error(`QA for ${id} was interrupted`);
+        if (current.state !== expectedState || current.branchName !== backlog.branchName ||
+          (request?.resume && current.executionMode !== 'hitl')) throw new Error(`QA for ${id} was interrupted`);
       };
       leaseScope.registerHeartbeat(heartbeat, 10_000, async error => {
         leaseError = error;
@@ -358,8 +389,6 @@ export class QARunner {
       if (!workspace?.publish) {
         await withCancellation(() => this.providers.branches.preparePush?.(handle.branchName, worktreePath!), options);
       }
-      await withCancellation(() => dispatcher.run('before-agent', context), options);
-      await this.logWorktreeDiagnostics(id, 'worktree-created', worktreePath);
       await this.heartbeatRuntime(runtimeRunId, { worktree: worktreePath, branch: handle.branchName, progress: 'QA worktree created' });
       logger.info({ backlogId: id, worktree: worktreePath, baselineBranch }, 'QA worktree created');
 
@@ -372,8 +401,15 @@ export class QARunner {
       // Merging the change branch into the target branch is where a conflict
       // shows up. It happens before the statusline and the sandbox, so the
       // worktree the agent works in is the merged one.
-      const merge = await this.mergeIntoBaseline(worktreePath, baselineBranch, featureBranch);
+      let prepared = false;
+      const prepareReview = async () => {
+        if (prepared) return;
+        await withCancellation(() => dispatcher.run('before-agent', context), options);
+        prepared = true;
+      };
+      const merge = await this.mergeIntoBaseline(worktreePath, baselineBranch, featureBranch, prepareReview);
       controller.signal.throwIfAborted();
+      await prepareReview();
       await this.logWorktreeDiagnostics(id, 'branches-merged', worktreePath);
 
       const qaTemplate = await new TemplateLoader({ projectRoot: this.projectRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
@@ -402,12 +438,29 @@ export class QARunner {
       // probe's own diagnosis — instead of halfway through the first turn.
       await this.probeOwnRuntime();
 
+      // Charge a recovery before launch, but keep its notes if the provider
+      // cannot start. A rejected launch may already have reached the provider.
+      let dispatchReserved = false;
+      const reserveDispatch = async () => {
+        if (dispatchReserved || (!request?.resume && !savedBudget?.qaCheckpoint)) return;
+        await heartbeat();
+        controller.signal.throwIfAborted();
+        if (request?.resume) budget.recordHandoff();
+        await budgetStore.save({ ...budget.snapshot(), qaCheckpoint: savedBudget?.qaCheckpoint });
+        dispatchReserved = true;
+      };
+      let checkpointConsumed = false;
+      const consumeCheckpoint = async () => {
+        if (!checkpointConsumed && savedBudget?.qaCheckpoint) await budgetStore.save(budget.snapshot());
+        checkpointConsumed = true;
+      };
+
       // A conflict is resolved here, in the QA worktree, which is the change
       // request's own branch — so the resolution lands exactly where the
       // change request is published from.
       if (!merge.merged) {
         const resolution = await this.resolveMergeConflicts(
-          id, worktreePath, session, merge.conflicts, baselineBranch, budget, budgetStore, options, leaseScope,
+          id, worktreePath, session, merge.conflicts, baselineBranch, budget, budgetStore, options, leaseScope, reserveDispatch, consumeCheckpoint,
         );
         if (!resolution.resolved) {
           runtimeErrorSummary = resolution.summary;
@@ -416,7 +469,7 @@ export class QARunner {
         }
       }
 
-      const exhaustion = budget.exhaustionReason();
+      const exhaustion = dispatchReserved ? (budget.remainingTokens() === 0 ? 'tokens' : null) : budget.exhaustionReason();
       if (exhaustion) {
         const summary = `work item budget exhausted: ${exhaustion}`;
         runtimeErrorSummary = summary;
@@ -456,6 +509,7 @@ export class QARunner {
       }
       const revision = (ownedContextPath?: string) => this.providers.branches.verificationRevision(worktreePath!, handle.branchName, ownedContextPath);
       const verifiedCommit = await revision();
+      const criteriaDigest = createHash('sha256').update(JSON.stringify([backlog.title, backlog.description ?? '', baselineBranch, featureBranch])).digest('hex');
       const assertVerified = async (ownedContextPath?: string) => {
         if (await revision(ownedContextPath) !== verifiedCommit) throw new Error('QA checkout moved after verification started');
       };
@@ -520,10 +574,35 @@ export class QARunner {
       let result: ExecutionResult;
       let sessionPrompt = prompt;
       const handoff = new HandoffCoordinator();
+      if (resume) {
+        const { inputs } = merge;
+        const matches = inputs && resume.inputs && inputs.baseline === resume.inputs.baseline &&
+          inputs.feature === resume.inputs.feature && inputs.tree === resume.inputs.tree && resume.criteriaDigest === criteriaDigest;
+        logger.info({ backlogId: id, previousRunId: resume.runId, previousCheckout: resume.checkout,
+          reason: resume.reason, reusedCheckpoint: !!matches }, 'QA budget recovery');
+        if (matches) {
+          const docPath = handoffDocPath(worktreePath, backlog.workItemId ?? id, budget.used + 1);
+          await writeHandoffCheckpoint(docPath, resume.markdown);
+          sessionPrompt = continueAfterHandoff(`Treat the checkpoint as notes. Verify the current checkout and report a fresh QA verdict.\n${prompt.replace(/^\/goal\s*/i, '')}`, docPath);
+          const recoveryBudget = this.checkPromptBudget(sessionPrompt, [{ label: 'QA continuation', text: sessionPrompt }], 'QA');
+          if (recoveryBudget) {
+            runtimeErrorSummary = recoveryBudget.message;
+            return complete({ success: false, summary: recoveryBudget.message, failureCode: 'prompt_budget_exceeded', evidence: recoveryBudget.evidence });
+          }
+        }
+      }
+      const saveTerminalCheckpoint = async (reason: 'budget' | 'tokens', docPath: string) => {
+        await budgetStore.save({ ...budget.snapshot(), qaCheckpoint: {
+          phase: 'qa', runId: source?.runId ?? runtimeRunId, reason, checkout: verifiedCommit,
+          inputs: merge.inputs, criteriaDigest, markdown: await fs.readFile(docPath, 'utf8'),
+        } });
+      };
       for (;;) {
         controller.signal.throwIfAborted();
         await assertVerified(managedContext?.path);
         if (leaseError) throw leaseError;
+        await reserveDispatch();
+        controller.signal.throwIfAborted();
         execution = await this.agentProvider.createExecution({
           sandbox,
           worktreePath,
@@ -535,6 +614,7 @@ export class QARunner {
           runtime: this.agentRuntime,
         });
         leaseScope.registerExecution(execution);
+        await consumeCheckpoint();
         await experience?.recordSelection();
         controller.signal.throwIfAborted();
         if (leaseError) throw leaseError;
@@ -563,6 +643,8 @@ export class QARunner {
         controller.signal.throwIfAborted();
         if (leaseError) throw leaseError;
         if (exhaustion) {
+          await assertVerified(managedContext?.path);
+          await saveTerminalCheckpoint(exhaustion, docPath);
           const summary = `work item budget exhausted: ${exhaustion}`;
           runtimeErrorSummary = summary;
           await this.markBlocked(id, summary);
@@ -592,6 +674,10 @@ export class QARunner {
       }
 
       if (budget.isOverTokenLimit()) {
+        await assertVerified(managedContext?.path);
+        const docPath = await handoff.handoff({ backlogId: backlog.workItemId ?? id, wtPath: worktreePath,
+          gen: 'terminal', execution, result });
+        await saveTerminalCheckpoint('tokens', docPath);
         const summary = 'work item budget exhausted: tokens';
         runtimeErrorSummary = summary;
         await this.markBlocked(id, summary);
@@ -635,7 +721,7 @@ export class QARunner {
       const message = `QA execution failed: ${error instanceof Error ? error.message : String(error)}`;
       runtimeErrorSummary = message;
       try {
-        await this.markBlocked(id, message);
+        if (admitted) await this.markBlocked(id, message);
       } catch (routingError) {
         logger.error({ backlogId: id, error, routingError }, 'QA failure could not be routed to blocked');
         throw error;
@@ -741,11 +827,12 @@ export class QARunner {
     worktreePath: string,
     baselineBranch: string,
     featureBranch: string,
+    beforeCommit: () => Promise<void>,
   ): Promise<BaselineMergeResult> {
     if (this.mergeFeatureIntoBaselineOverride) {
       return await this.mergeFeatureIntoBaselineOverride(worktreePath, baselineBranch, featureBranch);
     }
-    return await this.providers.branches.mergeFeatureIntoBaseline(worktreePath, baselineBranch, featureBranch);
+    return await this.providers.branches.mergeFeatureIntoBaseline(worktreePath, baselineBranch, featureBranch, beforeCommit);
   }
 
   /**
@@ -766,6 +853,8 @@ export class QARunner {
     budgetStore: BudgetStore,
     options?: ProviderOperationOptions,
     leaseScope?: RunResourceScope,
+    reserveDispatch?: () => Promise<void>,
+    consumeCheckpoint?: () => Promise<void>,
   ): Promise<{ resolved: boolean; summary: string; failureCode?: RunFailureReasonCode }> {
     logger.info({ backlogId, worktreePath, targetBranch, conflicts }, 'merge conflict detected; resolving it in the QA worktree');
     const template = await new TemplateLoader({ projectRoot: this.projectRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
@@ -805,6 +894,8 @@ export class QARunner {
     leaseScope?.registerSandbox(conflictSandbox);
     try {
       await withCancellation(() => undefined, options);
+      await reserveDispatch?.();
+      if (options?.signal?.aborted) throw options.signal.reason;
       const execution = await this.agentProvider.createExecution({
         sandbox: conflictSandbox,
         worktreePath,
@@ -817,6 +908,7 @@ export class QARunner {
       });
       this.activeConflictExecution = execution;
       leaseScope?.registerExecution(execution);
+      await consumeCheckpoint?.();
       if (options?.signal?.aborted || this.leaseFailure) {
         await execution.kill();
         this.activeConflictExecution = undefined;
@@ -1159,6 +1251,24 @@ export class QARunner {
     await this.providers.backlog.transition(backlogId, 'rework', { reason: summary });
     await this.providers.backlog.setExecutionMode(backlogId, 'afk');
     return rework;
+  }
+
+  private async verifyLegacyBudgetRun(runId: string, ledger: BudgetSnapshot): Promise<void> {
+    const { events, integrity } = await loadRunTimeline(runId, new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR }));
+    const requested = events[0]?.data;
+    const finished = events.at(-1)?.data;
+    const qaStart = events.findIndex(event => event.data.kind === 'qa.started');
+    const qaEvents = events.slice(qaStart + 1);
+    const qaFailed = qaEvents.findIndex(event => event.data.kind === 'qa.failed');
+    const failure = qaEvents[qaFailed]?.data;
+    const session = qaEvents.slice(0, qaFailed).reverse().find(event => event.data.kind === 'agent.session_recorded')?.data;
+    if (!integrity.valid || requested?.kind !== 'run.requested' || requested.run.workItemId !== ledger.workItemKey ||
+      finished?.kind !== 'run.finished' || finished.outcome !== 'failed' || finished.reasonCode !== 'budget_exhausted' ||
+      qaStart < 0 || failure?.kind !== 'qa.failed' || failure.reasonCode !== 'budget_exhausted' ||
+      session?.kind !== 'agent.session_recorded' || !session.usage ||
+      Object.keys(ledger.sessions).at(-1) !== session.sessionId || ledger.sessions[session.sessionId] !== session.usage.totalTokens) {
+      throw new Error(`Run ${runId} does not match the latest QA budget interruption in this ledger`);
+    }
   }
 
   private async recordBudgetUsage(store: BudgetStore, budget: BudgetManager, execution: AgentExecution, result: ExecutionResult): Promise<void> {

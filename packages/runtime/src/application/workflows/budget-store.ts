@@ -2,6 +2,20 @@ import { workspaceDataDirectory } from '../../infrastructure/workspace.js';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+
+const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const qaCheckpointSchema = z.object({
+  phase: z.literal('qa'),
+  runId: z.string().min(1),
+  reason: z.enum(['budget', 'tokens']),
+  checkout: z.string().min(1),
+  inputs: z.object({ baseline: oid, feature: oid, tree: oid }).optional(),
+  criteriaDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  // Stored with the ledger so a disposable checkout cannot orphan the handoff.
+  markdown: z.string().min(1),
+});
+export type QABudgetCheckpoint = z.infer<typeof qaCheckpointSchema>;
 
 export interface BudgetSnapshot {
   version: 1;
@@ -9,6 +23,7 @@ export interface BudgetSnapshot {
   used: number;
   tokens: number;
   sessions: Record<string, number>;
+  qaCheckpoint?: QABudgetCheckpoint;
 }
 
 export class BudgetStoreCorruptionError extends Error {
@@ -44,7 +59,8 @@ export class BudgetStore {
         Object.entries(value.sessions).some(([id, tokens]) => !id || !Number.isSafeInteger(tokens) || tokens < 0) ||
         Object.values(value.sessions).reduce((total, tokens) => total + tokens, 0) !== value.tokens
       ) throw new Error('invalid budget snapshot');
-      return { version: 1, workItemKey: value.workItemKey, used: value.used, tokens: value.tokens, sessions: value.sessions };
+      const qaCheckpoint = qaCheckpointSchema.optional().parse(value.qaCheckpoint);
+      return { version: 1, workItemKey: value.workItemKey, used: value.used, tokens: value.tokens, sessions: value.sessions, qaCheckpoint };
     } catch (error) {
       throw new BudgetStoreCorruptionError(this.path, error);
     }

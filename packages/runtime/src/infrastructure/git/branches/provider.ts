@@ -27,6 +27,8 @@ export interface BranchCommitResult {
  */
 export interface BaselineMergeResult {
   merged: boolean;
+  /** Exact remote tips and merged tree, when the provider can attest to them. */
+  inputs?: { baseline: string; feature: string; tree: string };
   /**
    * Files that still conflict. The merge is left in progress, so the caller
    * can resolve them in the worktree where they belong.
@@ -54,6 +56,7 @@ export interface BranchProvider {
     worktreePath: string,
     baselineBranch: string,
     featureBranch: string,
+    beforeCommit?: () => Promise<void>,
   ): Promise<BaselineMergeResult>;
   /** Files that still carry conflict markers in the worktree. */
   listUnresolvedConflicts(worktreePath: string): Promise<string[]>;

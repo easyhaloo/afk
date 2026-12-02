@@ -96,6 +96,19 @@ describe('QA plugin execution', () => {
     expect(vi.mocked(plugins.dispose).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(handleCommandError).mock.invocationCallOrder[0]);
   });
 
+  it('forwards explicit QA recovery and cumulative limits for blocked items', async () => {
+    vi.mocked(assembleProviders).mockResolvedValueOnce({
+      management: { backlog: { get: async () => ({ id: '42', state: 'blocked', executionMode: 'hitl' }) } },
+    } as never);
+    const processItem = vi.fn().mockResolvedValue({ success: true });
+    vi.mocked(QARunner).mockImplementationOnce(() => ({ process: processItem }) as never);
+    await invoke('--agent', agent.name, '--resume', '--resume-from-run', 'legacy-qa-run', '--max-total-tokens', '1500000', '--max-handoffs', '4');
+    expect(QARunner).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+      maxTotalTokens: 1_500_000, maxHandoffs: 4,
+    }));
+    expect(processItem).toHaveBeenCalledWith('42', { resume: true, resumeFromRun: 'legacy-qa-run' });
+  });
+
   it('rejects unknown agents rather than using a static fallback', async () => {
     await expect(invoke('--agent', 'missing-agent')).rejects.toThrow('missing-agent');
     expect(createExecution).not.toHaveBeenCalled();

@@ -399,6 +399,8 @@ python3 tests/qualification/w10/license-manifests.py /absolute/path/to/afk > lic
 
 两份审计链均有效。`tool.source.read` 重新读取规则，`publish` 使用当前进程启动时的规则。目标部署的 `publish` 运行中撤权要求仍需确认。
 
+macOS arm64 正式归档 `cli-v0.2.246`（`756ef3a6`）复验上述两组结果。`publish` 对照另记录两个成功的系统步骤 `publish` 和 `queue-qa`，共 8 次 `receive-pack` 请求、1 条回环 MR。两组探针均按事件类型独立核对 Agent 步骤。
+
 从仓库根运行。先核对受信任归档的 SHA-256，再解包到临时目录，将路径指向解包后的 CLI。
 
 ```sh

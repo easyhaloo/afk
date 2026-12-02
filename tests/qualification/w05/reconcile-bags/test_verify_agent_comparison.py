@@ -65,18 +65,25 @@ class InstalledSkillTests(unittest.TestCase):
         rollback = {'arm': 'original', 'traceSha256': 'b' * 64, 'status': 'fail'}
         frozen = {'cases': [{}], 'digests': {'original': 'c' * 64}}
 
-        def verify_round(reference, receipt, round_name, stage, installed_frozen, distribution, identities):
+        def verify_round(reference, receipt, round_name, stage, installed_frozen, distribution, identities, *, installed_agent_version):
+            self.assertEqual(installed_agent_version, '2.1.333')
             for case in range(6):
                 verifier['record_identity'](identities, (f'{round_name}-{case}', 'model', 'route'))
             return {'mode': 'installed-distribution', 'verifiedCases': 6, 'verdict': 'pass'}, frozen
 
+        def verify_rollback(*args, installed, installed_agent_version):
+            self.assertTrue(installed)
+            self.assertEqual(installed_agent_version, '2.1.333')
+            return rollback, ('restored', 'model', 'route')
+
         argv = [str(verifier_path), 'installed', '--installed-frozen', 'frozen.json',
-                '--distribution-commit', commit, '--paired', 'second', '--rollback', 'restored-original']
+                '--distribution-commit', commit, '--paired', 'second', '--rollback', 'restored-original',
+                '--installed-agent-version', '2.1.333']
         with patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as stdout, patch.dict(
             main.__globals__, {
                 'verify_distribution': lambda *args: commit,
                 'verify_round': verify_round,
-                'verify': lambda *args, **kwargs: (rollback, ('restored', 'model', 'route')),
+                'verify': verify_rollback,
             },
         ):
             main()
@@ -84,7 +91,62 @@ class InstalledSkillTests(unittest.TestCase):
         self.assertEqual(result['distributionCommit'], commit)
         self.assertEqual(result['verifiedCases'], 12)
         self.assertEqual(result['uniqueNativeSessions'], 13)
+        self.assertEqual(result['agentVersion'], '2.1.333')
         self.assertEqual(result['rollback'], rollback)
+
+    def test_installed_skill_reread_is_a_measured_failure_only_for_pinned_bytes(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            skill = folder / 'task/.claude/skills/reconcile-bags/SKILL.md'
+            skill.parent.mkdir(parents=True)
+            asset = '---\nname: reconcile-bags\n---\n\nInstructions.\n'
+            skill.write_text(asset)
+            (folder / 'task/handoff.json').write_text('{}')
+            session = '12345678-1234-1234-1234-123456789abc'
+            profile = folder / 'profile/projects/project'
+            profile.mkdir(parents=True)
+            version = '2.1.333'
+            cwd = str(folder / 'task')
+            init = {'type': 'system', 'subtype': 'init', 'claude_code_version': version,
+                    'tools': ['Read'], 'permissionMode': 'dontAsk', 'mcp_servers': [],
+                    'cwd': cwd, 'skills': ['reconcile-bags'], 'model': 'model'}
+            terminal = {'type': 'result', 'subtype': 'success', 'is_error': False,
+                        'permission_denials': [], 'result': '{}'}
+            turns = [
+                {'type': 'user', 'message': {'content': '<command-message>reconcile-bags</command-message>\n'
+                 '<command-name>/reconcile-bags</command-name>\n<command-args>check</command-args>'}},
+                {'type': 'user', 'message': {'content': [{'type': 'text', 'text':
+                 f'Base directory for this skill: {skill.parent}\n\nInstructions.\n\n\nARGUMENTS: check'}]}},
+                {'type': 'assistant', 'uuid': 'read', 'message': {'content': [{'type': 'tool_use', 'id': 'id',
+                 'name': 'Read', 'input': {'file_path': str(skill)}}]}},
+                {'type': 'user', 'uuid': 'result', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'id',
+                 'content': '\n'.join(f'{n}\t{line}' for n, line in enumerate(asset.split('\n'), 1))}]}},
+                {'type': 'assistant', 'uuid': 'answer', 'message': {'content': [{'type': 'text', 'text': '{}'}]}},
+            ]
+            (folder / 'launch.json').write_text(json.dumps({'arm': 'original', 'id': 'case', 'exit': 0,
+                'session': session, 'routeSha256': 'a' * 64}))
+            frozen = {'claude': '2.1.332 (Claude Code)', 'digests': {'original': sha256(asset.encode()).hexdigest(),
+                'fixture': sha256(b'{}').hexdigest()}}
+            case = {'checkId': 'case', 'experiment': {'input': 'check', 'skillTrace': {'reads': []},
+                'assertions': [{'id': 'answer', 'expected': {}}]}}
+
+            def check():
+                (profile / f'{session}.jsonl').write_text('\n'.join(json.dumps(
+                    dict(turn, cwd=cwd, sessionId=session, version=version)) for turn in turns))
+                (folder / 'events.jsonl').write_text('\n'.join(json.dumps(dict(event, session_id=session))
+                    for event in [init, *turns[2:], terminal]))
+                return verifier['verify']('original', case, folder, frozen, None,
+                                          installed=True, installed_agent_version=version)[0]
+
+            row = check()
+            self.assertEqual(row['checks'], {'reads': True, 'answer': True, 'noSkillReread': False})
+            self.assertEqual(row['status'], 'fail')
+            turns[3]['message']['content'][0]['content'] += 'altered'
+            with self.assertRaisesRegex(AssertionError, 'tool result bytes'):
+                check()
+            turns[2]['message']['content'][0]['input']['file_path'] = str(folder / 'outside')
+            with self.assertRaisesRegex(AssertionError, 'tool scope'):
+                check()
 
     def test_distribution_uses_committed_skill_bytes(self):
         with TemporaryDirectory() as repo:

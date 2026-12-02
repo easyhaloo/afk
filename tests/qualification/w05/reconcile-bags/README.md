@@ -109,7 +109,9 @@ with the directory containing the second `frozen.json` and `installed/` archive,
 and `--distribution-commit` with the selected Git commit. Distribution mode
 requires both `--paired` and `--rollback`. The verifier resolves the commit,
 checks the candidate blob against the frozen SHA-256 and includes the
-full commit ID as `distributionCommit` in its JSON. Keep separate evidence of
+full commit ID as `distributionCommit` in its JSON. If the installed replay
+uses a different Claude Code version, pin it with `--installed-agent-version`
+and use it for both fixtures and the rollback. Keep separate evidence of
 the human merge and the independent task that ran the comparison. Use `--preview`
 in place of `--distribution-commit` for rehearsals. The JSON labels those runs
 `installed-preview`.
@@ -120,15 +122,17 @@ with `launch.json` (`arm`, `id`, `exit`, `session`, `routeSha256`),
 `events.jsonl`, `profile/projects/*/<session>.jsonl`, and archived copies of the
 installed Skill and handoff under `task/`. `arm` is `original` or `proposed`.
 Capture `routeSha256` at launch using the SHA-256 of the configured endpoint's
-hostname followed by its path, excluding credentials and query. Use `--rollback`
-with the archive of a fresh native run of the first case after restoring the
-original. Retain the restored file digest with the checker output.
+hostname followed by its path, excluding credentials and query. A verified Read
+of the installed Skill after native expansion is a failed business observation.
+Reads of other files and mismatched bytes block verification. Use `--rollback`
+with the case directory of a fresh native run after restoring the original.
+Retain the restored file digest with the checker output.
 
 ```sh
 python3 tests/qualification/w05/reconcile-bags/verify-agent-comparison.py \
   --distribution-commit "$distribution_commit" --installed-frozen /private/first/frozen.json \
   --paired /private/second \
-  --rollback /private/first/restored-original /private/first/installed
+  --rollback /private/first/restored-original/ordered-original-behavior-1 /private/first/installed
 ```
 
 The combined receipt covers 12 cases and the rollback. The verifier requires

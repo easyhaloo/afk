@@ -49,7 +49,7 @@ def check_project_skill_load(turns, skills, skill_dir, skill_text, arguments):
     return business_turns
 
 
-def verify(arm, case, folder, frozen, pinned, *, installed=False):
+def verify(arm, case, folder, frozen, pinned, *, installed=False, installed_agent_version=None):
     launch_bytes = (folder / 'launch.json').read_bytes()
     stream_bytes = (folder / 'events.jsonl').read_bytes()
     launch_digest = sha256(launch_bytes).hexdigest()
@@ -72,7 +72,8 @@ def verify(arm, case, folder, frozen, pinned, *, installed=False):
     init, = (row for row in stream if row.get('subtype') == 'init')
     terminal, = (row for row in stream if row['type'] == 'result')
     assert {row['session_id'] for row in stream} == {session}, 'stream session'
-    assert init['claude_code_version'] == frozen['claude'].split()[0], 'version'
+    expected_version = installed_agent_version if installed_agent_version else frozen['claude'].split()[0]
+    assert init['claude_code_version'] == expected_version, 'version'
     assert (init['tools'], init['permissionMode'], init['mcp_servers']) == (['Read'], 'dontAsk', []), 'tool policy'
     assert terminal is stream[-1] and terminal['subtype'] == 'success' and not terminal['is_error'], 'terminal'
     work = folder / 'task'
@@ -100,14 +101,14 @@ def verify(arm, case, folder, frozen, pinned, *, installed=False):
         if block['type'] == 'tool_use':
             assert block['name'] == 'Read' and block['id'] not in uses, 'tool authorization'
             path = Path(block['input']['file_path'])
-            assert path == fixture or (not installed and path == skill), 'tool scope'
+            assert path in (fixture, skill), 'tool scope'
             uses[block['id']] = index, path
         if block['type'] == 'tool_result':
             key = block['tool_use_id']
             assert key in uses and key not in results and not block.get('is_error'), 'tool result binding'
             use_index, path = uses[key]
             assert use_index < index, 'tool result order'
-            text = (work / path.name).read_text()
+            text = (work / (skill_path if path == skill else fixture.name)).read_text()
             numbered = '\n'.join(f'{n}\t{line}' for n, line in enumerate(text.split('\n'), 1))
             assert block['content'] == numbered, 'tool result bytes'
             results[key] = index
@@ -120,6 +121,8 @@ def verify(arm, case, folder, frozen, pinned, *, installed=False):
     expected = next(item['expected'] for item in experiment['assertions'] if item['id'] == 'answer')
     checks = {'reads': len(reads) == len(experiment['skillTrace']['reads']),
               'answer': matches_answer(terminal['result'], expected)}
+    if installed:
+        checks['noSkillReread'] = not skill_ids
     return ({'arm': arm, 'id': case['checkId'], 'traceSha256': trace_digest,
              'launchSha256': launch_digest, 'streamSha256': stream_digest, 'businessReads': len(reads),
              'checks': checks, 'status': 'pass' if all(checks.values()) else 'fail'},
@@ -146,7 +149,7 @@ def verify_distribution(reference, revision, expected_digest):
     return commit
 
 
-def verify_round(reference, receipt, round_name, stage, installed_frozen, distribution, identities):
+def verify_round(reference, receipt, round_name, stage, installed_frozen, distribution, identities, *, installed_agent_version=None):
     pinned = receipt[round_name]
     installed = installed_frozen is not None
     frozen_path = installed_frozen if installed else stage / 'frozen.json'
@@ -170,7 +173,8 @@ def verify_round(reference, receipt, round_name, stage, installed_frozen, distri
         label = f"{arm}-{case['checkId']}"
         try:
             row, identity = verify(arm, case, stage / f'ordered-{label}', frozen,
-                                   None if installed else pinned_case, installed=installed)
+                                   None if installed else pinned_case, installed=installed,
+                                   installed_agent_version=installed_agent_version)
             if not installed:
                 assert row == pinned_case, 'case result differs from receipt'
             rows.append(row)
@@ -206,6 +210,7 @@ def main():
     parser.add_argument('--round', choices=ROUND_FIXTURES, default='retroCandidate')
     parser.add_argument('--installed-frozen', type=Path, metavar='FROZEN_JSON',
                         help='verify native project Skill observations against these pinned cases')
+    parser.add_argument('--installed-agent-version', help='Claude Code version pinned for this installed replay')
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--distribution-commit', help='Git revision supplying the distributed candidate')
     source.add_argument('--preview', action='store_true', help='grade installed observations without distribution evidence')
@@ -216,6 +221,8 @@ def main():
     installed = args.installed_frozen is not None
     if installed and not (args.distribution_commit or args.preview):
         parser.error('--installed-frozen requires --distribution-commit or --preview')
+    if args.installed_agent_version is not None and (not installed or not re.fullmatch(r'\d+\.\d+\.\d+', args.installed_agent_version)):
+        parser.error('--installed-agent-version requires --installed-frozen and a version such as 2.1.333')
     if not installed and (args.distribution_commit or args.preview or args.rollback):
         parser.error('--distribution-commit, --preview and --rollback require --installed-frozen')
     if args.distribution_commit and not args.paired:
@@ -235,16 +242,18 @@ def main():
             distribution = (verify_distribution(reference, args.distribution_commit, reviewed_digest), reviewed_digest)
         identities = []
         output, frozen = verify_round(reference, receipt, args.round, args.evidence,
-                                      args.installed_frozen, distribution, identities)
+                                      args.installed_frozen, distribution, identities,
+                                      installed_agent_version=args.installed_agent_version)
         if args.paired:
             where = 'secondFixture'
             second, second_frozen = verify_round(reference, receipt, where, args.paired / 'installed',
-                                                 args.paired / 'frozen.json', distribution, identities)
+                                                 args.paired / 'frozen.json', distribution, identities,
+                                                 installed_agent_version=args.installed_agent_version)
             assert frozen['digests']['original'] == second_frozen['digests']['original'], 'paired original digest'
         if args.rollback:
             where = 'rollback'
             rollback, identity = verify('original', frozen['cases'][0], args.rollback, frozen,
-                                        None, installed=True)
+                                        None, installed=True, installed_agent_version=args.installed_agent_version)
             record_identity(identities, identity)
         if args.paired:
             output = {'mode': output['mode'], 'verifiedCases': output['verifiedCases'] + second['verifiedCases'],
@@ -254,6 +263,8 @@ def main():
                 output['distributionCommit'] = distribution[0]
         if args.rollback:
             output['rollback'] = rollback
+        if installed:
+            output['agentVersion'] = args.installed_agent_version or frozen['claude'].split()[0]
     except AssertionError as error:
         parser.exit(1, f'W05 verification blocked at {where}: {error}\n')
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):

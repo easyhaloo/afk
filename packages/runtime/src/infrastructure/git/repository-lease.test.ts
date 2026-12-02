@@ -73,6 +73,31 @@ describe('RepositoryLeases', () => {
       expect(await manager.active(['github:acme/api'])).toBe(false);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it('keeps one renewal timer until the last inherited owner releases its handle', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-repo-lease-retained-'));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const manager = new RepositoryLeases(root);
+      const keys = ['github:acme/api'];
+      const borrowed = await manager.run(keys, async () => {
+        const handle = await manager.acquire(keys);
+        expect(vi.getTimerCount()).toBe(1);
+        return handle;
+      });
+      try {
+        expect(vi.getTimerCount()).toBe(1);
+        await expect(borrowed.heartbeat()).resolves.toBeUndefined();
+      } finally {
+        await borrowed.release();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await manager.active(keys)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('serializes overlapping repositories and releases partial acquisitions', async () => {
     const root = await mkdtemp(join(tmpdir(), 'afk-repo-leases-'));
     try {

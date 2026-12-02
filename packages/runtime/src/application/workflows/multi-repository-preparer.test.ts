@@ -16,6 +16,8 @@ import {
 } from './multi-repository-preparer.js';
 import type { WorkflowRunRepository } from './run-request.js';
 import { RunResourceScope } from './resource-scope.js';
+import { FilesystemClaimLock } from '../../domain/backlog/claim.js';
+import { RepositoryLeases, repositoryLeaseKey } from '../../infrastructure/git/repository-lease.js';
 
 function repository(overrides: Partial<WorkflowRunRepository> = {}): WorkflowRunRepository {
   return {
@@ -99,6 +101,37 @@ function lockStat(iso: string) {
 }
 
 describe('MultiRepositoryPreparer', () => {
+  it('renews a standalone repository lease during preparation spanning its initial TTL', async () => {
+    const root = await fs.mkdtemp(join(tmpdir(), 'afk-slow-repository-preparation-'));
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const deps = dependencies();
+      deps.repositoryLeases = new RepositoryLeases(root);
+      const lock = new FilesystemClaimLock(root);
+      const leaseKey = repositoryLeaseKey('github:acme/api');
+      vi.mocked(deps.git.fetchBase).mockImplementation(async () => {
+        const initial = (await lock.inspect(leaseKey))!;
+        await vi.advanceTimersByTimeAsync(50_000);
+        // The timer renews on disk. Wait for that write before advancing time again.
+        await vi.waitFor(async () => expect((await lock.inspect(leaseKey))!.expiresAt)
+          .not.toBe(initial.expiresAt));
+        vi.setSystemTime(Date.parse(initial.expiresAt) + 1);
+      });
+
+      const workspace = await new MultiRepositoryPreparer(deps).prepare([repository()], '/workspace');
+      try {
+        await expect(workspace.heartbeat!()).resolves.toBeUndefined();
+      } finally {
+        await workspace.release();
+      }
+      expect(await lock.inspect(leaseKey)).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([['release', false], ['finish', false], ['release', true], ['finish', true]] as const)('retains owned native leases and retries only unconfirmed repository cleanup via %s (failed outcome retry=%s)', async (terminal, failedRetry) => {
     const deps = dependencies();
     const nativeRelease = vi.fn(async () => {});

@@ -85,7 +85,7 @@ describe('canonical command provider wiring', () => {
       repositories: expect.arrayContaining([expect.objectContaining({ repoRoot: join(workspaceRoot, 'repositories/repo'), primary: true })]),
       executionPlan: { baseRef: 'main', targetRef: 'main' },
     });
-    expect(processItem).toHaveBeenCalledWith('42');
+    expect(processItem).toHaveBeenCalledWith('42', { signal: expect.any(AbortSignal) });
     expect(plugins.dispose).toHaveBeenCalledOnce();
   });
 });

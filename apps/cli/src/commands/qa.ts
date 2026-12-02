@@ -10,6 +10,7 @@ import { addAgentRuntimeOptions, resolveAgentRuntimeOptions } from './agent-runt
 import { resolveWorkflowRunRequest, parseExecutionPlan } from '@afk/runtime/execution';
 import { resolveParentPrdBaseline, resolvePrdExecutionPlan } from '@afk/runtime/domain/backlog/prd-baseline';
 import type { CommandRegistrationContext } from '../command-registry.js';
+import { withExecutionSignals } from './execution-signals.js';
 
 /**
  * Run QA for one item already awaiting verification. Loop invokes the same
@@ -26,7 +27,7 @@ export function registerQACommands(program: Command, composition: CommandRegistr
     .option('--mode <mode>', 'Agent execution mode: batch or interactive', 'batch')
     .option('--agent <name>', 'Agent provider');
   addAgentRuntimeOptions(command)
-    .action(async options => {
+    .action(options => withExecutionSignals(async signal => {
       try {
         let plugins: PluginRuntime | undefined;
         try {
@@ -66,7 +67,7 @@ export function registerQACommands(program: Command, composition: CommandRegistr
             }),
             projectRoot: request.workspaceRoot, repositories: request.repositories?.map(repository => repository.primary
               ? { ...repository, baseBranch: plan.baseRef, targetBranch: plan.targetRef, sourceBranch: plan.sourceRef } : repository), executionPlan: plan });
-          const result = await runner.process(request.backlogId);
+          const result = await runner.process(request.backlogId, { signal });
           if (!result.success) {
             warning('QA did not pass');
             process.exitCode = 1;
@@ -80,5 +81,5 @@ export function registerQACommands(program: Command, composition: CommandRegistr
       } catch (error) {
         handleCommandError(error);
       }
-    });
+    }));
 }

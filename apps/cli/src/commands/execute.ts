@@ -4,6 +4,7 @@ import { executeWorkItem, reconcileWorkItemMerge } from '@afk/runtime/execution'
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import { detail, handleCommandError, success, warning } from '../output.js';
 import type { CommandRegistrationContext } from '../command-registry.js';
+import { withExecutionSignals } from './execution-signals.js';
 
 export function registerExecuteCommands(program: Command, composition: CommandRegistrationContext = {}): void {
   program.command('reconcile')
@@ -40,13 +41,14 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
     .option('--agent <name>', 'Registered agent provider for implementation and independent QA')
     .option('--sandbox <name>', 'Registered sandbox provider')
     .addOption(new Option('--execution-mode <mode>', 'Agent execution mode').choices(['batch', 'interactive']))
-    .action(async options => {
+    .action(options => withExecutionSignals(async signal => {
       try {
         let plugins: PluginRuntime | undefined;
         try {
           plugins = composition.pluginRuntime ?? await createDefaultPluginRuntime({ warn: message => warning(message) });
           const result = await executeWorkItem({
             workItemId: options.workItemId,
+            signal,
             manifestPath: options.executionManifest,
             template: options.template,
             project: options.project,
@@ -70,5 +72,5 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
       } catch (error) {
         handleCommandError(error);
       }
-    });
+    }));
 }

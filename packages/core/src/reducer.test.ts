@@ -68,6 +68,14 @@ describe('Run reducer', () => {
     ]) expect(() => evolve(delivery, event(5, data))).toThrow(RunEventTransitionError);
   });
 
+  it.each(['succeeded', 'failed', 'cancelled'] as const)('preserves a terminal %s outcome when checking root merge receipts', outcome => {
+    const finished = replay([requested(), event(2, { kind: 'run.started' }), event(3, { kind: 'run.finished', outcome })]);
+    const receipt = { kind: 'change.merge_verified' as const, changeId: '159', targetBranch: 'main', child: false };
+    if (outcome === 'succeeded') expect(evolve(finished, event(4, receipt))).toEqual({ ...finished, sequence: 4 });
+    else expect(() => evolve(finished, event(4, receipt))).toThrow(RunEventTransitionError);
+    expect(() => evolve(finished, event(4, { ...receipt, child: true }))).toThrow(RunEventTransitionError);
+  });
+
   it('replays a recorded workflow without changing scheduling state', () => {
     const state = replay([requested(), event(2, {
       kind: 'workflow.recorded', name: 'issue-implementation', version: 1,

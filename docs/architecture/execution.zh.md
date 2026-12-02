@@ -40,7 +40,8 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 - `afk experience worker watch [--json]` 在前台持续监听已保存的学习队列。它在配置的模型预算内处理各项目的合格请求，并使用与单次提炼相同的独占队列。SIGINT 或 SIGTERM 会取消正在进行的分析、释放队列并以退出码 `0` 输出 `{"status":"stopped"}`。启动或运行出错时以退出码 `1` 结束，并在标准错误输出错误码。
 - `afk experience record --scope <scope> --trigger <text> --root-cause <text> --action <text> --run-id <id> --work-item-id <id> --evidence <refs...>`：保存候选经验。`verify <id> --scope <scope> --run-id <id> --action <text> --evidence <refs...> [--root <事件存储>] [--root-cause <text>]` 要求同项目、审计完整、独立 QA 通过，随后成功结束或已确认发布并抵达对应人工合并闸门。`revoke <id> --scope <scope>` 撤销经验，后续检索不再提供它。
 - `afk loop start`：针对一个绑定 manifest 的工作项持续尝试，并委托给同一受管执行路径；它不是全局多工作项调度器。
-- `afk qa`：对 `verification` 条目重试验证，存在受管 manifest 时自动使用，也可通过 `--execution-manifest <path>` 指定。
+- `afk qa`：对 `verification` 条目重试验证，存在受管 manifest 时自动使用，也可通过 `--execution-manifest <path>` 指定。 `--resume` 从已保存的 QA 检查点恢复 `blocked / hitl` 条目。`--resume-from-run <id>` 为尚无检查点的旧账本验证原运行。`--max-total-tokens <tokens>` 与 `--max-handoffs <n>` 设置累计上限。独立 QA 成功发布后打印用于核对合并的执行 ID。
+- `afk reconcile --work-item-id <id> --execution-id <id> [--execution-manifest <path>] [--project <project>]` 在平台核验审计记录中的根工作项 PR。执行 ID 使用独立 QA 的输出或受管运行的执行 ID。独立 QA 的成功审计记录了发布时，可以在没有 manifest 的情况下核对合并。开放的 PR 继续等待人工合并，核验已合并后只记录一次 `done`。
 - `afk plugin install <source>`：在暂存目录安装可信本地目录或 npm package spec，校验 `plugin.json` 的 manifest/entry，记录入口摘要并启用；普通升级失败保留旧安装，禁用 npm lifecycle scripts，包需要自带构建后的入口。
 - `afk plugin install-tool <recipe> --target <target> [--offline]`：仅允许在 darwin/arm64、Node >=22.16 上，以显式 `host-local` 目标安装已批准的 `browser-check-1.62.1` 配方。校验随包资产、锁文件、依赖闭包与包内 CLI，并把安装凭据绑定到 Node 和完整目录树。SIGINT/SIGTERM 取消后仍保留暂存所有权，直到子进程 close；普通失败保留旧安装。`--offline` 禁止获取包。浏览器载荷、OS/backend 前置条件和真实厂商就绪度需另行验证；引用未知时继续阻止托管工具移除。
 - `afk plugin configure <id> --file <path> [--builtin] [--action <name>]`：保存 JSON 配置对象；已安装插件按 manifest schema 校验，`--builtin` 校验并构造已知的配置化 Provider。`--action` 写入插件条目的顶层 trigger action，省略时保留已有 action。

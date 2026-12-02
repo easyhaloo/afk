@@ -23,6 +23,10 @@ export function evolve(state: RunAggregate, event: RunEvent): RunAggregate {
     throw new RunEventTransitionError(`event run '${event.context.runId}' does not match aggregate run '${state.run.id}'`);
   }
   if (state.terminal) {
+    // A standalone QA attempt finishes before a person merges its PR.
+    if (state.run?.status === 'succeeded' && event.data.kind === 'change.merge_verified' && event.data.child === false) {
+      return { ...state, sequence: event.sequence };
+    }
     if (event.data.kind === 'effect.completed' && ['artifact.upload', 'observability.delivery', 'evidence.mirror'].includes(event.data.effectKind)) return { ...state, sequence: event.sequence };
     throw new RunEventTransitionError(`cannot apply '${event.type}' after terminal event`);
   }

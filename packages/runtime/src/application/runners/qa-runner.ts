@@ -55,7 +55,7 @@ import type { ObservationContext, RunEventData, RunFailureReasonCode } from '@af
 type QAResultObject = { [key: string]: unknown };
 type QAProcessOptions = ProviderOperationOptions & { resume?: boolean; resumeFromRun?: string };
 type QAFailureCriterion = { id: string; expected: string; actual: string };
-type QAProcessResult = { success: boolean; cancelled?: true; mrUrl?: string; rework?: boolean; summary?: string; failureCode?: RunFailureReasonCode; failedCriteria?: QAFailureCriterion[]; evidence?: FailureEvidence[] };
+type QAProcessResult = { success: boolean; cancelled?: true; mrUrl?: string; executionId?: string; rework?: boolean; summary?: string; failureCode?: RunFailureReasonCode; failedCriteria?: QAFailureCriterion[]; evidence?: FailureEvidence[] };
 
 /**
  * What the platform said about a published change request.
@@ -282,7 +282,10 @@ export class QARunner {
     let standaloneStarted = false;
     let processResult: QAProcessResult | undefined;
     let admitted = false;
-    const complete = (result: QAProcessResult): QAProcessResult => { processResult = result; return result; };
+    const complete = (result: QAProcessResult): QAProcessResult => {
+      processResult = result.success && standaloneContext ? { ...result, executionId: standaloneContext.runId } : result;
+      return processResult;
+    };
     this.leaseFailure = undefined;
     const leaseScope = new RunResourceScope({ repoRoot: this.projectRoot, baseBranch: 'main', managePrimary: false,
       ownership: { workspaceRoot: this.projectRoot, repositories: this.repositories, owner: runtimeRunId } });
@@ -762,6 +765,9 @@ export class QARunner {
           ...(processResult?.failedCriteria ? { failedCriteria: processResult.failedCriteria } : {}),
           ...(processResult?.evidence ? { evidence: processResult.evidence } : {}),
         });
+        if (succeeded && publication?.id && publication.url) {
+          await standaloneObserver!.record(standaloneContext!, { kind: 'change.published', changeId: publication.id, url: publication.url });
+        }
         await standaloneObserver!.record(standaloneContext!, { kind: 'run.finished',
           outcome: controller.signal.aborted ? 'cancelled' : succeeded ? 'succeeded' : 'failed' });
       });
@@ -1070,6 +1076,7 @@ export class QARunner {
           commitSha: commitSha || undefined,
         });
       }
+      if (!mr.id || !mr.url) throw new Error('QA publication returned incomplete change request identity');
       onPublished?.(mr);
       await withCancellation(() => undefined, options);
       await this.afterPublication?.(mr);

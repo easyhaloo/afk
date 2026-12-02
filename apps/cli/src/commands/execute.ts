@@ -10,7 +10,7 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
     .description('Verify a human-merged root PR and reconcile its execution audit')
     .requiredOption('--work-item-id <id>', 'Canonical provider-qualified work item ID')
     .option('--execution-manifest <path>', 'Execution manifest (default: managed work item configuration)')
-    .requiredOption('--execution-id <id>', 'Original execution attempt ID')
+    .requiredOption('--execution-id <id>', 'Managed execution ID or standalone QA execution ID')
     .option('--project <project>', 'Provider project/repository')
     .action(async options => {
       try {

@@ -28,7 +28,10 @@ import { createPluginRunObserver, setPluginAuditEvidence } from '../plugins/obse
 import type { AppendReceipt } from '@afk/core';
 import { simpleGit } from 'simple-git';
 import { GitBranchProvider } from '../../infrastructure/git/branches/git-provider.js';
-import { loadRun, queryExecutionHistory } from '@afk/application';
+import { loadRun, loadWorkItemExecution, queryExecutionHistory } from '@afk/application';
+import { projectWorkItemExecution } from '../../observability/work-item-execution-projection.js';
+import { reconcileWorkItemMerge } from '../workflows/execute-work-item.js';
+import { executionManifestPath, executionWorkspacePath } from '../../infrastructure/workspace.js';
 
 /**
  * The QA worktree.
@@ -66,8 +69,8 @@ function fixture(workspacePath = worktreePath) {
   };
   const backlog = {
     get: vi.fn(async () => ({ ...item })),
-    transition: vi.fn(async () => {}),
-    setExecutionMode: vi.fn(async () => {}),
+    transition: vi.fn(async (_id: string, _state: string, _options?: unknown) => {}),
+    setExecutionMode: vi.fn(async (_id: string, _mode: string) => {}),
     getActiveRework: vi.fn(async () => undefined),
     createRework: vi.fn(async () => ({ id: 'r1-1', cycle: 1, attempt: 1 })),
     resolveRework: vi.fn(async () => {}),
@@ -1024,6 +1027,59 @@ describe('QARunner execution boundary', () => {
       store.close();
       await plugins.dispose();
       vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reconciles a standalone QA publication without a managed manifest', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'qa-reconcile-'));
+    vi.stubEnv('AFK_EVENT_STORE_DIR', join(root, 'events'));
+    const workItemId = 'github:acme/qa-reconcile#60';
+    const workspaceRoot = executionWorkspacePath(workItemId);
+    const current = fixture(root);
+    const item = { ...await current.providers.backlog.get('60'), id: workItemId, workItemId, providerRef: workItemId };
+    current.providers.backlog.get.mockImplementation(async () => item);
+    current.providers.backlog.transition.mockImplementation(async (_id: string, state: string) => { item.state = state; });
+    current.providers.backlog.setExecutionMode.mockImplementation(async (_id: string, mode: string) => { item.executionMode = mode; });
+    const change = { ...await current.providers.changes.get(), sourceBranch: `${item.branchName}-qa` };
+    current.providers.branches.createVerificationWorktree.mockResolvedValue({ branchName: change.sourceBranch, worktreePath: root });
+    current.providers.changes.get.mockResolvedValue(change);
+    const verifyIssueAssociation = vi.fn(async () => {});
+    const providers = { ...current.providers, changes: { ...current.providers.changes, verifyIssueAssociation } };
+    try {
+      const runner = new QARunner(providers as any, config, { projectRoot: workspaceRoot,
+        sandboxProvider: current.sandboxProvider, agentProvider: current.agentProvider, executionMode: 'batch' });
+      const result = await runner.process('60');
+      expect(result).toMatchObject({ success: true, mrUrl: change.url });
+      const events = new JsonlEventStore({ root: join(root, 'events') });
+      const [executionId] = await events.listRuns();
+      const input = { workItemId, executionId };
+      const deps = { createContext: vi.fn(async () => ({ providers, request: { backlogId: '60',
+        workspaceRoot, repoRoot: root, trackerProjectKey: 'acme/qa-reconcile', targetBranch: 'not-the-publication-target' },
+      } as any)) };
+      await expect(reconcileWorkItemMerge(input, deps)).resolves.toMatchObject({ status: 'merge_ready', changeUrl: change.url });
+      expect(result).toMatchObject({ executionId });
+      expect(item).toMatchObject({ state: 'merge_ready', executionMode: 'hitl' });
+      expect(current.providers.backlog.transition).toHaveBeenCalledTimes(1);
+      expect(current.providers.backlog.setExecutionMode).toHaveBeenCalledTimes(1);
+      await expect(readFile(executionManifestPath(workItemId))).rejects.toMatchObject({ code: 'ENOENT' });
+      current.providers.changes.get.mockResolvedValueOnce({ ...change, state: 'merged', targetBranch: 'wrong-target' });
+      await expect(reconcileWorkItemMerge(input, deps)).rejects.toThrow('provider change request identity mismatch');
+      current.providers.changes.get.mockResolvedValue({ ...change, state: 'merged' });
+      verifyIssueAssociation.mockRejectedValueOnce(new Error('unlinked PR'));
+      await expect(reconcileWorkItemMerge(input, deps)).rejects.toThrow('unlinked PR');
+      expect(item.state).toBe('merge_ready');
+      await expect(reconcileWorkItemMerge(input, deps)).resolves.toMatchObject({ status: 'done' });
+      await expect(reconcileWorkItemMerge(input, deps)).resolves.toMatchObject({ status: 'done' });
+      expect(current.providers.changes.merge).not.toHaveBeenCalled();
+      expect(current.providers.backlog.transition).toHaveBeenCalledTimes(2);
+      expect(item.state).toBe('done');
+      const audit = await loadWorkItemExecution(executionId, { events, projection: { project: projectWorkItemExecution } });
+      expect(audit.summary).toMatchObject({ status: 'done', pr: { id: change.id, state: 'merged' } });
+      expect(audit.timeline.events.filter(event => event.data.kind === 'change.merge_verified')).toHaveLength(1);
+      expect((await loadRun(executionId, events)).state).toMatchObject({ terminal: true, run: { status: 'succeeded' } });
+    } finally {
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }

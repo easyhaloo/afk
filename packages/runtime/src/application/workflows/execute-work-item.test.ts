@@ -217,6 +217,7 @@ describe('executeWorkItem', () => {
     } as any));
     const createContext = deps.createContext!;
     deps.createContext = vi.fn(async (manifest, request, config) => {
+      if (!manifest) throw new Error('expected a managed execution manifest');
       expect(manifest.workspaceRoot).toBe(executionWorkspacePath(workItemId));
       expect(manifest.repositories[0].repoRoot).toBe(join(executionWorkspacePath(workItemId), 'repositories/api'));
       expect(manifest.manifestPath).toBe(executionManifestPath(workItemId));

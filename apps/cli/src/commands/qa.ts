@@ -89,6 +89,7 @@ export function registerQACommands(program: Command, composition: CommandRegistr
           }
           success('QA passed');
           if (result.mrUrl) detail(`Change: ${result.mrUrl}`);
+          if (result.executionId) detail(`Execution ID: ${result.executionId}`);
         } finally {
           if (plugins !== composition.pluginRuntime) await plugins?.dispose();
         }

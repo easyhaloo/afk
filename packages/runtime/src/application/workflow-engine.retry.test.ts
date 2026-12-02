@@ -58,7 +58,7 @@ function harness(results: ExecutionResult[], maxRetries = 2, options: {
     completionTimeoutMs: 60_000,
     idleTimeoutMs: 30_000,
     contextHighTokens: Infinity,
-    budget: new BudgetManager(4, 1_000_000),
+    budget: new BudgetManager(4),
     persistBudget: async () => undefined,
     prompt: options.promptLimit ? '/goal implement the backlog item' : 'implement the backlog item',
     signalType: 'goal_complete',

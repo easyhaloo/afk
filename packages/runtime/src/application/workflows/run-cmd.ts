@@ -33,7 +33,6 @@ export interface RunWorkflowCliOpts {
   hardTimeoutMs?: number;
   maxHandoffs?: number;
   contextHighTokens?: number;
-  maxTotalTokens?: number;
   ext?: string[];
   extParams?: string[];
   sandboxProvider?: SandboxProviderName;

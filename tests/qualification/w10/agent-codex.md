@@ -51,7 +51,7 @@ python3 tests/qualification/w10/agent-codex.py "$release" "$evidence/resume.json
 
 `0.2.157` 已在源码外安装验证。本地和远程沙箱的 exec、app-server 四种组合均在分派前拒绝显式快照。真实账户重跑时首轮触发 `agent_completion_timeout`，停在预算重入和恢复断言之前。
 
-### 0.2.163 本地原生恢复与预算验收
+### 回环交接探针与 0.2.163 历史验收
 
 工作树安装依赖后，用真实 `codex` 和临时 HOME 运行。收据文件应使用新名称。
 
@@ -61,7 +61,7 @@ mkdir -p .afk
 python3 tests/qualification/w10/agent-codex-resume-loopback.py .afk/resume-proof.json
 ```
 
-驱动从本树的构建产物进入 `WorkflowRunner`。模型响应由回环 HTTP 服务提供，工单、分支和变更 provider 使用本地 fixture。Codex app-server、原生线程持久化、恢复协议、审计和预算存储均实际运行，不需要账户凭据。首次用量达到交接阈值后，下一代重新启动 app-server 并恢复同一线程。验收核对两条审计的增量为 12、17，原生文件与预算表均累计 29，一次交接后工单进入 `verification`。以 29 为上限再次进入该工单时，必须记录 `budget_exhausted`、进入 `blocked`、预算保持 29，且新增线程数为零。
+驱动从本树的构建产物进入 `WorkflowRunner`。模型响应由回环 HTTP 服务提供，工单、分支和变更 provider 使用本地 fixture。Codex app-server、原生线程持久化、恢复协议、审计和预算存储均实际运行，不需要账户凭据。当前探针确认首次上报用量达到阈值后，AFK 保存 Markdown 检查点并在新原生线程继续。探针核对两条线程各自的原生 Token 用量、账本累计和一次交接，最终进入 `verification`。CLI 0.2.250 与 Codex CLI 0.172.0 的一轮记录分别为 24、34 Token，累计 58。保留的旧版本回执反映其当时的行为。
 
 2026-11-20 在集成提交 `e7c9115a`（CLI 0.2.166）复跑。Codex CLI 0.169.0 使用一个原生线程完成两轮，增量分别为 12、17，预算表累计 29。再次进入同一工单时返回 `budget_exhausted`，新增线程数为零。三个相关文件的测试共 104 项通过。
 

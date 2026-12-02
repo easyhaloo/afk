@@ -50,8 +50,9 @@ afterAll(async () => {
 const config = {
   targetBranch: 'main',
   completionTimeout: 1000,
-  qaTimeout: 2000,
+  qaTimeout: 15_000,
   contextThreshold: 100_000,
+  maxHandoffs: 10,
   maxQaReworkAttempts: 3,
 } as any;
 
@@ -85,8 +86,8 @@ function fixture(workspacePath = worktreePath) {
     createVerificationWorktree: vi.fn(async () => ({ branchName: 'qa-60', worktreePath: workspacePath })),
     commit: vi.fn(async () => ({ sha: 'commit-60', skippedBinaryFiles: [] })),
     verificationRevision: vi.fn(async (_path: string, _branch: string, _ownedContextPath?: string) => 'commit-60'),
-    mergeFeatureIntoBaseline: vi.fn(async () => ({ merged: true, conflicts: [] })),
-    listUnresolvedConflicts: vi.fn(async () => []),
+    mergeFeatureIntoBaseline: vi.fn(async (): Promise<{ merged: boolean; conflicts: string[] }> => ({ merged: true, conflicts: [] })),
+    listUnresolvedConflicts: vi.fn(async (): Promise<string[]> => []),
     push: vi.fn(async () => {}),
     cleanup: vi.fn(async () => {}),
   };
@@ -515,7 +516,7 @@ describe('QARunner plugin publication policies', () => {
     const plugins = await createDefaultPluginRuntime({ homeDir: root, workspaceRoot: root });
     try {
       const runner = new QARunner(current.providers, { ...config, qaTimeout: 30_000 }, {
-        plugins, sandboxProvider: current.sandboxProvider, agentProvider: current.agentProvider,
+        plugins, projectRoot: root, sandboxProvider: current.sandboxProvider, agentProvider: current.agentProvider,
       });
       const result = await runner.process('60');
       expect(result).toMatchObject({ success: failureInvocation === 0 });
@@ -542,7 +543,7 @@ describe('QARunner plugin publication policies', () => {
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 45_000);
 
   it.each([false, true])('uses the managed observation owner and propagates audit failure=%s', async auditFails => {
     const current = fixture();
@@ -1271,7 +1272,7 @@ describe('QARunner execution boundary', () => {
     });
 
     await expect(runner.process('60')).resolves.toMatchObject({ success: true });
-    expect(f.execution.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ completionTimeoutMs: 2000 }));
+    expect(f.execution.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ completionTimeoutMs: config.qaTimeout }));
     expect(f.sandboxProvider.create).toHaveBeenCalledWith(expect.objectContaining({ executionMode: 'batch' }));
     expect(f.sandboxProvider.create.mock.calls[0][0].tmux).toBeUndefined();
     const session = f.sandboxProvider.create.mock.calls[0][0].session;
@@ -1775,7 +1776,7 @@ describe('QARunner execution boundary', () => {
       await observer.record(context, { kind: 'qa.failed', reason: 'blocked', reasonCode: 'budget_exhausted' });
       await observer.record(context, { kind: 'run.finished', outcome: 'failed', reasonCode: 'budget_exhausted' });
       const runner = new QARunner(f.providers, config, { projectRoot: root, sandboxProvider: f.sandboxProvider,
-        agentProvider: f.agentProvider, maxTotalTokens: 110, maxHandoffs: 2 });
+        agentProvider: f.agentProvider, maxHandoffs: 2 });
       expect(await runner.process('60', { resume: true, resumeFromRun: 'unknown-run' })).toMatchObject({ success: false });
       expect(f.branches.createVerificationWorktree).not.toHaveBeenCalled();
       expect(f.providers.backlog.transition).not.toHaveBeenCalled();
@@ -1789,34 +1790,6 @@ describe('QARunner execution boundary', () => {
       expect(await ledger.load()).toMatchObject({ used: 2, tokens: 106, sessions: { 'qa-legacy': 40, 'qa-recovered': 6 } });
     } finally {
       vi.unstubAllEnvs();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it.each([99, 100])('blocks verification when conflict resolution uses 100 shared tokens against a %i cap', async maxTotalTokens => {
-    const root = await mkdtemp(join(tmpdir(), 'afk-qa-conflict-budget-'));
-    try {
-      const store = new BudgetStore(root, '60');
-      await store.save({ used: 0, tokens: 50, sessions: { implementation: 50 } });
-      const f = fixture(root);
-      f.providers.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['shared.txt'] });
-      const completion = await f.execution.waitForResult();
-      f.execution.waitForResult.mockResolvedValue({
-        ...completion, sessionId: 'qa-conflict', usage: { inputTokens: 45, outputTokens: 5, totalTokens: 50 },
-      });
-      const runner = new QARunner(f.providers, config, {
-        sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
-        executionMode: 'batch', maxTotalTokens,
-      });
-
-      await expect(runner.process('60')).resolves.toMatchObject({ success: false, failureCode: 'budget_exhausted' });
-      expect(await store.load()).toMatchObject({ used: 0, tokens: 100, sessions: { implementation: 50, 'qa-conflict': 50 } });
-      expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
-      expect(f.providers.backlog.setExecutionMode).toHaveBeenCalledWith('60', 'hitl');
-      expect(f.providers.branches.commit).toHaveBeenCalledTimes(maxTotalTokens === 100 ? 1 : 0);
-      expect(f.providers.branches.push).not.toHaveBeenCalled();
-      expect(f.changes.create).not.toHaveBeenCalled();
-    } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -2082,7 +2055,7 @@ describe('QARunner execution boundary', () => {
         expect(options).toMatchObject({ generation: 2, prompt: expect.stringContaining(checkpoint) });
         return { ...f.execution, id: 'execution-qa-next', waitForResult: async () => completion };
       });
-      const runner = new QARunner(f.providers, { ...config, goalBudget: 100 }, {
+      const runner = new QARunner(f.providers, config, {
         sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
         executionMode: 'batch', mergeFeatureIntoBaseline: f.branches.mergeFeatureIntoBaseline,
       });
@@ -2112,24 +2085,25 @@ describe('QARunner execution boundary', () => {
         ...completion, status: 'context_high', structuredOutput: undefined, sessionId: 'qa-first',
         handoffSummary: 'Continue the integration check', usage: { inputTokens: 50, outputTokens: 0, totalTokens: 50 },
       });
-      const original = new QARunner(f.providers, config, { ...dependencies, maxTotalTokens: 100, maxHandoffs: 2 });
+      const original = new QARunner(f.providers, config, { ...dependencies, contextHighTokens: 50, maxHandoffs: 1 });
       expect(await original.process('60')).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
       expect(await store.load()).toMatchObject({ used: 1, tokens: 100, qaCheckpoint: {
-        phase: 'qa', reason: 'tokens', checkout: 'commit-60', inputs, markdown: expect.stringContaining('Continue the integration check'),
+        phase: 'qa', reason: 'budget', checkout: 'commit-60', inputs, markdown: expect.stringContaining('Continue the integration check'),
       } });
       const blocked = { ...await f.providers.backlog.get('60'), state: 'blocked', executionMode: 'hitl' };
       f.providers.backlog.get.mockResolvedValue(blocked);
-      for (const limits of [{ maxTotalTokens: 100, maxHandoffs: 2 }, { maxTotalTokens: 101, maxHandoffs: 1 }]) {
-        const exhausted = new QARunner(f.providers, config, { ...dependencies, ...limits });
-        expect(await exhausted.process('60', { resume: true })).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
-      }
+      const terminal = (await store.load())!;
+      // Workspaces that were blocked by the old cumulative token limit can resume too.
+      if (change === 'same') await store.save({ ...terminal, qaCheckpoint: { ...terminal.qaCheckpoint!, reason: 'tokens' } });
+      const exhausted = new QARunner(f.providers, config, { ...dependencies, maxHandoffs: 1 });
+      expect(await exhausted.process('60', { resume: true })).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
       expect(f.branches.createVerificationWorktree).toHaveBeenCalledOnce();
       expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
       const newer = change === 'same' ? inputs : { ...inputs, [change]: 'd'.repeat(40) };
       merge.mockResolvedValue({ merged: true, conflicts: [], inputs: newer });
       f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: fresh });
       f.branches.verificationRevision.mockResolvedValue('new-merge-commit');
-      const resume = () => new QARunner(f.providers, config, { ...dependencies, maxTotalTokens: 120, maxHandoffs: change === 'same' ? 3 : 2 })
+      const resume = () => new QARunner(f.providers, config, { ...dependencies, contextHighTokens: 50, maxHandoffs: change === 'same' ? 3 : 2 })
         .process('60', { resume: true });
       if (change === 'same') {
         f.agentProvider.createExecution.mockRejectedValueOnce(new Error('provider failed to start'));
@@ -2163,11 +2137,50 @@ describe('QARunner execution boundary', () => {
     }
   });
 
-  it.each([99, 100])('settles QA PASS using 100 shared tokens against a %i token cap', async maxTotalTokens => {
+  it.each([0, 1])('enforces %i handoffs during QA conflict resolution', async maxHandoffs => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-qa-conflict-budget-'));
+    try {
+      const git = simpleGit(root);
+      await git.init().addConfig('user.name', 'QA fixture').addConfig('user.email', 'qa@example.test');
+      await git.commit('QA checkout', { '--allow-empty': null });
+      const checkout = (await git.revparse('HEAD')).trim();
+      const f = fixture(root);
+      f.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['shared.txt'] });
+      f.branches.listUnresolvedConflicts.mockResolvedValueOnce(['shared.txt']).mockResolvedValue([]);
+      const completion = await f.execution.waitForResult();
+      const handoff = {
+        ...completion, status: 'context_high' as const, structuredOutput: undefined, sessionId: 'conflict-first',
+        usage: { inputTokens: 45, outputTokens: 5, totalTokens: 50 }, handoffSummary: 'Continue resolving shared.txt',
+      };
+      f.execution.waitForResult.mockResolvedValueOnce(handoff).mockResolvedValueOnce({ ...handoff, sessionId: 'conflict-next' });
+      const runner = new QARunner(f.providers, config, {
+        agentProvider: f.agentProvider, sandboxProvider: f.sandboxProvider, projectRoot: root, maxHandoffs,
+      });
+      const result = await runner.process('60');
+      const saved = await new BudgetStore(root, '60').load();
+      if (maxHandoffs === 0) {
+        expect(result).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
+        expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
+        expect(f.changes.create).not.toHaveBeenCalled();
+        expect(saved).toMatchObject({ used: 0, tokens: 50, qaCheckpoint: { checkout, markdown: expect.stringContaining(handoff.handoffSummary) } });
+      } else {
+        expect(result).toMatchObject({ success: true });
+        expect(f.agentProvider.createExecution).toHaveBeenCalledTimes(3);
+        expect(f.agentProvider.createExecution).toHaveBeenNthCalledWith(2, expect.objectContaining({
+          prompt: expect.stringContaining(handoffDocPath(root, '60', 1)),
+        }));
+        expect(saved).toMatchObject({ used: 1, tokens: 100, qaCheckpoint: undefined });
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes a completed QA verdict with high recorded usage and no remaining handoffs', async () => {
     const root = await mkdtemp(join(tmpdir(), 'afk-qa-budget-'));
     try {
       const store = new BudgetStore(root, '60');
-      await store.save({ used: 0, tokens: 50, sessions: { implementation: 50 } });
+      await store.save({ used: 1, tokens: 12_000_000, sessions: { implementation: 12_000_000 } });
       const f = fixture(root);
       const completion = await f.execution.waitForResult();
       f.execution.waitForResult.mockResolvedValue({
@@ -2175,42 +2188,14 @@ describe('QARunner execution boundary', () => {
       });
       const runner = new QARunner(f.providers, config, {
         sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
-        executionMode: 'batch', maxTotalTokens, mergeFeatureIntoBaseline: f.branches.mergeFeatureIntoBaseline,
+        executionMode: 'batch', contextHighTokens: 40, maxHandoffs: 1, mergeFeatureIntoBaseline: f.branches.mergeFeatureIntoBaseline,
       });
 
       const result = await runner.process('60');
-      expect(await store.load()).toMatchObject({ used: 0, tokens: 100, sessions: { implementation: 50, 'qa-pass': 50 } });
+      expect(await store.load()).toMatchObject({ used: 1, tokens: 12_000_050, sessions: { implementation: 12_000_000, 'qa-pass': 50 } });
       expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
-      if (maxTotalTokens === 99) {
-        expect(result).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
-        expect(f.providers.backlog.setExecutionMode).toHaveBeenCalledWith('60', 'hitl');
-        expect(f.changes.create).not.toHaveBeenCalled();
-        expect(f.branches.push).not.toHaveBeenCalled();
-      } else {
-        expect(result).toMatchObject({ success: true });
-        expect(f.changes.create).toHaveBeenCalledOnce();
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it.each(['tokens', 'handoffs', 'corrupt'] as const)('blocks QA before starting an agent for a %s budget ledger', async condition => {
-    const root = await mkdtemp(join(tmpdir(), 'afk-qa-budget-'));
-    try {
-      const store = new BudgetStore(root, '60');
-      await store.save({ used: condition === 'handoffs' ? 1 : 0, tokens: 100, sessions: { session: 100 } });
-      if (condition === 'corrupt') await writeFile(join(workspaceDataDirectory(root), 'budgets', '60.json'), '{}');
-      const f = fixture();
-      const runner = new QARunner(f.providers, { ...config, goalBudget: condition === 'tokens' ? 100 : 1000 }, {
-        sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
-        executionMode: 'batch', mergeFeatureIntoBaseline: vi.fn(async () => ({ merged: true, conflicts: [] })),
-      });
-      const result = await runner.process('60');
-      expect(result).toMatchObject({ success: false, summary: expect.stringContaining(condition === 'corrupt' ? 'corrupt' : 'budget exhausted') });
-      expect(f.agentProvider.createExecution).not.toHaveBeenCalled();
-      expect(f.providers.branches.createVerificationWorktree).not.toHaveBeenCalled();
-      expect(f.providers.backlog.setExecutionMode).toHaveBeenCalledWith('60', 'hitl');
+      expect(result).toMatchObject({ success: true });
+      expect(f.changes.create).toHaveBeenCalledOnce();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -2232,7 +2217,7 @@ describe('QARunner execution boundary', () => {
       f.execution.waitForResult.mockResolvedValue({ ...result, sessionId: 'qa-204-1791984447541', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, tools } as never);
       const onSession = vi.fn(async () => {});
       for (let attempt = 0; attempt < 2; attempt++) {
-        const runner = new QARunner(f.providers, { ...config, goalBudget: 1000 }, {
+        const runner = new QARunner(f.providers, config, {
           sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, projectRoot: root,
           executionMode: 'batch', mergeFeatureIntoBaseline: vi.fn(async () => ({ merged: true, conflicts: [] })), onSession,
         });

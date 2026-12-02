@@ -15,7 +15,7 @@ describe('BudgetStore', () => {
   it('persists a work item budget and deduplicates sessions', async () => {
     const root = await mkdtemp(join(tmpdir(), 'afk-budget-'));
     try {
-      const manager = new BudgetManager(3, 1000);
+      const manager = new BudgetManager(3);
       expect(manager.recordSession('session-1', 100)).toBe(true);
       expect(manager.recordSession('session-1', 100)).toBe(false);
       manager.recordHandoff();
@@ -24,7 +24,7 @@ describe('BudgetStore', () => {
 
       const restored = await store.load();
       expect(restored).toMatchObject({ used: 1, tokens: 100, sessions: { 'session-1': 100 } });
-      const nextRun = BudgetManager.fromSnapshot(restored!, 3, 1000);
+      const nextRun = BudgetManager.fromSnapshot(restored!, 3);
       expect(nextRun.recordSession('session-1', 100)).toBe(false);
       expect(nextRun.recordSession('session-1', 150)).toBe(true);
       expect(nextRun.tokens).toBe(150);
@@ -50,47 +50,12 @@ describe('BudgetStore', () => {
 });
 
 describe('WorkflowRunner budget guard', () => {
-  it('does not create an agent execution after the persisted budget is exhausted', async () => {
-    const createExecution = vi.fn();
-    const handoff = vi.fn(async () => 'terminated' as const);
-    const transition = vi.fn(async () => {});
-    const setExecutionMode = vi.fn(async () => {});
-    const runner = new WorkflowRunner({ backlog: { transition, setExecutionMode } } as unknown as ProviderBundle, {
-      observer: { record: vi.fn() } as unknown as RunObserver,
-      agentProvider: { name: 'claude-code', capabilities: new Set(), createExecution } as unknown as AgentProvider,
-      coordinatorFactory: () => ({ handoff }) as never,
-    });
-    (runner as any).activeBacklog = { id: '42' };
-
-    const result = await (runner as any).runPhase({
-      iid: 42,
-      session: 'run-42',
-      wtPath: '/tmp/worktree',
-      hardTimeoutMs: 1000,
-      completionTimeoutMs: 1000,
-      contextHighTokens: 100,
-      budget: BudgetManager.forTest(1, 100, 1, 1000),
-      persistBudget: vi.fn(),
-      prompt: 'work',
-      signalType: 'goal_complete',
-      executionMode: 'batch',
-      completionKind: 'task',
-      sandbox: {},
-    });
-
-    expect(result).toEqual({ completed: false });
-    expect(createExecution).not.toHaveBeenCalled();
-    expect(handoff).not.toHaveBeenCalled();
-    expect(transition).toHaveBeenCalledWith('42', 'blocked', expect.objectContaining({ reason: expect.stringContaining('budget') }));
-    expect(setExecutionMode).toHaveBeenCalledWith('42', 'hitl');
-  });
-
-  it.each(['exhausted', 'corrupt'] as const)('restores a %s ledger before preparing work or starting an agent', async condition => {
+  it('rejects a corrupt ledger before preparing work or starting an agent', async () => {
     const root = await mkdtemp(join(tmpdir(), 'afk-budget-run-'));
     try {
       const store = new BudgetStore(root, 'github:org/repo#42');
       await store.save({ used: 1, tokens: 100, sessions: { 'session-1': 100 } });
-      if (condition === 'corrupt') await writeFile(join(workspaceDataDirectory(root), 'budgets', `${encodeURIComponent('github:org/repo#42')}.json`), '{}');
+      await writeFile(join(workspaceDataDirectory(root), 'budgets', `${encodeURIComponent('github:org/repo#42')}.json`), '{}');
       const createBranch = vi.fn();
       const createExecution = vi.fn();
       const transition = vi.fn(async () => {});
@@ -99,9 +64,8 @@ describe('WorkflowRunner budget guard', () => {
         agentProvider: { name: 'claude-code', capabilities: new Set(), createExecution } as unknown as AgentProvider,
       }) as any;
       runner.activeBacklog = { id: '42', providerRef: 'github:org/repo#42' };
-      const result = runner.runBody({ workspaceRoot: root, maxHandoffs: 1, maxTotalTokens: 1000 });
-      if (condition === 'corrupt') await expect(result).rejects.toBeInstanceOf(BudgetStoreCorruptionError);
-      else await expect(result).resolves.toEqual({ success: false });
+      const result = runner.runBody({ workspaceRoot: root, maxHandoffs: 1 });
+      await expect(result).rejects.toBeInstanceOf(BudgetStoreCorruptionError);
       expect(createBranch).not.toHaveBeenCalled();
       expect(createExecution).not.toHaveBeenCalled();
     } finally {
@@ -109,10 +73,10 @@ describe('WorkflowRunner budget guard', () => {
     }
   });
 
-  it.each([100, 10])('saves progress and closes the old session before any fresh dispatch with %i tokens remaining', async maxTokens => {
+  it.each([1, 0])('saves progress with a handoff limit of %i even with high historical usage', async maxHandoffs => {
     const root = await mkdtemp(join(tmpdir(), 'afk-budget-handoff-'));
     try {
-      const budget = new BudgetManager(1, maxTokens);
+      const budget = BudgetManager.fromSnapshot({ used: 0, tokens: 12_000_000, sessions: { history: 12_000_000 } }, maxHandoffs);
       const completion = { type: 'goal_complete', kind: 'ac', result: 'PASS', summary: 'verified' };
       const execution = (status: 'context_high' | 'completed', tokens: number) => ({
         id: `execution-${tokens}`, metadata: { provider: 'claude-code' },
@@ -125,7 +89,7 @@ describe('WorkflowRunner budget guard', () => {
       const initial = execution('context_high', 10);
       const next = execution('completed', 20);
       const persisted: Array<ReturnType<BudgetManager['snapshot']>> = [];
-      const checkpoint = join(workspaceDataDirectory(root), 'handoff', `handoff-42-${maxTokens === 10 ? 'terminal' : 1}.md`);
+      const checkpoint = join(workspaceDataDirectory(root), 'handoff', `handoff-42-${maxHandoffs === 0 ? 'terminal' : 1}.md`);
       const createExecution = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(async options => {
         expect(initial.kill).toHaveBeenCalledOnce();
         expect(await readFile(checkpoint, 'utf8')).toContain('saved progress');
@@ -145,21 +109,22 @@ describe('WorkflowRunner budget guard', () => {
       runner.writeRuntimeDiagnostics = vi.fn();
       const result = await runner.runPhase({
         iid: 42, session: 'session-42', wtPath: root, hardTimeoutMs: 1000, completionTimeoutMs: 1000,
-        contextHighTokens: 50, budget, persistBudget: async () => { persisted.push(budget.snapshot()); },
+        contextHighTokens: 10, budget, persistBudget: async () => { persisted.push(budget.snapshot()); },
         prompt: 'verify', signalType: 'goal_complete', executionMode: 'batch', completionKind: 'ac', sandbox: {},
       });
       expect(await readFile(checkpoint, 'utf8')).toContain('saved progress');
       expect(initial.kill).toHaveBeenCalledOnce();
-      expect(initial.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ contextHighTokens: Math.min(50, maxTokens) }));
-      if (maxTokens === 10) {
+      expect(initial.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ contextHighTokens: 10 }));
+      if (maxHandoffs === 0) {
         expect(result).toEqual({ completed: false });
         expect(createExecution).toHaveBeenCalledOnce();
         expect(setExecutionMode).toHaveBeenCalledWith('42', 'hitl');
-        expect(budget.snapshot()).toEqual({ used: 0, tokens: 10, sessions: { 'native-10': 10 } });
+        expect(budget.snapshot()).toEqual({ used: 0, tokens: 12_000_010, sessions: { history: 12_000_000, 'native-10': 10 } });
       } else {
         expect(result).toEqual({ completed: true, output: completion });
         expect(createExecution).toHaveBeenCalledTimes(2);
-        expect(budget.snapshot()).toEqual({ used: 1, tokens: 30, sessions: { 'native-10': 10, 'native-20': 20 } });
+        expect(next.waitForResult).toHaveBeenCalledWith(expect.objectContaining({ contextHighTokens: 10 }));
+        expect(budget.snapshot()).toEqual({ used: 1, tokens: 12_000_030, sessions: { history: 12_000_000, 'native-10': 10, 'native-20': 20 } });
       }
       expect(persisted.at(-1)).toEqual(budget.snapshot());
     } finally {

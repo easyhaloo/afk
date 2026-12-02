@@ -6,6 +6,8 @@ import type { CodexRuntimeOverrides } from '@afk/runtime/domain/agents/codex-run
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import type { CommandRegistrationContext } from '../command-registry.js';
 import { addAgentRuntimeOptions } from './agent-runtime-options.js';
+import { addWorkItemBudgetOptions } from './work-item-budget-options.js';
+import { withExecutionSignals } from './execution-signals.js';
 
 function positiveInt(value: string): number {
   const parsed = Number(value);
@@ -26,21 +28,14 @@ export function registerRunCommands(program: Command, composition: CommandRegist
     .option('--execution-manifest <path>', 'Execution manifest for a multi-repository workspace')
     .option('--max-retries <n>', 'Maximum retry attempts', positiveInt)
     .option('--hard-timeout <ms>', 'Hard timeout in milliseconds', positiveInt)
-    .option('--max-handoffs <n>', 'Maximum context-handoff rounds', positiveInt)
-    .option('--context-high <tokens>', 'Context token threshold', positiveInt)
-    .option('--max-total-tokens <tokens>', 'Maximum total tokens', positiveInt)
     .option('--ext <modules...>', 'Lifecycle modules to activate')
     .option('--ext-param <params...>', 'Lifecycle module parameters')
     .option('--sandbox <provider>', 'Registered sandbox provider')
     .option('--agent <name>', 'Agent provider')
     .option('--execution-mode <mode>', 'Agent execution mode: interactive | batch')
     .option('--template <name>', 'Workflow template name');
-  addAgentRuntimeOptions(command)
-    .action(async options => {
-      const controller = new AbortController();
-      const abort = (signal: NodeJS.Signals) => controller.abort(new Error(`Workflow cancelled by ${signal}`));
-      process.on('SIGINT', abort);
-      process.on('SIGTERM', abort);
+  addAgentRuntimeOptions(addWorkItemBudgetOptions(command))
+    .action(options => withExecutionSignals(async signal => {
       let ownedRuntime: PluginRuntime | undefined;
       try {
         const plugins = composition.pluginRuntime ?? (ownedRuntime = await createDefaultPluginRuntime());
@@ -53,10 +48,9 @@ export function registerRunCommands(program: Command, composition: CommandRegist
           endpoint: options.agentAppServer,
           authTokenEnv: options.agentAppServerAuthEnv,
         };
-        const goalBudget = cfg.goalBudget || 500_000;
         const result = await runWorkflowCli({
           backlogId: options.backlogId,
-          signal: controller.signal,
+          signal,
           session: options.session,
           projectName: options.project,
           targetBranch: options.targetBranch,
@@ -64,9 +58,8 @@ export function registerRunCommands(program: Command, composition: CommandRegist
           executionManifestPath: options.executionManifest,
           maxRetries: options.maxRetries ?? cfg.maxRetries,
           hardTimeoutMs: options.hardTimeout ?? cfg.workflowHardTimeout,
-          maxHandoffs: options.maxHandoffs ?? (Math.min(Math.ceil(goalBudget / 1_000_000), 20) || 3),
+          maxHandoffs: options.maxHandoffs ?? cfg.maxHandoffs,
           contextHighTokens: options.contextHigh ?? cfg.contextThreshold,
-          maxTotalTokens: options.maxTotalTokens ?? goalBudget,
           ext: options.ext,
           extParams: options.extParam,
           sandboxProvider: options.sandbox,
@@ -85,11 +78,7 @@ export function registerRunCommands(program: Command, composition: CommandRegist
         success('Workflow completed');
         if (result.url) detail(`Change: ${result.url}`);
       } finally {
-        try { await ownedRuntime?.dispose(); }
-        finally {
-          process.off('SIGINT', abort);
-          process.off('SIGTERM', abort);
-        }
+        await ownedRuntime?.dispose();
       }
-    });
+    }));
 }

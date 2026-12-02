@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 class Responses(BaseHTTPRequestHandler):
-    calls = 0
+    requests = []
 
     def log_message(self, *_args):
         pass
@@ -19,12 +19,19 @@ class Responses(BaseHTTPRequestHandler):
         if self.path != '/v1/responses':
             self.send_error(404)
             return
-        self.rfile.read(int(self.headers['Content-Length']))
-        Responses.calls += 1
-        first = Responses.calls == 2
-        text = 'Synthetic handoff' if first else '<goal_complete>{"type":"goal_complete","kind":"task","summary":"done"}</goal_complete>'
-        usage = dict(input_tokens=10 if first else 15, output_tokens=2, total_tokens=12 if first else 17)
-        response = dict(id=f'resp_{Responses.calls}')
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        prompt = json.dumps(body.get('input', []))
+        if "for the previous session's checkpoint before continuing" in prompt:
+            phase = 'continuation'
+            text = '<goal_complete>{"type":"goal_complete","kind":"task","summary":"done"}</goal_complete>'
+        elif 'Read input.json.' in prompt or 'Synthetic handoff' in prompt:
+            phase, text = 'implementation', 'Synthetic handoff'
+        else:
+            phase, text = 'readiness', 'ready'
+        Responses.requests.append(phase)
+        tokens = 17 if phase == 'continuation' else 12
+        usage = dict(input_tokens=tokens - 2, output_tokens=2, total_tokens=tokens)
+        response = dict(id=f'resp_{len(Responses.requests)}')
         events = [dict(type='response.created', response=response),
                   dict(type='response.output_item.done', item=dict(type='message', id='fixture', role='assistant',
                        content=[dict(type='output_text', text=text)])),
@@ -55,8 +62,8 @@ def main():
         version = subprocess.check_output(['codex', '--version'], env=env, text=True).strip()
         result = subprocess.run([shutil.which('node'), str(driver), str(driver.parents[3]), str(root), str(receipt),
                                  'resume-loopback', version], cwd=workspace, env=env, timeout=120)
-        if not result.returncode and Responses.calls != 3:
-            raise SystemExit('Expected a readiness probe and two work turns')
+        if not result.returncode and set(Responses.requests) != {'readiness', 'implementation', 'continuation'}:
+            raise SystemExit(f'Missing readiness or work requests: {Responses.requests}')
         raise SystemExit(result.returncode)
 
 

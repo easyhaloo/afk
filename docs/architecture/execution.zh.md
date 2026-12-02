@@ -40,7 +40,7 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 - `afk experience worker watch [--json]` 在前台持续监听已保存的学习队列。它在配置的模型预算内处理各项目的合格请求，并使用与单次提炼相同的独占队列。SIGINT 或 SIGTERM 会取消正在进行的分析、释放队列并以退出码 `0` 输出 `{"status":"stopped"}`。启动或运行出错时以退出码 `1` 结束，并在标准错误输出错误码。
 - `afk experience record --scope <scope> --trigger <text> --root-cause <text> --action <text> --run-id <id> --work-item-id <id> --evidence <refs...>`：保存候选经验。`verify <id> --scope <scope> --run-id <id> --action <text> --evidence <refs...> [--root <事件存储>] [--root-cause <text>]` 要求同项目、审计完整、独立 QA 通过，随后成功结束或已确认发布并抵达对应人工合并闸门。`revoke <id> --scope <scope>` 撤销经验，后续检索不再提供它。
 - `afk loop start`：针对一个绑定 manifest 的工作项持续尝试，并委托给同一受管执行路径；它不是全局多工作项调度器。
-- `afk qa`：对 `verification` 条目重试验证，存在受管 manifest 时自动使用，也可通过 `--execution-manifest <path>` 指定。 `--resume` 从已保存的 QA 检查点恢复 `blocked / hitl` 条目。`--resume-from-run <id>` 为尚无检查点的旧账本验证原运行。`--max-total-tokens <tokens>` 与 `--max-handoffs <n>` 设置累计上限。独立 QA 成功发布后打印用于核对合并的执行 ID。
+- `afk qa`：对 `verification` 条目重试验证，存在受管 manifest 时自动使用，也可通过 `--execution-manifest <path>` 指定。 `--resume` 从已保存的 QA 检查点恢复 `blocked / hitl` 条目。`--resume-from-run <id>` 为尚无检查点的旧账本验证原运行。`--context-high <tokens>` 与 `--max-handoffs <n>` 设置单次执行阈值和交接次数。旧账本的累计用量保留。独立 QA 成功发布后打印用于核对合并的执行 ID。
 - `afk reconcile --work-item-id <id> --execution-id <id> [--execution-manifest <path>] [--project <project>]` 在平台核验审计记录中的根工作项 PR。执行 ID 使用独立 QA 的输出或受管运行的执行 ID。独立 QA 的成功审计记录了发布时，可以在没有 manifest 的情况下核对合并。开放的 PR 继续等待人工合并，核验已合并后只记录一次 `done`。
 - `afk plugin install <source>`：在暂存目录安装可信本地目录或 npm package spec，校验 `plugin.json` 的 manifest/entry，记录入口摘要并启用；普通升级失败保留旧安装，禁用 npm lifecycle scripts，包需要自带构建后的入口。
 - `afk plugin install-tool <recipe> --target <target> [--offline]`：仅允许在 darwin/arm64、Node >=22.16 上，以显式 `host-local` 目标安装已批准的 `browser-check-1.62.1` 配方。校验随包资产、锁文件、依赖闭包与包内 CLI，并把安装凭据绑定到 Node 和完整目录树。SIGINT/SIGTERM 取消后仍保留暂存所有权，直到子进程 close；普通失败保留旧安装。`--offline` 禁止获取包。浏览器载荷、OS/backend 前置条件和真实厂商就绪度需另行验证；引用未知时继续阻止托管工具移除。
@@ -187,9 +187,9 @@ revision、写入恢复文档，再等待旧执行完成清理。清理成功后
 
 ### Token 上限与新会话
 
-`--context-high <tokens>` 设置单会话交接阈值。`--max-total-tokens <tokens>` 设置实现和独立 QA 共用的累计预算。支持实时交接的执行器上报用量达到单会话阈值与累计剩余额度的较小值时，AFK 提醒 Agent 在 `handoffTimeout` 内保存进度。宽限期内收到有效的完成信号时，只有累计结算用量未超额才推进流程。累计结算用量超过 `--max-total-tokens` 时，AFK 记录完整用量并阻止流程推进和发布。刚好达到上限时允许结算当前步骤。启动新 Agent 会话需要有剩余额度。若 QA 需要单独的合并冲突处理会话，AFK 在启动验收前将该会话用量计入同一预算。
+`afk run`、`afk execute` 和 `afk qa` 共用两项设置。`--context-high <tokens>`（`contextThreshold`／`AFK_CONTEXT_THRESHOLD`，默认 100,000）设置单次 Agent 执行的 Token 交接阈值。支持实时交接的执行器上报用量达到阈值时，AFK 提醒 Agent 在 `handoffTimeout` 内保存进度。宽限期内收到有效完成信号时可结算当前阶段。用量异步上报，在途请求和交接可能让最终用量高于阈值。
 
-如果当前阶段未完成，AFK 保存交接文档，停止旧执行，再用新的原生会话继续同一工单、工作树和阶段。新会话从交接文档继续。AFK 按原生会话记录用量，包含交接期间上报的 Token。累计预算或 `--max-handoffs` 用尽时，AFK 保留交接文档并停止派发。用量是异步上报的，进行中的请求和交接可能让最终账本超过上限。
+`--max-handoffs <n>`（`maxHandoffs`／`AFK_MAX_HANDOFFS`，默认 10）限制一个工单可继续交接的次数。未完成时，AFK 保存检查点、停止旧执行，再在同一工单、工作树和阶段开启新的原生会话。`0` 允许首轮和独立阶段执行。没有剩余交接次数时，AFK 保存检查点并把工单置为 `blocked / hitl`。`qa --resume` 恢复中断的 QA 时消耗一次交接。累计 Token 继续按原生会话记录，用于审计和对账。
 
 本地 Claude Code 批处理、接入 AFK 状态行的 Claude Code 交互模式和 Codex app-server 支持实时交接。Codex `exec` 在 turn 结束时上报用量。没有实时用量和输入通道的容器或其他执行器无法在运行中发送提醒。
 

@@ -96,17 +96,17 @@ describe('QA plugin execution', () => {
     expect(vi.mocked(plugins.dispose).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(handleCommandError).mock.invocationCallOrder[0]);
   });
 
-  it('forwards explicit QA recovery and cumulative limits for blocked items', async () => {
+  it('forwards explicit QA recovery and execution limits for blocked items', async () => {
     vi.mocked(assembleProviders).mockResolvedValueOnce({
       management: { backlog: { get: async () => ({ id: '42', state: 'blocked', executionMode: 'hitl' }) } },
     } as never);
     const processItem = vi.fn().mockResolvedValue({ success: true, executionId: 'qa-42-runtime' });
     vi.mocked(QARunner).mockImplementationOnce(() => ({ process: processItem }) as never);
-    await invoke('--agent', agent.name, '--resume', '--resume-from-run', 'legacy-qa-run', '--max-total-tokens', '1500000', '--max-handoffs', '4');
+    await invoke('--agent', agent.name, '--resume', '--resume-from-run', 'legacy-qa-run', '--context-high', '150000', '--max-handoffs', '4');
     expect(QARunner).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
-      maxTotalTokens: 1_500_000, maxHandoffs: 4,
+      contextHighTokens: 150_000, maxHandoffs: 4,
     }));
-    expect(processItem).toHaveBeenCalledWith('42', { resume: true, resumeFromRun: 'legacy-qa-run' });
+    expect(processItem).toHaveBeenCalledWith('42', { resume: true, resumeFromRun: 'legacy-qa-run', signal: expect.any(AbortSignal) });
     expect(detail).toHaveBeenCalledWith('Execution ID: qa-42-runtime');
   });
 

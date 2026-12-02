@@ -4,6 +4,8 @@ import { executeWorkItem, reconcileWorkItemMerge } from '@afk/runtime/execution'
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import { detail, handleCommandError, success, warning } from '../output.js';
 import type { CommandRegistrationContext } from '../command-registry.js';
+import { addWorkItemBudgetOptions } from './work-item-budget-options.js';
+import { withExecutionSignals } from './execution-signals.js';
 
 export function registerExecuteCommands(program: Command, composition: CommandRegistrationContext = {}): void {
   program.command('reconcile')
@@ -30,7 +32,7 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
       }
     });
 
-  program.command('execute')
+  const execute = program.command('execute')
     .description('Implement, independently verify, and publish one managed work item')
     .requiredOption('--work-item-id <id>', 'Canonical provider-qualified work item ID')
     .option('--execution-manifest <path>', 'Execution manifest (default: managed work item configuration)')
@@ -39,19 +41,23 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
     .option('--execution-id <id>', 'Attempt ID (default: generated UUID)')
     .option('--agent <name>', 'Registered agent provider for implementation and independent QA')
     .option('--sandbox <name>', 'Registered sandbox provider')
-    .addOption(new Option('--execution-mode <mode>', 'Agent execution mode').choices(['batch', 'interactive']))
-    .action(async options => {
+    .addOption(new Option('--execution-mode <mode>', 'Agent execution mode').choices(['batch', 'interactive']));
+  addWorkItemBudgetOptions(execute)
+    .action(options => withExecutionSignals(async signal => {
       try {
         let plugins: PluginRuntime | undefined;
         try {
           plugins = composition.pluginRuntime ?? await createDefaultPluginRuntime({ warn: message => warning(message) });
           const result = await executeWorkItem({
             workItemId: options.workItemId,
+            signal,
             manifestPath: options.executionManifest,
             template: options.template,
             project: options.project,
             executionId: options.executionId ?? randomUUID(),
-            ...(options.agent || options.sandbox || options.executionMode ? { runOptions: {
+            ...(options.agent || options.sandbox || options.executionMode || options.contextHigh !== undefined || options.maxHandoffs !== undefined ? { runOptions: {
+              ...(options.contextHigh !== undefined ? { contextHighTokens: options.contextHigh } : {}),
+              ...(options.maxHandoffs !== undefined ? { maxHandoffs: options.maxHandoffs } : {}),
               ...(options.agent ? { agentProvider: options.agent } : {}),
               ...(options.sandbox ? { sandboxProvider: options.sandbox } : {}),
               ...(options.executionMode ? { executionMode: options.executionMode } : {}),
@@ -70,5 +76,5 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
       } catch (error) {
         handleCommandError(error);
       }
-    });
+    }));
 }

@@ -1,4 +1,4 @@
-import { Command, InvalidArgumentError } from 'commander';
+import { Command } from 'commander';
 import { assembleProviders } from '@afk/runtime/infrastructure/provider/assembly';
 import { QARunner } from '@afk/runtime/application/runners/qa-runner';
 import { handleCommandError, success, warning, detail } from '../output.js';
@@ -10,12 +10,8 @@ import { addAgentRuntimeOptions, resolveAgentRuntimeOptions } from './agent-runt
 import { resolveWorkflowRunRequest, parseExecutionPlan } from '@afk/runtime/execution';
 import { resolveParentPrdBaseline, resolvePrdExecutionPlan } from '@afk/runtime/domain/backlog/prd-baseline';
 import type { CommandRegistrationContext } from '../command-registry.js';
-
-function positiveInt(value: string): number {
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new InvalidArgumentError('expected a positive integer');
-  return parsed;
-}
+import { addWorkItemBudgetOptions } from './work-item-budget-options.js';
+import { withExecutionSignals } from './execution-signals.js';
 
 /**
  * Run QA for one item already awaiting verification. Loop invokes the same
@@ -31,12 +27,10 @@ export function registerQACommands(program: Command, composition: CommandRegistr
     .option('--execution-manifest <path>', 'Execution manifest (default: managed work item configuration when present)')
     .option('--resume', 'Resume standalone QA from a saved budget checkpoint')
     .option('--resume-from-run <id>', 'With --resume, verify a legacy budget interruption against the local run audit')
-    .option('--max-total-tokens <tokens>', 'Maximum cumulative work-item tokens', positiveInt)
-    .option('--max-handoffs <n>', 'Maximum cumulative handoffs', positiveInt)
     .option('--mode <mode>', 'Agent execution mode: batch or interactive', 'batch')
     .option('--agent <name>', 'Agent provider');
-  addAgentRuntimeOptions(command)
-    .action(async options => {
+  addAgentRuntimeOptions(addWorkItemBudgetOptions(command))
+    .action(options => withExecutionSignals(async signal => {
       try {
         let plugins: PluginRuntime | undefined;
         try {
@@ -72,16 +66,17 @@ export function registerQACommands(program: Command, composition: CommandRegistr
             fallback: repositoryExecutionDefaults(config, request.trackerProjectKey, request.repoRoot),
           });
           const runner = new QARunner(providers, config, { executionMode: options.mode, plugins, agentProviderRegistry, agentRuntime,
-            probeAgentRuntime: true, maxTotalTokens: options.maxTotalTokens, maxHandoffs: options.maxHandoffs,
+            probeAgentRuntime: true, contextHighTokens: options.contextHigh, maxHandoffs: options.maxHandoffs,
             agentProvider: agentProviderRegistry.require(request.agentProvider),
             sandboxProvider: plugins.getSandboxProviderRegistry().create(request.sandboxProvider, {
               worktreeManager: new WorktreeManager(),
             }),
             projectRoot: request.workspaceRoot, repositories: request.repositories?.map(repository => repository.primary
               ? { ...repository, baseBranch: plan.baseRef, targetBranch: plan.targetRef, sourceBranch: plan.sourceRef } : repository), executionPlan: plan });
-          const result = options.resume
-            ? await runner.process(request.backlogId, { resume: true, ...(options.resumeFromRun ? { resumeFromRun: options.resumeFromRun } : {}) })
-            : await runner.process(request.backlogId);
+          const result = await runner.process(request.backlogId, {
+            signal,
+            ...(options.resume ? { resume: true, resumeFromRun: options.resumeFromRun } : {}),
+          });
           if (!result.success) {
             warning(result.summary ?? 'QA did not pass');
             process.exitCode = 1;
@@ -96,5 +91,5 @@ export function registerQACommands(program: Command, composition: CommandRegistr
       } catch (error) {
         handleCommandError(error);
       }
-    });
+    }));
 }

@@ -581,7 +581,6 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               }),
               agentRuntime: runRequest.agentRuntime, executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : runRequest.executionMode, projectRoot: runRequest.workspaceRoot,
               contextHighTokens: runRequest.contextHighTokens,
-              maxTotalTokens: runRequest.maxTotalTokens,
               maxHandoffs: runRequest.maxHandoffs,
               repositories: runRequest.repositories,
               executionBaseBranch: runRequest.executionBaseBranch,

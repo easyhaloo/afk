@@ -36,10 +36,6 @@ vi.mock('@afk/runtime/domain/agents/index', () => ({
   prepareAgentRuntime: vi.fn(() => ({})),
   resolveAgentProviderName: vi.fn(() => 'claude-code'),
 }));
-vi.mock('./agent-runtime-options.js', () => ({
-  addAgentRuntimeOptions: (command: Command) => command,
-  resolveAgentRuntimeOptions: () => ({}),
-}));
 vi.mock('@afk/runtime/application/runners/qa-runner', () => ({ QARunner: vi.fn() }));
 
 async function runCommand(register: (program: Command) => void, ...args: string[]): Promise<void> {
@@ -81,7 +77,7 @@ describe('canonical command provider wiring', () => {
       agentProviderRegistry: plugins.registry,
       agentProvider: plugins.agent,
       sandboxProvider: plugins.sandbox,
-      agentRuntime: expect.anything(),
+      agentRuntime: { kind: 'default' },
       probeAgentRuntime: true,
       contextHighTokens: undefined,
       maxHandoffs: undefined,

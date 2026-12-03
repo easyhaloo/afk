@@ -35,6 +35,12 @@ import { findDependencyCycle, type BacklogGraphSource } from './graph.js';
 const STATE_LABELS: Record<BacklogState, string> = BACKLOG_METADATA.stateLabels;
 const MODE_LABELS: Record<BacklogExecutionMode, string> = BACKLOG_METADATA.executionModeLabels;
 
+function showsChangeRequest(labels: readonly string[]): boolean {
+  return labels.includes(STATE_LABELS.merge_ready)
+    || labels.includes(STATE_LABELS.done)
+    || labels.includes(STATE_LABELS.rework);
+}
+
 export type { AtomicClaimPredicate } from './claim-strategy.js';
 
 export interface TrackerBacklogAdapterOptions {
@@ -102,8 +108,12 @@ export class TrackerBacklogProvider implements BacklogProvider {
   async get(id: string): Promise<BacklogItem> {
     const target = this.resolveTarget(id);
     const issue = await target.tracker.getIssue(target.issueId);
+    const item = toBacklogItem(issue, this.scopeOf(target.tracker));
+    // Active execution reads the issue repeatedly to confirm ownership. Only
+    // states that can display a change request need the separate inventory.
+    if (!showsChangeRequest(issue.labels)) return item;
     const changes = await target.tracker.listMRs({ state: 'all' });
-    return this.withChangeRequest(toBacklogItem(issue, this.scopeOf(target.tracker)), issue.labels, changes);
+    return this.withChangeRequest(item, issue.labels, changes);
   }
 
   async adopt(id: string): Promise<BacklogItem> {
@@ -275,9 +285,7 @@ export class TrackerBacklogProvider implements BacklogProvider {
     changes: Awaited<ReturnType<TrackerProvider['listMRs']>>,
     readback?: Map<number, TrackedMR>,
   ): Promise<BacklogItem> {
-    if (!labels.includes(STATE_LABELS.merge_ready)
-      && !labels.includes(STATE_LABELS.done)
-      && !labels.includes(STATE_LABELS.rework)) return item;
+    if (!showsChangeRequest(labels)) return item;
     const candidates = scopeChangeCandidates(changes, item.branchName).scope;
     if (candidates.length === 0) return item;
     // The state of a candidate is read back from the provider: a listing can

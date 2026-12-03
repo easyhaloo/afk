@@ -33,6 +33,18 @@ function tracker(issue: any): TrackerProvider {
 }
 
 describe('TrackerBacklogProvider', () => {
+  it('reads verification state even when the provider cannot list change requests', async () => {
+    const t = tracker({ id: 7, labels: ['stage::qa', 'mode::afk'], state: 'opened' });
+    const listChanges = vi.fn(async () => { throw new Error('change request endpoint unavailable'); });
+    t.listMRs = listChanges;
+    const provider = new TrackerBacklogProvider(t);
+
+    await expect(provider.get('7')).resolves.toMatchObject({
+      state: 'verification', branchName: 'afk/backlog-7', executionMode: 'afk',
+    });
+    expect(listChanges).not.toHaveBeenCalled();
+  });
+
   it('plans the same creation through every provider wrapper', async () => {
     const t = tracker({ id: 7, platform: 'github', projectId: 'org/repo', labels: [], state: 'opened' });
     const expected = ['stage::ready-for-issues', 'mode::afk', 'parent::7'];

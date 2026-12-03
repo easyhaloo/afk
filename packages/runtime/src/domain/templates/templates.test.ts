@@ -290,6 +290,7 @@ describe('Builtin templates', () => {
   it('QA verification delegates change publication to the runner', () => {
     const template = requireTemplate('pre-merge-qa-verification');
     const step = template.steps.find(item => item.id === 'verify-ac');
+    expect(step?.prompt).toContain('全部 AC，按仓库规则运行本次变更涉及的测试');
     expect(step?.prompt).toContain('不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件');
   });
 

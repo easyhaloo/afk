@@ -36,7 +36,7 @@ describe('WorkflowConfig env var loading', () => {
     expect(cfg.handoffTimeout).toBe(60_000);
     expect(cfg.maxRetries).toBe(2);
     expect(cfg.maxQaReworkAttempts).toBe(3);
-    expect(cfg.goalBudget).toBe(10_000_000);
+    expect(cfg.maxHandoffs).toBe(10);
   });
 
   it('parses AFK_AGENT_DEFAULT', async () => {
@@ -79,9 +79,10 @@ describe('WorkflowConfig env var loading', () => {
     expect(cfg.handoffTimeout).toBe(120_000);
   });
 
-  it('parses AFK_GOAL_BUDGET in tokens', async () => {
-    const cfg = await freshConfig({ AFK_GOAL_BUDGET: '2000000' });
-    expect(cfg.goalBudget).toBe(2_000_000);
+  it('supports zero handoffs and ignores the former cumulative token limit', async () => {
+    const cfg = await freshConfig({ AFK_MAX_HANDOFFS: '0', AFK_GOAL_BUDGET: '1' });
+    expect(cfg.maxHandoffs).toBe(0);
+    expect(cfg).not.toHaveProperty('goalBudget');
   });
 
   it('parses AFK_MAX_RETRIES', async () => {

@@ -43,7 +43,7 @@ export interface WorkflowConfig {
   trackerTargetBranch: string;
   defaultBaseRef?: string;
   repositoryOverrides?: Record<string, Partial<ExecutionPlan>>;
-  goalBudget: number;
+  maxHandoffs: number;
   /** Optional named AFK workflow template selected for executions. */
   template?: string;
   agents: {
@@ -79,6 +79,8 @@ export interface ReclamationConfig {
 
 // ─── Defaults ─────────────────────────────────────────────────────────────────
 
+export const DEFAULT_MAX_HANDOFFS = 10;
+
 const DEFAULT_WORKFLOW: WorkflowConfig = {
   agentDefault: 'claude-code',
   tmuxSession: 'afk',
@@ -103,7 +105,7 @@ const DEFAULT_WORKFLOW: WorkflowConfig = {
   targetBranch: 'main',
   trackerTargetBranch: 'main',
   defaultBaseRef: 'main',
-  goalBudget: 10_000_000,
+  maxHandoffs: DEFAULT_MAX_HANDOFFS,
   agents: {
     codex: {
       ...DEFAULT_CODEX_CONFIG,
@@ -174,6 +176,10 @@ export function loadWorkflowConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): WorkflowConfig {
   const file = readProjectConfig(projectRoot);
+  const maxHandoffs = file.maxHandoffs ?? Number(env.AFK_MAX_HANDOFFS?.trim() || DEFAULT_WORKFLOW.maxHandoffs);
+  if (typeof maxHandoffs !== 'number' || !Number.isSafeInteger(maxHandoffs) || maxHandoffs < 0) {
+    throw new Error('maxHandoffs must be a non-negative integer');
+  }
   const maxQaReworkAttempts = file.maxQaReworkAttempts
     ?? Number(env.AFK_MAX_QA_REWORK_ATTEMPTS ?? DEFAULT_WORKFLOW.maxQaReworkAttempts);
   if (typeof maxQaReworkAttempts !== 'number' || !Number.isSafeInteger(maxQaReworkAttempts) || maxQaReworkAttempts < 1) {
@@ -200,7 +206,7 @@ export function loadWorkflowConfig(
       ?? configString(file.trackerTargetBranch) ?? env.AFK_TRACKER_TARGET_BRANCH
       ?? configString(file.targetBranch) ?? env.AFK_TARGET_BRANCH ?? 'main', 'defaultBaseRef'),
     repositoryOverrides: parseRepositoryOverrides(file.repositories ?? file.repositoryOverrides),
-    goalBudget: configNumber(file.goalBudget) ?? parseIntEnv('AFK_GOAL_BUDGET', DEFAULT_WORKFLOW.goalBudget, env),
+    maxHandoffs,
     template: configString(file.template),
     agents: { codex: loadCodexConfig(file, env) },
   };

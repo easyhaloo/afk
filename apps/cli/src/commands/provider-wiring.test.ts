@@ -25,7 +25,8 @@ vi.mock('../output.js', () => ({
   handleCommandError: (error: unknown) => { throw error; },
   success: vi.fn(), info: vi.fn(), warning: vi.fn(), fail: vi.fn(), detail: vi.fn(),
 }));
-vi.mock('@afk/runtime/infrastructure/config/manager', () => ({
+vi.mock('@afk/runtime/infrastructure/config/manager', async importOriginal => ({
+  ...await importOriginal<typeof import('@afk/runtime/infrastructure/config/manager')>(),
   getSchedulerConfig: () => ({ maxConcurrent: 3, pollInterval: 60 }),
   getWorkflowConfig: () => ({}),
   repositoryExecutionDefaults: () => ({ baseRef: 'main', targetRef: 'main' }),
@@ -81,11 +82,14 @@ describe('canonical command provider wiring', () => {
       agentProvider: plugins.agent,
       sandboxProvider: plugins.sandbox,
       agentRuntime: expect.anything(),
+      probeAgentRuntime: true,
+      contextHighTokens: undefined,
+      maxHandoffs: undefined,
       projectRoot: workspaceRoot,
       repositories: expect.arrayContaining([expect.objectContaining({ repoRoot: join(workspaceRoot, 'repositories/repo'), primary: true })]),
       executionPlan: { baseRef: 'main', targetRef: 'main' },
     });
-    expect(processItem).toHaveBeenCalledWith('42');
+    expect(processItem).toHaveBeenCalledWith('42', { signal: expect.any(AbortSignal) });
     expect(plugins.dispose).toHaveBeenCalledOnce();
   });
 });

@@ -142,6 +142,7 @@ export class GitBranchProvider implements BranchProvider {
     worktreePath: string,
     baselineBranch: string,
     featureBranch: string,
+    beforeCommit?: () => Promise<void>,
   ): Promise<BaselineMergeResult> {
     const git = simpleGit(worktreePath);
     // Fetch all remote refs before resolving origin/<branch>; a single-branch
@@ -151,12 +152,14 @@ export class GitBranchProvider implements BranchProvider {
     const featureRef = `origin/${featureBranch}`;
     const featureHead = (await this.revParse(git, featureRef)).trim();
     if (!featureHead) throw new Error(`change branch ${featureRef} is not available on the remote`);
-    await git.reset(['--hard', baselineRef]);
+    const baselineHead = (await git.revparse([baselineRef])).trim();
+    const inputs = async () => ({ baseline: baselineHead, feature: featureHead, tree: (await git.revparse(['HEAD^{tree}'])).trim() });
+    await git.reset(['--hard', baselineHead]);
     // The git client decides that a merge failed by reading an English
     // sentence a localized git never prints, so its exit code says nothing
     // about a conflict. The unmerged paths are what git itself leaves
     // behind, and they are the same in every language.
-    await git.raw(['merge', featureRef, '--no-commit', '--no-ff']);
+    await git.raw(['merge', featureHead, '--no-commit', '--no-ff']);
     const conflicts = await this.listUnresolvedConflicts(worktreePath);
     if (conflicts.length > 0) {
       logger.warn({ worktreePath, baselineBranch, featureBranch, conflicts }, 'change branch conflicts with the baseline');
@@ -165,13 +168,14 @@ export class GitBranchProvider implements BranchProvider {
     // A merge in progress means the merge landed and is waiting for its
     // commit.
     if ((await this.revParse(git, 'MERGE_HEAD')).trim()) {
+      await beforeCommit?.();
       await git.raw(['commit', '--no-edit']);
-      return { merged: true, conflicts: [] };
+      return { merged: true, conflicts: [], inputs: await inputs() };
     }
     // Without one, the change branch carried nothing the baseline does not
     // have already — which is a clean merge, not a failure.
-    const mergeBase = (await git.raw(['merge-base', featureRef, baselineRef]).catch(() => '')).trim();
-    if (mergeBase && mergeBase === featureHead) return { merged: true, conflicts: [] };
+    const mergeBase = (await git.raw(['merge-base', featureHead, baselineHead]).catch(() => '')).trim();
+    if (mergeBase && mergeBase === featureHead) return { merged: true, conflicts: [], inputs: await inputs() };
     throw new Error(`merging ${featureRef} into ${baselineRef} failed`);
   }
 

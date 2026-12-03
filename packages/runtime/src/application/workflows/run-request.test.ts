@@ -22,7 +22,7 @@ describe('resolveWorkflowRequest', () => {
   it('uses CLI values over config values and defaults', () => {
     const request = resolveWorkflowRequest(
       { backlogId: 'feature/auth', targetBranch: 'release', executionMode: 'batch' },
-      { targetBranch: 'develop', trackerTargetBranch: 'trunk', maxRetries: 4, goalBudget: 2_000_000 },
+      { targetBranch: 'develop', trackerTargetBranch: 'trunk', maxRetries: 4, maxHandoffs: 2 },
       { repoRoot: '/repo', projectName: 'org/repo' },
     );
 

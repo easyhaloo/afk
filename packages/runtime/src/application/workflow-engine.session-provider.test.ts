@@ -60,7 +60,7 @@ describe('workflow step session provider provenance', () => {
       traceId: 'session-fixture', runId: 'fixture-42', workItemId: 'github:fixture/repo#42',
       profileId: 'development', attempt: 1, actor: { kind: 'system', id: 'session-test' }, purpose: 'learning',
     };
-    const budget = new BudgetManager(3, 1000000);
+    const budget = new BudgetManager(3);
     const persistBudget = vi.fn(async () => {});
     const result = await internals.runStep({ id: 'implement', prompt: 'implement the fixture', provider: name }, {
       iid: 42, session: 'afk-logical-step', primaryWtPath: '/tmp/afk-step-session-fixture', primaryBranch: 'feature',

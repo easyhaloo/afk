@@ -217,6 +217,7 @@ describe('executeWorkItem', () => {
     } as any));
     const createContext = deps.createContext!;
     deps.createContext = vi.fn(async (manifest, request, config) => {
+      if (!manifest) throw new Error('expected a managed execution manifest');
       expect(manifest.workspaceRoot).toBe(executionWorkspacePath(workItemId));
       expect(manifest.repositories[0].repoRoot).toBe(join(executionWorkspacePath(workItemId), 'repositories/api'));
       expect(manifest.manifestPath).toBe(executionManifestPath(workItemId));
@@ -620,7 +621,10 @@ describe('executeWorkItem', () => {
       if (!signal) return current;
       qaSignal = signal;
       expect(signal.aborted).toBe(false);
-      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      const aborted = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      // Let the ownership lock finish before expiring the in-flight provider read.
+      await vi.advanceTimersByTimeAsync(25);
+      await aborted;
       if (outcome === 'throws') throw original;
       return current;
     });
@@ -630,6 +634,7 @@ describe('executeWorkItem', () => {
     deps.createContext = vi.fn(async () => context);
     const config = workflowConfig.getWorkflowConfig();
     const configured = vi.spyOn(workflowConfig, 'getWorkflowConfig').mockReturnValue({ ...config, qaTimeout: 25 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await expect(executeWorkItem(input, deps)).resolves.toMatchObject({ status: 'blocked' });
       expect(qaSignal?.aborted).toBe(true);
@@ -667,7 +672,10 @@ describe('executeWorkItem', () => {
         expect(mirror.data).toMatchObject({ outcome: 'failed' });
         expect(JSON.parse(mirror.data.kind === 'effect.completed' ? mirror.data.summary! : '{}')).toMatchObject({ reason: 'cancelled' });
       }
-    } finally { configured.mockRestore(); }
+    } finally {
+      vi.useRealTimers();
+      configured.mockRestore();
+    }
   });
 
   it('persists qa.failed when the real QARunner throws and preserves the original provider error', async () => {

@@ -266,7 +266,7 @@ export interface ExecuteWorkItemDependencies {
    * repository's origin remote. Tests inject a fake here.
    */
   createChangesTracker?: (request: WorkflowRunRequest) => Promise<TrackerProvider>;
-  createContext?: (manifest: ResolvedExecutionManifest, input: ExecuteWorkItemInput, config: WorkflowConfig) => Promise<{
+  createContext?: (manifest: ResolvedExecutionManifest | undefined, input: ExecuteWorkItemInput, config: WorkflowConfig) => Promise<{
     request: WorkflowRunRequest;
     providers: ProviderBundle;
   }>;
@@ -383,13 +383,13 @@ function resolveAgentRegistry(dependencies: ExecuteWorkItemDependencies): AgentP
   return defaultAgentProviderRegistry;
 }
 
-async function createContext(manifest: ResolvedExecutionManifest, input: ExecuteWorkItemInput, config: WorkflowConfig,
+async function createContext(manifest: ResolvedExecutionManifest | undefined, input: ExecuteWorkItemInput, config: WorkflowConfig,
   agentProviderRegistry: AgentProviderRegistry, plugins?: PluginRuntime,
   createChangesTracker?: ExecuteWorkItemDependencies['createChangesTracker']) {
   const request = await resolveWorkflowRunRequest({
     ...input.runOptions,
     backlogId: input.workItemId,
-    executionManifestPath: manifest.manifestPath,
+    executionManifestPath: manifest?.manifestPath,
     template: input.template,
     projectName: input.project,
     // ADR-0019 §4: managed executions are interactive tmux sessions, never
@@ -581,7 +581,6 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               }),
               agentRuntime: runRequest.agentRuntime, executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : runRequest.executionMode, projectRoot: runRequest.workspaceRoot,
               contextHighTokens: runRequest.contextHighTokens,
-              maxTotalTokens: runRequest.maxTotalTokens,
               maxHandoffs: runRequest.maxHandoffs,
               repositories: runRequest.repositories,
               executionBaseBranch: runRequest.executionBaseBranch,
@@ -707,12 +706,17 @@ async function journalPublication(manifest: ResolvedExecutionManifest, execution
 }
 
 export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, dependencies: ExecuteWorkItemDependencies = {}): Promise<ExecuteWorkItemResult> {
-  const workItemId = parseWorkItemId(input.workItemId).id;
+  const { id: workItemId, issueNumber } = parseWorkItemId(input.workItemId);
   const executionId = input.executionId;
   if (!executionId || !executionIdPattern.test(executionId)) throw new Error('valid executionId is required');
-  const manifest = await resolveManifest(input, dependencies, false);
-  const lockPath = join(workspaceDataDirectory(manifest.workspaceRoot), 'executions', `${encodeWorkItemIdForPath(workItemId)}.lock`);
-  await mkdir(join(workspaceDataDirectory(manifest.workspaceRoot), 'executions'), { recursive: true });
+  const hasManifest = input.manifestPath || dependencies.readManifest || await lstat(executionManifestPath(workItemId)).then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error;
+    return false;
+  });
+  const manifest = hasManifest ? await resolveManifest(input, dependencies, false) : undefined;
+  const executionDirectory = join(workspaceDataDirectory(manifest?.workspaceRoot ?? executionWorkspacePath(workItemId)), 'executions');
+  const lockPath = join(executionDirectory, `${encodeWorkItemIdForPath(workItemId)}.lock`);
+  await mkdir(executionDirectory, { recursive: true });
   const lock = await acquireLock(lockPath, workItemId, executionId, dependencies.lockProbe ?? defaultLockProbe);
   try {
     const store = new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR });
@@ -723,12 +727,18 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     if (!timeline.integrity.valid || summary.workItemId !== workItemId || summary.executionId !== executionId) {
       throw new Error('execution audit identity or integrity mismatch');
     }
+    const first = timeline.events[0];
+    const standaloneQa = first?.data.kind === 'run.requested' && first.context.actor.kind === 'system' && first.context.actor.id === 'qa';
+    if (!manifest && !standaloneQa) throw new Error('managed reconciliation requires an execution manifest');
+    if (standaloneQa && !timeline.events.some(event => event.data.kind === 'run.finished' && event.data.outcome === 'succeeded')) {
+      throw new Error('standalone QA did not finish successfully');
+    }
     if (summary.status === 'done' && summary.pr?.state === 'merged'
       && timeline.events.some(event => event.data.kind === 'change.merge_verified'
         && event.data.changeId === summary.pr?.id && event.data.child === false)) {
       return { executionId, workItemId, status: 'done', changeUrl: summary.pr.url };
     }
-    const journal = summary.status === 'publishing'
+    const journal = manifest && !standaloneQa && summary.status === 'publishing'
       ? await journalPublication(manifest, executionId, workItemId) : undefined;
     if ((summary.status !== 'publishing' && summary.status !== 'awaiting_merge')
       || !timeline.events.some(event => event.data.kind === 'qa.passed')
@@ -742,7 +752,7 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     const { request, providers } = await (dependencies.createContext
       ? dependencies.createContext(manifest, input, config)
       : createContext(manifest, input, config, resolveAgentRegistry(dependencies), dependencies.plugins, dependencies.createChangesTracker));
-    if (request.backlogId !== manifest.providerBacklogId) throw new Error('resolved request backlog identity mismatch');
+    if (request.backlogId !== (manifest?.providerBacklogId ?? String(issueNumber))) throw new Error('resolved request backlog identity mismatch');
     const item = await providers.backlog.get(request.backlogId);
     if (item.parentId || item.id !== workItemId
       || (item.workItemId !== undefined && item.workItemId !== workItemId)
@@ -751,13 +761,17 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
       || (item.state === 'verification' && summary.status !== 'publishing')) {
       throw new Error('root backlog identity or merge state mismatch');
     }
+    const targetBranch = standaloneQa
+      ? (request.executionPlan ?? parseExecutionPlan(item.description)
+        ?? repositoryExecutionDefaults(config, request.trackerProjectKey, request.repoRoot)).targetRef
+      : request.executionPlan?.targetRef ?? request.executionBaseBranch ?? request.targetBranch;
     const publication = summary.status === 'awaiting_merge' ? summary.pr : journal?.published;
     const change = publication ? await providers.changes.get(publication.id) : await providers.changes.findForBacklog(item);
     if (!change?.id || !change.url
       || (publication && (change.id !== publication.id || change.url !== publication.url))
       || (item.changeRequest && item.changeRequest.id !== change.id)
       || (change.sourceBranch !== item.branchName && change.sourceBranch !== `${item.branchName}-qa`)
-      || change.targetBranch !== (request.executionPlan?.targetRef ?? request.executionBaseBranch ?? request.targetBranch)) {
+      || change.targetBranch !== targetBranch) {
       throw new Error('provider change request identity mismatch');
     }
     if (change.state !== 'open' && change.state !== 'merged') throw new Error('provider change request is closed without merge');

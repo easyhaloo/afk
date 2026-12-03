@@ -77,22 +77,13 @@ export class RepositoryLeases {
 
   async run<Result>(keys: readonly string[], operation: () => Promise<Result>, registeredTmux = false): Promise<Result> {
     const leases = await this.acquire(keys, registeredTmux);
-    let lost: unknown;
-    let pending: Promise<void> | undefined;
-    const heartbeat = async () => {
-      if (lost) throw lost;
-      await leases.heartbeat();
-    };
-    const timer = setInterval(() => {
-      if (!pending) pending = heartbeat().catch(error => { lost = error; }).finally(() => { pending = undefined; });
-    }, 10_000);
-    timer.unref();
     try {
-      const result = await scope.run({ keys, leases: { ...leases, heartbeat } }, operation);
-      await heartbeat();
+      const result = await scope.run({ keys, leases }, operation);
+      await leases.heartbeat();
       return result;
+    } finally {
+      await leases.release();
     }
-    finally { clearInterval(timer); await pending; await leases.release(); }
   }
 
   async active(keys: readonly string[]): Promise<boolean> {
@@ -107,17 +98,35 @@ export class RepositoryLeases {
     const inherited = scope.getStore();
     if (inherited && keys.every(key => inherited.keys.includes(key))) {
       await inherited.leases.heartbeat();
-      return { ...inherited.leases.retain!(), heartbeat: inherited.leases.heartbeat };
+      return inherited.leases.retain!();
     }
     const leases: ClaimLease[] = [];
+    const uniqueKeys = [...new Set(keys)].sort();
+    const renew = async () => {
+      for (const lease of leases) await lease.heartbeat();
+    };
+    // Keep one renewal in flight for the shared claim set. A failed renewal
+    // stays observable to every owner, including explicit heartbeat checks.
+    let renewal: Promise<void> | undefined;
+    const heartbeat = () => renewal ??= renew().then(() => { renewal = undefined; });
+    const timer = uniqueKeys.length === 0 ? undefined : setInterval(() => {
+      if (!leases.length || renewal) return;
+      void heartbeat().catch(() => clearInterval(timer));
+    }, 10_000);
+    timer?.unref();
+    const stopRenewal = async () => {
+      clearInterval(timer);
+      await renewal?.catch(() => {});
+    };
     try {
-      for (const key of [...new Set(keys)].sort()) {
+      for (const key of uniqueKeys) {
         const lease = await this.lock.acquire({ key: repositoryLeaseKey(key), owner: JSON.stringify({ pid: process.pid, host: hostname(),
           recovery: registeredTmux ? 'registered-tmux' : 'manual' }), ttlMs: 60_000 });
         if (!lease) throw new Error(`repository is leased by another execution: ${key}`);
         leases.push(lease);
       }
     } catch (error) {
+      await stopRenewal();
       await Promise.all(leases.map(lease => lease.release()));
       throw error;
     }
@@ -136,14 +145,15 @@ export class RepositoryLeases {
           return retain();
         },
         heartbeat: async () => {
-          if (!references) throw new Error('repository lease has been released');
-          for (const lease of leases) await lease.heartbeat();
+          if (released || closing) throw new Error('repository lease has been released');
+          await heartbeat();
         },
         release: async () => {
           if (released) return;
           if (references > 1) { references--; released = true; return; }
           return releasing ??= (async () => {
             closing = true;
+            await stopRenewal();
             while (leases.length) { await leases[leases.length - 1].release(); leases.pop(); }
             references--;
             released = true;

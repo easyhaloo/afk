@@ -17,7 +17,7 @@ vi.mock('@afk/runtime/infrastructure/config/manager', () => ({
     maxRetries: 2,
     workflowHardTimeout: 1000,
     contextThreshold: 100,
-    goalBudget: 1000,
+    maxHandoffs: 2,
     agents: { codex: {} },
   }),
 }));

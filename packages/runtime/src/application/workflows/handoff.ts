@@ -29,6 +29,11 @@ export function continueAfterHandoff(prompt: string, docPath: string): string {
   return `Read ${docPath} for the previous session's checkpoint before continuing the same task.\n${prompt.replace(/^\/goal\s*/i, '')}`;
 }
 
+export async function writeHandoffCheckpoint(docPath: string, content: string): Promise<void> {
+  await fs.mkdir(dirname(docPath), { recursive: true });
+  await fs.writeFile(docPath, content, { encoding: 'utf-8', mode: 0o600 });
+}
+
 interface HandoffSummary {
   summary: string | null;
   snapshot: string;
@@ -81,7 +86,6 @@ export class HandoffCoordinator {
     info: HandoffSummary,
   ): Promise<string> {
     const docPath = handoffDocPath(worktreePath, backlogId, gen);
-    await fs.mkdir(dirname(docPath), { recursive: true });
     const content = [
       `# Handoff ${backlogId} (round ${gen})`,
       '',
@@ -99,7 +103,7 @@ export class HandoffCoordinator {
       '```',
       '',
     ].join('\n');
-    await fs.writeFile(docPath, content, 'utf-8');
+    await writeHandoffCheckpoint(docPath, content);
     return docPath;
   }
 

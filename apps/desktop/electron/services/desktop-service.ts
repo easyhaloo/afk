@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_HANDOFFS } from "@afk/runtime/infrastructure/config/manager";
 import { workspaceDataDirectory, workspaceStateDirectory } from "@afk/runtime/infrastructure/workspace";
 /** AFK Control security: only the main process runs a fixed, non-user-configurable diagnostics whitelist. */
 import { existsSync, promises as fs } from "node:fs";
@@ -36,7 +37,7 @@ type WorkflowConfigSummary = {
   hardTimeoutMs: number;
   completionTimeoutMs: number;
   contextThreshold: number;
-  goalBudget: number;
+  maxHandoffs: number;
   codex: { transport: string; auth: string; provider: string; profile?: string; endpoint?: string; authTokenEnv?: string; startupTimeoutMs: number };
   canvasNodes: CanvasTemplateNode[];
   templateName?: string;
@@ -99,7 +100,7 @@ async function readWorkflowConfig(root: string): Promise<WorkflowConfigSummary> 
     hardTimeoutMs: configNumber(values, "workflowHardTimeout", Number(process.env.AFK_WORKFLOW_HARD_TIMEOUT) || 14_400_000),
     completionTimeoutMs: configNumber(values, "completionTimeout", Number(process.env.AFK_COMPLETION_TIMEOUT) || 7_200_000),
     contextThreshold: configNumber(values, "contextThreshold", Number(process.env.AFK_CONTEXT_THRESHOLD) || 100_000),
-    goalBudget: configNumber(values, "goalBudget", 10_000_000),
+    maxHandoffs: configNumber(values, "maxHandoffs", Number(process.env.AFK_MAX_HANDOFFS?.trim() || DEFAULT_MAX_HANDOFFS)),
     codex: {
       transport: configString(values, "agents.codex.transport", process.env.AFK_CODEX_TRANSPORT || "auto"),
       auth: configString(values, "agents.codex.auth", process.env.AFK_CODEX_AUTH || "auto"),
@@ -163,7 +164,7 @@ type WorkflowConfigPatch = {
   hardTimeoutMs: number;
   completionTimeoutMs: number;
   contextThreshold: number;
-  goalBudget: number;
+  maxHandoffs: number;
   codex: { transport: string; auth: string; provider: string; profile?: string; endpoint?: string; authTokenEnv?: string; startupTimeoutMs: number };
   canvasNodes: CanvasTemplateNode[];
   templateName?: string;
@@ -231,8 +232,8 @@ function cleanWorkflowPatch(value: unknown, agentProviders: ReadonlySet<string>)
     maxRetries: positiveInteger(patch.maxRetries, "最大重试", 0, 20),
     hardTimeoutMs: positiveInteger(patch.hardTimeoutMs, "工作流超时", 1_000, 86_400_000),
     completionTimeoutMs: positiveInteger(patch.completionTimeoutMs, "完成等待", 1_000, 86_400_000),
-    contextThreshold: positiveInteger(patch.contextThreshold, "上下文阈值", 1_000, 10_000_000),
-    goalBudget: positiveInteger(patch.goalBudget, "目标令牌预算", 1_000, 100_000_000),
+    contextThreshold: positiveInteger(patch.contextThreshold, "单次执行 Token 阈值", 1_000, 10_000_000),
+    maxHandoffs: positiveInteger(patch.maxHandoffs, "最大交接次数", 0, Number.MAX_SAFE_INTEGER),
     codex: {
       transport,
       auth,
@@ -343,7 +344,8 @@ export async function saveWorkflowConfig(workspace: string, value: unknown): Pro
   next.workflowHardTimeout = patch.hardTimeoutMs;
   next.completionTimeout = patch.completionTimeoutMs;
   next.contextThreshold = patch.contextThreshold;
-  next.goalBudget = patch.goalBudget;
+  next.maxHandoffs = patch.maxHandoffs;
+  delete next.goalBudget;
   const agents = { ...asConfigObject(next.agents) };
   const codex = { ...asConfigObject(agents.codex) };
   const appServer = { ...asConfigObject(codex.appServer) };

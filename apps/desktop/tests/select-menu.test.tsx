@@ -100,7 +100,7 @@ describe("SelectMenu", () => {
           hardTimeoutMs: 1000,
           completionTimeoutMs: 1000,
           contextThreshold: 100,
-          goalBudget: 1000,
+          maxHandoffs: 10,
           codex: { transport: "auto", auth: "auto", provider: "openai", startupTimeoutMs: 1000 },
           canvasNodes: [template],
         }}

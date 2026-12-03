@@ -125,6 +125,7 @@ export class MultiRepositoryPreparer implements MultiRepositoryPreparationServic
         await this.dependencies.filesystem.validateRepositoryPath(workspaceRoot, repository.repoRoot);
       }
       for (const repository of repositories) prepared.push(await this.prepareOne(repository));
+      await repositoryLeases?.heartbeat();
     } catch (error) {
       await this.cleanup(prepared, error);
       try { await release(); } catch { /* preserve the preparation error */ }

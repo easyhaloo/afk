@@ -43,7 +43,7 @@ afterEach(async () => {
 
 async function fixture(options: {
   provider?: 'cursor' | 'pi'; native?: boolean; noResume?: boolean; failKill?: boolean; failOutput?: boolean;
-  alwaysHigh?: boolean; maxHandoffs?: number; maxTokens?: number;
+  alwaysHigh?: boolean; maxHandoffs?: number;
   boundary?: 'capture' | 'persist' | 'start'; cancel?: 'lease' | 'scope';
   streaming?: boolean;
   highRounds?: number;
@@ -162,7 +162,7 @@ async function fixture(options: {
   internals.activeBacklog = { id: options.id ?? '42' };
   internals.resourceScope = scope;
   vi.spyOn(internals, 'writeRuntimeDiagnostics').mockResolvedValue();
-  const budget = new BudgetManager(options.maxHandoffs ?? 3, options.maxTokens ?? 1000000);
+  const budget = new BudgetManager(options.maxHandoffs ?? 3);
   const persisted: ReturnType<BudgetManager['snapshot']>[] = [];
   const persistBudget = vi.fn(async () => {
     persisted.push(budget.snapshot());
@@ -176,17 +176,13 @@ async function fixture(options: {
 }
 
 describe('batch context handoff lifecycle', () => {
-  it.each([99, 100])('handles a completed turn using 100 tokens against a %i token cap', async maxTokens => {
-    const host = await fixture({ maxTokens, highRounds: 0 });
+  it('settles valid completion at the threshold with no handoffs available', async () => {
+    const host = await fixture({ maxHandoffs: 0, highRounds: 0 });
 
-    expect((await host.run()).completed).toBe(maxTokens === 100);
+    expect((await host.run()).completed).toBe(true);
     expect(host.persisted).toEqual([{ used: 0, tokens: 100, sessions: { 'native-fixture-1': 100 } }]);
     expect(host.startAgent).toHaveBeenCalledOnce();
-    if (maxTokens === 99) {
-      expect(host.backlog.transition).toHaveBeenCalledWith('42', 'blocked', { reason: 'work item budget exhausted: tokens' });
-    } else {
-      expect(host.backlog.transition).not.toHaveBeenCalled();
-    }
+    expect(host.backlog.transition).not.toHaveBeenCalled();
   });
 
   it.each(['github:fixture/repo#42', 'gitlab:fixture/subgroup/repo#42', '42'])(
@@ -223,13 +219,13 @@ describe('batch context handoff lifecycle', () => {
   });
 
   it.each(['github:fixture/repo#42', 'gitlab:fixture/subgroup/repo#42'])('persists terminal recovery for canonical identity %s', async id => {
-    const host = await fixture({ id, maxTokens: 100, alwaysHigh: true });
+    const host = await fixture({ id, maxHandoffs: 0, alwaysHigh: true });
     expect((await host.run()).completed).toBe(false);
     expect(host.startAgent).toHaveBeenCalledTimes(1);
     expect(host.children.every(child => !alive(child))).toBe(true);
     const terminal = handoffDocPath(host.root, id, 'terminal');
     expect(readFileSync(terminal, 'utf8')).toContain(`# Handoff ${id} (round terminal)`);
-    expect(host.backlog.transition).toHaveBeenCalledWith(id, 'blocked', { reason: 'work item budget exhausted: tokens' });
+    expect(host.backlog.transition).toHaveBeenCalledWith(id, 'blocked', { reason: 'work item handoff limit reached' });
     expect(host.persisted.at(-1)).toEqual(host.budget.snapshot());
   });
 
@@ -328,14 +324,14 @@ describe('batch context handoff lifecycle', () => {
     expect(host.persisted.some(state => state.used === 1)).toBe(true);
   });
 
-  it.each([{ maxHandoffs: 1, reason: 'budget' }, { maxTokens: 100, reason: 'tokens' }])('stops and persists terminal $reason without a fresh start', async options => {
-    const host = await fixture({ ...options, native: false, alwaysHigh: true });
+  it.each([0, 1])('stops and persists terminal checkpoint after %i handoffs', async maxHandoffs => {
+    const host = await fixture({ maxHandoffs, native: false, alwaysHigh: true });
     expect((await host.run()).completed).toBe(false);
-    expect(host.children).toHaveLength(options.reason === 'budget' ? 2 : 1);
+    expect(host.children).toHaveLength(maxHandoffs + 1);
     expect(host.children.every(child => !alive(child))).toBe(true);
     const doc = handoffDocPath(host.root, '42', 'terminal');
     expect(readFileSync(doc, 'utf8')).toContain('real-output');
-    expect(host.backlog.transition).toHaveBeenCalledWith('42', 'blocked', { reason: `work item budget exhausted: ${options.reason}` });
+    expect(host.backlog.transition).toHaveBeenCalledWith('42', 'blocked', { reason: 'work item handoff limit reached' });
     expect(host.backlog.setExecutionMode).toHaveBeenCalledWith('42', 'hitl');
   });
 

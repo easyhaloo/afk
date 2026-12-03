@@ -79,7 +79,7 @@ export type WorkflowConfigSummary = {
   hardTimeoutMs: number;
   completionTimeoutMs: number;
   contextThreshold: number;
-  goalBudget: number;
+  maxHandoffs: number;
   codex: { transport: string; auth: string; provider: string; profile?: string; endpoint?: string; authTokenEnv?: string; startupTimeoutMs: number };
   canvasNodes: CanvasTemplateNode[];
   templateName?: string;

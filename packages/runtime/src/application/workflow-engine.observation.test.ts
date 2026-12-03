@@ -178,7 +178,7 @@ describe('WorkflowRunner audit identity', () => {
         internals.activeBacklog = { id: '42', workItemId: source.workItemId, title: 'sqlite retry' };
         const outcome = internals.runStep({ id: 'implement', prompt: 'sqlite retry' }, {
           iid: 42, session: 'review', primaryWtPath: root, primaryBranch: 'main', executionMode: 'batch',
-          budget: new BudgetManager(4, 1_000_000), persistBudget: async () => {}, contextHighTokens: Infinity,
+          budget: new BudgetManager(4), persistBudget: async () => {}, contextHighTokens: Infinity,
           hardTimeoutMs: 1000, completionTimeoutMs: 1000, idleTimeoutMs: 1000,
         }, {});
         if (boundary === 'accepted') {

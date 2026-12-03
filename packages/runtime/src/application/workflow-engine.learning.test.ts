@@ -74,7 +74,7 @@ describe('WorkflowRunner learning action input', () => {
     const failure = vi.spyOn(internals, 'classifyFailure').mockImplementation(async diagnostic => diagnostic);
     await expect(internals.runBody({ iid: 42, session: 'learning-run', targetBranch: 'main', baseBranch: 'main',
       hardTimeoutMs: 10000, completionTimeoutMs: 10000, idleTimeoutMs: 10000, maxHandoffs: 2,
-      contextHighTokens: 1000, maxTotalTokens: 10000, repoRoot: root, workspaceRoot: root,
+      contextHighTokens: 1000, repoRoot: root, workspaceRoot: root,
       template: 'learning-input-test', executionMode: 'batch' })).resolves.toEqual({ success: true });
     expect(failure).not.toHaveBeenCalled();
     expect(wrapup).toHaveBeenCalledOnce();

@@ -1,29 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export async function checkBudgetReentry({ runner, receipt, store, item, template, workspace, workItemId, branchName, ledger, transcripts }) {
-  const before = await ledger.load();
-  const initialFiles = transcripts();
-  const nextRun = randomUUID();
-  item.state = 'ready';
-  const result = await runner.run({ backlogId: item.id, workItemId, observationWorkItemId: workItemId, observationRunId: nextRun,
-    session: receipt.runId, repoRoot: workspace, workspaceRoot: workspace, targetBranch: branchName, baseBranch: 'main',
-    baseBranchExplicit: true, template, agentProvider: 'codex', executionMode: 'batch', maxTotalTokens: before.tokens, maxHandoffs: 1 });
-  assert.equal(result.success, false);
-  assert.equal(item.state, 'blocked');
-  assert.ok((await store.verify(nextRun)).valid);
-  const events = [];
-  for await (const event of store.read(nextRun)) events.push(event.data);
-  assert.deepEqual(events.filter(event => event.kind === 'run.finished').map(event => [event.outcome, event.reasonCode]), [['failed', 'budget_exhausted']]);
-  assert.equal(events.some(event => event.kind === 'agent.session_recorded'), false);
-  assert.deepEqual(await ledger.load(), before);
-  assert.deepEqual(transcripts(), initialFiles);
-  receipt.reentry = { state: item.state, outcome: 'failed', reasonCode: 'budget_exhausted', newThreads: 0, budgetAfter: before.tokens };
-}
-
-export async function qualifyResume({ load, runtime, runner, receipt, store, item, template, workspace, workItemId, branchName }) {
+export async function qualifyResume({ load, runtime, receipt, workspace, workItemId }) {
   const { createAgentProvider, guardedRestoreSession } = await load('domain/agents/index');
   const { attemptNativeResume } = await load('application/workflows/resume');
   const { BudgetStore } = await load('application/workflows/budget-store');
@@ -56,9 +35,6 @@ export async function qualifyResume({ load, runtime, runner, receipt, store, ite
   await assert.rejects(provider.createExecution({ ...options, runtime: execRuntime }), /codex does not support explicit native resume/);
   receipt.execResume = 'rejected_unsupported';
   assert.deepEqual(transcripts(), initialFiles);
-
-  receipt.phase = 'budget-reentry';
-  await checkBudgetReentry({ runner, receipt, store, item, template, workspace, workItemId, branchName, ledger, transcripts });
 
   receipt.phase = 'explicit-app-server-resume';
   if (receipt.resumeAdvertised) {

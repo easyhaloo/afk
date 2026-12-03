@@ -78,7 +78,7 @@ try {
   }
   const result = await runner.run({backlogId:'1',workItemId,session:runId,observationWorkItemId:workItemId,observationRunId:runId,
     ...(loopback && { contextHighTokens: 10 }),
-    ...(liveHandoff && { contextHighTokens: 1, maxTotalTokens: 250_000 }),
+    ...(liveHandoff && { contextHighTokens: 1 }),
     targetBranch:branchName,baseBranch:'main',baseBranchExplicit:true,repoRoot:workspace,workspaceRoot:workspace,template,
     agentProvider:'codex',sandboxProvider:'local',executionMode:interactiveCancel ? 'interactive' : 'batch',completionTimeoutMs:60000,hardTimeoutMs:90000,maxRetries:0,maxHandoffs:1,signal:controller.signal}).catch(error=>{
       const message=String(error.message);
@@ -155,15 +155,19 @@ try {
     }
     assert.equal(sessions.length, 2);
     assert.ok(receipt.turnTokens.every(tokens => Number.isSafeInteger(tokens) && tokens > 0));
-    if (loopback) assert.deepEqual(receipt.turnTokens, [12, 17]);
-    assert.equal(files.length, 1);
-    assert.equal(sessions[0].sessionId, sessions[1].sessionId);
-    assert.ok(files[0].endsWith(`${sessions[0].sessionId}.jsonl`));
-    const rows = readFileSync(join(process.env.CODEX_HOME,'sessions',files[0]),'utf8').trim().split('\n').map(line => JSON.parse(line));
-    receipt.nativeTokens = rows.findLast(row => row.payload?.info?.total_token_usage)?.payload.info.total_token_usage.total_tokens;
-    const combined = receipt.turnTokens[0] + receipt.turnTokens[1];
-    assert.equal(receipt.nativeTokens, combined);
-    assert.deepEqual(budget.sessions, { [sessions[0].sessionId]: combined });
+    assert.equal(files.length, 2);
+    assert.notEqual(sessions[0].sessionId, sessions[1].sessionId);
+    const totals = Object.fromEntries(sessions.map(({ sessionId, usage }) => {
+      const file = files.find(name => name.endsWith(`${sessionId}.jsonl`));
+      assert.ok(file, `missing transcript for ${sessionId}`);
+      const rows = readFileSync(join(process.env.CODEX_HOME, 'sessions', file), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      const tokens = rows.findLast(row => row.payload?.info?.total_token_usage)?.payload.info.total_token_usage.total_tokens;
+      assert.equal(tokens, usage.totalTokens);
+      return [sessionId, tokens];
+    }));
+    const combined = Object.values(totals).reduce((sum, tokens) => sum + tokens, 0);
+    receipt.nativeTokens = combined;
+    assert.deepEqual(budget.sessions, totals);
     assert.equal(budget.used, 1);
     assert.equal(budget.tokens, combined);
     receipt.handoffs = budget.used;
@@ -172,9 +176,6 @@ try {
     assert.deepEqual(events.filter(event => event.kind === 'run.finished').map(event => event.outcome), ['succeeded']);
     assert.equal(receipt.queueStep, true);
     assert.equal(item.state, 'verification');
-    const { checkBudgetReentry } = await import('./agent-codex-resume.mjs');
-    const transcripts = () => nativeFiles().sort().map(name => [name, readFileSync(join(process.env.CODEX_HOME, 'sessions', name), 'utf8')]);
-    await checkBudgetReentry({ runner, receipt, store, item, template, workspace, workItemId, branchName, ledger, transcripts });
   } else {
     assert.equal(result.success,true);receipt.expected=value+40;receipt.actual=Number(readFileSync('total.txt','utf8').trim());assert.equal(receipt.actual,receipt.expected);
     assert.match(receipt.sessionId,/^[0-9a-f-]{36}$/);
@@ -189,7 +190,7 @@ try {
     assert.equal(receipt.usageMatches,true,'product usage differs from native cumulative usage');
     if (scenario === 'resume') {
       const { qualifyResume } = await import('./agent-codex-resume.mjs');
-      await qualifyResume({ load, runtime, runner, receipt, store, item, template, workspace, workItemId, branchName });
+      await qualifyResume({ load, runtime, receipt, workspace, workItemId });
     }
     if (scenario === 'qa') {
       receipt.phase = 'independent-qa';

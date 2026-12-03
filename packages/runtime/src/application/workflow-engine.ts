@@ -187,8 +187,6 @@ export interface RunnerOptions {
   maxHandoffs?: number;
   /** Absolute token threshold that triggers context handoff (runner polls statusline). */
   contextHighTokens?: number;
-  /** Max total tokens across all handoff generations before a terminal handoff. */
-  maxTotalTokens?: number;
   /** Target project (cross-project dispatch). Drives ProjectResolverModule. */
   projectName?: string;
   /** Explicit repository root. Cross-project runs never mutate process.cwd(). */
@@ -688,9 +686,8 @@ export class WorkflowRunner {
       hardTimeoutMs = this.config.workflowHardTimeout,
       completionTimeoutMs = this.config.completionTimeout,
       idleTimeoutMs = this.config.idleTimeout,
-      maxHandoffs = Math.min(Math.ceil(this.config.goalBudget / 1_000_000), 20),
+      maxHandoffs = this.config.maxHandoffs,
       contextHighTokens = this.config.contextThreshold,
-      maxTotalTokens = this.config.goalBudget,
     } = options;
     let baseBranch = options.baseBranch ?? 'main';
 
@@ -886,7 +883,7 @@ export class WorkflowRunner {
     try {
       let result = await this.runBody({
         iid, session, targetBranch, baseBranch, hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, maxHandoffs,
-        contextHighTokens, maxTotalTokens, projectName: options.projectName, repoRoot: this.repoRoot,
+        contextHighTokens, projectName: options.projectName, repoRoot: this.repoRoot,
         workspaceRoot: this.workspaceRoot,
         branchStrategy: options.branchStrategy, template: effectiveTemplate, executionMode: this.executionMode,
         loadedTemplate,
@@ -1377,7 +1374,7 @@ export class WorkflowRunner {
   private async runBody(ctx: {
     iid: number; session: string; targetBranch: string;
     baseBranch: string; hardTimeoutMs: number; completionTimeoutMs: number; idleTimeoutMs: number;
-    maxHandoffs: number; contextHighTokens: number; maxTotalTokens: number;
+    maxHandoffs: number; contextHighTokens: number;
     projectName?: string;
     repoRoot: string;
     workspaceRoot: string;
@@ -1386,22 +1383,14 @@ export class WorkflowRunner {
     loadedTemplate?: WorkflowTemplate;
     executionMode?: ExecutionMode;
   }): Promise<{ success: boolean; url?: string }> {
-    const { iid, session, targetBranch, baseBranch, hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, maxHandoffs, contextHighTokens, maxTotalTokens, projectName, repoRoot, workspaceRoot, branchStrategy, template, executionMode } = ctx;
+    const { iid, session, targetBranch, baseBranch, hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, maxHandoffs, contextHighTokens, projectName, repoRoot, workspaceRoot, branchStrategy, template, executionMode } = ctx;
     if (!this.activeBacklog) throw new Error('backlog is not active');
     const budgetStore = new BudgetStore(workspaceRoot, this.activeBacklog.workItemId ?? this.activeBacklog.providerRef);
     const savedBudget = await budgetStore.load();
     const budget = savedBudget
-      ? BudgetManager.fromSnapshot(savedBudget, maxHandoffs, maxTotalTokens)
-      : new BudgetManager(maxHandoffs, maxTotalTokens);
+      ? BudgetManager.fromSnapshot(savedBudget, maxHandoffs)
+      : new BudgetManager(maxHandoffs);
     const persistBudget = async (): Promise<void> => { await budgetStore.save(budget.snapshot()); };
-    if (budget.isExhausted()) {
-      const failure = await this.classifyFailure(createFailureDiagnostic({
-        code: 'budget_exhausted',
-        message: `work item budget exhausted: ${budget.exhaustionReason()}`,
-      }));
-      await this.markBacklogBlocked(failure.message);
-      return { success: false };
-    }
     await persistBudget();
 
     // ── Step 0: Init hooks (pre-worktree) ─────────────────────────────────
@@ -1513,7 +1502,7 @@ export class WorkflowRunner {
       }, results),
       afterGroup: async (completed, results) => {
         const verification = completed.find(result => result.stepId === 'verify-ac' && result.status === 'failed');
-        if (!verification || budget.isOverTokenLimit()) return;
+        if (!verification) return;
         await withCancellation(() => undefined, this.operationOptions);
         await this.retryFailedAcVerification(loadedTemplate, {
           iid, session, baseSession: session, primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
@@ -1525,7 +1514,6 @@ export class WorkflowRunner {
         await this.recordObservation({ kind: 'step.started', stepId: step.id, stepKind: 'system' });
         let result: Pick<StepResult, 'status' | 'output' | 'summary'>;
         try {
-          if (budget.isOverTokenLimit()) throw new Error('work item budget exhausted: tokens');
           const output = await systemActions.execute(step.action, { iid, worktreePath: wt.path, branch: wt.branch, targetBranch, step, input: step.input }, { ...this.operationOptions, authorizedWorkspace: wt.path });
           result = { status: 'completed', output };
         } catch (error) {
@@ -1746,14 +1734,6 @@ export class WorkflowRunner {
     let agentFailures = 0;
     for (let round = 1; ; round++) {
       assertCanStart();
-      if (p.budget.remainingTokens() === 0 || (round === 1 && p.budget.isExhausted())) {
-        const failure = await this.classifyFailure(createFailureDiagnostic({
-          code: 'budget_exhausted',
-          message: `work item budget exhausted: ${p.budget.exhaustionReason()}`,
-        }));
-        await this.markBacklogBlocked(failure.message);
-        return { completed: false };
-      }
       const rawPrompt = handoffPath ? continueAfterHandoff(basePrompt, handoffPath) : basePrompt;
       const goalSegments = round === 1 && p.segments ? p.segments : [{ label: 'goal', text: rawPrompt }];
       const segments = buildExecutionPromptSegments(goalSegments, p.executionMode, p.completionKind);
@@ -1827,7 +1807,7 @@ export class WorkflowRunner {
       const result = await withCancellation(async () => {
         const result = await execution.waitForResult({
           completionTimeoutMs: p.completionTimeoutMs,
-          contextHighTokens: Math.min(p.contextHighTokens, p.budget.remainingTokens()),
+          contextHighTokens: p.contextHighTokens,
           handoffTimeoutMs: this.config.handoffTimeout,
           idleTimeoutMs: p.idleTimeoutMs,
         });
@@ -1865,14 +1845,6 @@ export class WorkflowRunner {
       assertCanStart();
       switch (result.status) {
         case 'completed':
-          if (p.budget.isOverTokenLimit()) {
-            const failure = await this.classifyFailure(createFailureDiagnostic({
-              code: 'budget_exhausted',
-              message: 'work item budget exhausted: tokens',
-            }));
-            await this.markBacklogBlocked(failure.message);
-            return { completed: false };
-          }
           return { completed: true, output: result.structuredOutput };
 
         case 'timed_out': {
@@ -1894,24 +1866,22 @@ export class WorkflowRunner {
               logger.info({ iid: p.iid, runId, err }, 'session snapshot save failed; proceeding with handoff');
             }
           }
-          const exhaustion = p.budget.exhaustionReason();
           handoffPath = await this.coordinator.handoff({
             backlogId: this.activeBacklog?.workItemId ?? this.activeBacklog?.id ?? String(p.iid),
             wtPath: p.wtPath,
-            gen: exhaustion ? 'terminal' : p.budget.used + 1,
+            gen: p.budget.canHandoff() ? p.budget.used + 1 : 'terminal',
             execution,
             result,
           });
           assertCanStart();
-          if (exhaustion) {
+          if (!p.budget.recordHandoff()) {
             const failure = await this.classifyFailure(createFailureDiagnostic({
               code: 'budget_exhausted',
-              message: `work item budget exhausted: ${exhaustion}`,
+              message: 'work item handoff limit reached',
             }));
             await this.markBacklogBlocked(failure.message);
             return { completed: false };
           }
-          p.budget.recordHandoff();
           await p.persistBudget();
           assertCanStart();
           this.watchdog.arm(p.session, p.hardTimeoutMs, p.iid, p.wtPath);

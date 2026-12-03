@@ -12,8 +12,8 @@ const execute = promisify(execFile);
 export const names = ['api', 'web'] as const;
 export const branch = 'afk/backlog-1';
 
-export async function startRepositoryServer(root: string, onPushRequest?: (request: string) => void) {
-  const labels = ['stage::ready-for-issues', 'mode::afk'];
+export async function startRepositoryServer(root: string, onPushRequest?: (request: string) => void, stage = 'stage::ready-for-issues') {
+  const labels = [stage, 'mode::afk'];
   const requests: string[] = [];
   let change: Record<string, unknown> | undefined;
   const server = createServer(async (request, response) => {

@@ -27,7 +27,7 @@ export const DEMO_SNAPSHOT: Snapshot = {
     hardTimeoutMs: 7200000,
     completionTimeoutMs: 7200000,
     contextThreshold: 100000,
-    goalBudget: 10000000,
+    maxHandoffs: 10,
     codex: { transport: "app-server", auth: "chatgpt", provider: "openai", profile: "release", endpoint: "ws://127.0.0.1:4500", authTokenEnv: "AFK_CODEX_TOKEN", startupTimeoutMs: 30000 },
     canvasNodes: [],
     templateName: undefined,

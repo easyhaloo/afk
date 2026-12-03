@@ -3,7 +3,7 @@ import type { AgentProviderRegistry } from '../../domain/agents/registry.js';
 import type { SandboxProviderName } from '../../infrastructure/sandbox/types.js';
 import type { BranchStrategyConfig } from '../../domain/branches/types.js';
 import { deriveBacklogBranchName } from '../../domain/backlog/index.js';
-import { getWorkflowConfig, type WorkflowConfig } from '../../infrastructure/config/manager.js';
+import { DEFAULT_MAX_HANDOFFS, getWorkflowConfig, type WorkflowConfig } from '../../infrastructure/config/manager.js';
 import { resolveProjectContext, type ProjectContext } from '../project/context.js';
 import { defaultAgentProviderRegistry, resolveAgentProviderName } from '../../domain/agents/index.js';
 import { DEFAULT_CODEX_CONFIG, resolveCodexRuntime } from '../../domain/agents/codex-runtime.js';
@@ -57,7 +57,6 @@ export interface WorkflowRunRequest {
   idleTimeoutMs: number;
   maxHandoffs: number;
   contextHighTokens: number;
-  maxTotalTokens: number;
   provider: AgentProviderName;
   agentProvider: AgentProviderName;
   sandboxProvider: SandboxProviderName;
@@ -91,7 +90,6 @@ export interface WorkflowRunCliInput {
   idleTimeoutMs?: number;
   maxHandoffs?: number;
   contextHighTokens?: number;
-  maxTotalTokens?: number;
   sandboxProvider?: SandboxProviderName;
   agentProvider?: AgentProviderName;
   provider?: AgentProviderName;
@@ -119,7 +117,7 @@ const defaults = {
   completionTimeoutMs: 7_200_000,
   idleTimeoutMs: 1_800_000,
   contextHighTokens: 100_000,
-  goalBudget: 10_000_000,
+  maxHandoffs: DEFAULT_MAX_HANDOFFS,
   sandboxProvider: 'local' as SandboxProviderName,
   agentProvider: 'claude-code' as AgentProviderName,
   executionMode: 'interactive' as ExecutionMode,
@@ -159,7 +157,6 @@ export function resolveWorkflowRequest(
   const backlogId = input.backlogId?.trim();
   if (!backlogId) throw new Error('backlogId is required');
   validateObservationIdentity(input);
-  const budget = input.maxTotalTokens ?? config.goalBudget ?? defaults.goalBudget;
   const agentProvider = resolveAgentProviderName(
     input.agentProvider ?? input.provider ?? config.agentDefault ?? defaults.agentProvider,
     agentProviderRegistry,
@@ -194,9 +191,8 @@ export function resolveWorkflowRequest(
     hardTimeoutMs: input.hardTimeoutMs ?? config.workflowHardTimeout ?? defaults.hardTimeoutMs,
     completionTimeoutMs: input.completionTimeoutMs ?? config.completionTimeout ?? defaults.completionTimeoutMs,
     idleTimeoutMs: input.idleTimeoutMs ?? config.idleTimeout ?? defaults.idleTimeoutMs,
-    maxHandoffs: input.maxHandoffs ?? Math.min(Math.ceil(budget / 1_000_000), 20),
+    maxHandoffs: input.maxHandoffs ?? config.maxHandoffs ?? defaults.maxHandoffs,
     contextHighTokens: input.contextHighTokens ?? config.contextThreshold ?? defaults.contextHighTokens,
-    maxTotalTokens: budget,
     provider: agentProvider,
     agentProvider,
     sandboxProvider: input.sandboxProvider ?? defaults.sandboxProvider,

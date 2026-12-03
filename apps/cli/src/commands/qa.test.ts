@@ -7,7 +7,7 @@ import { assembleProviders } from '@afk/runtime/infrastructure/provider/assembly
 import { QARunner } from '@afk/runtime/application/runners/qa-runner';
 import type { AgentProvider } from '@afk/runtime/domain/agents/index';
 import { registerQACommands } from './qa.js';
-import { handleCommandError } from '../output.js';
+import { detail, handleCommandError } from '../output.js';
 
 vi.mock('@afk/runtime/plugin-sdk', async importOriginal => ({
   ...await importOriginal<typeof import('@afk/runtime/plugin-sdk')>(), createDefaultPluginRuntime: vi.fn(),
@@ -94,6 +94,20 @@ describe('QA plugin execution', () => {
     expect(QARunner).not.toHaveBeenCalled();
     expect(plugins.dispose).toHaveBeenCalledOnce();
     expect(vi.mocked(plugins.dispose).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(handleCommandError).mock.invocationCallOrder[0]);
+  });
+
+  it('forwards explicit QA recovery and execution limits for blocked items', async () => {
+    vi.mocked(assembleProviders).mockResolvedValueOnce({
+      management: { backlog: { get: async () => ({ id: '42', state: 'blocked', executionMode: 'hitl' }) } },
+    } as never);
+    const processItem = vi.fn().mockResolvedValue({ success: true, executionId: 'qa-42-runtime' });
+    vi.mocked(QARunner).mockImplementationOnce(() => ({ process: processItem }) as never);
+    await invoke('--agent', agent.name, '--resume', '--resume-from-run', 'legacy-qa-run', '--context-high', '150000', '--max-handoffs', '4');
+    expect(QARunner).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+      contextHighTokens: 150_000, maxHandoffs: 4,
+    }));
+    expect(processItem).toHaveBeenCalledWith('42', { resume: true, resumeFromRun: 'legacy-qa-run', signal: expect.any(AbortSignal) });
+    expect(detail).toHaveBeenCalledWith('Execution ID: qa-42-runtime');
   });
 
   it('rejects unknown agents rather than using a static fallback', async () => {

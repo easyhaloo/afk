@@ -17,7 +17,7 @@
  * gets the runtime that belongs to it.
  */
 import type { AgentProviderName, AgentRuntimeSelection } from './types.js';
-import { DEFAULT_CODEX_CONFIG, resolveCodexRuntime, type CodexConfig } from './codex-runtime.js';
+import { DEFAULT_CODEX_CONFIG, resolveCodexRuntime, type CodexConfig, type CodexRuntimeOverrides } from './codex-runtime.js';
 
 export interface RuntimeForProviderInput {
   /** The provider the step will actually run with. */
@@ -26,6 +26,8 @@ export interface RuntimeForProviderInput {
   runtime?: AgentRuntimeSelection;
   /** AFK's Codex configuration, used when a step runs Codex. */
   codex?: CodexConfig;
+  codexOverrides?: CodexRuntimeOverrides;
+  preferLiveHandoff?: boolean;
 }
 
 /**
@@ -43,10 +45,10 @@ export interface RuntimeForProviderInput {
 export function resolveRuntimeForProvider(input: RuntimeForProviderInput): AgentRuntimeSelection | undefined {
   const { provider, runtime } = input;
   if (provider !== 'codex') return undefined;
-  if (runtime?.kind === 'codex') return runtime;
+  if (runtime?.kind === 'codex' && !input.codexOverrides) return runtime;
   const configured = input.codex ?? {
     ...DEFAULT_CODEX_CONFIG,
     appServer: { ...DEFAULT_CODEX_CONFIG.appServer },
   };
-  return resolveCodexRuntime({ cli: {}, config: configured });
+  return resolveCodexRuntime({ cli: input.codexOverrides ?? {}, config: configured, preferLiveHandoff: input.preferLiveHandoff });
 }

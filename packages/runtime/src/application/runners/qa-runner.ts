@@ -211,6 +211,7 @@ export class QARunner {
       provider: this.agentProvider.name,
       runtime: deps.agentRuntime,
       codex: this.config.agents?.codex,
+      preferLiveHandoff: this.executionMode === 'batch' && this.sandboxProvider.name === 'local',
     });
     this.agentRuntime = bound;
     this.runtimeNeedsProbe = bound !== undefined && (bound !== deps.agentRuntime || deps.probeAgentRuntime === true);

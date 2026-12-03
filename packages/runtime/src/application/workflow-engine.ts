@@ -472,6 +472,7 @@ export class WorkflowRunner {
       provider,
       runtime: this.agentRuntime,
       codex: this.config.agents?.codex,
+      preferLiveHandoff: this.executionMode === 'batch' && this.sandboxProvider.name === 'local',
     });
     if (!bound) {
       this.preparedRuntimes.set(provider, undefined);

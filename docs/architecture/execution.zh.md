@@ -191,7 +191,9 @@ revision、写入恢复文档，再等待旧执行完成清理。清理成功后
 
 `--max-handoffs <n>`（`maxHandoffs`／`AFK_MAX_HANDOFFS`，默认 10）限制一个工单可继续交接的次数。未完成时，AFK 保存检查点、停止旧执行，再在同一工单、工作树和阶段开启新的原生会话。`0` 允许首轮和独立阶段执行。没有剩余交接次数时，AFK 保存检查点并把工单置为 `blocked / hitl`。`qa --resume` 恢复中断的 QA 时消耗一次交接。累计 Token 继续按原生会话记录，用于审计和对账。
 
-本地 Claude Code 批处理、接入 AFK 状态行的 Claude Code 交互模式和 Codex app-server 支持实时交接。Codex `exec` 在 turn 结束时上报用量。没有实时用量和输入通道的容器或其他执行器无法在运行中发送提醒。
+独立执行 `afk qa --resume` 时，AFK 在持有工作区所有权锁期间检查交接额度，随后才准备工作树和启动 Agent。派发前预留一次交接，启动失败时保留检查点。功能分支、基线、合并树和验收上下文一致时才复用检查点笔记，输入变化则在同一账本下重新独立审查。受管 QA 在达到上限并保存检查点后，如果检出仍干净且正是 AFK 从已发布引用准备出的版本，就恢复原检出并释放所有权，供另一个 CLI 进程续跑。包含其他工作的检出继续受仓库提供方的清理保护。发布前仍须在已准备的检出上得到新的 QA 判定。仓库生命周期处理器可在 `before-agent` 阶段为合并后的 QA 工作树准备锁定依赖。
+
+本地 Claude Code 批处理、接入 AFK 状态行的 Claude Code 交互模式和 Codex app-server 支持实时交接。本地 Codex 批处理（含独立 QA）在未配置 endpoint 或 Codex profile 时，`auto` 通过现有 Codex CLI 启动 stdio app-server。已配置的 endpoint 优先。显式 `exec` 及未配置 endpoint 的 profile 运行在 turn 结束时上报用量，无法发送会话内提醒。交互式 tmux 和容器执行沿用原有传输选择。`run` 和 `execute` 可用 `--execution-mode batch` 启用本地批处理交接。
 
 ### 失败诊断
 

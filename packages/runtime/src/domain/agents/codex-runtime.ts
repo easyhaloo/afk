@@ -46,19 +46,20 @@ export function resolveCodexRuntime(input: {
   cli: CodexRuntimeOverrides;
   config: CodexConfig;
   host?: CodexHostDiagnostics;
+  preferLiveHandoff?: boolean;
 }): CodexRuntimeSelection {
   const configuredTransport = input.cli.transport ?? input.config.transport;
   const configuredAuth = input.cli.auth ?? input.config.auth;
   const configuredProvider = input.cli.provider ?? input.config.provider;
   const endpoint = input.cli.endpoint ?? input.config.appServer.endpoint;
+  const profile = input.cli.profile ?? input.config.profile;
   const transport = configuredTransport === 'auto'
-    ? (endpoint ? 'app-server' : 'exec')
+    ? (endpoint || (input.preferLiveHandoff && !profile) ? 'app-server' : 'exec')
     : configuredTransport;
   const auth = configuredAuth === 'auto' ? (input.host?.auth ?? 'unknown') : configuredAuth;
   const provider = configuredProvider === 'auto'
     ? (input.host?.provider ?? 'auto')
     : configuredProvider;
-  const profile = input.cli.profile ?? input.config.profile;
 
   assertTransport(configuredTransport);
   assertAuth(configuredAuth);

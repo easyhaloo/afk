@@ -51,11 +51,16 @@ describe('resolveCodexRuntime', () => {
     });
   });
 
-  it('selects app-server automatically only for an explicit endpoint', () => {
+  it('uses a configured endpoint even without a live handoff preference', () => {
     expect(resolveCodexRuntime({
       cli: {},
       config: config({ appServer: { endpoint: 'unix:///tmp/codex.sock', startupTimeoutMs: 10_000 } }),
     })).toMatchObject({ transport: 'app-server', endpoint: 'unix:///tmp/codex.sock' });
+  });
+
+  it('preserves an explicit configured exec selection for local batch', () => {
+    expect(resolveCodexRuntime({ cli: {}, config: config({ transport: 'exec' }), preferLiveHandoff: true }))
+      .toMatchObject({ transport: 'exec' });
   });
 
   it('uses redacted host diagnostics only for auto auth and provider', () => {

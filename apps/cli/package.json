@@ -1,6 +1,6 @@
 {
   "name": "afk",
-  "version": "0.2.256",
+  "version": "0.2.257",
   "description": "Away From Keyboard — autonomous development workflow CLI + Skills system",
   "type": "module",
   "bin": {

@@ -122,6 +122,59 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   }
 }, 45_000);
 
+it('steers local Codex QA at the token threshold with the default transport', async () => {
+  const installation = resolveE2eRuntime(entry, process.env.AFK_E2E_RUNTIME_ROOT);
+  const binary = installation.mode === 'installed'
+    ? installation.binary : await realpath(new URL('../../apps/cli/dist/index.js', import.meta.url));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'afk-codex-live-qa-')));
+  const server = await startRepositoryServer(root, undefined, 'stage::qa');
+  try {
+    const { git, repositories, startCli, workItemId, manifest } = await prepareRepositoryRun(root, server.host, binary);
+    for (const { name, config } of repositories) {
+      await git('-C', config.path, 'switch', '-c', branch);
+      await writeFile(join(config.path, 'shared.txt'), `applied ${name}\n`);
+      await git('-C', config.path, 'commit', '-qam', `apply ${name}`);
+      await git('-C', config.path, 'push', config.remoteUrl, branch);
+    }
+    const steerMarker = join(root, 'codex-steer');
+    await writeFile(join(root, 'bin', 'codex'), `#!${process.execPath}
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert.deepEqual(process.argv.slice(2, 5), ['app-server','--listen','stdio://']);
+const emit = message => console.log(JSON.stringify({jsonrpc:'2.0',...message}));
+const reply = (id, result = {}) => emit({id,result});
+const notify = (method, params) => emit({method,params:{threadId:'qa-codex',turnId:'turn-1',...params}});
+const complete = () => notify('turn/completed',{turn:{id:'turn-1',status:'completed'}});
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+  const {id, method, params} = JSON.parse(line);
+  if (method === 'initialize') reply(id);
+  if (method === 'thread/start') reply(id,{thread:{id:'qa-codex'}});
+  if (method === 'turn/start') {
+    reply(id,{turn:{id:'turn-1'}});
+    if (params.input[0].text.startsWith('Reply with READY.')) return complete();
+    notify('thread/tokenUsage/updated',{tokenUsage:{total:{inputTokens:10,outputTokens:2,totalTokens:12}}});
+  }
+  if (method === 'turn/steer') {
+    assert.equal(params.expectedTurnId,'turn-1');
+    assert.match(params.input[0].text,/save current progress/);
+    fs.writeFileSync(${JSON.stringify(steerMarker)}, 'received');
+    reply(id,{turnId:'turn-1'});
+    notify('item/completed',{item:{type:'agentMessage',text:'<handoff_ready>Check both published branches</handoff_ready>'}});
+    complete();
+  }
+});
+`, { mode: 0o755 });
+    await expect(startCli('qa', '--backlog-id', workItemId, '--execution-manifest', manifest, '--agent', 'codex',
+      '--context-high', '12', '--max-handoffs', '0')).rejects.toMatchObject({
+      code: 1, stdout: expect.stringContaining('work item handoff limit reached'),
+    });
+    expect(await readFile(steerMarker, 'utf8')).toBe('received');
+  } finally {
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 45_000);
+
 it.skipIf(!entry).each(['clean', 'unrelated ignored file'] as const)('enforces the installed multi-repository publication gate with a description: %s', async scenario => {
   const installation = resolveE2eRuntime(entry, process.env.AFK_E2E_RUNTIME_ROOT);
   if (installation.mode !== 'installed') throw new Error('An installed CLI is required');

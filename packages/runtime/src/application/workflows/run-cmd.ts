@@ -13,8 +13,7 @@ import { resolveWorkflowRunRequest } from './run-request.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
 import { TemplateLoader } from '../../domain/templates/loader.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
-import { resolveAgentProviderName } from '../../domain/agents/index.js';
-import { resolveCodexRuntime, type CodexRuntimeOverrides } from '../../domain/agents/codex-runtime.js';
+import type { CodexRuntimeOverrides } from '../../domain/agents/codex-runtime.js';
 import { WorkflowRunner } from '../workflow-engine.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
 import type { StepResult, WorkflowTemplate } from '../../domain/templates/types.js';
@@ -101,18 +100,13 @@ export async function runWorkflowCli(opts: RunWorkflowCliOpts): Promise<RunWorkf
   const template = await new TemplateLoader({ getPluginTemplate: name => opts.plugins?.getTemplate(name) }).load(templateName);
   if (template.purpose === 'learning') return runLearningTemplate(opts, cfg, template);
   const agentProviderRegistry = opts.agentProviderRegistry ?? opts.plugins?.getAgentProviderRegistry();
-  const { agentRuntimeOverrides, ...options } = opts;
-  if (agentRuntimeOverrides) {
-    const provider = resolveAgentProviderName(opts.agentProvider ?? cfg.agentDefault, agentProviderRegistry);
-    options.agentRuntime = provider === 'codex' ? resolveCodexRuntime({ cli: agentRuntimeOverrides, config: cfg.agents.codex }) : { kind: 'default' };
-  }
   const request = await resolveWorkflowRunRequest(
-    options,
+    opts,
     cfg,
     agentProviderRegistry ? { agentProviderRegistry } : undefined,
   );
   if (!request.workItemId) throw new Error('run requires a canonical work item identity');
-  const { plugins, signal, agentProviderRegistry: _registry, ...runOptions } = options;
+  const { plugins, signal, agentProviderRegistry: _registry, ...runOptions } = opts;
   const executionInput = {
     workItemId: request.workItemId, executionId: opts.session,
     manifestPath: opts.executionManifestPath, template: opts.template, project: opts.projectName,

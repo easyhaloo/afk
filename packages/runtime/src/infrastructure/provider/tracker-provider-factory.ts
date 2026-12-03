@@ -339,6 +339,7 @@ function createGitHubProviderCatalog(token: string): ProviderCatalog {
         id: project.id,
         fullName: project.full_name,
         name: project.name,
+        disabled: project.disabled,
         defaultBranch: project.default_branch,
         webUrl: project.html_url,
       }));

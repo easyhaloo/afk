@@ -26,6 +26,20 @@ describe('provider catalogs', () => {
     expect(listIssuesPage).toHaveBeenCalledTimes(2);
   });
 
+  it('continues pagination past a full page of disabled GitHub repositories', async () => {
+    const listProjectsPage = vi.fn(async (page: number) => page === 1 ? [
+      { id: 1, fullName: 'acme/disabled', name: 'disabled', disabled: true },
+    ] : page === 2 ? [
+      { id: 2, fullName: 'acme/available', name: 'available', disabled: false },
+    ] : []);
+    const catalog = new GitHubProviderCatalog({ listProjectsPage, listIssuesPage: vi.fn() }, 1);
+
+    const projects = await catalog.listProjects();
+
+    expect(projects.map(project => project.projectKey)).toEqual(['acme/available']);
+    expect(listProjectsPage.mock.calls).toEqual([[1, 1], [2, 1], [3, 1]]);
+  });
+
   it('enumerates membership projects and issues for an enterprise GitLab host', async () => {
     const listProjectsPage = vi.fn(async (page: number) => page === 1 ? [
       { id: 21, pathWithNamespace: 'platform/api', name: 'api', defaultBranch: 'main', webUrl: 'https://gitlab.corp/platform/api' },

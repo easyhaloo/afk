@@ -17,10 +17,16 @@ import { createGlobalWorkItemCatalogs, createGeelibChangesTracker, createTracker
 import type { ProviderCatalog } from '../../domain/work-item/provider-types.js';
 import { toGlobalWorkItem } from '../../domain/work-item/metadata.js';
 import { readWorkItemById } from './inventory.js';
+import { createCrossProjectBacklogGraphSource } from './backlog-graph.js';
+import type { TrackerProvider } from '../../domain/tracker/types.js';
 
-const { listForRepo, getRepo, getIssue } = vi.hoisted(() => ({ listForRepo: vi.fn(), getRepo: vi.fn(), getIssue: vi.fn() }));
+const { listForRepo, getRepo, getIssue, listForAuthenticatedUser } = vi.hoisted(() => ({
+  listForRepo: vi.fn(), getRepo: vi.fn(), getIssue: vi.fn(), listForAuthenticatedUser: vi.fn(),
+}));
 vi.mock('@octokit/rest', () => ({
-  Octokit: vi.fn(function () { return { repos: { get: getRepo }, issues: { listForRepo, get: getIssue } }; }),
+  Octokit: vi.fn(function () {
+    return { repos: { get: getRepo, listForAuthenticatedUser }, issues: { listForRepo, get: getIssue } };
+  }),
 }));
 vi.mock('../gitlab/glab-config.js', async importOriginal => ({
   ...await importOriginal<typeof import('../gitlab/glab-config.js')>(),
@@ -31,6 +37,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   listForRepo.mockReset();
+  listForAuthenticatedUser.mockReset();
   getRepo.mockReset();
   getIssue.mockReset();
 });
@@ -52,6 +59,30 @@ describe('global provider catalog factory', () => {
 
     getIssue.mockResolvedValue({ data: { number: 7, pull_request: {} } });
     await expect(readWorkItemById('github:acme/api#7', createGlobalWorkItemCatalogs('github'))).rejects.toThrow('is a pull request');
+  });
+
+  it('finds cross-repository children after a disabled repository in the GitHub inventory', async () => {
+    vi.stubEnv('GITHUB_TOKEN', 'test-token');
+    listForAuthenticatedUser.mockResolvedValue({ data: [
+      { id: 1, full_name: 'acme/disabled', name: 'disabled', disabled: true },
+      { id: 2, full_name: 'acme/child', name: 'child', disabled: false },
+    ] });
+    const trackerFor = vi.fn(async (project: { projectKey: string }) => {
+      if (project.projectKey === 'acme/disabled') throw new Error('Repository access blocked');
+      const tracker: Pick<TrackerProvider, 'listIssues'> = {
+        async listIssues() {
+          return [{ id: 7, platform: 'github', title: 'Child', description: '',
+            labels: ['parent::github:acme/parent#1'], state: 'opened', url: 'https://example.test/7',
+            projectId: project.projectKey }];
+        },
+      };
+      return tracker as TrackerProvider;
+    });
+    const graph = createCrossProjectBacklogGraphSource({ platform: 'github', trackerFor });
+
+    await expect(graph.childrenOf('github:acme/parent#1')).resolves.toMatchObject([{ id: 'github:acme/child#7' }]);
+    expect(trackerFor).toHaveBeenCalledTimes(1);
+    expect(trackerFor).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'acme/child' }));
   });
 
   it('uses the GitLab instance and encoded project path from the canonical work item id', async () => {

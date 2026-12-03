@@ -6,6 +6,7 @@ export interface GitHubCatalogProject {
   id: number;
   fullName: string;
   name: string;
+  disabled?: boolean;
   defaultBranch?: string;
   webUrl?: string;
 }
@@ -37,7 +38,9 @@ export class GitHubProviderCatalog implements ProviderCatalog {
 
   async listProjects(): Promise<CatalogPageResult<ProviderProjectRef>> {
     const projects = await collectPages(page => this.client.listProjectsPage(page, this.perPage), this.perPage);
-    return mapPageResult(projects, project => ({
+    // GitHub includes disabled repositories in the account inventory even
+    // though their issues cannot be read. Filter after collecting all pages.
+    return mapPageResult(projects, project => project.disabled === true ? null : ({
       platform: this.platform,
       projectKey: project.fullName,
       providerProjectId: String(project.id),

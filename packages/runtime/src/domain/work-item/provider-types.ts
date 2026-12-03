@@ -24,6 +24,7 @@ export interface ProviderCatalog {
   getAccountIdentity?: () => Promise<ProviderAccountIdentity>;
   listProjects(): Promise<CatalogPageResult<ProviderProjectRef>>;
   listIssues(project: ProviderProjectRef): Promise<CatalogPageResult<ProviderIssue>>;
+  getWorkItem?(projectPath: string, issueNumber: number): Promise<{ project: ProviderProjectRef; issue: ProviderIssue }>;
 }
 
 export interface ProviderAccountIdentity {

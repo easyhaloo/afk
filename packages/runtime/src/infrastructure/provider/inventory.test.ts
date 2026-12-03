@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectGlobalWorkItemInventory, filterGlobalWorkItemInventory } from './inventory.js';
+import { collectGlobalWorkItemInventory, filterGlobalWorkItemInventory, readWorkItemById } from './inventory.js';
 import type { ProviderCatalog, ProviderIssue } from '../../domain/work-item/provider-types.js';
 
 function catalog(
@@ -19,6 +19,36 @@ function catalog(
     }),
   };
 }
+
+describe('readWorkItemById', () => {
+  it('only calls the direct lookup on the GitLab instance named by the work item', async () => {
+    const other = catalog('gitlab', 'gitlab.com', [], {});
+    other.getWorkItem = vi.fn();
+    const target = catalog('gitlab', 'gitlab.example.com', [], {});
+    target.getWorkItem = vi.fn(async () => ({
+      project: { platform: 'gitlab' as const, projectKey: 'gitlab.example.com/acme/team/api', name: 'api' },
+      issue: { issueNumber: 9, title: 'API', labels: [], state: 'opened' as const },
+    }));
+
+    await expect(readWorkItemById('gitlab:gitlab.example.com/acme/team/api#9', [other, target]))
+      .resolves.toMatchObject({ id: 'gitlab:gitlab.example.com/acme/team/api#9' });
+    expect(target.getWorkItem).toHaveBeenCalledTimes(1);
+    expect(target.getWorkItem).toHaveBeenCalledWith('acme/team/api', 9);
+    expect(other.getWorkItem).not.toHaveBeenCalled();
+    expect(other.listProjects).not.toHaveBeenCalled();
+    expect(target.listProjects).not.toHaveBeenCalled();
+  });
+
+  it('preserves direct provider errors without scanning project inventories', async () => {
+    const target = catalog('github', 'github.com', [], {});
+    const failure = new Error('HTTP 403');
+    target.getWorkItem = vi.fn().mockRejectedValue(failure);
+
+    await expect(readWorkItemById('github:acme/api#9', [target])).rejects.toBe(failure);
+    expect(target.listProjects).not.toHaveBeenCalled();
+    expect(target.listIssues).not.toHaveBeenCalled();
+  });
+});
 
 describe('global work item inventory', () => {
   it('keeps identical issue numbers distinct across projects', async () => {

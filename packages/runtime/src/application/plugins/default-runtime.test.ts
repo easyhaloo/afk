@@ -707,6 +707,16 @@ describe('createDefaultPluginRuntime', () => {
     await lifecycle.run('cleanup', execution);
     await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' });
   });
+  it('preserves a pre-existing plugin context through preparation and cleanup', async () => {
+    const { workspaceRoot, context, lifecycle } = await fixture({ integrations: { contexts: [{ provider: 'context.code', query: { scope: 'widget.ts', prompt: 'widget' } }] } });
+    await writeFile(join(workspaceRoot, 'widget.ts'), 'widget');
+    await mkdir(join(workspaceRoot, '.afk'));
+    const output = join(workspaceRoot, '.afk', 'plugin-context.md');
+    await writeFile(output, 'user context');
+    await expect(lifecycle.run('before-agent', context)).rejects.toMatchObject({ code: 'EEXIST' });
+    await lifecycle.run('cleanup', context);
+    expect(await readFile(output, 'utf8')).toBe('user context');
+  });
   it('blocks publishing generated secrets from the actual worktree rather than scanning the source checkout', async () => {
     const { lifecycle, context, homeDir } = await fixture({ integrations: { policies: [{ provider: 'secret-scan', input: { action: 'publish' } }] } });
     const worktreePath = join(homeDir, 'execution');

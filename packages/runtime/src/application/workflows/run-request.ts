@@ -6,7 +6,8 @@ import { deriveBacklogBranchName } from '../../domain/backlog/index.js';
 import { DEFAULT_MAX_HANDOFFS, getWorkflowConfig, type WorkflowConfig } from '../../infrastructure/config/manager.js';
 import { resolveProjectContext, type ProjectContext } from '../project/context.js';
 import { defaultAgentProviderRegistry, resolveAgentProviderName } from '../../domain/agents/index.js';
-import { DEFAULT_CODEX_CONFIG, resolveCodexRuntime } from '../../domain/agents/codex-runtime.js';
+import type { CodexRuntimeOverrides } from '../../domain/agents/codex-runtime.js';
+import { resolveRuntimeForProvider } from '../../domain/agents/runtime-binding.js';
 import {
   readExecutionManifest,
   type ReadExecutionManifestDependencies,
@@ -95,6 +96,7 @@ export interface WorkflowRunCliInput {
   provider?: AgentProviderName;
   executionMode?: ExecutionMode | string;
   agentRuntime?: AgentRuntimeSelection;
+  agentRuntimeOverrides?: CodexRuntimeOverrides;
   agentProviderRegistry?: AgentProviderRegistry;
   branchStrategy?: BranchStrategyConfig;
   executionManifestPath?: string;
@@ -166,6 +168,8 @@ export function resolveWorkflowRequest(
     projectName: input.projectName,
     originalCwd: process.cwd(),
   };
+  const mode = executionMode(input.executionMode);
+  const sandboxProvider = input.sandboxProvider ?? defaults.sandboxProvider;
   return {
     backlogId,
     workItemId: input.workItemId,
@@ -195,25 +199,18 @@ export function resolveWorkflowRequest(
     contextHighTokens: input.contextHighTokens ?? config.contextThreshold ?? defaults.contextHighTokens,
     provider: agentProvider,
     agentProvider,
-    sandboxProvider: input.sandboxProvider ?? defaults.sandboxProvider,
-    executionMode: executionMode(input.executionMode),
-    agentRuntime: agentProvider === 'codex'
-      ? (input.agentRuntime?.kind === 'codex' ? input.agentRuntime : resolveDefaultCodexRuntime(config))
-      : { kind: 'default' },
+    sandboxProvider,
+    executionMode: mode,
+    agentRuntime: resolveRuntimeForProvider({
+      provider: agentProvider, runtime: input.agentRuntime, codex: config.agents?.codex,
+      codexOverrides: input.agentRuntimeOverrides, preferLiveHandoff: mode === 'batch' && sandboxProvider === 'local',
+    }) ?? { kind: 'default' },
     branchStrategy: deriveBranchStrategy(backlogId, input.branchStrategy),
     repositories: input.repositories,
     ext: input.ext,
     extParams: input.extParams,
     template: input.template ?? config.template,
   };
-}
-
-function resolveDefaultCodexRuntime(config: Partial<WorkflowConfig>): AgentRuntimeSelection {
-  const configured = config.agents?.codex ?? {
-    ...DEFAULT_CODEX_CONFIG,
-    appServer: { ...DEFAULT_CODEX_CONFIG.appServer },
-  };
-  return resolveCodexRuntime({ cli: {}, config: configured });
 }
 
 export async function resolveWorkflowRunRequest(

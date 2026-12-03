@@ -33,6 +33,18 @@ function tracker(issue: any): TrackerProvider {
 }
 
 describe('TrackerBacklogProvider', () => {
+  it('reads verification state even when the provider cannot list change requests', async () => {
+    const t = tracker({ id: 7, labels: ['stage::qa', 'mode::afk'], state: 'opened' });
+    const listChanges = vi.fn(async () => { throw new Error('change request endpoint unavailable'); });
+    t.listMRs = listChanges;
+    const provider = new TrackerBacklogProvider(t);
+
+    await expect(provider.get('7')).resolves.toMatchObject({
+      state: 'verification', branchName: 'afk/backlog-7', executionMode: 'afk',
+    });
+    expect(listChanges).not.toHaveBeenCalled();
+  });
+
   it('plans the same creation through every provider wrapper', async () => {
     const t = tracker({ id: 7, platform: 'github', projectId: 'org/repo', labels: [], state: 'opened' });
     const expected = ['stage::ready-for-issues', 'mode::afk', 'parent::7'];
@@ -685,6 +697,25 @@ describe('TrackerBacklogProvider', () => {
 
     await expect(provider.isRunnable(await provider.get('10'))).resolves.toBe(false);
     expect(onGraphError).toHaveBeenCalled();
+  });
+
+  it('reuses a slow graph read during claim, then expires it from completion', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      const issue = { id: 42, title: 'Work', description: '', labels: ['stage::ready-for-issues', 'mode::afk'], state: 'opened', url: '', projectId: 'org/repo' };
+      const graph = { childrenOf: vi.fn(async () => { now.mockReturnValue(32_000); return []; }) };
+      const atomicClaim = vi.fn(async () => { issue.labels = ['stage::afk-in-progress', 'mode::afk']; return true; });
+      const provider = new TrackerBacklogProvider(tracker(issue), { atomicClaim, graph, graphTtlMs: 30_000 });
+
+      await expect(provider.isRunnable(await provider.get('42'))).resolves.toBe(true);
+      await expect(provider.claim('42', 'worker')).resolves.toMatchObject({ item: { state: 'in_progress' } });
+      expect(graph.childrenOf).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(62_000);
+      await provider.isRunnable(await provider.get('42'));
+      expect(graph.childrenOf).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('maps a closed issue without workflow labels to done for dependency checks', async () => {

@@ -13,6 +13,7 @@ import type { BacklogGraphSource } from '../../domain/backlog/graph.js';
 import type { BacklogItem } from '../../domain/backlog/index.js';
 import { BACKLOG_RELATION_PREFIX } from '../../domain/backlog/metadata-codec.js';
 import { projectBacklogItem } from '../../domain/backlog/projection.js';
+import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import type { ProviderProjectRef } from '../../domain/work-item/types.js';
 import type { TrackerProvider } from '../../domain/tracker/types.js';
 import {
@@ -36,14 +37,6 @@ async function defaultTrackerFor(project: ProviderProjectRef): Promise<TrackerPr
   const projectId = project.providerProjectId
     ?? (prefix && project.projectKey.startsWith(prefix) ? project.projectKey.slice(prefix.length) : project.projectKey);
   return createGitLabTracker(projectId, undefined, host);
-}
-
-/**
- * The issue number a canonical identity ends in.
- */
-function issueNumberOf(id: string): number | undefined {
-  const match = /#([1-9]\d*)$/.exec(id);
-  return match ? Number(match[1]) : undefined;
 }
 
 /**
@@ -76,18 +69,14 @@ export function createCrossProjectBacklogGraphSource(options: CrossProjectBacklo
 
   return {
     async childrenOf(id: string): Promise<BacklogItem[]> {
-      // A relation label is either the canonical identity of the parent or,
-      // when the parent lives in the same project, its issue number. The short
-      // form only means something inside the project it is read in, so it is
-      // queried per project and the decoded identity decides which candidate
-      // really points here.
-      const labels = [`${BACKLOG_RELATION_PREFIX.parent}${id}`];
-      const issueNumber = issueNumberOf(id);
-      if (issueNumber !== undefined) labels.push(`${BACKLOG_RELATION_PREFIX.parent}${issueNumber}`);
-
+      const parent = parseWorkItemId(id);
       const children: BacklogItem[] = [];
       const seen = new Set<string>();
       for (const project of await projects()) {
+        const labels = [`${BACKLOG_RELATION_PREFIX.parent}${parent.id}`];
+        if (project.platform === parent.platform && project.projectKey === parent.projectKey) {
+          labels.push(`${BACKLOG_RELATION_PREFIX.parent}${parent.issueNumber}`);
+        }
         const tracker = await trackerFor(project);
         // The providers filter labels with AND semantics, so each form of the
         // label needs its own query.

@@ -27,6 +27,8 @@ export interface BranchCommitResult {
  */
 export interface BaselineMergeResult {
   merged: boolean;
+  /** Restore the original checkout if the clean revision prepared by AFK is still current. */
+  restorePreparedCheckout?: (checkout: { branch: string; commit: string }, verifiedCommit: string) => Promise<void>;
   /** Exact remote tips and merged tree, when the provider can attest to them. */
   inputs?: { baseline: string; feature: string; tree: string };
   /**
@@ -41,7 +43,7 @@ export interface BranchProvider {
   /** Create an isolated, disposable verification worktree from the base branch. */
   createVerificationWorktree(item: BacklogItem, baseBranch: string): Promise<BranchHandle>;
   preparePush?(branchName: string, worktreePath: string): Promise<string>;
-  verificationRevision(worktreePath: string, branchName: string, ownedContextPath?: string): Promise<string>;
+  verificationRevision(worktreePath: string, branchName: string, ownedContextPaths?: readonly string[]): Promise<string>;
   push(branchName: string, worktreePath: string, commitSha?: string): Promise<void>;
   commit(worktreePath: string, message: string): Promise<BranchCommitResult>;
   cleanup(worktreePath: string, options?: { preserve?: boolean }): Promise<void>;

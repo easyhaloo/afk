@@ -2,10 +2,9 @@ import { Command, InvalidArgumentError } from 'commander';
 import { success, warning, detail } from '../output.js';
 import { runWorkflowCli } from '@afk/runtime/application/workflows/run-cmd';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
-import type { CodexRuntimeOverrides } from '@afk/runtime/domain/agents/codex-runtime';
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import type { CommandRegistrationContext } from '../command-registry.js';
-import { addAgentRuntimeOptions } from './agent-runtime-options.js';
+import { addAgentRuntimeOptions, readAgentRuntimeOverrides } from './agent-runtime-options.js';
 import { addWorkItemBudgetOptions } from './work-item-budget-options.js';
 import { withExecutionSignals } from './execution-signals.js';
 
@@ -40,14 +39,7 @@ export function registerRunCommands(program: Command, composition: CommandRegist
       try {
         const plugins = composition.pluginRuntime ?? (ownedRuntime = await createDefaultPluginRuntime());
         const cfg = getWorkflowConfig();
-        const agentRuntimeOverrides: CodexRuntimeOverrides = {
-          transport: options.agentTransport,
-          auth: options.agentAuth,
-          provider: options.agentProvider,
-          profile: options.agentProfile,
-          endpoint: options.agentAppServer,
-          authTokenEnv: options.agentAppServerAuthEnv,
-        };
+        const agentRuntimeOverrides = readAgentRuntimeOverrides(options);
         const result = await runWorkflowCli({
           backlogId: options.backlogId,
           signal,
@@ -64,8 +56,7 @@ export function registerRunCommands(program: Command, composition: CommandRegist
           extParams: options.extParam,
           sandboxProvider: options.sandbox,
           agentProvider: options.agent,
-          ...(Object.values(agentRuntimeOverrides).some(value => value !== undefined)
-            ? { agentRuntimeOverrides } : {}),
+          ...(agentRuntimeOverrides ? { agentRuntimeOverrides } : {}),
           plugins,
           executionMode: options.executionMode,
           template: options.template,

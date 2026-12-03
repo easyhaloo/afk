@@ -6,7 +6,7 @@ import { getWorkflowConfig, repositoryExecutionDefaults } from '@afk/runtime/inf
 import { resolveAgentProviderName } from '@afk/runtime/domain/agents/index';
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import { WorktreeManager } from '@afk/runtime/infrastructure/git/worktree';
-import { addAgentRuntimeOptions, resolveAgentRuntimeOptions } from './agent-runtime-options.js';
+import { addAgentRuntimeOptions, readAgentRuntimeOverrides } from './agent-runtime-options.js';
 import { resolveWorkflowRunRequest, parseExecutionPlan } from '@afk/runtime/execution';
 import { resolveParentPrdBaseline, resolvePrdExecutionPlan } from '@afk/runtime/domain/backlog/prd-baseline';
 import type { CommandRegistrationContext } from '../command-registry.js';
@@ -42,10 +42,9 @@ export function registerQACommands(program: Command, composition: CommandRegistr
           plugins = composition.pluginRuntime ?? await createDefaultPluginRuntime({ warn: message => warning(message) });
           const agentProviderRegistry = plugins.getAgentProviderRegistry();
           const agentProviderName = resolveAgentProviderName(options.agent ?? config.agentDefault, agentProviderRegistry);
-          const agentRuntime = resolveAgentRuntimeOptions(agentProviderName, config, options);
           const request = await resolveWorkflowRunRequest({
             backlogId: options.backlogId, projectName: options.project, executionManifestPath: options.executionManifest,
-            agentProvider: agentProviderName, executionMode: options.mode,
+            agentProvider: agentProviderName, executionMode: options.mode, agentRuntimeOverrides: readAgentRuntimeOverrides(options),
           }, config, { agentProviderRegistry });
           const { management: providers } = await assembleProviders({ workItemId: request.workItemId,
             projectId: request.trackerProjectId, projectKey: request.trackerProjectKey,
@@ -65,7 +64,7 @@ export function registerQACommands(program: Command, composition: CommandRegistr
             prdBaseline,
             fallback: repositoryExecutionDefaults(config, request.trackerProjectKey, request.repoRoot),
           });
-          const runner = new QARunner(providers, config, { executionMode: options.mode, plugins, agentProviderRegistry, agentRuntime,
+          const runner = new QARunner(providers, config, { executionMode: options.mode, plugins, agentProviderRegistry, agentRuntime: request.agentRuntime,
             probeAgentRuntime: true, contextHighTokens: options.contextHigh, maxHandoffs: options.maxHandoffs,
             agentProvider: agentProviderRegistry.require(request.agentProvider),
             sandboxProvider: plugins.getSandboxProviderRegistry().create(request.sandboxProvider, {

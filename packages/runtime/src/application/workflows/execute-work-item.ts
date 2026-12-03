@@ -10,7 +10,7 @@ import { loadWorkItemExecution, type WorkItemExecution } from '@afk/application'
 import { WorkflowRunner } from '../workflow-engine.js';
 import { QARunner } from '../runners/qa-runner.js';
 import { createGlobalWorkItemCatalogs, createGeelibChangesTracker } from '../../infrastructure/provider/tracker-provider-factory.js';
-import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/inventory.js';
+import { readWorkItemById } from '../../infrastructure/provider/inventory.js';
 import { asManagementProviders, type ProviderBundle, type ManagementProviderBundle } from '../../infrastructure/provider/providers.js';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { parseWorkItemId, encodeWorkItemIdForPath, type BacklogItem } from '../../domain/backlog/index.js';
@@ -34,6 +34,7 @@ import { RepositoryLeases } from '../../infrastructure/git/repository-lease.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
 import type { LifecycleContext } from './lifecycle.js';
 import { WorktreeManager } from '../../infrastructure/git/worktree.js';
+import { createSandboxProvider } from '../../infrastructure/sandbox/index.js';
 import { recordExecutionExperience, recordSuccessfulExperience } from '../learning/runtime.js';
 import { createFailureDiagnostic } from './failure-diagnostic.js';
 import type { WorkflowTemplate } from '../../domain/templates/types.js';
@@ -278,28 +279,8 @@ export interface ExecuteWorkItemDependencies {
   lockProbe?: LockProbe;
 }
 
-/**
- * The work items of the item's platform, read once per attempt.
- *
- * The inventory enumerates every project the credentials reach, so reading it
- * twice for one item — once for the item and once for its PRD parent — costs
- * more than the lookup it saves.
- */
-async function loadWorkItemInventory(id: string) {
-  return collectGlobalWorkItemInventory(createGlobalWorkItemCatalogs(parseWorkItemId(id).platform));
-}
-
-function workItemFromInventory(
-  inventory: Awaited<ReturnType<typeof loadWorkItemInventory>>,
-  id: string,
-): GlobalWorkItem {
-  const item = inventory.items.find(candidate => candidate.id === id);
-  if (!item) throw new Error(`work item ${id} is absent from global inventory${inventory.diagnostics.length ? ` (${inventory.diagnostics.map(diagnostic => diagnostic.message).join('; ')})` : ''}`);
-  return item;
-}
-
 async function lookupWorkItem(id: string): Promise<GlobalWorkItem> {
-  return workItemFromInventory(await loadWorkItemInventory(id), id);
+  return readWorkItemById(id, createGlobalWorkItemCatalogs(parseWorkItemId(id).platform));
 }
 
 async function resolveManifest(input: ExecuteWorkItemInput, dependencies: ExecuteWorkItemDependencies, create = true): Promise<ResolvedExecutionManifest> {
@@ -311,11 +292,7 @@ async function resolveManifest(input: ExecuteWorkItemInput, dependencies: Execut
       await lstat(manifestPath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      // The inventory is read once and answers for the item and its parent:
-      // both live on the same platform.
-      const inventory = dependencies.lookupWorkItem ? undefined : await loadWorkItemInventory(workItemId);
-      const lookup = dependencies.lookupWorkItem
-        ?? (async (id: string) => workItemFromInventory(inventory!, id));
+      const lookup = dependencies.lookupWorkItem ?? lookupWorkItem;
       const item = await lookup(workItemId);
       if (item.id !== workItemId || !item.managed || !item.executionEligible) throw new Error(`work item ${workItemId} is not executable`);
       const project = item.project;
@@ -547,7 +524,13 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           request.agentRuntime = await prepareAgentRuntime(request.agentRuntime);
           await record('implementing');
           const implementation = (dependencies.createImplementation ?? ((bundle, workflowConfig, runRequest) =>
-            new WorkflowRunner(bundle, { config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template, agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins) })))(providers, config, request);
+            new WorkflowRunner(bundle, {
+              config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template,
+              agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins),
+              ...(input.runOptions?.agentRuntime === undefined && {
+                agentRuntimeRequest: { mode: runRequest.executionMode, overrides: input.runOptions?.agentRuntimeOverrides },
+              }),
+            })))(providers, config, request);
           const implementationResult = await implementation.run({ ...request, template: input.template ?? request.template, session: executionId,
             purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,
@@ -569,16 +552,20 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             qaPassedRecorded = true;
           };
           const management = asManagementProviders(providers);
-          const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) =>
-            new QARunner(bundle, workflowConfig, {
+          const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) => {
+            const sandboxName = runRequest.sandboxProvider ?? 'local';
+            // Implementation may remove the checkout in which the CLI was invoked.
+            const sandboxDependencies = { worktreeManager: new WorktreeManager(runRequest.workspaceRoot) };
+            const sandboxProvider = dependencies.plugins
+              ? dependencies.plugins.getSandboxProviderRegistry().create(sandboxName, sandboxDependencies)
+              : createSandboxProvider(sandboxName, sandboxDependencies);
+            return new QARunner(bundle, workflowConfig, {
               plugins: dependencies.plugins,
               observation: { context, record: audit },
               onObservationSignal: signal => { qaObservationSignal = signal; },
               agentProviderRegistry,
               agentProvider: agentProviderRegistry.require(runRequest.agentProvider ?? workflowConfig.agentDefault ?? 'claude-code'),
-              sandboxProvider: dependencies.plugins?.getSandboxProviderRegistry().create(runRequest.sandboxProvider ?? 'local', {
-                worktreeManager: new WorktreeManager(),
-              }),
+              sandboxProvider,
               agentRuntime: runRequest.agentRuntime, executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : runRequest.executionMode, projectRoot: runRequest.workspaceRoot,
               contextHighTokens: runRequest.contextHighTokens,
               maxHandoffs: runRequest.maxHandoffs,
@@ -597,7 +584,8 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               onExperienceTarget: context => audit({ kind: 'decision.made', command: 'experience.qa-target',
                 accepted: true, reason: JSON.stringify(context) }),
               onSession: audit,
-            })))(management, config, request);
+            });
+          }))(management, config, request);
           const qaAttempt = input.signal ? qa.process(request.backlogId, { signal: input.signal }) : qa.process(request.backlogId);
           const qaResult = await qaAttempt.catch(async error => {
             await audit({

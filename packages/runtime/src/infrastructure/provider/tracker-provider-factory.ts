@@ -23,8 +23,9 @@ import {
   type GitHubCatalogIssue,
   type GitHubCatalogProject,
 } from './catalogs.js';
-import type { ProviderAccountIdentity, ProviderAccountIdentityFailure, ProviderCatalog } from '../../domain/work-item/provider-types.js';
+import type { ProviderAccountIdentity, ProviderAccountIdentityFailure, ProviderCatalog, ProviderIssue } from '../../domain/work-item/provider-types.js';
 import type { WorkItemPlatform } from '../../domain/work-item/types.js';
+import { canonicalProjectKey } from '../../domain/work-item/identity.js';
 import { normalizeGitLabHost } from '../../shared/gitlab-project.js';
 
 function readGhToken(): string | null {
@@ -338,6 +339,7 @@ function createGitHubProviderCatalog(token: string): ProviderCatalog {
         id: project.id,
         fullName: project.full_name,
         name: project.name,
+        disabled: project.disabled,
         defaultBranch: project.default_branch,
         webUrl: project.html_url,
       }));
@@ -359,6 +361,25 @@ function createGitHubProviderCatalog(token: string): ProviderCatalog {
     },
   });
   return Object.assign(catalog, {
+    getWorkItem: async (projectPath: string, issueNumber: number) => {
+      const [owner, repo] = projectPath.split('/');
+      const [{ data: repository }, { data: issue }] = await Promise.all([
+        client.repos.get({ owner, repo }),
+        client.issues.get({ owner, repo, issue_number: issueNumber }),
+      ]);
+      if (issue.pull_request) throw new Error(`${projectPath}#${issueNumber} is a pull request`);
+      return {
+        project: {
+          platform: 'github' as const, projectKey: repository.full_name, name: repository.name,
+          providerProjectId: String(repository.id), defaultBranch: repository.default_branch, webUrl: repository.html_url,
+        },
+        issue: {
+          issueNumber: issue.number, title: issue.title, description: issue.body ?? undefined,
+          labels: issue.labels.map(label => typeof label === 'string' ? label : label.name ?? ''),
+          state: issue.state === 'closed' ? 'closed' : 'opened', webUrl: issue.html_url, updatedAt: issue.updated_at,
+        } satisfies ProviderIssue,
+      };
+    },
     getAccountIdentity: async (): Promise<ProviderAccountIdentity> => {
       const response = await client.users.getAuthenticated();
       return { platform: 'github', host: 'github.com', accountId: String(response.data.id) };
@@ -397,6 +418,24 @@ function createGitLabProviderCatalog(host: string, url: string, token: string): 
     }))),
   });
   return Object.assign(catalog, {
+    getWorkItem: async (projectPath: string, issueNumber: number) => {
+      const projectEndpoint = `/api/v4/projects/${encodeURIComponent(projectPath)}`;
+      const [project, issue] = await Promise.all([
+        fetchGitLabObject<GitLabProjectResponse>(baseUrl, token, projectEndpoint, {}),
+        fetchGitLabObject<GitLabIssueResponse>(baseUrl, token, `${projectEndpoint}/issues/${issueNumber}`, {}),
+      ]);
+      return {
+        project: {
+          platform: 'gitlab' as const, projectKey: canonicalProjectKey('gitlab', project.path_with_namespace, catalog.scopeKey),
+          providerHost: catalog.scopeKey, providerProjectId: String(project.id), name: project.name,
+          defaultBranch: project.default_branch ?? undefined, webUrl: project.web_url,
+        },
+        issue: {
+          issueNumber: issue.iid, title: issue.title, description: issue.description ?? undefined,
+          labels: issue.labels, state: issue.state, webUrl: issue.web_url, updatedAt: issue.updated_at,
+        } satisfies ProviderIssue,
+      };
+    },
     getAccountIdentity: async (): Promise<ProviderAccountIdentity> => {
       const user = await fetchGitLabObject<GitLabUserResponse>(baseUrl, token, '/api/v4/user', {});
       if (!user || user.id === undefined) throw new Error(`GitLab account identity is unavailable for ${host}`);

@@ -39,17 +39,20 @@ it('allows only the owned untracked QA context while preparing the agent', async
   const { repoPath } = await repository();
   const provider = new GitBranchProvider(repoPath);
   const owned = '.afk/backlog-context-owned.md';
+  const plugin = '.afk/plugin-context.md';
   const git = simpleGit(repoPath);
   const verified = (await git.revparse(['HEAD'])).trim();
   await mkdir(join(repoPath, '.afk'));
   await writeFile(join(repoPath, owned), 'acceptance criteria');
-  await expect(provider.verificationRevision(repoPath, 'main', owned)).resolves.toBe(verified);
+  await writeFile(join(repoPath, plugin), 'plugin context');
+  await expect(provider.verificationRevision(repoPath, 'main', [owned, plugin])).resolves.toBe(verified);
+  await expect(provider.verificationRevision(repoPath, 'main', [owned])).rejects.toThrow(/clean/);
   await expect(provider.verificationRevision(repoPath, 'main')).rejects.toThrow(/clean/);
   await writeFile(join(repoPath, 'unrelated'), 'other work');
-  await expect(provider.verificationRevision(repoPath, 'main', owned)).rejects.toThrow(/clean/);
+  await expect(provider.verificationRevision(repoPath, 'main', [owned, plugin])).rejects.toThrow(/clean/);
   await rm(join(repoPath, 'unrelated'));
   await git.add(owned);
-  await expect(provider.verificationRevision(repoPath, 'main', owned)).rejects.toThrow(/clean/);
+  await expect(provider.verificationRevision(repoPath, 'main', [owned, plugin])).rejects.toThrow(/clean/);
 });
 
 function item(): BacklogItem {
@@ -451,7 +454,8 @@ describe('GitBranchProvider', () => {
     expect(await provider.listUnresolvedConflicts(repoPath)).toEqual(['shared.txt']);
   });
 
-  it('merges the feature branch cleanly when both sides touched other files', async () => {
+  it.each(['clean', 'ignored file', 'later commit', 'hook change'] as const)(
+    'restores only the unchanged automatic QA merge (%s)', async (scenario) => {
     const { repoPath } = await repository();
     const git = simpleGit(repoPath);
     await git.checkoutLocalBranch('afk/backlog-42');
@@ -473,9 +477,13 @@ describe('GitBranchProvider', () => {
     const merge = await provider.mergeFeatureIntoBaseline(repoPath, 'main', 'afk/backlog-42', async () => {
       expect(await readFile(join(repoPath, 'feature.txt'), 'utf8')).toBe('feature\n');
       await writeFile(prepared, 'prepared in the merged tree');
+      if (scenario === 'hook change') {
+        await writeFile(join(repoPath, 'hook-output.txt'), 'keep hook output\n');
+        await git.add('hook-output.txt');
+      }
     });
 
-    expect(merge).toEqual({ merged: true, conflicts: [], inputs: {
+    expect(merge).toMatchObject({ merged: true, conflicts: [], inputs: {
       baseline: (await git.revparse(['HEAD^1'])).trim(),
       feature: (await git.revparse(['HEAD^2'])).trim(),
       tree: (await git.revparse(['HEAD^{tree}'])).trim(),
@@ -483,5 +491,24 @@ describe('GitBranchProvider', () => {
     expect((await git.status()).isClean()).toBe(true);
     expect((await git.revparse(['HEAD^2'])).trim()).toBe((await git.revparse(['origin/afk/backlog-42'])).trim());
     expect(await provider.listUnresolvedConflicts(repoPath)).toEqual([]);
+
+    const original = (await git.revparse(['HEAD^1'])).trim();
+    const verified = (await git.revparse(['HEAD'])).trim();
+    if (scenario === 'hook change') {
+      expect(merge.restorePreparedCheckout).toBeUndefined();
+      expect(await git.raw(['show', 'HEAD:hook-output.txt'])).toBe('keep hook output\n');
+      return;
+    }
+    expect(merge.restorePreparedCheckout).toBeTypeOf('function');
+    if (scenario === 'ignored file') {
+      await writeFile(join(repoPath, '.git', 'info', 'exclude'), 'ignored.txt\n');
+      await writeFile(join(repoPath, 'ignored.txt'), 'preserve\n');
+    } else if (scenario === 'later commit') {
+      await git.raw(['commit', '--allow-empty', '-m', 'new work']);
+    }
+    const current = (await git.revparse(['HEAD'])).trim();
+    await merge.restorePreparedCheckout!({ branch: 'main', commit: original }, verified);
+    expect((await git.revparse(['HEAD'])).trim()).toBe(scenario === 'clean' ? original : current);
+    if (scenario === 'ignored file') expect(await readFile(join(repoPath, 'ignored.txt'), 'utf8')).toBe('preserve\n');
   });
 });

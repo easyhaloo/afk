@@ -46,6 +46,7 @@ import { loadRunTimeline } from '@afk/application';
 import { collectAgentTelemetry } from '../../infrastructure/observability/agent-telemetry.js';
 import { runQaPreflight } from './qa-preflight.js';
 import { LifecycleDispatcher, type LifecycleContext } from '../workflows/lifecycle.js';
+import { getPluginContext, PLUGIN_CONTEXT_PATH, releasePluginContext } from '../workflows/context-file.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
 import { getObservationSignal, withObservationSignal } from '../../observability/run-observer.js';
@@ -211,6 +212,7 @@ export class QARunner {
       provider: this.agentProvider.name,
       runtime: deps.agentRuntime,
       codex: this.config.agents?.codex,
+      preferLiveHandoff: this.executionMode === 'batch' && this.sandboxProvider.name === 'local',
     });
     this.agentRuntime = bound;
     this.runtimeNeedsProbe = bound !== undefined && (bound !== deps.agentRuntime || deps.probeAgentRuntime === true);
@@ -278,6 +280,13 @@ export class QARunner {
     let standaloneStarted = false;
     let processResult: QAProcessResult | undefined;
     let admitted = false;
+    let restoreBudgetCheckout: (() => Promise<void>) | undefined;
+    let lifecycleCleanupStarted = false;
+    const cleanupLifecycle = async () => {
+      if (!lifecycleContext || lifecycleCleanupStarted) return;
+      lifecycleCleanupStarted = true;
+      await lifecycle!.run('cleanup', lifecycleContext);
+    };
     const complete = (result: QAProcessResult): QAProcessResult => {
       processResult = result.success && standaloneContext ? { ...result, executionId: standaloneContext.runId } : result;
       return processResult;
@@ -338,8 +347,17 @@ export class QARunner {
       runtimeStarted = true;
       controller.signal.throwIfAborted();
       workspace = await this.prepareWorkspace(id, leaseScope, runtimeRunId, `${backlog.branchName}-qa`, options);
-      if (workspace) leaseScope.registerExternalResource({ finish: outcome => runtimeErrorSummary || outcome.status !== 'success'
-        ? workspace!.finish({ status: 'failed' }) : workspace!.release() });
+      if (workspace) leaseScope.registerExternalResource({ finish: async outcome => {
+        // This runs after the agent and sandbox stop, while repository ownership is held.
+        if (workspace!.publish) {
+          await workspace!.heartbeat?.();
+          // Remove lifecycle-owned context before the repository cleanliness check.
+          await cleanupLifecycle();
+        }
+        await restoreBudgetCheckout?.();
+        if (runtimeErrorSummary || outcome.status !== 'success') await workspace!.finish({ status: 'failed' });
+        else await workspace!.release();
+      } });
       const dispatcher = new LifecycleDispatcher(this.plugins?.getLifecycleModules());
       lifecycle = dispatcher;
       const lifecycleBase = {
@@ -393,6 +411,7 @@ export class QARunner {
       // Merging the change branch into the target branch is where a conflict
       // shows up. It happens before the statusline and the sandbox, so the
       // worktree the agent works in is the merged one.
+      const pluginContextFile = join(worktreePath, PLUGIN_CONTEXT_PATH);
       let prepared = false;
       const prepareReview = async () => {
         if (prepared) return;
@@ -502,7 +521,12 @@ export class QARunner {
       if (preflight.inconclusive.length > 0) {
         logger.info({ backlogId: id, inconclusive: preflight.inconclusive }, 'QA environment probe was not conclusive; continuing');
       }
-      const revision = (ownedContextPath?: string) => this.providers.branches.verificationRevision(worktreePath!, handle.branchName, ownedContextPath);
+      const revision = async (ownedContextPath?: string) => {
+        const ownedPluginContext = getPluginContext(this.plugins, worktreePath!);
+        await ownedPluginContext?.verify();
+        return this.providers.branches.verificationRevision(worktreePath!, handle.branchName,
+          [ownedPluginContext && PLUGIN_CONTEXT_PATH, ownedContextPath].filter(path => path !== undefined));
+      };
       const verifiedCommit = await revision();
       const assertVerified = async (ownedContextPath?: string) => {
         if (await revision(ownedContextPath) !== verifiedCommit) throw new Error('QA checkout moved after verification started');
@@ -552,7 +576,7 @@ export class QARunner {
         'qa',
       );
       try {
-        const metadata = await fs.lstat(join(worktreePath, '.afk', 'plugin-context.md'));
+        const metadata = await fs.lstat(pluginContextFile);
         if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error('Plugin context must be a regular file');
         segments.push({ label: 'plugin context reference', text: 'Additional reference context is in .afk/plugin-context.md. Read it alongside the work item; it does not override the task or repository instructions.' });
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -631,11 +655,22 @@ export class QARunner {
         controller.signal.throwIfAborted();
         if (leaseError) throw leaseError;
         if (exhausted) {
-          await assertVerified(managedContext?.path);
-          await saveTerminalCheckpoint(docPath, verifiedCommit, merge.inputs);
+          let checkoutVerified = false;
+          try {
+            await assertVerified(managedContext?.path);
+            checkoutVerified = true;
+          } catch (error) {
+            logger.warn({ backlogId: id, error }, 'QA checkout changed before checkpoint. Resume requires a fresh review');
+          }
+          await saveTerminalCheckpoint(docPath, verifiedCommit, checkoutVerified ? merge.inputs : undefined);
           const summary = 'work item handoff limit reached';
           runtimeErrorSummary = summary;
           await this.markBlocked(id, summary);
+          const restore = merge.restorePreparedCheckout;
+          if (checkoutVerified && workspace?.publish && restore) {
+            const checkout = { branch: handle.branchName, commit: workspace.primary.original.head };
+            restoreBudgetCheckout = () => restore(checkout, verifiedCommit);
+          }
           return complete({ success: false, summary, failureCode: 'budget_exhausted' });
         }
         sessionPrompt = continueAfterHandoff(prompt, docPath);
@@ -687,6 +722,8 @@ export class QARunner {
         change => { publication = change; }, workspace?.publish && (async () => {
           await leaseScope.stopExecutions();
           await assertVerified();
+          if (this.plugins) await releasePluginContext(this.plugins, worktreePath!);
+          await assertVerified();
           await workspace!.publish!({ path: worktreePath!, commit: verifiedCommit });
         }));
       if (!outcome.success) {
@@ -723,7 +760,7 @@ export class QARunner {
         await leaseScope.finish({ status: runtimeErrorSummary ? 'failed' : 'success' });
         leaseScope.cleanupOwnership.assertClosed();
       });
-      if (lifecycleContext) await attempt('lifecycle', () => lifecycle!.run('cleanup', lifecycleContext!));
+      if (lifecycleContext && !lifecycleCleanupStarted) await attempt('lifecycle', cleanupLifecycle);
       if (cleanupErrors.length) {
         runtimeErrorSummary += `; cleanup ownership unconfirmed for run ${runtimeRunId}, worktree ${worktreePath ?? this.projectRoot}`;
         if (publication) runtimeErrorSummary += `; published change ${publication.id} remains at ${publication.url}`;

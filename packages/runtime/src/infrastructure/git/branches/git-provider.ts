@@ -80,11 +80,11 @@ export class GitBranchProvider implements BranchProvider {
     return (await git.revparse(['HEAD'])).trim();
   }
 
-  async verificationRevision(worktreePath: string, branchName: string, ownedContextPath?: string): Promise<string> {
+  async verificationRevision(worktreePath: string, branchName: string, ownedContextPaths: readonly string[] = []): Promise<string> {
     const git = simpleGit(worktreePath);
     const head = (await git.revparse(['HEAD'])).trim();
     const status = await git.status(['--untracked-files=all']);
-    const clean = status.isClean() || (ownedContextPath !== undefined && status.files.length === 1 && status.not_added.includes(ownedContextPath));
+    const clean = status.files.every(file => ownedContextPaths.includes(file.path) && file.index === '?' && file.working_dir === '?');
     if (!clean || status.current !== branchName || (await git.revparse(['HEAD'])).trim() !== head) {
       throw new Error(`QA requires a clean, stable checkout of ${branchName}`);
     }
@@ -152,8 +152,18 @@ export class GitBranchProvider implements BranchProvider {
     const featureRef = `origin/${featureBranch}`;
     const featureHead = (await this.revParse(git, featureRef)).trim();
     if (!featureHead) throw new Error(`change branch ${featureRef} is not available on the remote`);
+    const originalHead = (await git.revparse(['HEAD'])).trim();
     const baselineHead = (await git.revparse([baselineRef])).trim();
     const inputs = async () => ({ baseline: baselineHead, feature: featureHead, tree: (await git.revparse(['HEAD^{tree}'])).trim() });
+    const restorePreparedCheckout = (preparedHead: string): NonNullable<BaselineMergeResult['restorePreparedCheckout']> =>
+      async (checkout, verifiedCommit) => {
+        if (checkout.commit !== originalHead || verifiedCommit !== preparedHead || preparedHead === originalHead) return;
+        if (await this.revParse(git, 'MERGE_HEAD')) return;
+        if ((await git.raw(['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'])).trim()) return;
+        if ((await git.raw(['symbolic-ref', '--quiet', 'HEAD'])).trim() !== `refs/heads/${checkout.branch}`) return;
+        if ((await git.revparse(['HEAD'])).trim() !== preparedHead) return;
+        await git.reset(['--keep', originalHead]);
+      };
     await git.reset(['--hard', baselineHead]);
     // The git client decides that a merge failed by reading an English
     // sentence a localized git never prints, so its exit code says nothing
@@ -168,14 +178,24 @@ export class GitBranchProvider implements BranchProvider {
     // A merge in progress means the merge landed and is waiting for its
     // commit.
     if ((await this.revParse(git, 'MERGE_HEAD')).trim()) {
+      const automaticTree = (await git.raw(['write-tree'])).trim();
       await beforeCommit?.();
       await git.raw(['commit', '--no-edit']);
-      return { merged: true, conflicts: [], inputs: await inputs() };
+      const mergedInputs = await inputs();
+      const [mergeCommit, ...parents] = (await git.raw(['rev-list', '--parents', '-n', '1', 'HEAD'])).trim().split(' ');
+      const automatic = mergeCommit && mergedInputs.tree === automaticTree && parents.length === 2
+        && parents[0] === baselineHead && parents[1] === featureHead;
+      return {
+        merged: true, conflicts: [], inputs: mergedInputs,
+        ...(automatic && { restorePreparedCheckout: restorePreparedCheckout(mergeCommit) }),
+      };
     }
     // Without one, the change branch carried nothing the baseline does not
     // have already — which is a clean merge, not a failure.
     const mergeBase = (await git.raw(['merge-base', featureHead, baselineHead]).catch(() => '')).trim();
-    if (mergeBase && mergeBase === featureHead) return { merged: true, conflicts: [], inputs: await inputs() };
+    if (mergeBase && mergeBase === featureHead) {
+      return { merged: true, conflicts: [], inputs: await inputs(), restorePreparedCheckout: restorePreparedCheckout(baselineHead) };
+    }
     throw new Error(`merging ${featureRef} into ${baselineRef} failed`);
   }
 

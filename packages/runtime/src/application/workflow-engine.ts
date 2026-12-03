@@ -7,7 +7,7 @@ import { WorktreeManager } from '../infrastructure/git/index.js';
 import { TmuxClient, createTmuxClient } from '../infrastructure/tmux/index.js';
 import { defaultSandboxProviderRegistry, SandboxProviderRegistry } from '../infrastructure/sandbox/registry.js';
 import { AgentProviderRegistry, defaultAgentProviderRegistry, ensureBuiltinAgentProviders } from '../domain/agents/index.js';
-import { prepareAgentRuntime } from '../domain/agents/codex-runtime.js';
+import { prepareAgentRuntime, type CodexRuntimeOverrides } from '../domain/agents/codex-runtime.js';
 import { resolveRuntimeForProvider } from '../domain/agents/runtime-binding.js';
 import type {
   Sandbox,
@@ -83,6 +83,8 @@ import {
   snapshotFailure,
   type FailureDiagnostic,
 } from './workflows/failure-diagnostic.js';
+
+class WorkflowDeadlineExceededError extends Error {}
 
 export class AuditPersistenceError extends Error {
   constructor(eventType: string, cause?: unknown) {
@@ -240,6 +242,8 @@ export interface RunnerDependencies {
   agentProviderRegistry?: AgentProviderRegistry;
   /** Immutable runtime selection resolved by the caller. */
   agentRuntime?: AgentRuntimeSelection;
+  /** Mode and options used to resolve an automatically selected request runtime. */
+  agentRuntimeRequest?: { mode: ExecutionMode; overrides?: CodexRuntimeOverrides };
   /**
    * Readiness probe for a runtime resolved inside the run (tests). Defaults
    * to AFK's Codex readiness probe, which spends a live model round-trip.
@@ -311,9 +315,10 @@ export class WorkflowRunner {
    * Runtimes already probed for this run, keyed by the provider that runs them.
    *
    * A live readiness probe costs a real model round-trip, so a provider is
-   * probed at most once per run even when several steps use it.
+   * probed at most once per execution mode even when several steps use it.
    */
-  private readonly preparedRuntimes = new Map<AgentProviderName, AgentRuntimeSelection | undefined>();
+  private readonly agentRuntimeRequest?: RunnerDependencies['agentRuntimeRequest'];
+  private readonly preparedRuntimes = new Map<string, AgentRuntimeSelection | undefined>();
   private readonly prepareRuntime: (runtime: AgentRuntimeSelection) => Promise<AgentRuntimeSelection>;
   /** Session store chain factory — defaults to defaultSessionStoreChain. */
   private sessionStoreChainFactory: (worktreePath: string) => import('./sessions/types.js').SessionStoreChain;
@@ -422,6 +427,7 @@ export class WorkflowRunner {
     this.selectedAgentProvider = deps?.agentProvider;
     if (this.selectedAgentProvider) this.agentProviderName = this.selectedAgentProvider.name;
     this.agentRuntime = deps?.agentRuntime;
+    this.agentRuntimeRequest = deps?.agentRuntimeRequest;
     this.prepareRuntime = deps?.prepareRuntime ?? prepareAgentRuntime;
     // Default to the standard chain: FileSessionStore (native) -> HandoffSessionStore (Markdown fallback).
     this.sessionStoreChainFactory = deps?.sessionStoreChain ?? defaultSessionStoreChain;
@@ -464,19 +470,19 @@ export class WorkflowRunner {
    * unreachable model fail before the agent starts instead of halfway
    * through its first turn.
    */
-  private async runtimeForProvider(provider: AgentProviderName): Promise<AgentRuntimeSelection | undefined> {
-    if (this.preparedRuntimes.has(provider)) return this.preparedRuntimes.get(provider);
+  private async runtimeForProvider(provider: AgentProviderName, mode = this.executionMode): Promise<AgentRuntimeSelection | undefined> {
+    const key = `${provider}:${mode}`;
+    if (this.preparedRuntimes.has(key)) return this.preparedRuntimes.get(key);
+    const useRequestRuntime = !this.agentRuntimeRequest || this.agentRuntimeRequest.mode === mode;
     const bound = resolveRuntimeForProvider({
       provider,
-      runtime: this.agentRuntime,
+      runtime: useRequestRuntime ? this.agentRuntime : undefined,
       codex: this.config.agents?.codex,
+      codexOverrides: this.agentRuntime?.kind === 'codex' && !useRequestRuntime ? this.agentRuntimeRequest?.overrides : undefined,
+      preferLiveHandoff: mode === 'batch' && this.sandboxProvider.name === 'local',
     });
-    if (!bound) {
-      this.preparedRuntimes.set(provider, undefined);
-      return undefined;
-    }
-    const prepared = bound === this.agentRuntime ? bound : await this.prepareRuntime(bound);
-    this.preparedRuntimes.set(provider, prepared);
+    const prepared = !bound || bound === this.agentRuntime ? bound : await this.prepareRuntime(bound);
+    this.preparedRuntimes.set(key, prepared);
     return prepared;
   }
 
@@ -512,7 +518,7 @@ export class WorkflowRunner {
       options.signal?.addEventListener('abort', abort, { once: true });
       if (options.signal?.aborted) abort();
       controller.signal.addEventListener('abort', stop, { once: true });
-      const timer = setTimeout(() => controller.abort(new Error(`workflow deadline exceeded (${timeout}ms)`)), timeout);
+      const timer = setTimeout(() => controller.abort(new WorkflowDeadlineExceededError(`workflow deadline exceeded (${timeout}ms)`)), timeout);
       let incompleteFailure: LearningReviewIncompleteError | undefined;
       let cancelledExecution: unknown;
       try {
@@ -744,11 +750,13 @@ export class WorkflowRunner {
         ownership: { workspaceRoot: options.workspaceRoot ?? options.repoRoot ?? process.cwd(), repositories: options.repositories, owner: context.runId },
       });
       const resourceScope = this.resourceScope;
+      let auditStarted = false;
       try {
         controller.signal.throwIfAborted();
         this.activeRework = await this.providers.backlog.getActiveRework(backlogId);
         controller.signal.throwIfAborted();
         await this.recordObservation({ kind: 'run.started' });
+        auditStarted = true;
         await this.recordObservation({ kind: 'lease.granted', leaseId: session });
         try {
           resourceScope.registerHeartbeat(
@@ -776,7 +784,11 @@ export class WorkflowRunner {
         }
         controller.signal.throwIfAborted();
       } catch (error) {
-        if (isCancellation(error)) await this.markBacklogBlocked(callerCancellationReason(error));
+        const cancelled = isCancellation(error);
+        const deadlineExceeded = error instanceof WorkflowDeadlineExceededError && error === controller.signal.reason;
+        if ((cancelled || deadlineExceeded) && !(error instanceof ClaimInterruptedError)) {
+          await this.markBacklogBlocked(callerCancellationReason(error));
+        }
         if (this.resourceScope === resourceScope) this.resourceScope = undefined;
         try { await resourceScope.finish({ status: 'failed' }); }
         catch (cleanupError) {
@@ -785,6 +797,13 @@ export class WorkflowRunner {
             implementationHandedOff: false,
             recovery: { runtimeRunId: context.runId, worktreePath: options.repoRoot ?? process.cwd(), scope: resourceScope },
           } });
+        }
+        if (deadlineExceeded) {
+          if (!auditStarted) {
+            await this.recordObservation({ kind: 'run.started' });
+            await this.recordObservation({ kind: 'lease.granted', leaseId: session });
+          }
+          await this.recordObservation({ kind: 'run.finished', outcome: 'failed', reasonCode: 'workflow_setup', reason: callerCancellationReason(error) });
         }
         throw error;
       }
@@ -1246,7 +1265,7 @@ export class WorkflowRunner {
     // that overrides the provider must not inherit the request-level
     // provider's runtime: that silently drops every provider-specific
     // setting (for Codex: provider, profile and transport).
-    const runtime = await this.runtimeForProvider(stepProvider.name);
+    const runtime = await this.runtimeForProvider(stepProvider.name, ctx.executionMode ?? 'batch');
     let phase: PhaseResult;
     try {
       phase = await this.runPhase({

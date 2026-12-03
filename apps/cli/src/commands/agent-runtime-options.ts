@@ -1,12 +1,5 @@
 import { Command, InvalidArgumentError } from 'commander';
-import type { AgentRuntimeSelection, AgentProviderName } from '@afk/runtime/domain/agents/types';
-import {
-  resolveCodexRuntime,
-  type CodexAuth,
-  type CodexRuntimeOverrides,
-  type CodexTransport,
-} from '@afk/runtime/domain/agents/codex-runtime';
-import type { WorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
+import type { CodexAuth, CodexRuntimeOverrides, CodexTransport } from '@afk/runtime/domain/agents/codex-runtime';
 
 export interface AgentRuntimeCommandOptions {
   agentTransport?: CodexTransport;
@@ -27,13 +20,8 @@ export function addAgentRuntimeOptions(command: Command): Command {
     .option('--agent-app-server-auth-env <name>', 'Environment variable containing the app-server bearer token', environmentName);
 }
 
-export function resolveAgentRuntimeOptions(
-  agent: AgentProviderName,
-  config: WorkflowConfig,
-  options: AgentRuntimeCommandOptions,
-): AgentRuntimeSelection {
-  if (agent !== 'codex') return { kind: 'default' };
-  const cli: CodexRuntimeOverrides = {
+export function readAgentRuntimeOverrides(options: AgentRuntimeCommandOptions): CodexRuntimeOverrides | undefined {
+  const overrides: CodexRuntimeOverrides = {
     transport: options.agentTransport,
     auth: options.agentAuth,
     provider: options.agentProvider,
@@ -41,7 +29,7 @@ export function resolveAgentRuntimeOptions(
     endpoint: options.agentAppServer,
     authTokenEnv: options.agentAppServerAuthEnv,
   };
-  return resolveCodexRuntime({ cli, config: config.agents.codex });
+  return Object.values(overrides).some(value => value !== undefined) ? overrides : undefined;
 }
 
 function enumValue<T extends string>(label: string, values: readonly T[]): (value: string) => T {

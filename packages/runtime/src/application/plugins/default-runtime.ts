@@ -16,7 +16,7 @@ import { executeWorkItem } from '../workflows/execute-work-item.js';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { parseCanonicalProject, parseWorkItemId } from '../../domain/work-item/identity.js';
 import { importManagedIssue, syncManagedIssue, managedIssueStateMapSchema } from './managed-issues.js';
-import { CONTEXT_MAX_CHARS, writeReferenceContext } from '../workflows/context-file.js';
+import { CONTEXT_MAX_CHARS, preparePluginContext, releasePluginContext } from '../workflows/context-file.js';
 import { setPluginAuditArtifacts, setPluginAuditEvidence } from './observability.js';
 import { createLocalEncryptedEvidenceStore } from '../../infrastructure/observability/local-evidence-store.js';
 import { evidenceStoreSelectionSchema, type EvidenceMirrorOptions } from '../../infrastructure/observability/run-observer-factory.js';
@@ -209,7 +209,6 @@ async function configureDefaultPluginRuntime(runtime: PluginRuntime, options: De
             const merged = [...(fragments.get(context.worktreePath) ?? []), ...received].slice(0, 64)
               .map(fragment => ({ ...fragment, origin: fragment.origin.slice(0, 1000), content: fragment.content.slice(0, CONTEXT_MAX_CHARS) }));
             fragments.set(context.worktreePath, merged);
-            await writeReferenceContext(context.worktreePath, 'plugin-context.md', merged);
           },
         })),
         artifacts: selection.artifacts.map(artifact => ({
@@ -249,16 +248,17 @@ async function configureDefaultPluginRuntime(runtime: PluginRuntime, options: De
               await module.onInit?.(context);
               if (auditArtifacts) await initializeAuditEvidence();
             },
-            async onBeforeAgent(context) { fragments.delete(context.worktreePath); await module.onBeforeAgent?.(context); },
-            async onCleanup(context) {
-              if (fragments.has(context.worktreePath)) {
-                const root = await fs.realpath(context.worktreePath);
-                const directory = join(root, '.afk');
-                if (await fs.realpath(directory) !== directory) throw new Error('Plugin context directory must not be a symbolic link');
-                await fs.rm(join(directory, 'plugin-context.md'), { force: true });
-              }
-              fragments.delete(context.worktreePath);
+            async onBeforeAgent(context) {
+              const path = context.worktreePath;
+              try {
+                await module.onBeforeAgent?.(context);
+                const collected = fragments.get(path);
+                if (collected && !context.signal?.aborted) {
+                  await preparePluginContext(runtime, path, collected);
+                }
+              } finally { fragments.delete(path); }
             },
+            onCleanup: context => releasePluginContext(runtime, context.worktreePath),
           });
           context.onDispose(() => fragments.clear());
         },

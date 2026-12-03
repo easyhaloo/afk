@@ -46,19 +46,20 @@ export function resolveCodexRuntime(input: {
   cli: CodexRuntimeOverrides;
   config: CodexConfig;
   host?: CodexHostDiagnostics;
+  preferLiveHandoff?: boolean;
 }): CodexRuntimeSelection {
   const configuredTransport = input.cli.transport ?? input.config.transport;
   const configuredAuth = input.cli.auth ?? input.config.auth;
   const configuredProvider = input.cli.provider ?? input.config.provider;
   const endpoint = input.cli.endpoint ?? input.config.appServer.endpoint;
+  const profile = input.cli.profile ?? input.config.profile;
   const transport = configuredTransport === 'auto'
-    ? (endpoint ? 'app-server' : 'exec')
+    ? (endpoint || (input.preferLiveHandoff && !profile) ? 'app-server' : 'exec')
     : configuredTransport;
   const auth = configuredAuth === 'auto' ? (input.host?.auth ?? 'unknown') : configuredAuth;
   const provider = configuredProvider === 'auto'
     ? (input.host?.provider ?? 'auto')
     : configuredProvider;
-  const profile = input.cli.profile ?? input.config.profile;
 
   assertTransport(configuredTransport);
   assertAuth(configuredAuth);
@@ -121,10 +122,16 @@ export async function probeCodexReadiness(
 ): Promise<CodexReadiness> {
   if (runtime.transport === 'app-server') {
     try {
+      if ((runtime.endpoint ?? 'stdio://') === 'stdio://' && runtime.auth !== 'unknown') {
+        const { stdout } = await run('codex', ['doctor', '--json', ...codexConfigOverrideArgs(runtime)], { timeoutMs: runtime.startupTimeoutMs });
+        const diagnostics = parseDoctorOutput(stdout);
+        if (diagnostics.ready === false) return readinessFailure(diagnostics.code, runtime);
+        if (diagnostics.auth !== undefined && diagnostics.auth !== runtime.auth) return readinessFailure('AUTH_INVALID', runtime);
+      }
       await checkEndpoint(runtime);
       return { ready: true, auth: runtime.auth, provider: runtime.provider };
     } catch (error) {
-      return readinessFailure(readinessErrorCode(error) ?? 'ENDPOINT_UNREACHABLE', runtime);
+      return readinessFailure(readinessErrorCode(error) ?? (isErrno(error, 'ENOENT') ? 'CLI_NOT_FOUND' : 'ENDPOINT_UNREACHABLE'), runtime);
     }
   }
   try {

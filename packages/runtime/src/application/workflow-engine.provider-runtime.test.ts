@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderBundle } from '../infrastructure/provider/providers.js';
-import { WorkflowRunner } from './workflow-engine.js';
+import { WorkflowRunner, type RunnerDependencies } from './workflow-engine.js';
 import type { RunObserver } from '../observability/run-observer.js';
 import type { AgentRuntimeSelection } from '../domain/agents/types.js';
 import { DEFAULT_CODEX_CONFIG, type CodexConfig } from '../domain/agents/codex-runtime.js';
@@ -28,6 +28,7 @@ const codexConfig = (overrides: Partial<CodexConfig> = {}): CodexConfig => ({
 function runnerWith(input: {
   agentProvider: 'claude-code' | 'codex';
   agentRuntime?: AgentRuntimeSelection;
+  agentRuntimeRequest?: RunnerDependencies['agentRuntimeRequest'];
   codex?: CodexConfig;
   agentProviderRegistry?: AgentProviderRegistry;
 }) {
@@ -38,14 +39,15 @@ function runnerWith(input: {
       observer: { record: vi.fn(async () => undefined) } as unknown as RunObserver,
       agentProvider: { name: input.agentProvider, capabilities: new Set(), createExecution: vi.fn() } as never,
       agentRuntime: input.agentRuntime,
+      agentRuntimeRequest: input.agentRuntimeRequest,
       agentProviderRegistry: input.agentProviderRegistry,
       prepareRuntime,
       config: { agents: { codex: input.codex ?? codexConfig({ provider: 'afk-zyuncs', profile: 'afk' }) } } as never,
     },
   );
-  const runtimeFor = (provider: 'claude-code' | 'codex') =>
-    (workflow as unknown as { runtimeForProvider: (p: string) => Promise<AgentRuntimeSelection | undefined> })
-      .runtimeForProvider(provider);
+  const runtimeFor = (provider: 'claude-code' | 'codex', mode?: 'batch' | 'interactive') =>
+    (workflow as unknown as { runtimeForProvider: (p: string, mode?: 'batch' | 'interactive') => Promise<AgentRuntimeSelection | undefined> })
+      .runtimeForProvider(provider, mode);
   return { workflow, runtimeFor, prepareRuntime };
 }
 
@@ -113,6 +115,22 @@ describe('WorkflowRunner runtime binding', () => {
 
     expect(runtime).toBe(requestRuntime);
     expect(prepareRuntime).not.toHaveBeenCalled();
+  });
+
+  it.each(['auto', 'exec'] as const)('selects a local transport for each step with a %s request', async transport => {
+    const overrides = { transport, provider: 'request-provider' };
+    const requestRuntime: AgentRuntimeSelection = {
+      kind: 'codex', transport: 'exec', auth: 'unknown', provider: overrides.provider, startupTimeoutMs: 30_000,
+    };
+    const { runtimeFor, prepareRuntime } = runnerWith({
+      agentProvider: 'codex', agentRuntime: requestRuntime, codex: codexConfig(),
+      agentRuntimeRequest: { mode: 'interactive', overrides },
+    });
+    const batch = await runtimeFor('codex', 'batch');
+    expect(batch).toMatchObject({ transport: transport === 'auto' ? 'app-server' : 'exec', provider: overrides.provider });
+    expect(await runtimeFor('codex', 'interactive')).toBe(requestRuntime);
+    expect(await runtimeFor('codex', 'batch')).toBe(batch);
+    expect(prepareRuntime).toHaveBeenCalledTimes(1);
   });
 
   it('never hands a Codex runtime to a non-Codex provider', async () => {

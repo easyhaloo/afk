@@ -73,6 +73,23 @@ describe('resolveWorkflowRequest', () => {
     expect(request.agentRuntime).toBe(agentRuntime);
   });
 
+  it('defaults local batch Codex to stdio app-server even with unrelated CLI overrides', () => {
+    const request = resolveWorkflowRequest({ backlogId: '42', agentProvider: 'codex', executionMode: 'batch',
+      agentRuntimeOverrides: { auth: 'chatgpt', provider: 'openai' } }, {});
+    expect(request.agentRuntime).toMatchObject({ transport: 'app-server', endpoint: 'stdio://', auth: 'chatgpt', provider: 'openai' });
+  });
+
+  it.each([
+    { executionMode: 'interactive' },
+    { sandboxProvider: 'docker' },
+    { sandboxProvider: 'remote-container' },
+    { agentRuntimeOverrides: { transport: 'exec' as const } },
+    { agentRuntimeOverrides: { profile: 'development' } },
+  ])('retains exec for Codex with %o', overrides => {
+    const request = resolveWorkflowRequest({ backlogId: '42', agentProvider: 'codex', executionMode: 'batch', ...overrides }, {});
+    expect(request.agentRuntime).toMatchObject({ transport: 'exec' });
+  });
+
   it('uses the provider-neutral default runtime for non-Codex agents', () => {
     expect(resolveWorkflowRequest({ backlogId: '42', agentProvider: 'claude-code' }, {})).toMatchObject({
       agentRuntime: { kind: 'default' },

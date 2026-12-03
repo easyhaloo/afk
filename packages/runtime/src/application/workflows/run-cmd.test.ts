@@ -54,28 +54,12 @@ describe('runWorkflowCli', () => {
     mocks.execute.mockResolvedValue({ status });
     expect((await runWorkflowCli({ backlogId: '42' })).success).toBe(false);
   });
-  it('resolves explicit Codex overrides after routing and excludes raw overrides from execution options', async () => {
+  it('forwards Codex overrides to managed request resolution with the sandbox and mode', async () => {
     mocks.execute.mockResolvedValue({ status: 'merge_ready' });
-    await runWorkflowCli({ backlogId: '42', agentProvider: 'codex', agentRuntimeOverrides: {
-      transport: 'app-server', auth: 'chatgpt', provider: 'openai', endpoint: 'ws://127.0.0.1:3210', authTokenEnv: 'CODEX_TOKEN',
-    } });
-    expect(mocks.execute.mock.calls.at(-1)![0].runOptions).toEqual({ backlogId: '42', agentProvider: 'codex', agentRuntime: {
-      kind: 'codex', transport: 'app-server', auth: 'chatgpt', provider: 'openai', endpoint: 'ws://127.0.0.1:3210',
-      authTokenEnv: 'CODEX_TOKEN', startupTimeoutMs: 30000,
-    } });
-  });
-  it('uses the configured Agent and preserves configured runtime values alongside explicit overrides', async () => {
-    mocks.execute.mockResolvedValue({ status: 'merge_ready' });
-    await runWorkflowCli({ backlogId: '42', agentRuntimeOverrides: { profile: 'development' } });
-    expect(mocks.execute.mock.calls.at(-1)![0].runOptions).toEqual({ backlogId: '42', agentRuntime: {
-      kind: 'codex', transport: 'exec', auth: 'api', provider: 'configured', profile: 'development', startupTimeoutMs: 30000,
-    } });
-  });
-  it('preserves the default runtime for other execution Agents when Codex overrides are supplied', async () => {
-    mocks.execute.mockResolvedValue({ status: 'merge_ready' });
-    await runWorkflowCli({ backlogId: '42', agentProvider: 'claude-code', agentRuntimeOverrides: { endpoint: 'invalid' } });
-    expect(mocks.execute.mock.calls.at(-1)![0].runOptions).toEqual({
-      backlogId: '42', agentProvider: 'claude-code', agentRuntime: { kind: 'default' },
-    });
+    const options = { backlogId: '42', agentProvider: 'codex', executionMode: 'batch' as const, sandboxProvider: 'local',
+      agentRuntimeOverrides: { auth: 'chatgpt' as const, provider: 'openai', authTokenEnv: 'CODEX_TOKEN' } };
+    await runWorkflowCli(options);
+    expect(mocks.resolve).toHaveBeenCalledWith(options, expect.anything(), undefined);
+    expect(mocks.execute.mock.calls.at(-1)![0].runOptions).toEqual(options);
   });
 });

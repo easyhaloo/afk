@@ -113,6 +113,32 @@ describe('executeWorkItem', () => {
       expect(verify).not.toHaveBeenCalled();
     } finally { observed.mockRestore(); loading.mockRestore(); }
   });
+  it('starts inline QA when implementation removes the launch checkout', async () => {
+    const { deps, current, run, directory } = await setup();
+    const launchCheckout = join(directory, 'implementation');
+    await mkdir(launchCheckout);
+    deps.createQA = undefined;
+    const cwd = vi.spyOn(process, 'cwd');
+    run.mockImplementationOnce(async () => {
+      await rm(launchCheckout, { recursive: true });
+      cwd.mockReturnValue(launchCheckout);
+      current.state = 'verification';
+      return { success: true };
+    });
+    const verify = vi.spyOn(QARunner.prototype, 'process').mockImplementationOnce(async () => {
+      cwd.mockRestore();
+      current.state = 'merge_ready';
+      return { success: true, mrUrl: 'https://github.com/acme/api/pull/5' };
+    });
+    try {
+      await expect(executeWorkItem(input, deps)).resolves.toMatchObject({ status: 'merge_ready' });
+      expect(verify).toHaveBeenCalledOnce();
+    } finally {
+      cwd.mockRestore();
+      verify.mockRestore();
+    }
+  });
+
   it('passes managed QA verification evidence to the existing execution audit owner', async () => {
     const { deps, current, directory } = await setup();
     deps.createQA = undefined;

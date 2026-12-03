@@ -40,7 +40,15 @@ const providers = {
 let armed = false;
 let outcome;
 try {
+  let agentRuntime;
+  if (agent === 'codex') {
+    // This matrix verifies the exec command across sandboxes. The managed QA
+    // suite covers the default local App Server path and its live handoff.
+    const { DEFAULT_CODEX_CONFIG, resolveCodexRuntime } = await runtime('domain/agents/codex-runtime');
+    agentRuntime = resolveCodexRuntime({ cli: { transport: 'exec' }, config: DEFAULT_CODEX_CONFIG });
+  }
   const runner = new WorkflowRunner(providers, {
+    agentRuntime,
     plugins, observer: { record: async (context, event) => {
       events.push(event);
       return audit?.record(context, event);

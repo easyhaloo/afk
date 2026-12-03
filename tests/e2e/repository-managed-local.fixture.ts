@@ -79,7 +79,7 @@ export async function startRepositoryServer(root: string, onPushRequest?: (reque
 }
 
 export async function prepareRepositoryRun(root: string, host: string, entry: string, dirty = false, verificationCommand?: string[], policy?: string,
-  verificationProvider = 'test-runner') {
+  verificationProvider = 'test-runner', options: { removeLaunchCheckoutOnCompletion?: boolean; gatherCodeContext?: boolean } = {}) {
   const bin = join(root, 'bin');
   const managed = join(root, 'managed');
   await mkdir(bin);
@@ -87,7 +87,8 @@ export async function prepareRepositoryRun(root: string, host: string, entry: st
   const env = { HOME: root, USERPROFILE: root, PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'http',
     GIT_TERMINAL_PROMPT: '0', GITLAB_URL: `http://${host}`, GITLAB_TOKEN: 'loopback-fixture', NO_COLOR: '1' };
   const git = async (...args: string[]) => (await execute('git', args, { cwd: root, env })).stdout.trim();
-  const startCli = (...args: string[]) => execute(process.execPath, [entry, ...args], { cwd: root, env, timeout: 45_000 });
+  const startCliAt = (cwd: string, ...args: string[]) => execute(process.execPath, [entry, ...args], { cwd, env, timeout: 45_000 });
+  const startCli = (...args: string[]) => startCliAt(root, ...args);
   const cli = async (...args: string[]) => (await startCli(...args)).stdout;
   await git('config', '--global', 'user.name', 'Template Fixture');
   await git('config', '--global', 'user.email', 'fixture@example.invalid');
@@ -120,6 +121,7 @@ export async function prepareRepositoryRun(root: string, host: string, entry: st
     repositories: repositories.map(({ name, tracker }) => ({ ...tracker, name, checkoutPath: `repositories/${name}`, baseBranch: 'main', workingBranch: branch, primary: name === 'api' })) }));
   await writeFile(join(root, '.afk', 'plugins.yml'), JSON.stringify({ integrations: {
     repository: { provider: 'multi-repository' },
+    ...(options.gatherCodeContext && { contexts: [{ provider: 'context.code', query: { scope: 'shared.txt', prompt: 'applied' } }] }),
     ...(policy && { policies: [{ provider: policy, input: { action: 'publish' } }] }),
     ...(verificationCommand && { verifications: [{ provider: verificationProvider, command: verificationCommand, timeoutMs: 5000 }] }),
   } }));
@@ -161,7 +163,8 @@ for checkout in "$HOME"/managed/*; do
   if test -f "$HOME/$name.shared.txt"; then cp "$HOME/$name.shared.txt" "$checkout/shared.txt"; fi
   git -C "$checkout" commit -qam "apply $name"
 done
+${options.removeLaunchCheckoutOnCompletion ? 'git -C "$HOME/seed/api" worktree remove "$HOME/launch"' : ':'}
 echo '${result('task')}'
 `, { mode: 0o700 });
-  return { repositories, startCli, cli, git, managed, workItemId, manifest };
+  return { repositories, startCliAt, startCli, cli, git, managed, workItemId, manifest };
 }

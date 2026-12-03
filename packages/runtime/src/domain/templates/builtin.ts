@@ -72,7 +72,7 @@ function qaVerification(): WorkflowTemplate {
     description: 'Pre-merge integration QA verification. Sync the latest baseline and verify the acceptance criteria; the QA runner commits, pushes, and publishes the mergeable change after PASS.',
     steps: [{
       id: 'verify-ac', kind: 'agent', role: 'verifier', completion: 'goal_complete',
-      prompt: '/goal 在已合并最新基线的 QA 工作树中验证 issue #{iid} 的 AC 和集成测试，并返回 PASS 或 FAIL。不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件；这些由 QA runner 在 PASS 后自动完成。',
+      prompt: '/goal 在已合并最新基线的 QA 工作树中验证 issue #{iid} 的全部 AC，按仓库规则运行本次变更涉及的测试，并返回 PASS 或 FAIL。不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件；这些由 QA runner 在 PASS 后自动完成。',
     }],
   };
 }

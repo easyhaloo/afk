@@ -164,6 +164,7 @@ export interface TrackedMR {
   targetBranch: string;
   url: string;
   projectId: string;
+  draft?: boolean;
   /** The body of the change request — it names the issues it closes. */
   description?: string;
   mergeable?: boolean;

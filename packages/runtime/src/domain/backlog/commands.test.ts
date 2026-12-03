@@ -139,6 +139,35 @@ describe('backlog commands', () => {
     expect(provider.createRework).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { match: {}, accepted: true },
+    { match: { id: '131' }, accepted: false },
+    { match: { state: 'merged' as const }, accepted: false },
+    { match: { sourceBranch: 'afk/backlog-7-qa' }, accepted: false },
+    { match: { targetBranch: 'main' }, accepted: false },
+    { match: { draft: false }, accepted: false },
+    { match: { draft: undefined }, accepted: false },
+  ])('requires the exact open draft QA change for published retry ($match)', async ({ match, accepted }) => {
+    const provider = lifecycleProvider(backlogItem({
+      state: 'merge_ready', executionMode: 'hitl', branchName: 'afk/backlog-42', executionBase: 'prd/27',
+      changeRequest: {
+        id: '130', state: 'open', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'prd/27', draft: true, ...match,
+      },
+    }));
+    const selected = { id: '130', fallbackTargetBranch: 'main' };
+    const retry = () => retryBacklog(provider, '42', 'Restore required CI for this change', selected);
+
+    await expect(retryBacklog(provider, '42', 'Retry without a published change')).rejects.toThrow('requires blocked + hitl');
+    if (accepted) {
+      await expect(retry()).resolves.toMatchObject({ state: 'rework', executionMode: 'afk' });
+      await expect(retry()).resolves.toMatchObject({ state: 'rework', executionMode: 'afk' });
+      expect(provider.createRework).toHaveBeenCalledTimes(1);
+    } else {
+      await expect(retry()).rejects.toThrow('matching open draft QA change');
+      expect(provider.createRework).not.toHaveBeenCalled();
+    }
+  });
+
   it('closes the open rework record when a blocked execution ends', async () => {
     const provider = lifecycleProvider(backlogItem({ state: 'blocked', executionMode: 'hitl' }));
     provider.getActiveRework = vi.fn(async () => ({

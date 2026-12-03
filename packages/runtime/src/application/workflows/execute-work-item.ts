@@ -34,6 +34,7 @@ import { RepositoryLeases } from '../../infrastructure/git/repository-lease.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
 import type { LifecycleContext } from './lifecycle.js';
 import { WorktreeManager } from '../../infrastructure/git/worktree.js';
+import { createSandboxProvider } from '../../infrastructure/sandbox/index.js';
 import { recordExecutionExperience, recordSuccessfulExperience } from '../learning/runtime.js';
 import { createFailureDiagnostic } from './failure-diagnostic.js';
 import type { WorkflowTemplate } from '../../domain/templates/types.js';
@@ -545,16 +546,20 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             qaPassedRecorded = true;
           };
           const management = asManagementProviders(providers);
-          const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) =>
-            new QARunner(bundle, workflowConfig, {
+          const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) => {
+            const sandboxName = runRequest.sandboxProvider ?? 'local';
+            // Implementation may remove the checkout in which the CLI was invoked.
+            const sandboxDependencies = { worktreeManager: new WorktreeManager(runRequest.workspaceRoot) };
+            const sandboxProvider = dependencies.plugins
+              ? dependencies.plugins.getSandboxProviderRegistry().create(sandboxName, sandboxDependencies)
+              : createSandboxProvider(sandboxName, sandboxDependencies);
+            return new QARunner(bundle, workflowConfig, {
               plugins: dependencies.plugins,
               observation: { context, record: audit },
               onObservationSignal: signal => { qaObservationSignal = signal; },
               agentProviderRegistry,
               agentProvider: agentProviderRegistry.require(runRequest.agentProvider ?? workflowConfig.agentDefault ?? 'claude-code'),
-              sandboxProvider: dependencies.plugins?.getSandboxProviderRegistry().create(runRequest.sandboxProvider ?? 'local', {
-                worktreeManager: new WorktreeManager(),
-              }),
+              sandboxProvider,
               agentRuntime: runRequest.agentRuntime, executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : runRequest.executionMode, projectRoot: runRequest.workspaceRoot,
               contextHighTokens: runRequest.contextHighTokens,
               maxHandoffs: runRequest.maxHandoffs,
@@ -573,7 +578,8 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               onExperienceTarget: context => audit({ kind: 'decision.made', command: 'experience.qa-target',
                 accepted: true, reason: JSON.stringify(context) }),
               onSession: audit,
-            })))(management, config, request);
+            });
+          }))(management, config, request);
           const qaAttempt = input.signal ? qa.process(request.backlogId, { signal: input.signal }) : qa.process(request.backlogId);
           const qaResult = await qaAttempt.catch(async error => {
             await audit({

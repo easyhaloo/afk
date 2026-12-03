@@ -278,6 +278,7 @@ export class QARunner {
     let standaloneStarted = false;
     let processResult: QAProcessResult | undefined;
     let admitted = false;
+    let restoreBudgetCheckout: (() => Promise<void>) | undefined;
     const complete = (result: QAProcessResult): QAProcessResult => {
       processResult = result.success && standaloneContext ? { ...result, executionId: standaloneContext.runId } : result;
       return processResult;
@@ -338,8 +339,15 @@ export class QARunner {
       runtimeStarted = true;
       controller.signal.throwIfAborted();
       workspace = await this.prepareWorkspace(id, leaseScope, runtimeRunId, `${backlog.branchName}-qa`, options);
-      if (workspace) leaseScope.registerExternalResource({ finish: outcome => runtimeErrorSummary || outcome.status !== 'success'
-        ? workspace!.finish({ status: 'failed' }) : workspace!.release() });
+      if (workspace) leaseScope.registerExternalResource({ finish: async outcome => {
+        // This runs after the agent and sandbox stop, while repository ownership is held.
+        if (restoreBudgetCheckout) {
+          await workspace!.heartbeat?.();
+          await restoreBudgetCheckout();
+        }
+        if (runtimeErrorSummary || outcome.status !== 'success') await workspace!.finish({ status: 'failed' });
+        else await workspace!.release();
+      } });
       const dispatcher = new LifecycleDispatcher(this.plugins?.getLifecycleModules());
       lifecycle = dispatcher;
       const lifecycleBase = {
@@ -636,6 +644,11 @@ export class QARunner {
           const summary = 'work item handoff limit reached';
           runtimeErrorSummary = summary;
           await this.markBlocked(id, summary);
+          const restore = merge.restorePreparedCheckout;
+          if (workspace?.publish && restore) {
+            const checkout = { branch: handle.branchName, commit: workspace.primary.original.head };
+            restoreBudgetCheckout = () => restore(checkout, verifiedCommit);
+          }
           return complete({ success: false, summary, failureCode: 'budget_exhausted' });
         }
         sessionPrompt = continueAfterHandoff(prompt, docPath);

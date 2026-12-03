@@ -27,6 +27,8 @@ export interface BranchCommitResult {
  */
 export interface BaselineMergeResult {
   merged: boolean;
+  /** Restore the original checkout if the clean revision prepared by AFK is still current. */
+  restorePreparedCheckout?: (checkout: { branch: string; commit: string }, verifiedCommit: string) => Promise<void>;
   /** Exact remote tips and merged tree, when the provider can attest to them. */
   inputs?: { baseline: string; feature: string; tree: string };
   /**

@@ -84,6 +84,8 @@ import {
   type FailureDiagnostic,
 } from './workflows/failure-diagnostic.js';
 
+class WorkflowDeadlineExceededError extends Error {}
+
 export class AuditPersistenceError extends Error {
   constructor(eventType: string, cause?: unknown) {
     super(`required audit event '${eventType}' could not be persisted: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
@@ -512,7 +514,7 @@ export class WorkflowRunner {
       options.signal?.addEventListener('abort', abort, { once: true });
       if (options.signal?.aborted) abort();
       controller.signal.addEventListener('abort', stop, { once: true });
-      const timer = setTimeout(() => controller.abort(new Error(`workflow deadline exceeded (${timeout}ms)`)), timeout);
+      const timer = setTimeout(() => controller.abort(new WorkflowDeadlineExceededError(`workflow deadline exceeded (${timeout}ms)`)), timeout);
       let incompleteFailure: LearningReviewIncompleteError | undefined;
       let cancelledExecution: unknown;
       try {
@@ -776,7 +778,11 @@ export class WorkflowRunner {
         }
         controller.signal.throwIfAborted();
       } catch (error) {
-        if (isCancellation(error)) await this.markBacklogBlocked(callerCancellationReason(error));
+        const cancelled = isCancellation(error);
+        const deadlineExceeded = error instanceof WorkflowDeadlineExceededError && error === controller.signal.reason;
+        if ((cancelled || deadlineExceeded) && !(error instanceof ClaimInterruptedError)) {
+          await this.markBacklogBlocked(callerCancellationReason(error));
+        }
         if (this.resourceScope === resourceScope) this.resourceScope = undefined;
         try { await resourceScope.finish({ status: 'failed' }); }
         catch (cleanupError) {
@@ -785,6 +791,9 @@ export class WorkflowRunner {
             implementationHandedOff: false,
             recovery: { runtimeRunId: context.runId, worktreePath: options.repoRoot ?? process.cwd(), scope: resourceScope },
           } });
+        }
+        if (deadlineExceeded) {
+          await this.recordObservation({ kind: 'run.finished', outcome: 'failed', reasonCode: 'workflow_setup', reason: callerCancellationReason(error) });
         }
         throw error;
       }

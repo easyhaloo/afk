@@ -221,7 +221,7 @@ async function fixture(kind: Kind, phase: Phase, processHook: boolean | 'verific
   const runner = kind === 'workflow'
     ? new WorkflowRunner(providers as unknown as ProviderBundle, { ...common, observer, watchdog: { arm: vi.fn(), disarm: vi.fn() } } as never)
     : new QARunner(providers as unknown as ProviderBundle, config, { ...common, onSession } as never);
-  const run = (options: ProviderOperationOptions = {}) => kind === 'workflow'
+  const run = (options: ProviderOperationOptions & Pick<RunnerOptions, 'hardTimeoutMs'> = {}) => kind === 'workflow'
     ? (runner as WorkflowRunner).run({ backlogId: '42', session: 'cancellation-42', targetBranch: 'main', baseBranchExplicit: true,
       repoRoot: root, template: 'cancellation-local', ...(mirror ? { observationRunId: 'evidence-deadline', observationWorkItemId: 'github:org/repo#42' } : {}),
       ...(repositoryLease ? { repositories: [repository] } : {}), ...options } as RunnerOptions).catch(error => ({ success: false, summary: String(error), error }))
@@ -783,6 +783,32 @@ it('releases a late claim without starting another operation', async () => {
     expect(f.observer.record.mock.calls.map(([, data]) => data).filter(data => data.kind === 'run.finished'))
       .toEqual([{ kind: 'run.finished', outcome: 'cancelled', reasonCode: 'user_cancelled', reason: 'cancel claim acquisition' }]);
     expect(f.providers.branches.createBranch).not.toHaveBeenCalled();
+    expect(f.agentProvider.createExecution).not.toHaveBeenCalled();
+  } finally { f.stopHanging(); gate.resolve(); await pending; }
+});
+
+it('blocks a late claim after the internal deadline and records a failed run', async () => {
+  const f = await fixture('workflow', 'before-agent');
+  const gate = deferred<void>();
+  const entered = deferred<void>();
+  const original = f.providers.backlog.claim.getMockImplementation()!;
+  f.providers.backlog.claim.mockImplementationOnce(async () => {
+    entered.resolve();
+    await gate.promise;
+    return original();
+  });
+  const pending = f.run({ hardTimeoutMs: 40 });
+  try {
+    await entered.promise;
+    await delay(70, undefined);
+    gate.resolve();
+    expect(await bounded(pending)).toMatchObject({ success: false });
+    expect(f.providers.backlog.transition).toHaveBeenCalledWith(expect.any(String), 'blocked', expect.objectContaining({ reason: expect.stringMatching(/workflow deadline exceeded/) }));
+    expect(f.providers.backlog.setExecutionMode).toHaveBeenCalledWith(expect.any(String), 'hitl');
+    expect(f.release).toHaveBeenCalledTimes(1);
+    expect(f.observer.record.mock.calls.map(([, data]) => data).filter(data => data.kind === 'run.finished')).toEqual([
+      { kind: 'run.finished', outcome: 'failed', reasonCode: 'workflow_setup', reason: 'workflow deadline exceeded (40ms)' },
+    ]);
     expect(f.agentProvider.createExecution).not.toHaveBeenCalled();
   } finally { f.stopHanging(); gate.resolve(); await pending; }
 });

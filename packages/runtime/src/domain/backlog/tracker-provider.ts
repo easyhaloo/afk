@@ -663,7 +663,7 @@ export class TrackerBacklogProvider implements BacklogProvider {
     if (cached && now - cached.at < ttl) return cached.children;
     try {
       const children = await source.childrenOf(item.id);
-      this.graphCache.set(item.id, { at: now, children });
+      this.graphCache.set(item.id, { at: Date.now(), children });
       return children;
     } catch (error) {
       this.graphCache.delete(item.id);

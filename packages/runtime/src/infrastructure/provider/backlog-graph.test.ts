@@ -14,8 +14,8 @@ import { createCrossProjectBacklogGraphSource } from './backlog-graph.js';
 import type { TrackerProvider, TrackedIssue } from '../../domain/tracker/types.js';
 import type { ProviderProjectRef } from '../../domain/work-item/types.js';
 
-const HERE: ProviderProjectRef = { platform: 'gitlab', projectKey: 'group/project' };
-const THERE: ProviderProjectRef = { platform: 'gitlab', projectKey: 'other/project' };
+const HERE: ProviderProjectRef = { platform: 'gitlab', projectKey: 'group/project', name: 'project' };
+const THERE: ProviderProjectRef = { platform: 'gitlab', projectKey: 'other/project', name: 'project' };
 
 function issue(id: number, labels: string[]): TrackedIssue {
   return {
@@ -66,12 +66,10 @@ describe('cross-project backlog graph', () => {
 
   it('does not report another project\'s short-form label as a child of this one', async () => {
     catalogs.listProjects.mockResolvedValue([HERE, THERE]);
+    const localTracker = trackerOf([issue(42, ['parent::31'])]);
+    const remoteTracker = trackerOf([issue(7, ['parent::31'])]);
     const source = createCrossProjectBacklogGraphSource({
-      trackerFor: async (project: ProviderProjectRef) => trackerOf(
-        project.projectKey === HERE.projectKey
-          ? [issue(42, ['parent::31'])]
-          : [issue(7, ['parent::31'])],
-      ),
+      trackerFor: async project => project.projectKey === HERE.projectKey ? localTracker : remoteTracker,
     });
 
     const children = await source.childrenOf('gitlab:group/project#31');
@@ -80,6 +78,9 @@ describe('cross-project backlog graph', () => {
     // label sits in", so the other project's issue 31 is not this one's child.
     expect(children.map(child => child.issueNumber)).toEqual([42]);
     expect(children.every(child => child.parentId === 'gitlab:group/project#31')).toBe(true);
+    expect(localTracker.listIssues).toHaveBeenCalledWith({ state: 'all', labels: ['parent::31'] });
+    expect(remoteTracker.listIssues).toHaveBeenCalledTimes(1);
+    expect(remoteTracker.listIssues).toHaveBeenCalledWith({ state: 'all', labels: ['parent::gitlab:group/project#31'] });
   });
 
   it('finds a cross-project child that carries the canonical relation label', async () => {

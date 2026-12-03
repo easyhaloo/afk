@@ -687,6 +687,25 @@ describe('TrackerBacklogProvider', () => {
     expect(onGraphError).toHaveBeenCalled();
   });
 
+  it('reuses a slow graph read during claim, then expires it from completion', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      const issue = { id: 42, title: 'Work', description: '', labels: ['stage::ready-for-issues', 'mode::afk'], state: 'opened', url: '', projectId: 'org/repo' };
+      const graph = { childrenOf: vi.fn(async () => { now.mockReturnValue(32_000); return []; }) };
+      const atomicClaim = vi.fn(async () => { issue.labels = ['stage::afk-in-progress', 'mode::afk']; return true; });
+      const provider = new TrackerBacklogProvider(tracker(issue), { atomicClaim, graph, graphTtlMs: 30_000 });
+
+      await expect(provider.isRunnable(await provider.get('42'))).resolves.toBe(true);
+      await expect(provider.claim('42', 'worker')).resolves.toMatchObject({ item: { state: 'in_progress' } });
+      expect(graph.childrenOf).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(62_000);
+      await provider.isRunnable(await provider.get('42'));
+      expect(graph.childrenOf).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('maps a closed issue without workflow labels to done for dependency checks', async () => {
     const issue = { id: 9, title: 'Dependency', description: '', labels: [], state: 'closed', url: '', projectId: '' };
     const provider = new TrackerBacklogProvider(tracker(issue), { atomicClaim: vi.fn() });

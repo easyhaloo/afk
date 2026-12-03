@@ -1,5 +1,7 @@
+import { parseCanonicalProject, parseWorkItemId } from '../../domain/work-item/identity.js';
 import type { GlobalWorkItem, ProviderProjectRef } from '../../domain/work-item/types.js';
 import { toGlobalWorkItem } from '../../domain/work-item/metadata.js';
+
 import {
   type GlobalWorkItemInventoryFilters,
   ProviderCatalogError,
@@ -7,6 +9,26 @@ import {
   type InventoryDiagnostic,
   type ProviderCatalog,
 } from '../../domain/work-item/provider-types.js';
+
+export async function readWorkItemById(id: string, catalogs: readonly ProviderCatalog[]): Promise<GlobalWorkItem> {
+  const identity = parseWorkItemId(id);
+  const target = parseCanonicalProject(`${identity.platform}:${identity.projectKey}`);
+  const platformCatalogs = catalogs.filter(catalog => catalog.platform === target.platform);
+  const catalog = platformCatalogs.find(catalog => catalog.scopeKey === (target.host ?? (target.platform === 'gitlab' ? 'gitlab.com' : 'github.com')));
+  if (catalog?.getWorkItem) {
+    const { project, issue } = await catalog.getWorkItem(target.projectId, identity.issueNumber);
+    const item = toGlobalWorkItem(project, issue);
+    if (item.id !== identity.id) throw new Error(`provider returned a different work item for ${id}`);
+    return item;
+  }
+  const inventory = await collectGlobalWorkItemInventory(platformCatalogs.filter(source => !source.getWorkItem));
+  const item = inventory.items.find(candidate => candidate.id === identity.id);
+  if (!item) {
+    const diagnostics = inventory.diagnostics.map(diagnostic => diagnostic.message).join('; ');
+    throw new Error(`work item ${id} could not be read${diagnostics ? ` (${diagnostics})` : ''}`);
+  }
+  return item;
+}
 
 interface CatalogProject {
   catalog: ProviderCatalog;

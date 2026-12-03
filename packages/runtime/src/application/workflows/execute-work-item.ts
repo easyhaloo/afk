@@ -10,7 +10,7 @@ import { loadWorkItemExecution, type WorkItemExecution } from '@afk/application'
 import { WorkflowRunner } from '../workflow-engine.js';
 import { QARunner } from '../runners/qa-runner.js';
 import { createGlobalWorkItemCatalogs, createGeelibChangesTracker } from '../../infrastructure/provider/tracker-provider-factory.js';
-import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/inventory.js';
+import { readWorkItemById } from '../../infrastructure/provider/inventory.js';
 import { asManagementProviders, type ProviderBundle, type ManagementProviderBundle } from '../../infrastructure/provider/providers.js';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { parseWorkItemId, encodeWorkItemIdForPath, type BacklogItem } from '../../domain/backlog/index.js';
@@ -278,28 +278,8 @@ export interface ExecuteWorkItemDependencies {
   lockProbe?: LockProbe;
 }
 
-/**
- * The work items of the item's platform, read once per attempt.
- *
- * The inventory enumerates every project the credentials reach, so reading it
- * twice for one item — once for the item and once for its PRD parent — costs
- * more than the lookup it saves.
- */
-async function loadWorkItemInventory(id: string) {
-  return collectGlobalWorkItemInventory(createGlobalWorkItemCatalogs(parseWorkItemId(id).platform));
-}
-
-function workItemFromInventory(
-  inventory: Awaited<ReturnType<typeof loadWorkItemInventory>>,
-  id: string,
-): GlobalWorkItem {
-  const item = inventory.items.find(candidate => candidate.id === id);
-  if (!item) throw new Error(`work item ${id} is absent from global inventory${inventory.diagnostics.length ? ` (${inventory.diagnostics.map(diagnostic => diagnostic.message).join('; ')})` : ''}`);
-  return item;
-}
-
 async function lookupWorkItem(id: string): Promise<GlobalWorkItem> {
-  return workItemFromInventory(await loadWorkItemInventory(id), id);
+  return readWorkItemById(id, createGlobalWorkItemCatalogs(parseWorkItemId(id).platform));
 }
 
 async function resolveManifest(input: ExecuteWorkItemInput, dependencies: ExecuteWorkItemDependencies, create = true): Promise<ResolvedExecutionManifest> {
@@ -311,11 +291,7 @@ async function resolveManifest(input: ExecuteWorkItemInput, dependencies: Execut
       await lstat(manifestPath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      // The inventory is read once and answers for the item and its parent:
-      // both live on the same platform.
-      const inventory = dependencies.lookupWorkItem ? undefined : await loadWorkItemInventory(workItemId);
-      const lookup = dependencies.lookupWorkItem
-        ?? (async (id: string) => workItemFromInventory(inventory!, id));
+      const lookup = dependencies.lookupWorkItem ?? lookupWorkItem;
       const item = await lookup(workItemId);
       if (item.id !== workItemId || !item.managed || !item.executionEligible) throw new Error(`work item ${workItemId} is not executable`);
       const project = item.project;

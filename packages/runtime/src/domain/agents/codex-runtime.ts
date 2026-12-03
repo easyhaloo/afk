@@ -122,10 +122,16 @@ export async function probeCodexReadiness(
 ): Promise<CodexReadiness> {
   if (runtime.transport === 'app-server') {
     try {
+      if ((runtime.endpoint ?? 'stdio://') === 'stdio://' && runtime.auth !== 'unknown') {
+        const { stdout } = await run('codex', ['doctor', '--json', ...codexConfigOverrideArgs(runtime)], { timeoutMs: runtime.startupTimeoutMs });
+        const diagnostics = parseDoctorOutput(stdout);
+        if (diagnostics.ready === false) return readinessFailure(diagnostics.code, runtime);
+        if (diagnostics.auth !== undefined && diagnostics.auth !== runtime.auth) return readinessFailure('AUTH_INVALID', runtime);
+      }
       await checkEndpoint(runtime);
       return { ready: true, auth: runtime.auth, provider: runtime.provider };
     } catch (error) {
-      return readinessFailure(readinessErrorCode(error) ?? 'ENDPOINT_UNREACHABLE', runtime);
+      return readinessFailure(readinessErrorCode(error) ?? (isErrno(error, 'ENOENT') ? 'CLI_NOT_FOUND' : 'ENDPOINT_UNREACHABLE'), runtime);
     }
   }
   try {

@@ -39,17 +39,20 @@ it('allows only the owned untracked QA context while preparing the agent', async
   const { repoPath } = await repository();
   const provider = new GitBranchProvider(repoPath);
   const owned = '.afk/backlog-context-owned.md';
+  const plugin = '.afk/plugin-context.md';
   const git = simpleGit(repoPath);
   const verified = (await git.revparse(['HEAD'])).trim();
   await mkdir(join(repoPath, '.afk'));
   await writeFile(join(repoPath, owned), 'acceptance criteria');
-  await expect(provider.verificationRevision(repoPath, 'main', owned)).resolves.toBe(verified);
+  await writeFile(join(repoPath, plugin), 'plugin context');
+  await expect(provider.verificationRevision(repoPath, 'main', [owned, plugin])).resolves.toBe(verified);
+  await expect(provider.verificationRevision(repoPath, 'main', [owned])).rejects.toThrow(/clean/);
   await expect(provider.verificationRevision(repoPath, 'main')).rejects.toThrow(/clean/);
   await writeFile(join(repoPath, 'unrelated'), 'other work');
-  await expect(provider.verificationRevision(repoPath, 'main', owned)).rejects.toThrow(/clean/);
+  await expect(provider.verificationRevision(repoPath, 'main', [owned, plugin])).rejects.toThrow(/clean/);
   await rm(join(repoPath, 'unrelated'));
   await git.add(owned);
-  await expect(provider.verificationRevision(repoPath, 'main', owned)).rejects.toThrow(/clean/);
+  await expect(provider.verificationRevision(repoPath, 'main', [owned, plugin])).rejects.toThrow(/clean/);
 });
 
 function item(): BacklogItem {

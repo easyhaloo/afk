@@ -85,7 +85,7 @@ function fixture(workspacePath = worktreePath) {
   const branches = {
     createVerificationWorktree: vi.fn(async () => ({ branchName: 'qa-60', worktreePath: workspacePath })),
     commit: vi.fn(async () => ({ sha: 'commit-60', skippedBinaryFiles: [] })),
-    verificationRevision: vi.fn(async (_path: string, _branch: string, _ownedContextPath?: string) => 'commit-60'),
+    verificationRevision: vi.fn(async (_path: string, _branch: string, _ownedContextPaths?: readonly string[]) => 'commit-60'),
     mergeFeatureIntoBaseline: vi.fn(async (): Promise<{ merged: boolean; conflicts: string[] }> => ({ merged: true, conflicts: [] })),
     listUnresolvedConflicts: vi.fn(async (): Promise<string[]> => []),
     push: vi.fn(async () => {}),
@@ -965,7 +965,7 @@ describe('QARunner execution boundary', () => {
       const revision = (await git.revparse('HEAD')).trim();
       const current = fixture(checkout);
       const branches = new GitBranchProvider(checkout);
-      current.branches.verificationRevision.mockImplementation((path, branch, ownedContextPath) => branches.verificationRevision(path, branch, ownedContextPath));
+      current.branches.verificationRevision.mockImplementation((path, branch, ownedContextPaths) => branches.verificationRevision(path, branch, ownedContextPaths));
       const cancellation = new AbortController();
       const item = await current.providers.backlog.get('60');
       current.providers.backlog.get.mockResolvedValue({ ...item, workItemId });
@@ -2069,7 +2069,7 @@ describe('QARunner execution boundary', () => {
     }
   });
 
-  it.each(['same', 'baseline', 'feature', 'tree'] as const)('recovers standalone QA with %s Git inputs', async change => {
+  it.each(['same', 'baseline', 'feature', 'tree', 'dirty checkout'] as const)('recovers standalone QA with %s Git inputs', async change => {
     const root = await mkdtemp(join(tmpdir(), 'afk-qa-resume-'));
     const fresh = await mkdtemp(join(tmpdir(), 'afk-qa-resume-worktree-'));
     try {
@@ -2085,21 +2085,26 @@ describe('QARunner execution boundary', () => {
         ...completion, status: 'context_high', structuredOutput: undefined, sessionId: 'qa-first',
         handoffSummary: 'Continue the integration check', usage: { inputTokens: 50, outputTokens: 0, totalTokens: 50 },
       });
+      if (change === 'dirty checkout') f.execution.kill.mockImplementationOnce(async () => {
+        f.branches.verificationRevision.mockRejectedValue(new Error('QA requires a clean checkout'));
+      });
       const original = new QARunner(f.providers, config, { ...dependencies, contextHighTokens: 50, maxHandoffs: 1 });
       expect(await original.process('60')).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
       expect(await store.load()).toMatchObject({ used: 1, tokens: 100, qaCheckpoint: {
-        phase: 'qa', reason: 'budget', checkout: 'commit-60', inputs, markdown: expect.stringContaining('Continue the integration check'),
+        phase: 'qa', reason: 'budget', checkout: 'commit-60', markdown: expect.stringContaining('Continue the integration check'),
       } });
       const blocked = { ...await f.providers.backlog.get('60'), state: 'blocked', executionMode: 'hitl' };
       f.providers.backlog.get.mockResolvedValue(blocked);
       const terminal = (await store.load())!;
+      expect(terminal.qaCheckpoint?.inputs).toEqual(change === 'dirty checkout' ? undefined : inputs);
+      expect(f.changes.create).not.toHaveBeenCalled();
       // Workspaces that were blocked by the old cumulative token limit can resume too.
       if (change === 'same') await store.save({ ...terminal, qaCheckpoint: { ...terminal.qaCheckpoint!, reason: 'tokens' } });
       const exhausted = new QARunner(f.providers, config, { ...dependencies, maxHandoffs: 1 });
       expect(await exhausted.process('60', { resume: true })).toMatchObject({ success: false, failureCode: 'budget_exhausted' });
       expect(f.branches.createVerificationWorktree).toHaveBeenCalledOnce();
       expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
-      const newer = change === 'same' ? inputs : { ...inputs, [change]: 'd'.repeat(40) };
+      const newer = change === 'same' || change === 'dirty checkout' ? inputs : { ...inputs, [change]: 'd'.repeat(40) };
       merge.mockResolvedValue({ merged: true, conflicts: [], inputs: newer });
       f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: fresh });
       f.branches.verificationRevision.mockResolvedValue('new-merge-commit');

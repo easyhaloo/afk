@@ -24,8 +24,8 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 会话复盘及 Skill、workflow、CLI 沉淀由当前 Agent 调用 [`retro` Skill](plugins.zh.md#agent-学习工作流) 完成。以下列出 CLI 的执行入口。
 
 - `afk`：打开交互式 TUI。
-- `afk run`：在受管执行解析前，按 `--template`、配置、内置默认值的顺序选择模板。学习模板走下述学习生命周期；执行模板解析工作项后委托给实现 → 独立 QA → 发布的完整受管流程。运行时、超时、预算、扩展及显式执行模式参数对受管执行继续生效；`--target-branch` 指工作分支，MR 目标由条目基线计划声明。执行期间收到 `SIGINT` 或 `SIGTERM` 会请求取消，命令退出前等待运行器清理资源。
-- `afk execute --work-item-id <id>`：执行受管生命周期，包括资格与 manifest 校验、实现、独立 QA、变更请求处理，以及由人控制的合并闸门。`--agent <name>`、`--sandbox <name>` 和 `--execution-mode <batch|interactive>` 显式选择本次运行的 Provider 和模式；模板仍可为单个步骤单独选择 Provider。
+- `afk run`：在受管执行解析前，按 `--template`、配置、内置默认值的顺序选择模板。学习模板走下述学习生命周期；执行模板解析工作项后委托给实现 → 独立 QA → 发布的完整受管流程。运行时、超时、预算、扩展及显式执行模式参数对受管执行继续生效；`--target-branch` 指工作分支，MR 目标由条目基线计划声明。执行期间收到 `SIGINT` 或 `SIGTERM` 会请求取消，命令退出前等待运行器清理资源。 `--context-high` 和 `--max-handoffs` 分别控制单次执行的 Token 交接阈值和每工单交接次数。
+- `afk execute --work-item-id <id>`：执行受管生命周期，包括资格与 manifest 校验、实现、独立 QA、变更请求处理，以及由人控制的合并闸门。`--agent <name>`、`--sandbox <name>` 和 `--execution-mode <batch|interactive>` 显式选择本次运行的 Provider 和模式；模板仍可为单个步骤单独选择 Provider。 Codex 的自动传输方式按步骤实际执行模式选择，并保留显式运行时参数。
 - `afk experience list --scope <platform:projectKey> [--status <candidate|verified|revoked>] [--limit <0..100>] [--json]`：查看项目经验；`recall --scope <scope> --query <text> [--context <file>] [--json]` 只返回相关、已验证且未过期的经验。可选context文件为至多32 KiB的UTF-8 JSON，只接受严格的applicability/target查询schema，项目必须与scope一致。非法context在打开存储前拒绝且不回显内容。查询上下文不授予执行来源、QA、采纳或发布资格。
 - `afk experience jobs --scope <scope> [--limit <0..100>] [--offset <非负安全整数>] [--json]` 与相同参数的 `candidates`：按完整 ID 升序读取已持久化的学习任务或候选；精确 scope 过滤后再分页，默认 offset 0 / limit 100。`inspect <64位小写十六进制候选ID> --scope <scope> [--json]` 读取单个候选。注入插件运行时时优先调用学习 action，否则使用共享账本查询；只读命令不启动分析，也不创建缺失账本。偏移量针对当前结果，不保证跨次查询快照一致。
 - `afk experience inspect <候选ID> --scope <scope> --proposal-receipt [--json]` 读取技能或工具候选当前已验证版本的收据，返回仓库摘要、基线提交、产物相对路径及新旧产物摘要。收据缺失、跨项目或无效时返回非零退出码。该收据记录历史验证，发布和安装需要各自的授权。
@@ -40,7 +40,7 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 - `afk experience worker watch [--json]` 在前台持续监听已保存的学习队列。它在配置的模型预算内处理各项目的合格请求，并使用与单次提炼相同的独占队列。SIGINT 或 SIGTERM 会取消正在进行的分析、释放队列并以退出码 `0` 输出 `{"status":"stopped"}`。启动或运行出错时以退出码 `1` 结束，并在标准错误输出错误码。
 - `afk experience record --scope <scope> --trigger <text> --root-cause <text> --action <text> --run-id <id> --work-item-id <id> --evidence <refs...>`：保存候选经验。`verify <id> --scope <scope> --run-id <id> --action <text> --evidence <refs...> [--root <事件存储>] [--root-cause <text>]` 要求同项目、审计完整、独立 QA 通过，随后成功结束或已确认发布并抵达对应人工合并闸门。`revoke <id> --scope <scope>` 撤销经验，后续检索不再提供它。
 - `afk loop start`：针对一个绑定 manifest 的工作项持续尝试，并委托给同一受管执行路径；它不是全局多工作项调度器。
-- `afk qa`：对 `verification` 条目重试验证，存在受管 manifest 时自动使用，也可通过 `--execution-manifest <path>` 指定。 `--resume` 从已保存的 QA 检查点恢复 `blocked / hitl` 条目。`--resume-from-run <id>` 为尚无检查点的旧账本验证原运行。`--context-high <tokens>` 与 `--max-handoffs <n>` 设置单次执行阈值和交接次数。旧账本的累计用量保留。独立 QA 成功发布后打印用于核对合并的执行 ID。
+- `afk qa`：对 `verification` 条目重试验证，存在受管 manifest 时自动使用，也可通过 `--execution-manifest <path>` 指定。 `--resume` 从已保存的 QA 检查点恢复 `blocked / hitl` 条目。`--resume-from-run <id>` 为尚无检查点的旧账本验证原运行。`--context-high <tokens>` 与 `--max-handoffs <n>` 设置单次执行阈值和交接次数。旧账本的累计用量保留。独立 QA 成功发布后打印用于核对合并的执行 ID。 检出变脏时仍保留交接检查点，恢复时重新独立审查。
 - `afk reconcile --work-item-id <id> --execution-id <id> [--execution-manifest <path>] [--project <project>]` 在平台核验审计记录中的根工作项 PR。执行 ID 使用独立 QA 的输出或受管运行的执行 ID。独立 QA 的成功审计记录了发布时，可以在没有 manifest 的情况下核对合并。开放的 PR 继续等待人工合并，核验已合并后只记录一次 `done`。
 - `afk plugin install <source>`：在暂存目录安装可信本地目录或 npm package spec，校验 `plugin.json` 的 manifest/entry，记录入口摘要并启用；普通升级失败保留旧安装，禁用 npm lifecycle scripts，包需要自带构建后的入口。
 - `afk plugin install-tool <recipe> --target <target> [--offline]`：仅允许在 darwin/arm64、Node >=22.16 上，以显式 `host-local` 目标安装已批准的 `browser-check-1.62.1` 配方。校验随包资产、锁文件、依赖闭包与包内 CLI，并把安装凭据绑定到 Node 和完整目录树。SIGINT/SIGTERM 取消后仍保留暂存所有权，直到子进程 close；普通失败保留旧安装。`--offline` 禁止获取包。浏览器载荷、OS/backend 前置条件和真实厂商就绪度需另行验证；引用未知时继续阻止托管工具移除。

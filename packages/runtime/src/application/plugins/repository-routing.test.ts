@@ -18,7 +18,7 @@ import { assertWorkspaceOwnershipAvailable, type RunResourceScope } from '../wor
 const gitState = vi.hoisted(() => new Map<string, { commit: string; branch: string }>());
 vi.mock('simple-git', async original => ({ ...await original<typeof import('simple-git')>(), simpleGit: vi.fn((path: string) => ({
   revparse: vi.fn(async (args: string[]) => args.includes('--abbrev-ref') ? gitState.get(path)?.branch : gitState.get(path)?.commit),
-  status: vi.fn(async () => ({ isClean: () => true, current: gitState.get(path)?.branch })),
+  status: vi.fn(async () => ({ files: [], isClean: () => true, current: gitState.get(path)?.branch })),
   raw: vi.fn(async () => ''), log: vi.fn(async () => ({ all: [] })),
 })) }));
 vi.mock('../runners/project-resolver.js', () => ({ default: () => ({ name: 'project-resolver' }) }));

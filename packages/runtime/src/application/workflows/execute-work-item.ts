@@ -524,7 +524,13 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           request.agentRuntime = await prepareAgentRuntime(request.agentRuntime);
           await record('implementing');
           const implementation = (dependencies.createImplementation ?? ((bundle, workflowConfig, runRequest) =>
-            new WorkflowRunner(bundle, { config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template, agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins) })))(providers, config, request);
+            new WorkflowRunner(bundle, {
+              config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template,
+              agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: createPluginRunObserver(dependencies.plugins),
+              ...(input.runOptions?.agentRuntime === undefined && {
+                agentRuntimeRequest: { mode: runRequest.executionMode, overrides: input.runOptions?.agentRuntimeOverrides },
+              }),
+            })))(providers, config, request);
           const implementationResult = await implementation.run({ ...request, template: input.template ?? request.template, session: executionId,
             purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,

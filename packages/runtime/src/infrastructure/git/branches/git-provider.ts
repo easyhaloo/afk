@@ -80,11 +80,11 @@ export class GitBranchProvider implements BranchProvider {
     return (await git.revparse(['HEAD'])).trim();
   }
 
-  async verificationRevision(worktreePath: string, branchName: string, ownedContextPath?: string): Promise<string> {
+  async verificationRevision(worktreePath: string, branchName: string, ownedContextPaths: readonly string[] = []): Promise<string> {
     const git = simpleGit(worktreePath);
     const head = (await git.revparse(['HEAD'])).trim();
     const status = await git.status(['--untracked-files=all']);
-    const clean = status.isClean() || (ownedContextPath !== undefined && status.files.length === 1 && status.not_added.includes(ownedContextPath));
+    const clean = status.files.every(file => ownedContextPaths.includes(file.path) && file.index === '?' && file.working_dir === '?');
     if (!clean || status.current !== branchName || (await git.revparse(['HEAD'])).trim() !== head) {
       throw new Error(`QA requires a clean, stable checkout of ${branchName}`);
     }

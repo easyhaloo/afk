@@ -316,7 +316,7 @@ describe('probeCodexReadiness', () => {
 
   it('checks configured remote app-server endpoints before execution', async () => {
     const runtime = resolveCodexRuntime({
-      cli: { transport: 'app-server', endpoint: 'unix:///tmp/missing-codex.sock' },
+      cli: { transport: 'app-server', endpoint: 'unix:///tmp/missing-codex.sock', auth: 'api' },
       config: config(),
     });
     const run = vi.fn(async () => ({ stdout: '{"ready":true}', stderr: '' }));
@@ -344,6 +344,18 @@ describe('probeCodexReadiness', () => {
     });
     expect(run).not.toHaveBeenCalled();
     expect(checkEndpoint).toHaveBeenCalledWith(runtime);
+  });
+
+  it.each(['chatgpt', 'api', undefined])('checks explicit stdio auth against doctor auth %s', async auth => {
+    const runtime = resolveCodexRuntime({ cli: { auth: 'api' }, config: config(), preferLiveHandoff: true });
+    const run = vi.fn(async () => ({ stdout: JSON.stringify({ ready: true, auth }), stderr: '' }));
+    const checkEndpoint = vi.fn(async () => {});
+
+    await expect(probeCodexReadiness(runtime, run, checkEndpoint)).resolves.toMatchObject(
+      auth === 'chatgpt' ? { ready: false, code: 'AUTH_INVALID' } : { ready: true, auth: 'api' },
+    );
+    expect(run).toHaveBeenCalledOnce();
+    expect(checkEndpoint).toHaveBeenCalledTimes(auth === 'chatgpt' ? 0 : 1);
   });
 
   it('preserves a classified remote live-turn authentication failure', async () => {

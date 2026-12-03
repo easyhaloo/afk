@@ -79,7 +79,7 @@ export async function startRepositoryServer(root: string, onPushRequest?: (reque
 }
 
 export async function prepareRepositoryRun(root: string, host: string, entry: string, dirty = false, verificationCommand?: string[], policy?: string,
-  verificationProvider = 'test-runner', options: { removeLaunchCheckoutOnCompletion?: boolean } = {}) {
+  verificationProvider = 'test-runner', options: { removeLaunchCheckoutOnCompletion?: boolean; gatherCodeContext?: boolean } = {}) {
   const bin = join(root, 'bin');
   const managed = join(root, 'managed');
   await mkdir(bin);
@@ -121,6 +121,7 @@ export async function prepareRepositoryRun(root: string, host: string, entry: st
     repositories: repositories.map(({ name, tracker }) => ({ ...tracker, name, checkoutPath: `repositories/${name}`, baseBranch: 'main', workingBranch: branch, primary: name === 'api' })) }));
   await writeFile(join(root, '.afk', 'plugins.yml'), JSON.stringify({ integrations: {
     repository: { provider: 'multi-repository' },
+    ...(options.gatherCodeContext && { contexts: [{ provider: 'context.code', query: { scope: 'shared.txt', prompt: 'applied' } }] }),
     ...(policy && { policies: [{ provider: policy, input: { action: 'publish' } }] }),
     ...(verificationCommand && { verifications: [{ provider: verificationProvider, command: verificationCommand, timeoutMs: 5000 }] }),
   } }));

@@ -54,20 +54,22 @@ it('publishes after managed implementation removes the CLI launch checkout', asy
 }, 45_000);
 
 
-it('resumes managed QA in a new CLI process after the automatic verification merge', async () => {
+it.each([false, true])('saves a managed QA checkpoint after the automatic verification merge (dirty=%s)', async dirty => {
   const installation = resolveE2eRuntime(entry, process.env.AFK_E2E_RUNTIME_ROOT);
   const binary = installation.mode === 'installed'
     ? installation.binary : await realpath(new URL('../../apps/cli/dist/index.js', import.meta.url));
   const root = await realpath(await mkdtemp(join(tmpdir(), 'afk-qa-resume-')));
   const server = await startRepositoryServer(root, undefined, 'stage::qa');
   try {
-    const { cli, git, repositories, startCli, workItemId, manifest } = await prepareRepositoryRun(root, server.host, binary);
+    const { cli, git, repositories, startCli, workItemId, manifest } = await prepareRepositoryRun(
+      root, server.host, binary, false, undefined, undefined, undefined, { gatherCodeContext: true });
     for (const { name, config } of repositories) {
       await git('-C', config.path, 'switch', '-c', branch);
       await writeFile(join(config.path, 'shared.txt'), `applied ${name}\n`);
       await git('-C', config.path, 'commit', '-qam', `apply ${name}`);
       await git('-C', config.path, 'push', config.remoteUrl, branch);
     }
+    const checkoutPath = join(root, 'qa-checkout-path');
     const notes = 'FIRST-QA: verify shared.txt again';
     await writeFile(join(root, 'bin', 'claude'), `#!${process.execPath}
 const fs = require('node:fs');
@@ -78,6 +80,7 @@ const result = (session_id, result, input_tokens, output_tokens) =>
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
   const prompt = JSON.parse(line).message.content;
   if (prompt.includes('session token threshold reached')) {
+    ${dirty ? "fs.writeFileSync('.afk/replacement', 'preserve'); fs.renameSync('.afk/replacement', '.afk/plugin-context.md'); fs.writeFileSync('.afk/unowned.txt', 'preserve'); fs.writeFileSync('shared.txt', 'local changes');" : ''}
     result('qa-original', '<handoff_ready>' + checkpoint + '</handoff_ready>', 12, 3);
   } else if (prompt.includes('checkpoint before continuing')) {
     const path = prompt.match(/^Read (.+?) for the previous session/m)?.[1];
@@ -85,6 +88,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
       || fs.readFileSync('shared.txt','utf8') !== 'applied api\\n') process.exit(3);
     result('qa-resumed', '<goal_complete>{"type":"goal_complete","kind":"qa","result":"PASS","summary":"Verified shared.txt"}</goal_complete>', 5, 2);
   } else {
+    if (!fs.readFileSync('.afk/plugin-context.md', 'utf8').includes('applied api')) process.exit(4);
+    fs.writeFileSync(${JSON.stringify(checkoutPath)}, process.cwd());
     emit({type:'system', subtype:'init',session_id:'qa-original'});
     emit({type:'stream_event', event:{type:'message_start',message:{usage:{input_tokens:12}}}});
   }
@@ -98,11 +103,23 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     const args = ['qa', '--backlog-id', workItemId, '--execution-manifest', manifest, '--mode', 'batch', '--agent', 'claude-code'];
     server.requests.length = 0;
     await expect(startCli(...args, '--context-high', '12', '--max-handoffs', '0')).rejects.toMatchObject({
-      code: 1, stdout: expect.stringContaining('work item handoff limit reached'), stderr: expect.not.stringContaining('cleanup failed'),
+      code: 1,
+      ...(dirty
+        ? { stderr: expect.stringMatching(/work item handoff limit reached.*cleanup failed/) }
+        : { stdout: expect.stringContaining('work item handoff limit reached'), stderr: expect.not.stringContaining('cleanup failed') }),
     });
     expect(await state()).toMatchObject({ state: 'blocked', executionMode: 'hitl' });
     expect(await budget()).toMatchObject({ used: 0, tokens: 15, qaCheckpoint: { markdown: expect.stringContaining(notes) } });
     expect(server.requests.filter(request => request.endsWith('/git-receive-pack') || /^POST .*merge_requests$/.test(request))).toEqual([]);
+    const qaCheckout = await readFile(checkoutPath, 'utf8');
+    if (dirty) {
+      expect(await readFile(join(qaCheckout, '.afk', 'plugin-context.md'), 'utf8')).toBe('preserve');
+      expect((await budget()).qaCheckpoint.inputs).toBeUndefined();
+      expect(await readFile(join(qaCheckout, 'shared.txt'), 'utf8')).toBe('local changes');
+      expect(await readFile(join(qaCheckout, '.afk', 'unowned.txt'), 'utf8')).toBe('preserve');
+      return;
+    }
+    await expect(lstat(join(qaCheckout, '.afk', 'plugin-context.md'))).rejects.toMatchObject({ code: 'ENOENT' });
     for (const repo of repositories) await expect(lstat(repo.lock)).rejects.toMatchObject({ code: 'ENOENT' });
 
     const resumed = await startCli(...args, '--resume', '--context-high', '100', '--max-handoffs', '1');

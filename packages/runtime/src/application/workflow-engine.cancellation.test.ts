@@ -24,7 +24,7 @@ import { ClaimInterruptedError, FilesystemClaimLock, type ClaimLease } from '../
 import { createPluginRunObserver, setPluginAuditEvidence } from './plugins/observability.js';
 import { createLocalEncryptedEvidenceStore } from '../infrastructure/observability/local-evidence-store.js';
 import { JsonlEventStore } from '../infrastructure/observability/jsonl-event-store.js';
-import type { RunEvent } from '@afk/core';
+import { replay, type RunEvent } from '@afk/core';
 
 const earlyClaimIo = vi.hoisted(() => ({ target: '', remaining: 0, errors: [] as Error[] }));
 vi.mock('node:fs/promises', async original => {
@@ -788,7 +788,7 @@ it('releases a late claim without starting another operation', async () => {
 });
 
 it('blocks a late claim after the internal deadline and records a failed run', async () => {
-  const f = await fixture('workflow', 'before-agent');
+  const f = await fixture('workflow', 'before-agent', false, false, true);
   const gate = deferred<void>();
   const entered = deferred<void>();
   const original = f.providers.backlog.claim.getMockImplementation()!;
@@ -810,6 +810,13 @@ it('blocks a late claim after the internal deadline and records a failed run', a
       { kind: 'run.finished', outcome: 'failed', reasonCode: 'workflow_setup', reason: 'workflow deadline exceeded (40ms)' },
     ]);
     expect(f.agentProvider.createExecution).not.toHaveBeenCalled();
+    const events = new JsonlEventStore({ root: f.eventRoot });
+    const [run] = await events.listRuns();
+    const history: RunEvent[] = [];
+    for await (const event of events.read(run)) history.push(event);
+    expect(history.filter(event => event.type !== 'effect.completed').map(event => event.type))
+      .toEqual(['run.requested', 'run.started', 'lease.granted', 'run.finished']);
+    expect(replay(history)).toMatchObject({ run: { status: 'failed' }, terminal: true });
   } finally { f.stopHanging(); gate.resolve(); await pending; }
 });
 

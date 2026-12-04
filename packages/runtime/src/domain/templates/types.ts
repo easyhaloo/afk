@@ -85,6 +85,10 @@ export const WorkflowTemplateSchema = z.object({
   name: z.string().min(1).regex(/^[a-z0-9-]+$/, 'template name must be kebab-case'),
   version: z.literal(1),
   description: z.string().optional(),
+  category: z.enum(['implementation', 'review', 'planning', 'operations']).optional(),
+  useCase: z.string().optional(),
+  /** Unbraced placeholder names used in the template's prompts. */
+  variables: z.array(z.string()).readonly().optional(),
   purpose: z.enum(['execution', 'learning']).optional(),
   /** Default branch strategy for steps that don't specify their own. */
   defaultBranch: BranchStrategyConfigSchema.optional(),

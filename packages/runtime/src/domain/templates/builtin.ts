@@ -34,6 +34,9 @@ function issueImplementation(): WorkflowTemplate {
   return {
     name: 'issue-implementation',
     version: 1,
+    category: 'implementation',
+    useCase: '适用于需要实现需求、验证验收条件并交接给 QA 的待办项。',
+    variables: ['iid'],
     description: 'Implement a backlog item: code, verify AC, push the branch, and queue QA.',
     defaultProvider: 'claude-code',
     steps: [
@@ -69,6 +72,9 @@ function qaVerification(): WorkflowTemplate {
   return {
     name: 'pre-merge-qa-verification',
     version: 1,
+    category: 'review',
+    useCase: '适用于发布变更前，在已集成的工作树中确认验收条件。',
+    variables: ['iid'],
     description: 'Pre-merge integration QA verification. Sync the latest baseline and verify the acceptance criteria; the QA runner commits, pushes, and publishes the mergeable change after PASS.',
     steps: [{
       id: 'verify-ac', kind: 'agent', role: 'verifier', completion: 'goal_complete',
@@ -89,6 +95,9 @@ function mergeConflictResolution(): WorkflowTemplate {
   return {
     name: 'merge-conflict-resolution',
     version: 1,
+    category: 'operations',
+    useCase: '适用于同步最新基线后，QA 工作树出现合并冲突的场景。',
+    variables: ['targetBranch', 'conflicts'],
     description: 'Resolve the merge conflicts between the target branch and the change branch inside the QA worktree, before the change request is published.',
     steps: [{
       id: 'resolve-conflicts', kind: 'agent', role: 'implementer', completion: 'goal_complete',
@@ -120,6 +129,9 @@ function simpleLoop(): WorkflowTemplate {
   return {
     name: 'simple-loop',
     version: 1,
+    category: 'operations',
+    useCase: '适用于可以由单个 Agent 独立完成的任务。',
+    variables: [],
     description: 'One agent loop until completion (single-step).',
     steps: [
       {
@@ -141,6 +153,9 @@ function sequentialReview(): WorkflowTemplate {
   return {
     name: 'sequential-review',
     version: 1,
+    category: 'review',
+    useCase: '适用于需要独立审查、审查未通过时还需返工的实现任务。',
+    variables: [],
     description: 'Implement, then review; fix only if review failed.',
     steps: [
       {
@@ -177,6 +192,9 @@ function parallelPlanner(): WorkflowTemplate {
   return {
     name: 'parallel-planner',
     version: 1,
+    category: 'planning',
+    useCase: '适用于可分别探索前端、后端和基础设施方案的任务。',
+    variables: [],
     description: 'Three planners work in parallel on the same issue.',
     steps: [
       {
@@ -215,6 +233,9 @@ function plannerWithReview(): WorkflowTemplate {
   return {
     name: 'planner-with-review',
     version: 1,
+    category: 'planning',
+    useCase: '适用于前后端方案可分头设计、但需要统一审查的任务。',
+    variables: [],
     description: 'Parallel planners, then a single review of all plans.',
     steps: [
       {

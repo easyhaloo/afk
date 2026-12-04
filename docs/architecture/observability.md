@@ -2,7 +2,7 @@
 
 ## 1. 当前里程碑
 
-运行事实追加到可验证事件流。`WorkflowRunner` 的 observer 由调用方显式注入，写入失败会阻止继续执行；不再使用 `AFK_HARNESS_MODE` 或默认无审计的运行模式。QA、Loop 与其他状态编排尚未全部由 `RunCoordinator` 接管，不能将“审计强制写入”理解为完整事件驱动执行已经完成。
+运行事实追加到可验证事件流。`WorkflowRunner` 的 observer 由调用方显式注入。QA 和 Loop 通过 `RunCoordinator` 在执行前持久化授权事件。托管 QA 写入调用方的流，独立 QA 的早期租约操作、QA 后台心跳和 Loop 调度共用事件根目录下的 `orchestration/` 目录。
 
 | 能力 | 当前状态 | 说明 |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | JSONL 事件存储 | 已实现 | 单 run 顺序、hash chain、fsync 追加、重启校验与读取。初期只保证单 workspace 进程内序列化。 |
 | 本地加密 EvidenceStore | 已实现 | AES-256-GCM、内容哈希、文本 secret redaction；尚未自动捕获正文。 |
 | Workflow 审计 | 已实现 | 显式注入 `RunObserver`；审计写入失败 fail-closed。 |
-| RunCoordinator | 已实现基础能力 | 已有 command → decision → effect audit 解释器；尚未接管所有 runner 的 effect 执行。 |
+| RunCoordinator | QA 和 Loop 已接入 | 决策、执行边界和执行结果使用同一关联键。 |
 | Trusted profile / capability manifest | 已实现 | 可解析能力、拒绝缺失与冲突；当前为仓库内可信组合，不下载远程插件。 |
 | 查询 CLI | 已实现 | `observe runs|timeline|verify|replay|explain|doctor`。 |
 | 可选 OTLP traces / metrics | 已接入 | `observability.otlp` 导出审计 span 与持久化指标，事件镜像在本地追加成功后导出；本地 JSONL 仍为权威，外部证据上传未自动接入。 |
@@ -238,7 +238,7 @@ and rebuilt from event streams when its schema or cached usage is invalid.
 
 将 `RunCoordinator` 作为全部运行副作用的唯一授权来源之前，必须先完成以下门禁：
 
-1. 以 `RunCoordinator` 替换 Workflow、Loop、QA 之间的直接状态编排，并将 runtime JSON/TUI 转为 event projections。
+1. 将 Workflow、Loop、QA 之间的状态编排以及 runtime JSON/TUI 迁移到事件投影。
 2. 将 JSONL store 接入 LeasePort/fencing，覆盖多 worker、崩溃重启、重复回调和 event append 故障注入。
 3. 在已有可选 OTLP traces / metrics 导出之上补齐 logs 与生产 SLO：`afk.observability.coverage_ratio`、event append latency、run stale、lease expiry、approval aging；当前插件接入不代表这些门禁已完成。
 4. 实现受控 `confirm-merge`：先经 ChangePort 验证外部 PR/MR 已合并且目标正确，再追加 `HumanGateSatisfied` 与 terminal `done` event。

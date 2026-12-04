@@ -1,6 +1,6 @@
 import { workspaceDataDirectory } from '../../infrastructure/workspace.js';
 import { describe, expect, it, vi, beforeAll, afterAll, type Mocked } from 'vitest';
-import { QARunner } from './qa-runner.js';
+import { QARunner, type QARunnerDependencies } from './qa-runner.js';
 import { createAgentProvider, registerAgentProvider } from '../../domain/agents/index.js';
 import { TrackerBacklogProvider } from '../../domain/backlog/tracker-provider.js';
 import { retryBacklog } from '../../domain/backlog/commands.js';
@@ -25,7 +25,7 @@ import { ExperienceStore } from '../learning/experience-store.js';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { createLocalEncryptedEvidenceStore } from '../../infrastructure/observability/local-evidence-store.js';
 import { createPluginRunObserver, setPluginAuditEvidence } from '../plugins/observability.js';
-import type { AppendReceipt } from '@afk/core';
+import type { AppendReceipt, RunEventData } from '@afk/core';
 import { simpleGit } from 'simple-git';
 import { GitBranchProvider } from '../../infrastructure/git/branches/git-provider.js';
 import { loadRun, loadWorkItemExecution, queryExecutionHistory } from '@afk/application';
@@ -179,11 +179,7 @@ describe.each(['standalone', 'managed'] as const)('QARunner bounded evidence can
         probeReceipt = await context.observation!.record({ kind: 'failure.classified', failureClass: 'qa-cancellation-probe',
           summary: 'synthetic QA evidence cancellation probe' }, recordOptions) as AppendReceipt;
       });
-      const onCleanup = vi.fn(async (context: LifecycleContext) => {
-        if (ownership !== 'managed') return;
-        await context.observation!.record({ kind: 'qa.failed', reason: 'blocked', reasonCode: 'qa_execution_failed' });
-        await context.observation!.record({ kind: 'run.finished', outcome: 'cancelled' });
-      });
+      const onCleanup = vi.fn(async () => {});
       await plugins.activate({
         manifest: { id: 'qa-evidence-cancellation', version: '1.0.0', apiVersion: 1,
           provides: ['observe.evidence', 'workflow.lifecycle'], trusted: true },
@@ -220,6 +216,10 @@ describe.each(['standalone', 'managed'] as const)('QARunner bounded evidence can
         await vi.advanceTimersByTimeAsync(qaTimeout);
       }
       const result = await pending;
+      if (ownership === 'managed') {
+        await managedRecord({ kind: 'qa.failed', reason: 'blocked', reasonCode: 'qa_execution_failed' });
+        await managedRecord({ kind: 'run.finished', outcome: 'cancelled' });
+      }
       const events = new JsonlEventStore({ root: eventRoot });
       const runId = ownership === 'managed' ? identity.runId : (await events.listRuns())[0];
       const beforeLatePut = await loadRun(runId, events);
@@ -551,7 +551,11 @@ describe('QARunner plugin publication policies', () => {
       profileId: 'managed-profile', attempt: 3, actor: { kind: 'system' as const, id: 'managed-owner' } };
     const options = { idempotencyKey: 'managed-verification', evidence: [{ uri: `evidence://${'b'.repeat(64)}`,
       sha256: 'b'.repeat(64), mediaType: 'application/json', classification: 'sensitive' as const, redactionStatus: 'not_required' as const }] };
-    const record = vi.fn(async () => { if (auditFails) throw new Error('managed audit unavailable'); });
+    const record = vi.fn(async (data: RunEventData) => {
+      if (auditFails && data.kind === 'effect.completed' && data.effectKind === 'verification') {
+        throw new Error('managed audit unavailable');
+      }
+    });
     const onAfterAgent = vi.fn(async (context: LifecycleContext) => {
       expect(context.observation!.context).toEqual(identity);
       await context.observation!.record({ kind: 'effect.completed', effectKind: 'verification',
@@ -874,6 +878,28 @@ describe('QARunner runtime binding', () => {
 });
 
 describe('QARunner execution boundary', () => {
+  it.each(['qa.acquire', 'qa.start_agent', 'qa.publish_branch', 'qa.publish_change', 'qa.provider_state'] as const)(
+    'blocks %s and provider fallback when its audit append fails', async effect => {
+      const current = fixture();
+      const record = vi.fn(async (data: RunEventData) => {
+        if (data.kind === 'effect.started' && data.effectKind === effect) throw new Error('audit unavailable');
+      });
+      const runner = new QARunner(current.providers, config, {
+        sandboxProvider: current.sandboxProvider, agentProvider: current.agentProvider,
+        observation: { context: {
+          traceId: 'audit-test', runId: 'audit-test', workItemId: 'github:org/repo#60',
+          profileId: 'test', attempt: 1, actor: { kind: 'system', id: 'qa' },
+        }, record },
+      });
+      await expect(runner.process('60')).rejects.toThrow('audit unavailable');
+      if (effect === 'qa.acquire') expect(current.providers.backlog.get).not.toHaveBeenCalled();
+      if (effect === 'qa.acquire' || effect === 'qa.start_agent') expect(current.agentProvider.createExecution).not.toHaveBeenCalled();
+      if (effect !== 'qa.provider_state') expect(current.changes.create).not.toHaveBeenCalled();
+      expect(current.providers.backlog.transition).not.toHaveBeenCalled();
+      if (effect === 'qa.publish_branch') expect(current.branches.push).not.toHaveBeenCalled();
+      expect(record.mock.calls.map(([data]) => data)).toContainEqual({ kind: 'decision.made', command: effect, accepted: true });
+    });
+
   it.each(['accepted', 'budget', 'start-error', 'feedback-error', 'foreign-project', 'foreign-item', 'recall-error', 'receipt-error'] as const)(
     'persists builtin context feedback at the QA dispatch boundary (%s)', async boundary => {
     const root = await mkdtemp(join(tmpdir(), 'qa-context-feedback-'));

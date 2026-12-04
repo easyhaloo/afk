@@ -88,6 +88,8 @@ export type WorkflowConfigSummary = {
   templateName?: string;
 };
 
+export type WorkflowRunSettings = Omit<WorkflowConfigSummary, "canvasNodes">;
+
 export type WorkflowRunSummary = {
   id: string;
   status: "running" | "completed" | "blocked" | "failed" | "aborted" | "timed_out" | "context_high";
@@ -208,7 +210,7 @@ export type DesktopApi = {
   updateTemplate: (request: UpdateTemplateRequest) => Promise<WorkflowTemplateSummary>;
   deleteTemplate: (request: DeleteTemplateRequest) => Promise<void>;
   duplicateTemplate: (request: DuplicateTemplateRequest) => Promise<WorkflowTemplateSummary>;
-  saveWorkflow: (workspace: string, workflow: WorkflowConfigSummary) => Promise<WorkflowConfigSummary>;
+  saveWorkflow: (workspace: string, workflow: WorkflowRunSettings | WorkflowConfigSummary) => Promise<WorkflowConfigSummary>;
   graphStatus: (workspace: string, templateId: string) => Promise<WorkflowGraphStatus>;
   graphGenerate: (request: WorkflowGraphGenerateRequest) => Promise<WorkflowGraphGenerateResult>;
   tmuxPane: (workspace: string, session: string) => Promise<string>;

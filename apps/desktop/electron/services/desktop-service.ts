@@ -73,7 +73,7 @@ function validSession(value: string) {
 
 
 
-async function readWorkflowConfig(root: string): Promise<WorkflowConfigSummary> {
+async function readWorkflowConfig(root: string, includeCanvas = true): Promise<WorkflowConfigSummary> {
   const configPath = path.join(workspaceStateDirectory(), "config.yml");
   const raw = await fs.readFile(configPath, "utf8").catch(() => "");
   const values = parseConfig(raw);
@@ -101,7 +101,7 @@ async function readWorkflowConfig(root: string): Promise<WorkflowConfigSummary> 
       startupTimeoutMs: configNumber(values, "agents.codex.appServer.startupTimeoutMs", Number(process.env.AFK_CODEX_APP_SERVER_STARTUP_TIMEOUT) || 30_000),
     },
     templateName,
-    canvasNodes: templateName ? await readCanvasNodes(new TemplateLoader({ projectRoot: root }), raw, settings.canvasTemplate === templateName ? settings.canvasNodes : undefined, templateName) : [],
+    canvasNodes: includeCanvas && templateName ? await readCanvasNodes(new TemplateLoader({ projectRoot: root }), raw, settings.canvasTemplate === templateName ? settings.canvasNodes : undefined, templateName) : [],
   };
 }
 
@@ -161,7 +161,7 @@ type WorkflowConfigPatch = {
   contextThreshold: number;
   maxHandoffs: number;
   codex: { transport: string; auth: string; provider: string; profile?: string; endpoint?: string; authTokenEnv?: string; startupTimeoutMs: number };
-  canvasNodes: CanvasTemplateNode[];
+  canvasNodes?: CanvasTemplateNode[];
   templateName?: string;
 };
 
@@ -238,7 +238,7 @@ function cleanWorkflowPatch(value: unknown, agentProviders: ReadonlySet<string>)
       authTokenEnv,
       startupTimeoutMs: positiveInteger(codex.startupTimeoutMs, "Codex 启动超时", 1_000, 300_000),
     },
-    canvasNodes: cleanCanvasNodes(patch.canvasNodes, agentProviders),
+    canvasNodes: patch.canvasNodes === undefined ? undefined : cleanCanvasNodes(patch.canvasNodes, agentProviders),
     templateName: templateNameField(patch.templateName),
   };
 }
@@ -341,15 +341,25 @@ async function projectTemplatePath(root: string, id: string, createDirectory: bo
   return candidates.find(candidate => candidate.exists) ?? candidates[0];
 }
 
-async function writeProjectTemplate(root: string, definition: unknown, mode: "create" | "update" | "legacy", listSystemActions?: ListSystemActions) {
+async function writeProjectTemplate(root: string, definition: unknown, mode: "create" | "update" | "legacy", listSystemActions?: ListSystemActions, updateId?: string) {
   const template = WorkflowTemplateSchema.parse(definition);
+  const id = updateId ?? template.name;
+  if (!/^[a-z0-9-]+$/.test(id)) throw new Error("模板 ID 必须为 kebab-case");
+  assertWritableTemplateId(id);
   assertWritableTemplateId(template.name);
   const graph = normalizeWorkflowSteps(template.steps.map(summarizeWorkflowStep));
   if (graph.diagnostics.length) throw new Error(graph.diagnostics[0].message);
   const systemActions = template.steps.some(step => step.kind === "system" && !isBuiltinSystemAction(step.action))
     ? await listSystemActions?.() : undefined;
   compileTemplate(template, { systemActions });
-  const target = await projectTemplatePath(root, template.name, mode !== "update");
+  const target = await projectTemplatePath(root, id, mode !== "update");
+  if (mode === "update" && target.exists) {
+    // Legacy templates may have an existing filename alias. Keep both identities on update.
+    const original = WorkflowTemplateSchema.safeParse(parseConfig(await fs.readFile(target.file, "utf8")));
+    if ((original.success ? original.data.name : id) !== template.name) throw new Error("更新模板时不能更改模板 ID");
+  } else if (id !== template.name) {
+    throw new Error("更新模板时不能更改模板 ID");
+  }
   if (mode === "create" && target.exists) throw new Error(`项目模板 ${template.name} 已存在`);
   if (mode === "update" && !target.exists) throw new Error(`项目模板 ${template.name} 不存在`);
   if (mode === "legacy" && target.exists) {
@@ -359,7 +369,7 @@ async function writeProjectTemplate(root: string, definition: unknown, mode: "cr
     }
   }
   await writeYamlFileAtomic(target.file, template);
-  return summarizeTemplate(template.name, template, template.name === "afk-control-workflow" ? "managed" : "project");
+  return summarizeTemplate(id, template, id === "afk-control-workflow" ? "managed" : "project");
 }
 
 export async function saveProjectTemplate(projectRoot: string, definition: unknown): Promise<void> {
@@ -377,9 +387,8 @@ export async function createTemplate(request: CreateTemplateRequest, listSystemA
 }
 
 export async function updateTemplate(request: UpdateTemplateRequest, listSystemActions?: ListSystemActions) {
-  if (request.definition?.name !== request.templateId) throw new Error("更新模板时不能更改模板 ID");
   const root = await templateProjectRoot(request.workspace);
-  return templateMutations.run(() => writeProjectTemplate(root, request.definition, "update", listSystemActions));
+  return templateMutations.run(() => writeProjectTemplate(root, request.definition, "update", listSystemActions, request.templateId));
 }
 
 export async function deleteTemplate(request: DeleteTemplateRequest): Promise<void> {
@@ -454,16 +463,16 @@ async function writeWorkflowConfig(root: string, patch: ReturnType<typeof cleanW
   agents.codex = codex;
   next.agents = agents;
   const settings = await readProjectWorkflowSettings(root);
-  const templateName = patch.templateName ?? (patch.canvasNodes.length ? "afk-control-workflow" : null);
-  if (templateName && patch.canvasNodes.length) {
+  const templateName = patch.templateName ?? (patch.canvasNodes?.length ? "afk-control-workflow" : null);
+  if (templateName && patch.canvasNodes?.length) {
     await writeProjectTemplate(root, managedTemplateDocument(templateName, patch.canvasNodes, patch.agentDefault), "legacy");
   } else if (templateName) {
     const loader = new TemplateLoader({ projectRoot: root });
-    if (templateName === "afk-control-workflow" && (await readCanvasNodes(loader, existingRaw, settings.canvasTemplate === templateName ? settings.canvasNodes : undefined, templateName)).length) {
+    if (patch.canvasNodes && templateName === "afk-control-workflow" && (await readCanvasNodes(loader, existingRaw, settings.canvasTemplate === templateName ? settings.canvasNodes : undefined, templateName)).length) {
       throw new Error("自定义工作流至少需要一个步骤");
     }
     const previousTemplate = selectWorkflowTemplate(undefined, settings.template, configString(existing, "template", "") || undefined);
-    if (templateName !== previousTemplate || templateName === "afk-control-workflow") {
+    if (templateName !== previousTemplate || (patch.canvasNodes && templateName === "afk-control-workflow")) {
       try { await loader.load(templateName); }
       catch (error) {
         if (templateName === "afk-control-workflow") throw new Error("自定义工作流至少需要一个步骤");
@@ -474,10 +483,10 @@ async function writeWorkflowConfig(root: string, patch: ReturnType<typeof cleanW
   await writeYamlFileAtomic(configPath, next);
   await writeJsonFileAtomic(projectWorkflowSettingsPath(root), {
     template: templateName,
-    canvasTemplate: patch.canvasNodes.length ? templateName : settings.canvasTemplate,
-    canvasNodes: patch.canvasNodes.length ? patch.canvasNodes : settings.canvasNodes,
+    canvasTemplate: patch.canvasNodes?.length ? templateName : settings.canvasTemplate,
+    canvasNodes: patch.canvasNodes?.length ? patch.canvasNodes : settings.canvasNodes,
   });
-  return readWorkflowConfig(root);
+  return readWorkflowConfig(root, patch.canvasNodes !== undefined);
 }
 
 function jsonRecord(value: string): Record<string, unknown> {

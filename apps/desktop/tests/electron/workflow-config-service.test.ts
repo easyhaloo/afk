@@ -55,6 +55,18 @@ describe("workflow definition persistence", () => {
     expect((await snapshot(second)).workflow.templateName).toBe("simple-loop");
   });
 
+  it("saves run settings without rewriting an active legacy managed template", async () => {
+    const { canvasNodes, ...settings } = await saveNode();
+    expect(canvasNodes).toHaveLength(1);
+    const file = path.join(directory, ".afk/templates/afk-control-workflow.yml");
+    const before = await readFile(file);
+    await saveWorkflowConfig(directory, { ...settings, agentDefault: "claude-code", maxRetries: 8 });
+    expect(await readFile(file)).toEqual(before);
+    expect((await snapshot(directory)).workflow).toMatchObject({
+      templateName: "afk-control-workflow", maxRetries: 8, canvasNodes,
+    });
+  });
+
   it("keeps full definitions out of the legacy canvas writer", async () => {
     const saved = await saveNode();
     const templateId = saved.templateName!;

@@ -16,16 +16,6 @@ const categories = [
   { value: "custom", label: "自定义" },
 ];
 
-const builtinCategories: Readonly<Record<string, string>> = {
-  "issue-implementation": "implementation",
-  "pre-merge-qa-verification": "review",
-  "sequential-review": "review",
-  "merge-conflict-resolution": "operations",
-  "simple-loop": "operations",
-  "parallel-planner": "planning",
-  "planner-with-review": "planning",
-};
-
 function sourceLabel(source: WorkflowTemplateSummary["source"]) {
   if (source === "builtin") return "AFK 内置";
   return source === "user" ? "用户模板" : "项目模板";
@@ -42,9 +32,9 @@ function TemplateLibrary({ templates, active, busy, onOpen, onCreate, onCopy }: 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const matching = templates.filter(template => {
-    const type = template.source === "builtin" ? builtinCategories[template.id] ?? "custom" : "custom";
+    const { category: type = "custom", useCase = "" } = template.definition;
     return (category === "all" || category === type)
-      && `${template.id} ${template.name} ${template.description}`.toLowerCase().includes(query.trim().toLowerCase());
+      && `${template.id} ${template.name} ${template.description} ${useCase}`.toLowerCase().includes(query.trim().toLowerCase());
   });
   return <section className="workflow-library" aria-label="模板库">
     <header className="workflow-entry-heading">
@@ -63,7 +53,7 @@ function TemplateLibrary({ templates, active, busy, onOpen, onCreate, onCopy }: 
             <b>{template.name}</b>
             {active === template.id ? <span className="workflow-library-card-tag active-tag">当前模板</span> : null}
           </div>
-          <p>{template.description}</p>
+          <p>{template.definition.useCase || template.description}</p>
           <span className="steps-label">{sourceLabel(template.source)}{readOnly ? " · 只读" : ""} · {template.steps.length} 个步骤</span>
           <div className="workflow-entry-actions">
             <button type="button" className="workflow-reset" onClick={() => onOpen(template.id)} disabled={busy}>{readOnly ? "预览" : "编辑"}</button>

@@ -113,7 +113,7 @@ Only the first half is recoverable — a manifest records its `workItemId`, so t
 
 ## Managed lifecycle
 
-Desktop uses the selected workspace and `afk run` uses the invocation directory.
+Desktop uses the selected workspace. `afk run` and `afk execute` use the invocation directory.
 Both use the enclosing Git root when available, then
 resolve named templates from `<project>/.afk/templates/`, then
 `~/.afk/workflows/`, registered plugins, and builtins. An explicit YAML path

@@ -11,10 +11,10 @@ test.describe("Workflow studio", () => {
     await writeFile(path.join(directory, "parallel-layout.yml"), JSON.stringify({
       name: "parallel-layout", version: 1, description: "Parallel workflow layout regression",
       steps: [
-        { id: "implement", kind: "agent", role: "implementer", dependsOn: [] },
-        { id: "verify-ac", kind: "agent", role: "verifier", dependsOn: ["implement"] },
-        { id: "review", kind: "agent", role: "reviewer", dependsOn: ["implement"] },
-        { id: "publish", kind: "system", role: "system", action: "publish-changes", dependsOn: ["verify-ac", "review"] },
+        { id: "implement", kind: "agent", role: "implementer", prompt: "Implement the changes.", dependsOn: [] },
+        { id: "verify-ac", kind: "agent", role: "verifier", prompt: "Verify the acceptance criteria.", dependsOn: ["implement"] },
+        { id: "review", kind: "agent", role: "reviewer", prompt: "Review the changes.", dependsOn: ["implement"] },
+        { id: "publish", kind: "system", role: "system", action: "publish-change", dependsOn: ["verify-ac", "review"] },
         { id: "queue-qa", kind: "system", role: "system", action: "queue-qa", dependsOn: ["publish"] },
       ],
     }));

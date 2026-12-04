@@ -472,7 +472,7 @@ export class QARunner {
       await prepareReview();
       await this.logWorktreeDiagnostics(id, 'branches-merged', worktreePath);
 
-      const qaTemplate = await new TemplateLoader({ projectRoot: this.projectRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
+      const qaTemplate = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
       controller.signal.throwIfAborted();
       const qaSteps = compileTemplate(qaTemplate).groups.flatMap(group => group.steps);
       const [qaStep] = qaSteps;
@@ -937,7 +937,7 @@ export class QARunner {
     saveCheckpoint: (docPath: string) => Promise<void>,
   ): Promise<{ resolved: boolean; summary: string; failureCode?: RunFailureReasonCode }> {
     logger.info({ backlogId, worktreePath, targetBranch, conflicts }, 'merge conflict detected; resolving it in the QA worktree');
-    const template = await new TemplateLoader({ projectRoot: this.projectRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
+    const template = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
     const steps = compileTemplate(template).groups.flatMap(group => group.steps);
     const [step] = steps;
     if (steps.length !== 1 || !step || step.kind !== 'agent' || typeof step.prompt !== 'string') {

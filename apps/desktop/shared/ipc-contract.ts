@@ -63,7 +63,7 @@ export type WorkflowTemplateSummary = {
   id: string;
   name: string;
   description: string;
-  source: "builtin" | "project" | "managed";
+  source: "builtin" | "user" | "project" | "managed";
   steps: WorkflowTemplateStepSummary[];
   canvasNodes?: CanvasTemplateNode[];
 };
@@ -241,7 +241,7 @@ export type DesktopApi = {
   workItems: {
     list: (options?: WorkItemInventoryOptions, forceRefresh?: boolean) => Promise<WorkItemInventoryResult>;
     children: (workItemId: string) => Promise<WorkItemChildrenResult>;
-    start: (input: WorkItemRunStartInput) => Promise<WorkItemRunStartResult>;
+    start: (input: WorkItemRunStartInput, workspace?: string) => Promise<WorkItemRunStartResult>;
     executions: (options?: ExecutionQueryOptions) => Promise<{ executions: ExecutionSummary[]; nextCursor?: string }>;
     executionRunDetail: (runId: string, workItemId: string) => Promise<ExecutionRunDetail>;
     resolveAttachTarget: (request: ExecutionAttachRequest) => Promise<ExecutionEnvironmentQueryResult>;

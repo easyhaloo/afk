@@ -194,7 +194,9 @@ const api: DesktopApi = {
       : options === undefined
         ? ipcRenderer.invoke(IPC_CHANNELS.workItemsList)
         : ipcRenderer.invoke(IPC_CHANNELS.workItemsList, options),
-    start: (input) => ipcRenderer.invoke(IPC_CHANNELS.workItemsStart, input),
+    start: (input, workspace) => workspace === undefined
+      ? ipcRenderer.invoke(IPC_CHANNELS.workItemsStart, input)
+      : ipcRenderer.invoke(IPC_CHANNELS.workItemsStart, input, workspace),
     children: (workItemId) => ipcRenderer.invoke(IPC_CHANNELS.workItemsChildren, workItemId),
     executions: (options) => ipcRenderer.invoke(IPC_CHANNELS.workItemsExecutions, options),
     executionRunDetail: (runId, workItemId) => ipcRenderer.invoke(IPC_CHANNELS.workItemsExecutionRunDetail, runId, workItemId),

@@ -3,8 +3,9 @@
  *
  * Priority chain (per design):
  *   CLI path (--template ./local.yml)         > highest
- *   ~/.afk/workflows/<name>.yml
- *   builtin templates (registry)              > lowest
+ *   <projectRoot>/.afk/templates/<name>.{yml,yaml}
+ *   ~/.afk/workflows/<name>.{yml,yaml}
+ *   plugin templates, then builtins
  *
  * The loader is intentionally simple — it doesn't watch for file changes.
  * Templates are loaded once per process and cached.
@@ -13,13 +14,45 @@
  * a structured message (Zod issues are flattened into the error message).
  */
 
-import { promises as fs } from 'fs';
+import { promises as fs, realpathSync } from 'fs';
 import { dirname, isAbsolute, join, resolve } from 'path';
 import { homedir } from 'os';
 import * as YAML from 'js-yaml';
 import { WorkflowTemplateSchema, type WorkflowTemplate } from './types.js';
 import { TemplateError } from './types.js';
 import { getTemplate } from './registry.js';
+import { workspaceDataDirectory } from '../../shared/workspace-paths.js';
+
+const templateNamePattern = /^[a-z0-9-]+$/;
+
+export function projectTemplateDirectory(projectRoot: string): string {
+  return join(projectRoot, '.afk', 'templates');
+}
+
+export function projectWorkflowSettingsPath(projectRoot: string): string {
+  return join(workspaceDataDirectory(realpathSync(projectRoot)), 'workflow-settings.json');
+}
+
+export async function readProjectWorkflowSettings(projectRoot?: string): Promise<{ template?: string | null; canvasTemplate?: string; canvasNodes?: unknown }> {
+  if (!projectRoot) return {};
+  try {
+    const value = JSON.parse(await fs.readFile(projectWorkflowSettingsPath(projectRoot), 'utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid project workflow settings');
+    if (value.template !== undefined && value.template !== null
+      && (typeof value.template !== 'string' || !templateNamePattern.test(value.template))) {
+      throw new Error('invalid project default template name');
+    }
+    return value;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+}
+
+/** An explicit selection wins. A saved null clears the inherited user default. */
+export function selectWorkflowTemplate(explicit?: string, projectDefault?: string | null, userDefault?: string): string | undefined {
+  return explicit ?? (projectDefault === undefined ? userDefault : projectDefault ?? undefined);
+}
 
 export type TemplateSource = 'cli' | 'project' | 'user' | 'plugin' | 'builtin';
 export interface LoadedTemplate {
@@ -30,7 +63,7 @@ export interface LoadedTemplate {
 }
 
 export interface TemplateLoaderOptions {
-  /** Retained for compatibility; named templates are loaded from AFK home. */
+  /** Source project root, independent of managed execution checkouts. */
   projectRoot?: string;
   /** User home for `~/.afk/workflows/`. Defaults to os.homedir(). */
   homeDir?: string;
@@ -40,13 +73,34 @@ export interface TemplateLoaderOptions {
 }
 
 export class TemplateLoader {
-  private readonly homeDir: string;
+  private readonly options: TemplateLoaderOptions;
   private readonly cache = new Map<string, LoadedTemplate>();
-  private readonly getPluginTemplate?: TemplateLoaderOptions['getPluginTemplate'];
 
   constructor(opts: TemplateLoaderOptions = {}) {
-    this.homeDir = opts.homeDir ?? homedir();
-    this.getPluginTemplate = opts.getPluginTemplate;
+    this.options = { ...opts, homeDir: opts.homeDir ?? homedir() };
+  }
+
+  private directories(opts: TemplateLoaderOptions) {
+    return [
+      ...(opts.projectRoot ? [{ path: projectTemplateDirectory(opts.projectRoot), source: 'project' as const }] : []),
+      { path: join(opts.homeDir ?? homedir(), '.afk', 'workflows'), source: 'user' as const },
+    ];
+  }
+
+  /** Discover selectable names, using the same directories and suffixes as load. */
+  async listFileTemplateNames(): Promise<string[]> {
+    const names = new Set<string>();
+    for (const directory of this.directories(this.options)) {
+      const entries = await fs.readdir(directory.path, { withFileTypes: true }).catch(error => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const entry of entries) {
+        const match = /^([a-z0-9-]+)\.ya?ml$/.exec(entry.name);
+        if (match && (entry.isFile() || entry.isSymbolicLink())) names.add(match[1]);
+      }
+    }
+    return [...names].sort();
   }
 
   /** Search priority chain for the named template; returns first hit. */
@@ -56,24 +110,28 @@ export class TemplateLoader {
 
   /** Load a template plus its origin so callers can resolve relative assets. */
   async loadWithSource(name: string, opts: TemplateLoaderOptions = {}): Promise<LoadedTemplate> {
-    if (!opts.bypassCache && !this.getPluginTemplate && this.cache.has(name)) {
-      return this.cache.get(name)!;
+    const options = { ...this.options, ...opts };
+    const explicitPath = name.includes('/') || name.includes('\\') || /\.ya?ml$/.test(name);
+    const cacheKey = JSON.stringify([options.projectRoot && resolve(options.projectRoot), options.homeDir, explicitPath ? resolve(name) : name]);
+    if (!options.bypassCache && !options.getPluginTemplate && this.cache.has(cacheKey)) {
+      return this.cache.get(cacheKey)!;
     }
 
-    // CLI path: if name contains '/' or '.yml', treat as a direct file path.
-    const candidates: Array<{ path: string; source: TemplateSource }> = [];
-    if (name.includes('/') || name.endsWith('.yml') || name.endsWith('.yaml')) {
-      candidates.push({ path: name, source: 'cli' });
-    }
-    candidates.push({ path: join(this.homeDir, '.afk', 'workflows', `${name}.yml`), source: 'user' });
-    candidates.push({ path: join(this.homeDir, '.afk', 'workflows', `${name}.yaml`), source: 'user' });
+    const candidates: Array<{ path: string; source: TemplateSource }> = explicitPath
+      ? [{ path: name, source: 'cli' }]
+      : this.directories(options)
+        // User templates have historically allowed filename aliases outside kebab-case.
+        .filter(directory => directory.source === 'user' || templateNamePattern.test(name))
+        .flatMap(directory => ['yml', 'yaml'].map(extension => ({
+          path: join(directory.path, `${name}.${extension}`), source: directory.source,
+        })));
 
     for (const c of candidates) {
       try {
         const content = await fs.readFile(c.path, 'utf-8');
         const template = this.resolvePromptPaths(this.parseAndValidate(content, name), dirname(resolve(c.path)));
         const loaded = { template, source: c.source, baseDir: dirname(resolve(c.path)) };
-        this.cache.set(name, loaded);
+        this.cache.set(cacheKey, loaded);
         return loaded;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
@@ -84,7 +142,7 @@ export class TemplateLoader {
         throw err;
       }
     }
-    const plugin = this.getPluginTemplate?.(name);
+    const plugin = options.getPluginTemplate?.(name);
     if (plugin) {
       const parsed = WorkflowTemplateSchema.safeParse(plugin);
       if (!parsed.success) throw new TemplateError(`invalid plugin template '${name}'`, name, parsed.error);
@@ -96,7 +154,7 @@ export class TemplateLoader {
     const builtin = getTemplate(name);
     if (builtin) {
       const loaded = { template: builtin, source: 'builtin' as const };
-      this.cache.set(name, loaded);
+      this.cache.set(cacheKey, loaded);
       return loaded;
     }
     throw new TemplateError(`template '${name}' not found in CLI / project / user paths`, name);

@@ -90,6 +90,8 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 
 ## 受管执行生命周期
 
+桌面端以选中的工作区目录为起点，`afk run` 以调用目录为起点。两者均优先使用所在的 Git 根目录。按名称依次查找 `<项目>/.afk/templates/`、`~/.afk/workflows/`、插件模板和内置模板。显式 YAML 路径直接选中对应文件。托管 checkout 用于执行，模板查找使用源项目目录。桌面端将默认模板选择按项目保存在 `~/.afk/workspaces/<key>/workflow-settings.json`。首次保存选择前沿用用户级默认值，显式清除选择后使用默认模板名 `issue-implementation`。在桌面端编辑用户模板会保存一份项目副本。
+
 `afk run` 的执行与学习路由均使用分类时已加载的精确模板快照，受管请求解析不会重新加载。
 学习模板的 `--backlog-id` 必须是规范工作项 ID，
 无需查询 Tracker；当前目录即工作区，不克隆项目。配置的默认 Agent 不会使纯学习

@@ -29,6 +29,7 @@ import { createJumpserverService } from "../services/jumpserver-service.js";
 import { createJumpserverCli } from "../adapters/jumpserver-cli.js";
 import { createJmsConnectionService } from "../services/jms-connection-service.js";
 import { createJumpserverCredentialService } from "../services/jumpserver-credential-service.js";
+import { resolveTemplateProjectRoot } from "@afk/runtime/execution";
 import { saveWorkflowConfig, snapshot } from "../services/desktop-service.js";
 import { createSshService } from "../services/ssh-service.js";
 import { createExternalUrlService } from "../services/external-url-service.js";
@@ -320,7 +321,15 @@ export function registerIpcHandlers(deps: { jumpserverService?: unknown } = {}) 
     if (typeof value !== "string" || !value.trim()) throw new Error("工作项 ID 无效");
     return value;
   }, (workItemId) => workItemInventoryService.children(workItemId));
-  registerHandler(IPC_CHANNELS.workItemsStart, parseWorkItemRunStartInput, (input) => workItemExecutionService.start(input).then(result => { backlogService.invalidateListCache(); return result; }));
+  registerHandlerMulti(IPC_CHANNELS.workItemsStart, [
+    parseWorkItemRunStartInput,
+    value => value === undefined ? undefined : backlogWorkspace(value, "workItems.start"),
+  ], async ([input, workspace]) => {
+    const projectRoot = await resolveTemplateProjectRoot(workspace ?? resolveWorkspace());
+    const result = await workItemExecutionService.start(input, projectRoot);
+    backlogService.invalidateListCache();
+    return result;
+  });
   registerHandler(IPC_CHANNELS.workItemsExecutions, parseExecutionQueryOptions, async (options) => {
     const page = await workItemExecutionQueryService.list(options);
     return { executions: page.executions, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };

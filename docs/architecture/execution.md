@@ -113,6 +113,16 @@ Only the first half is recoverable — a manifest records its `workItemId`, so t
 
 ## Managed lifecycle
 
+Desktop uses the selected workspace and `afk run` uses the invocation directory.
+Both use the enclosing Git root when available, then
+resolve named templates from `<project>/.afk/templates/`, then
+`~/.afk/workflows/`, registered plugins, and builtins. An explicit YAML path
+selects that file. The managed checkout has its own execution role and does not
+supply template definitions. Desktop saves its default choice per project in
+`~/.afk/workspaces/<key>/workflow-settings.json`. Projects without a saved choice
+inherit the existing user default. Clearing the project choice uses the standard
+default name `issue-implementation`. Editing a user template in Desktop saves a project copy.
+
 For `afk run`, both execution and learning use the exact template snapshot loaded
 for routing, including across managed request resolution. A learning template
 requires a canonical `--backlog-id` without looking up a Tracker, and uses the

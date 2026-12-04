@@ -1,10 +1,11 @@
+import { TemplateLoader } from "@afk/runtime/domain/templates/loader";
 import { workspaceStateDirectory } from "@afk/runtime/infrastructure/workspace";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveWorkflowConfig, snapshot } from "../../electron/services/desktop-service.js";
+import { saveProjectTemplate, saveWorkflowConfig, snapshot } from "../../electron/services/desktop-service.js";
 
 vi.mock("../../electron/adapters/process-executor.js", () => ({ executable: async () => undefined, firstLine: () => "" }));
 vi.mock("../../electron/adapters/resource-adapter.js", () => ({ listAfkContainers: async () => [], listAfkTmux: async () => [] }));
@@ -34,6 +35,61 @@ async function saveNode() {
 }
 
 describe("workflow definition persistence", () => {
+  it("saves and reopens same-name definitions and defaults independently in two projects", async () => {
+    const first = path.join(directory, "first");
+    const second = path.join(directory, "second");
+    await Promise.all([mkdir(first), mkdir(second)]);
+    for (const root of [first, second]) {
+      const { workflow } = await snapshot(root);
+      await saveWorkflowConfig(root, { ...workflow, templateName: "shared", canvasNodes: [{ ...node, prompt: path.basename(root) }] });
+    }
+    for (const root of [first, second]) {
+      const reopened = await snapshot(root);
+      expect(reopened.workflow).toMatchObject({ templateName: "shared", canvasNodes: [{ prompt: path.basename(root) }] });
+      expect(reopened.workflowTemplates).toContainEqual(expect.objectContaining({ id: "shared", source: "project" }));
+      await expect(new TemplateLoader({ projectRoot: root }).load("shared")).resolves.toMatchObject({ steps: [{ prompt: path.basename(root) }] });
+    }
+    const { workflow } = await snapshot(second);
+    await saveWorkflowConfig(second, { ...workflow, templateName: "simple-loop", canvasNodes: [] });
+    expect((await snapshot(first)).workflow.templateName).toBe("shared");
+    expect((await snapshot(second)).workflow.templateName).toBe("simple-loop");
+  });
+
+  it.each([
+    ["duplicate step IDs", [{ id: "one" }, { id: "one" }], /duplicate/i],
+    ["cyclic dependencies", [{ id: "one", dependsOn: ["two"] }, { id: "two", dependsOn: ["one"] }], /cycle/i],
+  ] as const)("rejects %s without replacing any bytes of the original YAML", async (_label, steps, error) => {
+    const saved = await saveNode();
+    const templatePath = path.join(directory, ".afk", "templates", "afk-control-workflow.yml");
+    const before = await readFile(templatePath);
+    await expect(saveProjectTemplate(directory, {
+      name: saved.templateName, version: 1, steps: steps.map(step => ({ ...step, role: "implementer", prompt: "Invalid replacement" })),
+    })).rejects.toThrow(error);
+    expect(await readFile(templatePath)).toEqual(before);
+  });
+
+  it("inherits legacy user templates, then saves only a project copy and can clear the inherited default", async () => {
+    const legacyDirectory = path.join(workspaceStateDirectory(), "workflows");
+    await mkdir(legacyDirectory, { recursive: true });
+    const legacyFile = path.join(legacyDirectory, "legacy.yml");
+    const legacyYaml = "name: legacy\nversion: 1\nsteps: [{ id: implement, role: implementer, prompt: historical }]\n";
+    await writeFile(legacyFile, legacyYaml);
+    await writeFile(path.join(workspaceStateDirectory(), "config.yml"), "template: legacy\n");
+    const first = path.join(directory, "first");
+    const second = path.join(directory, "second");
+    await Promise.all([mkdir(first), mkdir(second)]);
+    const { workflow, workflowTemplates } = await snapshot(first);
+    expect(workflow.templateName).toBe("legacy");
+    expect(workflowTemplates).toContainEqual(expect.objectContaining({ id: "legacy", source: "user" }));
+    await saveWorkflowConfig(first, { ...workflow, canvasNodes: [{ ...node, prompt: "for first only" }] });
+    await expect(new TemplateLoader({ projectRoot: first }).load("legacy")).resolves.toMatchObject({ steps: [{ prompt: "for first only" }] });
+    await expect(new TemplateLoader({ projectRoot: second }).load("legacy")).resolves.toMatchObject({ steps: [{ prompt: "historical" }] });
+    expect(await readFile(legacyFile, "utf8")).toBe(legacyYaml);
+    await saveWorkflowConfig(first, { ...workflow, templateName: undefined, canvasNodes: [] });
+    expect((await snapshot(first)).workflow.templateName).toBeUndefined();
+    expect((await snapshot(second)).workflow.templateName).toBe("legacy");
+  });
+
   it("discovers and persists a plugin agent in the default and per-step provider fields", async () => {
     registered.names.push("enterprise-agent");
     const current = await snapshot(directory);
@@ -60,7 +116,7 @@ describe("workflow definition persistence", () => {
 
   it.each(["unknown-agent", "", "   ", "codex\ninvalid"])("rejects an invalid node provider %j before writes", async provider => {
     const saved = await saveNode();
-    const templatePath = path.join(workspaceStateDirectory(), "workflows", "afk-control-workflow.yml");
+    const templatePath = path.join(directory, ".afk", "templates", "afk-control-workflow.yml");
     const before = await readFile(templatePath, "utf8");
     await expect(saveWorkflowConfig(directory, { ...saved, canvasNodes: [{ ...node, provider }] })).rejects.toThrow();
     expect(await readFile(templatePath, "utf8")).toBe(before);
@@ -70,12 +126,12 @@ describe("workflow definition persistence", () => {
     const current = await snapshot(directory);
     const saved = await saveWorkflowConfig(directory, { ...current.workflow, templateName: "afk-control-workflow", canvasNodes: [{ ...node, provider: undefined }] });
     expect(saved.canvasNodes[0].provider).toBeUndefined();
-    expect(load(await readFile(path.join(workspaceStateDirectory(), "workflows", "afk-control-workflow.yml"), "utf8"))).toMatchObject({ steps: [{ provider: current.workflow.agentDefault }] });
+    expect(load(await readFile(path.join(directory, ".afk", "templates", "afk-control-workflow.yml"), "utf8"))).toMatchObject({ steps: [{ provider: current.workflow.agentDefault }] });
   });
 
   it("rejects clearing the final managed node and keeps the saved definition intact", async () => {
     const saved = await saveNode();
-    const templatePath = path.join(workspaceStateDirectory(), "workflows", "afk-control-workflow.yml");
+    const templatePath = path.join(directory, ".afk", "templates", "afk-control-workflow.yml");
     const configBefore = await readFile(saved.configPath, "utf8");
     const templateBefore = await readFile(templatePath, "utf8");
 
@@ -92,7 +148,7 @@ describe("workflow definition persistence", () => {
     const current = await snapshot(directory);
     await expect(saveWorkflowConfig(directory, { ...current.workflow, templateName: "afk-control-workflow", canvasNodes: [] })).rejects.toThrow("自定义工作流至少需要一个步骤");
     await expect(readFile(path.join(workspaceStateDirectory(), "config.yml"))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(readFile(path.join(workspaceStateDirectory(), "workflows", "afk-control-workflow.yml"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(path.join(directory, ".afk", "templates", "afk-control-workflow.yml"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("rediscovers the saved step order, roles, providers and dependencies after replacing nodes", async () => {
@@ -108,14 +164,14 @@ describe("workflow definition persistence", () => {
       { id: "review", role: "reviewer", provider: "claude-code", dependsOn: [] },
       { id: "fix", role: "implementer", provider: "codex", dependsOn: ["review"] },
     ]);
-    expect(load(await readFile(path.join(workspaceStateDirectory(), "workflows", "afk-control-workflow.yml"), "utf8"))).toMatchObject({
+    expect(load(await readFile(path.join(directory, ".afk", "templates", "afk-control-workflow.yml"), "utf8"))).toMatchObject({
       steps: [{ id: "review", prompt: nodes[0].prompt }, { id: "fix", prompt: nodes[1].prompt }],
     });
   });
 
   it("allows selecting a built-in template without custom nodes and preserves existing custom definitions", async () => {
     const saved = await saveNode();
-    const templatePath = path.join(workspaceStateDirectory(), "workflows", "afk-control-workflow.yml");
+    const templatePath = path.join(directory, ".afk", "templates", "afk-control-workflow.yml");
     const templateBefore = await readFile(templatePath, "utf8");
     await saveWorkflowConfig(directory, { ...saved, templateName: "issue-implementation", canvasNodes: [] });
     const reopened = await snapshot(directory);

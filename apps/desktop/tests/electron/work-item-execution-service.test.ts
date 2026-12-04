@@ -81,13 +81,14 @@ describe("work item execution service", () => {
       runStore,
     });
 
-    const result = await service.start({ workItemId: item().id, repositories: [apiSelection] });
+    const result = await service.start({ workItemId: item().id, repositories: [apiSelection] }, "/tmp/source-project");
 
     expect(launchExecution).toHaveBeenCalledWith({
       workItemId: item().id,
       manifestPath: path.join(workspaceDataDirectory("/tmp/runtime-task"), "execution-manifest.json"),
       executionId: result.runId,
       template: undefined,
+      templateProjectRoot: "/tmp/source-project",
     }, "/tmp/runtime-task");
     expect(stored[0]).toMatchObject({ status: "running", pid: 5678 });
     listeners.get("exit")?.(0);

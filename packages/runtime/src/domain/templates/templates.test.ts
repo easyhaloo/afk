@@ -365,6 +365,19 @@ steps:
     expect(t.name).toBe('custom');
   });
 
+  it('preserves explicit CLI lookup of a legacy user filename alias', async () => {
+    const wfDir = path.join(homeDir, '.afk', 'workflows');
+    await afs.mkdir(wfDir, { recursive: true });
+    await afs.writeFile(path.join(wfDir, 'Custom.review.yaml'), `
+name: custom
+version: 1
+steps: [{ id: only, role: implementer, prompt: hi }]
+`);
+    await expect(new TemplateLoader({ projectRoot, homeDir }).loadWithSource('Custom.review')).resolves.toMatchObject({
+      source: 'user', template: { name: 'custom' },
+    });
+  });
+
   it('returns source metadata and resolves prompt files relative to the template', async () => {
     const wfDir = path.join(homeDir, '.afk', 'workflows');
     await afs.mkdir(wfDir, { recursive: true });

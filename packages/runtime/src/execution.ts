@@ -1,5 +1,6 @@
 export { executeWorkItem, reconcileWorkItemMerge, type ExecuteWorkItemInput, type ExecuteWorkItemResult } from './application/workflows/execute-work-item.js';
 export { readExecutionManifest } from './application/workflows/execution-manifest.js';
+export { resolveTemplateProjectRoot } from './application/project/context.js';
 export { resolveWorkflowRunRequest } from './application/workflows/run-request.js';
 export { parseExecutionPlan, createExecutionPlan, type ExecutionPlan } from './domain/backlog/execution-plan.js';
 export { scheduleWorkItems, scheduleWaitReason, describeScheduleWaitReason, inventoryBackoffMs, type ScheduleOptions, type ScheduleResult,

@@ -186,7 +186,7 @@ describe('LoopRunner manifest-bound execution', () => {
     const merged = { ...item, state: 'merge_ready' as const, executionMode: 'hitl' as const };
     const transition = vi.fn(async () => {});
     const findForBacklog = vi.fn(async () => ({
-      id: 'pr-42', state: 'merged' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main',
+      id: 'pr-42', state: 'merged' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main',
     }));
     const merge = vi.fn();
     const { providers, backlog } = providersFor([merged]);
@@ -211,7 +211,7 @@ describe('LoopRunner manifest-bound execution', () => {
     const { providers } = providersFor([pending]);
     (providers as any).backlog.transition = transition;
     (providers as any).changes = {
-      findForBacklog: vi.fn(async () => ({ id: 'pr-42', state: 'open' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' })),
+      findForBacklog: vi.fn(async () => ({ id: 'pr-42', state: 'open' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main' })),
       merge,
       get: vi.fn(),
     };

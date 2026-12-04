@@ -46,13 +46,10 @@ export class GitBranchProvider implements BranchProvider {
   async createVerificationWorktree(item: BacklogItem, baseBranch: string): Promise<BranchHandle> {
     const git = simpleGit(this.repoRoot);
     const verificationBase = await this.resolveVerificationBaseBranch(git, baseBranch);
-    const config = { type: 'named' as const, branch: `${item.branchName}-qa`, baseBranch: verificationBase };
+    const config = { type: 'named' as const, branch: item.branchName, baseBranch: verificationBase };
     const strategy = strategyForConfig(config);
-    // The verification branch is the branch an earlier attempt published its
-    // change request from. When it is still there, the verification reuses
-    // that change request and refreshes its evidence — the merge into the
-    // baseline rewrites the branch anyway — instead of failing to create a
-    // second branch with the same name.
+    // Implementation has released its worktree. Reuse the backlog ref so
+    // QA can publish to the same change request across rework rounds.
     const handle = await strategy.prepareWorktree(git, config, {
       repoPath: this.repoRoot, baseBranch: verificationBase, reuseExistingBranch: true,
     });

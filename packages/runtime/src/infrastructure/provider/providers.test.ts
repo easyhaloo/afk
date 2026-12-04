@@ -55,7 +55,7 @@ describe('createProviderBundle hybrid assembly', () => {
       projectId: 'acme/api',
       providerHost: 'github.com',
       getMR: async (id: number) => ({
-        id, state: 'opened', sourceBranch: 'afk/backlog-1083121-qa', targetBranch: 'main',
+        id, state: 'opened', sourceBranch: 'afk/backlog-1083121', targetBranch: 'main',
         url: `https://github.com/acme/api/pull/${id}`,
         description: 'QA: PASS\nRefs geelib:6856#1083121',
       }),

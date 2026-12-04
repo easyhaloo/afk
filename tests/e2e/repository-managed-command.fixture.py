@@ -24,7 +24,14 @@ def operate(root, operation, request):
     if operation == 'checkout':
         if (root / 'fail-checkout').exists():
             sys.exit(3)
-        git(work, 'switch', '-c', request['branch'], 'origin/' + request.get('ref', 'main'))
+        branch = request['branch']
+        commit = git(work, 'rev-parse', 'origin/' + request.get('ref', 'main'))
+        existing = git(work, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/' + branch)
+        if existing:
+            assert existing == f'refs/heads/{branch} {commit}', 'existing branch differs from source'
+            git(work, 'switch', '--no-guess', branch)
+        else:
+            git(work, 'switch', '--no-track', '-c', branch, commit)
     state = dict(commit=git(work, 'rev-parse', 'HEAD'), branch=git(work, 'rev-parse', '--abbrev-ref', 'HEAD'),
                  dirty=bool(git(work, 'status', '--porcelain', '--ignored', '--untracked-files=all')))
     if operation in ('prepare', 'checkout'):

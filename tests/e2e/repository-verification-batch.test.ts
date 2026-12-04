@@ -86,7 +86,12 @@ it.skipIf(!entry).each(['reject-web', 'allow-both'] as const)('verifies both rep
       if (rejectWeb) expect(heads).toBe(`${seed} refs/heads/main`);
       else {
         const published = await git('-C', bare, 'rev-parse', branch);
-        expect(published).toBe(check!.head);
+        if (name === 'api') {
+          // QA publishes the reviewed merge on the same branch as implementation.
+          expect(await git('-C', bare, 'rev-list', '--parents', '-n', '1', published)).toBe(`${published} ${seed} ${check!.head}`);
+        } else {
+          expect(published).toBe(check!.head);
+        }
         expect(firstPush?.checks).toContainEqual(check);
         expect(await git('-C', bare, 'show', `${published}:shared.txt`)).toBe(`applied ${name}`);
       }

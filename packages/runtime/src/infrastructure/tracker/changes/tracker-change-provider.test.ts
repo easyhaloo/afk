@@ -90,13 +90,13 @@ describe('TrackerChangeProvider', () => {
 
     await new TrackerChangeProvider(tracker).create({
       backlog: { id: '158', title: 'Item', workItemId: 'github:owner/issues#158' } as BacklogItem,
-      sourceBranch: 'afk/backlog-158-qa', targetBranch: 'main',
+      sourceBranch: 'afk/backlog-158', targetBranch: 'main',
       worktreePath: '/tmp/qa-158',
       commitSha: 'abc123',
     });
 
     expect(tracker.uploadArtifacts).toHaveBeenCalledWith('/tmp/qa-158', {
-      backlogId: '158', sourceBranch: 'afk/backlog-158-qa', targetCommitish: 'abc123',
+      backlogId: '158', sourceBranch: 'afk/backlog-158', targetCommitish: 'abc123',
     });
     const description = vi.mocked(tracker.createMR).mock.calls[0][0].description!;
     expect(description).toContain('### Artifacts');
@@ -166,14 +166,14 @@ describe('TrackerChangeProvider', () => {
     const tracker = {
       platform: 'gitlab', projectId: 'fang/services/k-base', providerHost: 'w.src.corp.qihoo.net',
       getMR: vi.fn().mockResolvedValue({
-        id: 47, state: 'opened', sourceBranch: 'afk/backlog-3-qa', targetBranch: '2025-11-8-show',
+        id: 47, state: 'opened', sourceBranch: 'afk/backlog-3', targetBranch: '2025-11-8-show',
         url: 'https://gitlab.example/fang/services/k-base/-/merge_requests/47',
         description: 'QA: PASS\nCloses #3',
       }),
       isMRLinkedToIssue: vi.fn().mockResolvedValue(false),
     } as unknown as TrackerProvider;
     const change = {
-      id: '47', state: 'open' as const, sourceBranch: 'afk/backlog-3-qa', targetBranch: '2025-11-8-show',
+      id: '47', state: 'open' as const, sourceBranch: 'afk/backlog-3', targetBranch: '2025-11-8-show',
       url: 'https://gitlab.example/fang/services/k-base/-/merge_requests/47',
     };
     const provider = new TrackerChangeProvider(tracker, { associationTimeoutMs: 50, associationPollMs: 1 });
@@ -186,14 +186,14 @@ describe('TrackerChangeProvider', () => {
     const tracker = {
       platform: 'gitlab', projectId: 'fang/services/k-base', providerHost: 'w.src.corp.qihoo.net',
       getMR: vi.fn().mockResolvedValue({
-        id: 48, state: 'opened', sourceBranch: 'afk/backlog-3-qa', targetBranch: '2025-11-8-show',
+        id: 48, state: 'opened', sourceBranch: 'afk/backlog-3', targetBranch: '2025-11-8-show',
         url: 'https://gitlab.example/fang/services/k-base/-/merge_requests/48',
         description: 'QA: PASS\n## Verification Evidence',
       }),
       isMRLinkedToIssue: vi.fn().mockResolvedValue(false),
     } as unknown as TrackerProvider;
     const change = {
-      id: '48', state: 'open' as const, sourceBranch: 'afk/backlog-3-qa', targetBranch: '2025-11-8-show',
+      id: '48', state: 'open' as const, sourceBranch: 'afk/backlog-3', targetBranch: '2025-11-8-show',
       url: 'https://gitlab.example/fang/services/k-base/-/merge_requests/48',
     };
     const provider = new TrackerChangeProvider(tracker, { associationTimeoutMs: 50, associationPollMs: 1 });
@@ -222,14 +222,14 @@ describe('TrackerChangeProvider', () => {
     const tracker = {
       platform: 'github', projectId: 'acme/api',
       getMR: vi.fn().mockResolvedValue({
-        id: 5, state: 'opened', sourceBranch: 'afk/backlog-1083121-qa', targetBranch: 'main',
+        id: 5, state: 'opened', sourceBranch: 'afk/backlog-1083121', targetBranch: 'main',
         url: 'https://github.com/acme/api/pull/5',
         description: 'QA: PASS\nRefs geelib:6856#1083121',
       }),
       isMRLinkedToIssue: vi.fn(),
     } as unknown as TrackerProvider;
     const change = {
-      id: '5', state: 'open' as const, sourceBranch: 'afk/backlog-1083121-qa', targetBranch: 'main',
+      id: '5', state: 'open' as const, sourceBranch: 'afk/backlog-1083121', targetBranch: 'main',
       url: 'https://github.com/acme/api/pull/5',
     };
     const provider = new TrackerChangeProvider(tracker, { associationTimeoutMs: 50, associationPollMs: 1 });
@@ -238,7 +238,7 @@ describe('TrackerChangeProvider', () => {
     expect(tracker.isMRLinkedToIssue).not.toHaveBeenCalled();
 
     vi.mocked(tracker.getMR).mockResolvedValue({
-      id: 5, state: 'opened', sourceBranch: 'afk/backlog-1083121-qa', targetBranch: 'main',
+      id: 5, state: 'opened', sourceBranch: 'afk/backlog-1083121', targetBranch: 'main',
       url: 'https://github.com/acme/api/pull/5', description: 'QA: PASS',
     });
     await expect(provider.verifyIssueAssociation(change, 'geelib:6856#1083121'))
@@ -262,7 +262,7 @@ describe('TrackerChangeProvider', () => {
       getMR: vi.fn().mockResolvedValue({
         id: 159,
         state: 'opened',
-        sourceBranch: 'afk/backlog-158-qa',
+        sourceBranch: 'afk/backlog-158',
         targetBranch: 'main',
         url: 'https://example.test/pull/159',
       }),
@@ -277,7 +277,7 @@ describe('TrackerChangeProvider', () => {
 
     await new TrackerChangeProvider(tracker).create({
       backlog,
-      sourceBranch: 'afk/backlog-158-qa',
+      sourceBranch: 'afk/backlog-158',
       targetBranch: 'main',
     });
 
@@ -292,12 +292,12 @@ describe('TrackerChangeProvider', () => {
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
         { id: 8, state: 'opened', sourceBranch: 'afk/backlog-42', targetBranch: 'main' },
-        { id: 9, state: 'opened', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' },
+        { id: 9, state: 'opened', sourceBranch: 'afk/backlog-42', targetBranch: 'main' },
       ]),
       getMR: vi.fn().mockResolvedValue({
         id: 9,
         state: 'opened',
-        sourceBranch: 'afk/backlog-42-qa',
+        sourceBranch: 'afk/backlog-42',
         targetBranch: 'main',
         mergeable: true,
         url: 'https://example.test/mr/9',
@@ -307,7 +307,7 @@ describe('TrackerChangeProvider', () => {
 
     await expect(new TrackerChangeProvider(tracker).findForBacklog(backlog)).resolves.toMatchObject({
       id: '9',
-      sourceBranch: 'afk/backlog-42-qa',
+      sourceBranch: 'afk/backlog-42',
     });
     expect(tracker.getMR).toHaveBeenCalledWith(9);
   });
@@ -347,13 +347,13 @@ describe('TrackerChangeProvider', () => {
     // must not decide it.
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
-        { id: 48, state: 'closed', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'master' },
-        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27' },
+        { id: 48, state: 'closed', sourceBranch: 'afk/backlog-3', targetBranch: 'master' },
+        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27' },
       ]),
       getMR: vi.fn(async (id: number) => ({
         id,
         state: id === 47 ? 'merged' : 'closed',
-        sourceBranch: 'afk/backlog-3-qa',
+        sourceBranch: 'afk/backlog-3',
         targetBranch: id === 47 ? 'prd/27' : 'master',
         url: `https://gitlab.example/fang/services/k-base/-/merge_requests/${id}`,
       })),
@@ -367,13 +367,13 @@ describe('TrackerChangeProvider', () => {
   it('takes the change that targets the expected branch when both are open', async () => {
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
-        { id: 50, state: 'opened', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'master' },
-        { id: 49, state: 'opened', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27' },
+        { id: 50, state: 'opened', sourceBranch: 'afk/backlog-3', targetBranch: 'master' },
+        { id: 49, state: 'opened', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27' },
       ]),
       getMR: vi.fn(async (id: number) => ({
         id,
         state: 'opened',
-        sourceBranch: 'afk/backlog-3-qa',
+        sourceBranch: 'afk/backlog-3',
         targetBranch: id === 49 ? 'prd/27' : 'master',
         url: `https://gitlab.example/fang/services/k-base/-/merge_requests/${id}`,
       })),
@@ -387,12 +387,12 @@ describe('TrackerChangeProvider', () => {
   it('keeps the only change the branch carries', async () => {
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
-        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27' },
+        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27' },
       ]),
       getMR: vi.fn().mockResolvedValue({
         id: 47,
         state: 'merged',
-        sourceBranch: 'afk/backlog-3-qa',
+        sourceBranch: 'afk/backlog-3',
         targetBranch: 'prd/27',
         url: 'https://gitlab.example/fang/services/k-base/-/merge_requests/47',
       }),
@@ -404,7 +404,7 @@ describe('TrackerChangeProvider', () => {
     expect(tracker.getMR).toHaveBeenCalledTimes(1);
   });
 
-  it('lists the changes of both branches of an item', async () => {
+  it('lists only changes sourced from the backlog branch', async () => {
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
         { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27' },
@@ -413,7 +413,7 @@ describe('TrackerChangeProvider', () => {
       getMR: vi.fn(async (id: number) => ({
         id,
         state: 'merged',
-        sourceBranch: id === 47 ? 'afk/backlog-3-qa' : 'afk/backlog-3',
+        sourceBranch: 'afk/backlog-3',
         targetBranch: id === 47 ? 'prd/27' : 'master',
         url: `https://gitlab.example/fang/services/k-base/-/merge_requests/${id}`,
       })),
@@ -421,15 +421,15 @@ describe('TrackerChangeProvider', () => {
     const backlog = { id: '3', branchName: 'afk/backlog-3' } as BacklogItem;
 
     await expect(new TrackerChangeProvider(tracker).listForBacklog(backlog)).resolves.toMatchObject([
-      { id: '47', sourceBranch: 'afk/backlog-3-qa' },
       { id: '46', sourceBranch: 'afk/backlog-3' },
     ]);
+    expect(tracker.getMR).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the listed state when the provider cannot read a change back', async () => {
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
-        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27' },
+        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27' },
       ]),
       getMR: vi.fn().mockRejectedValue(new Error('provider unavailable')),
     } as unknown as TrackerProvider;
@@ -446,13 +446,13 @@ describe('TrackerChangeProvider', () => {
     // change that was merged, and the confirmation has to leave it alone.
     const tracker = {
       listMRs: vi.fn().mockResolvedValue([
-        { id: 48, state: 'closed', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'master' },
-        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27' },
+        { id: 48, state: 'closed', sourceBranch: 'afk/backlog-3', targetBranch: 'master' },
+        { id: 47, state: 'merged', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27' },
       ]),
       getMR: vi.fn(async (id: number) => ({
         id,
         state: id === 47 ? 'merged' : 'closed',
-        sourceBranch: 'afk/backlog-3-qa',
+        sourceBranch: 'afk/backlog-3',
         targetBranch: id === 47 ? 'prd/27' : 'master',
         url: `https://gitlab.example/fang/services/k-base/-/merge_requests/${id}`,
       })),

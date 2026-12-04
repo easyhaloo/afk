@@ -142,7 +142,7 @@ describe('built CLI workflows', () => {
     expect((await backlog(['retry', '--id', '1', '--reason', 'fix requested'])).data).toMatchObject({ state: 'rework', executionMode: 'afk' });
     expect(notes.some(note => note.body.includes('fix requested'))).toBe(true);
     issues[0].labels = ['stage::merge-ready', 'mode::hitl', 'billing'];
-    changes.push({ iid: 8, title: 'Login workflow', state: 'opened', source_branch: `${created.data.branchName}-qa`, target_branch: 'main', detailed_merge_status: 'mergeable', web_url: 'https://gitlab.example/acme/api/-/merge_requests/8' });
+    changes.push({ iid: 8, title: 'Login workflow', state: 'opened', source_branch: created.data.branchName, target_branch: 'main', detailed_merge_status: 'mergeable', web_url: 'https://gitlab.example/acme/api/-/merge_requests/8' });
     expect((await backlog(['confirm-merge', '--id', '1'])).data.state).toBe('done');
     expect(changes[0].state).toBe('merged');
     expect(issues[0].state).toBe('closed');

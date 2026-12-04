@@ -274,14 +274,13 @@ describe('backlog commands', () => {
     expect(changes.merge).not.toHaveBeenCalled();
   });
 
-  it('accepts the QA verification branch created for a root backlog', async () => {
+  it('accepts a QA change published on the root backlog branch', async () => {
     const item = backlogItem({ state: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);
-    const verificationBranch = `${item.branchName}-qa`;
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: verificationBranch, targetBranch: 'main' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: item.branchName, targetBranch: 'main' }),
       merge: vi.fn().mockResolvedValue(undefined),
-      get: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: verificationBranch, targetBranch: 'main' }),
+      get: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: item.branchName, targetBranch: 'main' }),
     };
 
     await expect(confirmBacklogMerge(provider, changes, item.id, 'main')).resolves.toMatchObject({ state: 'done' });
@@ -333,7 +332,7 @@ describe('backlog commands', () => {
     const child = backlogItem({ id: '43', parentId: '42', state: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(child);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'open', sourceBranch: `${child.branchName}-qa`, targetBranch: 'release' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'open', sourceBranch: child.branchName, targetBranch: 'release' }),
       merge: vi.fn(),
       get: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'merged', targetBranch: 'release' }),
     };
@@ -354,7 +353,7 @@ describe('backlog commands', () => {
     const item = backlogItem({ state: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: `${item.branchName}-qa`, targetBranch: 'main' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: item.branchName, targetBranch: 'main' }),
       merge: vi.fn(),
       get: vi.fn(),
     };
@@ -371,7 +370,7 @@ describe('backlog commands', () => {
     const item = backlogItem({ state: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: `${item.branchName}-qa`, targetBranch: 'main' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: item.branchName, targetBranch: 'main' }),
       merge: vi.fn(),
       get: vi.fn(),
     };
@@ -406,7 +405,7 @@ describe('backlog commands', () => {
     const child = backlogItem({ id: '43', parentId: '42', state: 'blocked', executionMode: 'hitl' });
     const provider = lifecycleProvider(child);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'merged', sourceBranch: `${child.branchName}-qa`, targetBranch: 'release' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'merged', sourceBranch: child.branchName, targetBranch: 'release' }),
       merge: vi.fn(),
       get: vi.fn(),
     };
@@ -424,10 +423,10 @@ describe('backlog commands', () => {
     const item = backlogItem({ state: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-48', state: 'closed', sourceBranch: `${item.branchName}-qa`, targetBranch: 'master' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-48', state: 'closed', sourceBranch: item.branchName, targetBranch: 'master' }),
       listForBacklog: vi.fn().mockResolvedValue([
-        { id: 'mr-47', state: 'merged', sourceBranch: `${item.branchName}-qa`, targetBranch: 'main' },
-        { id: 'mr-48', state: 'closed', sourceBranch: `${item.branchName}-qa`, targetBranch: 'master' },
+        { id: 'mr-47', state: 'merged', sourceBranch: item.branchName, targetBranch: 'main' },
+        { id: 'mr-48', state: 'closed', sourceBranch: item.branchName, targetBranch: 'master' },
       ]),
       merge: vi.fn(),
       get: vi.fn(),
@@ -444,7 +443,7 @@ describe('backlog commands', () => {
     const item = backlogItem({ state: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: `${item.branchName}-qa`, targetBranch: 'main' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: item.branchName, targetBranch: 'main' }),
       merge: vi.fn(),
       get: vi.fn(),
     };
@@ -457,7 +456,7 @@ describe('backlog commands', () => {
     const child = backlogItem({ id: '43', parentId: '42', state: 'blocked', executionMode: 'hitl' });
     const provider = lifecycleProvider(child);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'open', sourceBranch: `${child.branchName}-qa`, targetBranch: 'release' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-10', state: 'open', sourceBranch: child.branchName, targetBranch: 'release' }),
       merge: vi.fn(),
       get: vi.fn(),
     };
@@ -495,7 +494,7 @@ describe('backlog commands', () => {
     const item = backlogItem({ state: 'done', labeledState: 'merge_ready', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);
     const changes = {
-      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: `${item.branchName}-qa`, targetBranch: 'main' }),
+      findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: item.branchName, targetBranch: 'main' }),
       merge: vi.fn(),
       get: vi.fn(),
     };

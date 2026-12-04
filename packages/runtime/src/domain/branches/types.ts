@@ -53,10 +53,9 @@ export interface PrepareOptions {
    * Check the branch out when it already exists instead of refusing.
    *
    * A branch that already exists may hold work that was never pushed, so
-   * creating a worktree for it normally refuses. The verification branch is
-   * the exception: it is the branch of a change request that an earlier
-   * attempt already published, and the verification reuses that change
-   * request and refreshes its evidence.
+   * creating a worktree for it normally refuses. QA reuses the backlog
+   * branch after implementation releases its worktree. This keeps the
+   * change request source stable across rework rounds.
    */
   reuseExistingBranch?: boolean;
 }

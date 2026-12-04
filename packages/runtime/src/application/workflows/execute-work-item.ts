@@ -24,6 +24,7 @@ import { getWorkflowConfig, repositoryExecutionDefaults, type WorkflowConfig } f
 import type { ObservationContext, RunEventData } from '@afk/core';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
+import { EffectAuditError } from '../../coordinator/run-coordinator.js';
 import { withObservationSignal } from '../../observability/run-observer.js';
 import { projectWorkItemExecution } from '../../observability/work-item-execution-projection.js';
 import { parseExecutionManifest, readExecutionManifest, type ResolvedExecutionManifest } from './execution-manifest.js';
@@ -459,8 +460,12 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
   let qaObservationSignal: AbortSignal | undefined;
   const audit = async (data: RunEventData, options?: Parameters<NonNullable<LifecycleContext['observation']>['record']>[1]) => {
     const persist = () => options === undefined ? recordAudit(context, data) : recordAudit(context, data, options);
-    if (qaObservationSignal) await withObservationSignal(qaObservationSignal, persist);
-    else await persist();
+    try {
+      if (qaObservationSignal) await withObservationSignal(qaObservationSignal, persist);
+      else await persist();
+    } catch (error) {
+      throw new EffectAuditError(error);
+    }
     if (context.purpose === 'learning') return;
     if (data.kind === 'qa.failed') {
       try {

@@ -665,7 +665,8 @@ describe('executeWorkItem', () => {
       await expect(executeWorkItem(input, deps)).resolves.toMatchObject({ status: 'blocked' });
       expect(qaSignal?.aborted).toBe(true);
       expect(qaSignal?.reason).toEqual(new Error('QA deadline exceeded (25ms)'));
-      expect(auditSignals).toEqual([
+      const lifecycleKinds = ['qa.started', 'qa.failed', 'run.finished'];
+      expect(auditSignals.filter(event => lifecycleKinds.includes(event.kind))).toEqual([
         { kind: 'qa.started', signal: undefined, aborted: undefined },
         { kind: 'qa.failed', signal: qaSignal, aborted: true },
         { kind: 'run.finished', signal: qaSignal, aborted: true },
@@ -676,6 +677,9 @@ describe('executeWorkItem', () => {
       expect([...records.values()].map(record => JSON.parse(Buffer.from(record.bytes).toString()).kind)).toEqual(['qa.passed']);
       const history = [];
       for await (const event of store.read(input.executionId)) history.push(event);
+      const acquisition = history.filter(event => event.idempotencyKey?.includes(':qa.acquire:'));
+      expect(acquisition.map(event => event.type)).toEqual(['decision.made', 'effect.started', 'effect.completed']);
+      expect(new Set(acquisition.map(event => event.idempotencyKey)).size).toBe(1);
       const summary = `QA execution failed: ${outcome === 'throws' ? original.message : 'QA deadline exceeded (25ms)'}`;
       expect(history.find(event => event.type === 'qa.failed')?.data).toMatchObject({
         kind: 'qa.failed', reason: 'blocked', reasonCode: 'qa_execution_failed', summary,

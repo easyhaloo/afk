@@ -69,6 +69,8 @@ export interface TemplateLoaderOptions {
   homeDir?: string;
   /** Override the cache (used by tests to force re-load). */
   bypassCache?: boolean;
+  /** Return the editable YAML definition without expanding relative prompt paths. */
+  preservePromptPaths?: boolean;
   getPluginTemplate?: (name: string) => WorkflowTemplate | undefined;
 }
 
@@ -112,7 +114,7 @@ export class TemplateLoader {
   async loadWithSource(name: string, opts: TemplateLoaderOptions = {}): Promise<LoadedTemplate> {
     const options = { ...this.options, ...opts };
     const explicitPath = name.includes('/') || name.includes('\\') || /\.ya?ml$/.test(name);
-    const cacheKey = JSON.stringify([options.projectRoot && resolve(options.projectRoot), options.homeDir, explicitPath ? resolve(name) : name]);
+    const cacheKey = JSON.stringify([options.projectRoot && resolve(options.projectRoot), options.homeDir, Boolean(options.preservePromptPaths), explicitPath ? resolve(name) : name]);
     if (!options.bypassCache && !options.getPluginTemplate && this.cache.has(cacheKey)) {
       return this.cache.get(cacheKey)!;
     }
@@ -129,8 +131,10 @@ export class TemplateLoader {
     for (const c of candidates) {
       try {
         const content = await fs.readFile(c.path, 'utf-8');
-        const template = this.resolvePromptPaths(this.parseAndValidate(content, name), dirname(resolve(c.path)));
-        const loaded = { template, source: c.source, baseDir: dirname(resolve(c.path)) };
+        const baseDir = dirname(resolve(c.path));
+        const definition = this.parseAndValidate(content, name);
+        const template = options.preservePromptPaths ? definition : this.resolvePromptPaths(definition, baseDir);
+        const loaded = { template, source: c.source, baseDir };
         this.cache.set(cacheKey, loaded);
         return loaded;
       } catch (err) {

@@ -85,6 +85,37 @@ async function expectGraphFits(page: Page) {
   expect(canvas!.x + canvas!.width).toBeLessThanOrEqual(inspector!.x + 1);
 }
 
+async function openProjectGraph(page: Page, name: string, steps: WorkflowTemplateStepSummary[]) {
+  const definition = { name, version: 1 as const, steps: executableSteps(steps) };
+  const file = await page.evaluate(async definition => {
+    const workspace = (await window.afkDesktop.snapshot("")).workspace.root;
+    await window.afkDesktop.createTemplate({ workspace, definition });
+    return `${workspace}/.afk/templates/${definition.name}.yml`;
+  }, definition);
+  await page.reload();
+  await openLibrary(page);
+  await page.getByRole("article", { name }).getByRole("button", { name: "编辑" }).click();
+  await page.getByRole("button", { name: "查看依赖图" }).click();
+  await expectGraphFits(page);
+  return file;
+}
+
+function graphNode(page: Page, id: string) { return page.locator(`[data-workflow-step="${id}"]`); }
+function graphEdge(page: Page, from: string, to: string, kind = "dependency") {
+  return page.locator(`.workflow-edge[data-from="${from}"][data-to="${to}"][data-kind="${kind}"]`);
+}
+
+async function dragDependency(page: Page, from: string, to: string) {
+  const handle = page.getByRole("button", { name: `从 ${from} 建立依赖` });
+  await handle.hover();
+  const [source, target] = await Promise.all([handle.boundingBox(), graphNode(page, to).boundingBox()]);
+  if (!source || !target) throw new Error("Cannot measure connection endpoints");
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
 test.describe("Workflow CRUD and graph evidence", () => {
   test("runs project template CRUD through the Electron preload", async ({ page }) => {
     const result = await page.evaluate(async () => {
@@ -280,6 +311,114 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await expect(save).toBeDisabled();
   });
 
+  test("drags a dependency into the project YAML and removes it through the edge inspector", async ({ page }) => {
+    const filename = await openProjectGraph(page, "canvas-edits", scenarios[2].steps.slice(0, 3));
+    const save = page.getByRole("button", { name: "保存模板" });
+    await dragDependency(page, "verify", "review");
+    const edge = graphEdge(page, "verify", "review");
+    await expect(edge).toHaveCount(1);
+    await page.getByRole("button", { name: "返回步骤表单" }).click();
+    await expect(page.getByRole("button", { name: "移除依赖 verify" })).toBeVisible();
+    await save.click();
+    await expect(save).toHaveText("保存模板");
+    await expect(save).toBeDisabled();
+    expect(load(await readFile(filename, "utf8"))).toMatchObject({ steps: [{}, {}, { dependsOn: ["implement", "verify"] }] });
+    await page.reload();
+    await openLibrary(page);
+    await page.getByRole("article", { name: "canvas-edits" }).getByRole("button", { name: "编辑" }).click();
+    await page.getByRole("button", { name: "查看依赖图" }).click();
+    await expect(edge).toHaveCount(1);
+    await edge.locator(".workflow-edge-hit").evaluate(element => {
+      const path = element as SVGPathElement;
+      const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+      return { x: point.x, y: point.y };
+    }).then(point => page.mouse.click(point.x, point.y));
+    await expect(edge).toHaveClass(/selected-edge/);
+    await page.getByRole("button", { name: "移除依赖连线 verify → review" }).click();
+    await expect(edge).toHaveCount(0);
+    await save.click();
+    await expect(save).toHaveText("保存模板");
+    await expect(save).toBeDisabled();
+    expect(load(await readFile(filename, "utf8"))).toMatchObject({ steps: [{}, {}, { dependsOn: ["implement"] }] });
+  });
+
+  test("keeps a cyclic draft visible, marks only cycle members, and allows repair", async ({ page }) => {
+    const steps = [
+      { ...scenarios[4].steps[0], id: "review" },
+      { ...scenarios[4].steps[2], when: { step: "review", notEquals: "completed" as const }, dependsOn: [] },
+      { ...scenarios[0].steps[0], id: "downstream", dependsOn: ["repair"] },
+    ];
+    const filename = await openProjectGraph(page, "canvas-cycle", steps);
+    const original = await readFile(filename);
+    await dragDependency(page, "repair", "review");
+    await expect(graphNode(page, "review")).toHaveClass(/invalid/);
+    await expect(graphNode(page, "repair")).toHaveClass(/invalid/);
+    await expect(graphNode(page, "downstream")).not.toHaveClass(/invalid/);
+    await expect(graphEdge(page, "repair", "review")).toHaveClass(/cyclic/);
+    await expect(graphEdge(page, "review", "repair", "condition")).toHaveClass(/cyclic/);
+    await expect(graphEdge(page, "repair", "downstream")).not.toHaveClass(/cyclic/);
+    await expect(page.getByRole("list", { name: "步骤校验问题" })).toContainText("repair → review");
+    const save = page.getByRole("button", { name: "保存模板" });
+    await expect(save).toBeDisabled();
+    expect(await readFile(filename)).toEqual(original);
+    await graphNode(page, "repair").click();
+    await page.getByRole("button", { name: "移除条件连线 review → repair" }).click();
+    await expect(page.locator(".workflow-edge.cyclic, .workflow-editor-node.invalid")).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(save).toHaveText("保存模板");
+    await expect(save).toBeDisabled();
+    const saved = load(await readFile(filename, "utf8"));
+    expect(saved).toMatchObject({ steps: [{ dependsOn: ["repair"] }, { dependsOn: [] }, {}] });
+    expect(saved).not.toHaveProperty("steps.1.when");
+  });
+
+  test("shows actual execution lanes and updates both reference kinds during rename and deletion", async ({ page }) => {
+    const steps = scenarios[2].steps.map((step, index) => ({
+      ...step, parallel: index < 2 ? "same-label" : undefined,
+      ...(index === 2 ? { dependsOn: [], when: { step: "implement", notEquals: "failed" as const } } : {}),
+    }));
+    const filename = await openProjectGraph(page, "canvas-cascade", steps);
+    const condition = graphEdge(page, "implement", "review", "condition");
+    await expect(condition.locator("text")).toHaveText("implement ≠ failed");
+    await expect(condition.locator(".workflow-edge-base")).toHaveCSS("stroke-dasharray", "6px, 3px");
+    await expect(page.locator(".workflow-canvas-track[data-execution-layer='2']")).toContainText("2 个并发候选");
+    await expect(graphNode(page, "implement")).toHaveAttribute("data-execution-layer", "1");
+    await expect(graphNode(page, "verify")).toHaveAttribute("data-execution-layer", "2");
+    await expect(graphNode(page, "review")).toHaveAttribute("data-execution-layer", "2");
+    await expect(graphNode(page, "verify").locator(".workflow-parallel-label")).toHaveText("same-label");
+    await expect(graphNode(page, "implement").locator(".workflow-parallel-label")).toHaveText("same-label");
+    await graphNode(page, "implement").click();
+    await page.getByRole("textbox", { name: "步骤 ID" }).fill("prepare");
+    await page.getByRole("button", { name: "重命名步骤" }).click();
+    const rename = page.getByRole("dialog", { name: "重命名步骤 implement？" });
+    await expect(rename).toContainText("更新 1 处依赖引用和 1 处条件引用");
+    await rename.getByRole("button", { name: "确认重命名步骤 implement" }).click();
+    await expect(graphEdge(page, "prepare", "verify")).toHaveCount(1);
+    await expect(graphEdge(page, "prepare", "review", "condition").locator("text")).toHaveText("prepare ≠ failed");
+    const save = page.getByRole("button", { name: "保存模板" });
+    await save.click();
+    await expect(save).toHaveText("保存模板");
+    await expect(save).toBeDisabled();
+    expect(load(await readFile(filename, "utf8"))).toMatchObject({ steps: [{ id: "prepare" }, { dependsOn: ["prepare"] }, { when: { step: "prepare" } }, {}] });
+    await graphNode(page, "prepare").click();
+    await page.getByRole("button", { name: "移除步骤", exact: true }).click();
+    const removal = page.getByRole("dialog", { name: "移除步骤 prepare？" });
+    await expect(removal).toContainText("移除 1 处依赖引用和 1 处条件引用");
+    await removal.getByRole("button", { name: "取消" }).click();
+    await expect(graphNode(page, "prepare")).toBeVisible();
+    await page.getByRole("button", { name: "移除步骤", exact: true }).click();
+    await removal.getByRole("button", { name: "确认移除步骤 prepare" }).click();
+    await expect(graphNode(page, "prepare")).toHaveCount(0);
+    await expect(page.locator(".workflow-edge.conditional")).toHaveCount(0);
+    await save.click();
+    await expect(save).toHaveText("保存模板");
+    await expect(save).toBeDisabled();
+    const saved = load(await readFile(filename, "utf8"));
+    expect(saved).toMatchObject({ steps: [{ id: "verify", dependsOn: [] }, { id: "review", dependsOn: [] }, { id: "publish" }] });
+    expect(saved).not.toHaveProperty("steps.1.when");
+  });
+
   for (const scenario of scenarios) {
     test(`renders ${scenario.name} from .${scenario.extension} with correct dependencies and responsive geometry`, async ({ page }, testInfo) => {
       const directory = path.join(E2E_HOME_PATH, ".afk/workflows");
@@ -296,7 +435,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
       await page.locator(".workflow-library-card").filter({ hasText: `e2e-${scenario.name}` }).getByRole("button", { name: "预览" }).click();
       await page.getByRole("button", { name: "查看依赖图" }).click();
       await expect(page.locator(".workflow-editor-node")).toHaveCount(scenario.steps.length + 1);
-      await expect(page.locator(".workflow-edge")).toHaveCount(scenario.steps.reduce((count, step) => count + Math.max(1, step.dependsOn.length), 0));
+      await expect(page.locator(".workflow-edge")).toHaveCount(scenario.steps.reduce((count, step) => count + Math.max(1, step.dependsOn.length + Number(Boolean(step.when))), 0));
       await expect(page.locator(".workflow-graph-warning")).toHaveCount(0);
       for (const step of scenario.steps) {
         await page.locator(".workflow-editor-node").filter({ has: page.getByText(step.id, { exact: true }) }).click();
@@ -306,7 +445,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
         if (step.when) await expect(page.locator(".workflow-studio-inspector")).toContainText(`${step.when.step} = ${step.when.equals}`);
         await expect(page.getByRole("button", { name: "移除节点", exact: true })).toHaveCount(0);
       }
-      const conditions = scenario.steps.filter(step => step.when).flatMap(step => step.dependsOn.map(() => `${step.when!.step} = ${step.when!.equals}`));
+      const conditions = scenario.steps.flatMap(step => step.when ? [`${step.when.step} = ${step.when.equals}`] : []);
       await expect(page.locator(".workflow-edge.conditional text")).toHaveText(conditions);
       for (const width of [1680, 1024]) {
         await page.setViewportSize({ width, height: 1000 });

@@ -83,8 +83,8 @@ test.describe("Workflow studio", () => {
     await expectOccupiesSpace(page, ".workflow-editor-stage", 200);
 
     const tracks = page.locator(".workflow-canvas-track");
-    await expect(tracks).toHaveCount(3);
-    await expect(tracks.filter({ hasText: "条件分支" })).toHaveCount(1);
+    await expect(tracks).toHaveCount(4);
+    await expect(tracks.first()).toContainText("执行层 1");
     expect(await page.locator(".workflow-editor-node:not(.origin-node)").evaluateAll(nodes => new Set(nodes.map(node => Math.round(node.getBoundingClientRect().top))).size)).toBe(1);
     expect(await tracks.evaluateAll(bands => bands.every((band, index) => bands.slice(index + 1).every(other => {
       const left = band.getBoundingClientRect();
@@ -156,14 +156,14 @@ test.describe("Workflow studio", () => {
     await page.locator(".workflow-editor-world").evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
     const beforeBox = await node.boundingBox();
     if (!beforeBox) throw new Error("built-in workflow node is not measurable");
-    const before = await node.evaluate((element) => ({ left: parseFloat((element as HTMLElement).style.left), top: parseFloat((element as HTMLElement).style.top) }));
+    const before = await node.evaluate((element) => ({ left: parseFloat((element.parentElement as HTMLElement).style.left), top: parseFloat((element.parentElement as HTMLElement).style.top) }));
 
     await page.mouse.move(beforeBox.x + beforeBox.width / 2, beforeBox.y + beforeBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(beforeBox.x + beforeBox.width / 2 + 80, beforeBox.y + beforeBox.height / 2 + 40);
     await page.mouse.up();
 
-    const after = await node.evaluate((element) => ({ left: parseFloat((element as HTMLElement).style.left), top: parseFloat((element as HTMLElement).style.top) }));
+    const after = await node.evaluate((element) => ({ left: parseFloat((element.parentElement as HTMLElement).style.left), top: parseFloat((element.parentElement as HTMLElement).style.top) }));
     expect(Math.abs(after.left - before.left)).toBeGreaterThan(30);
     expect(Math.abs(after.top - before.top)).toBeGreaterThan(15);
   });

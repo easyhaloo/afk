@@ -1,8 +1,9 @@
-import type { Step } from "@afk/runtime/domain/templates/types";
+import { compileTemplate } from "@afk/runtime/domain/templates/compiler";
+import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/runtime/domain/templates/types";
 import type { WorkflowTemplateStepSummary } from "./ipc-contract.js";
 
 export type GraphDiagnostic = {
-  code: "semantic/missing-dependency" | "semantic/cycle" | "semantic/duplicate-step";
+  code: "semantic/missing-dependency" | "semantic/cycle" | "semantic/duplicate-step" | "schema" | "compile";
   stepId: string;
   dependencyId?: string;
   message: string;
@@ -64,8 +65,63 @@ export function normalizeWorkflowSteps(input: readonly WorkflowTemplateStepSumma
   };
   steps.forEach(visit);
   if (hasCycle) {
-    diagnostics.push({ code: "semantic/cycle", stepId: "", message: "workflow template contains a dependency cycle" });
+    // An edge is in a cycle iff its prerequisite can reach the dependent
+    // through prerequisites. This excludes nodes that only depend on a cycle.
+    // ponytail: scan each edge on invalid drafts; use SCCs if large graphs need it.
+    for (const step of steps) {
+      for (const dependencyId of workflowDependencies(step)) {
+        const checked = new Set<string>();
+        const reachesStep = (id: string): boolean => {
+          if (id === step.id) return true;
+          const parent = byId.get(id);
+          if (!parent || checked.has(id)) return false;
+          checked.add(id);
+          return workflowDependencies(parent).some(reachesStep);
+        };
+        if (reachesStep(dependencyId)) diagnostics.push({
+          code: "semantic/cycle", stepId: step.id, dependencyId,
+          message: `依赖成环（dependency cycle）：${dependencyId} → ${step.id}`,
+        });
+      }
+    }
     return { steps, order: [], diagnostics };
   }
   return { steps, order, diagnostics };
+}
+
+export function inspectWorkflowDraft(draft: WorkflowTemplate) {
+  const graph = normalizeWorkflowSteps(draft.steps.map(summarizeWorkflowStep));
+  const parsed = WorkflowTemplateSchema.safeParse(draft);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const index = issue.path[0] === "steps" ? issue.path[1] : undefined;
+      graph.diagnostics.push({
+        code: "schema", stepId: typeof index === "number" ? draft.steps[index].id : "",
+        message: `${issue.path.join(".")}: ${issue.message}`,
+      });
+    }
+  }
+  if (!parsed.success || graph.diagnostics.length) return { ...graph, groups: undefined };
+  try {
+    // Only main has the installed action registry. The write path compiles
+    // again against that registry; preview can still derive the real topology.
+    const declaredActions = parsed.data.steps.flatMap(step => step.kind === "system" && step.action ? [step.action] : []);
+    const { groups } = compileTemplate(parsed.data, { systemActions: declaredActions });
+    return { ...graph, groups };
+  } catch (error) {
+    graph.diagnostics.push({ code: "compile", stepId: "", message: error instanceof Error ? error.message : String(error) });
+    return { ...graph, groups: undefined };
+  }
+}
+
+export function replaceStepReferences(steps: Step[], id: string, replacement?: string): Step[] {
+  return steps.flatMap(step => {
+    if (step.id === id && replacement === undefined) return [];
+    return [{
+      ...step,
+      id: step.id === id && replacement !== undefined ? replacement : step.id,
+      dependsOn: step.dependsOn?.flatMap(dependency => dependency !== id ? [dependency] : replacement === undefined ? [] : [replacement]),
+      when: step.when?.step === id ? replacement === undefined ? undefined : { ...step.when, step: replacement } : step.when,
+    }];
+  });
 }

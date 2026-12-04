@@ -207,6 +207,8 @@ export interface RunnerOptions {
   agentProvider?: AgentProviderName;
   /** Provider-resolved branch strategy metadata. */
   branchStrategy?: BranchStrategyConfig;
+  /** Source project for template lookup, separate from the execution checkout. */
+  templateProjectRoot?: string;
   /** Workflow template name to run instead of the default two-phase flow. */
   template?: string;
   /** Execution mode: 'interactive' (tmux + signal file) or 'batch' (stream-json). Default: 'interactive'. */
@@ -525,7 +527,7 @@ export class WorkflowRunner {
         await withCancellation(() => undefined, operationOptions);
         const template = await withCancellation(() => this.template
           ? WorkflowTemplateSchema.parse(this.template)
-          : new TemplateLoader({ projectRoot: options.repoRoot ?? process.cwd(),
+          : new TemplateLoader({ projectRoot: options.templateProjectRoot,
             getPluginTemplate: name => this.plugins?.getTemplate(name) }).load(options.template ?? 'issue-implementation'), operationOptions);
         compileTemplate(template, { systemActions: this.plugins?.listSystemActions() });
         if (template.purpose === 'learning') {
@@ -1481,7 +1483,7 @@ export class WorkflowRunner {
 
     // ── Template execution: compilation + typed dispatch ─────────────────────
     logger.info({ iid, template }, 'using compiled execution plan');
-    const loadedTemplate = ctx.loadedTemplate ?? await new TemplateLoader({ projectRoot: repoRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load(template);
+    const loadedTemplate = ctx.loadedTemplate ?? await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load(template);
     await this.recordObservation({
       kind: 'workflow.recorded', name: loadedTemplate.name, version: loadedTemplate.version,
       steps: loadedTemplate.steps.map(step => ({

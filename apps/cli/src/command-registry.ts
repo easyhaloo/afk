@@ -11,6 +11,7 @@ export type RegisterFn = (p: Command, context?: CommandRegistrationContext) => v
 export interface CommandEntry {
   /** Public command names and aliases handled by this loader. */
   names: string[];
+  tier: 'core' | 'advanced' | 'internal';
   /** Dynamically imports the module that registers this command. */
   loader: () => Promise<RegisterFn>;
 }
@@ -21,27 +22,31 @@ export interface CommandEntry {
  * path cannot drift apart.
  */
 export const COMMANDS: CommandEntry[] = [
-  { names: ['host'], loader: () => import('./commands/host.js').then(m => m.registerHostCommands) },
-  { names: ['plugin'], loader: () => import('./commands/plugin.js').then(m => m.registerPluginCommands) },
-  { names: ['experience'], loader: () => import('./commands/experience.js').then(m => m.registerExperienceCommands) },
-  { names: ['signal'], loader: () => import('./commands/signal.js').then(m => m.registerSignalCommands) },
-  { names: ['tmux'], loader: () => import('./commands/tmux.js').then(m => m.registerTmuxCommands) },
-  { names: ['kanban'], loader: () => import('./commands/kanban.js').then(m => m.registerKanbanCommands) },
-  { names: ['debug'], loader: () => import('./commands/debug.js').then(m => m.registerDebugCommands) },
-  { names: ['isolate'], loader: () => import('./commands/isolate.js').then(m => m.registerIsolateCommands) },
-  { names: ['backlog'], loader: () => import('./commands/backlog.js').then(m => m.registerBacklogCommands) },
-  { names: ['run'], loader: () => import('./commands/run.js').then(m => m.registerRunCommands) },
-  { names: ['execute', 'reconcile'], loader: () => import('./commands/execute.js').then(m => m.registerExecuteCommands) },
-  { names: ['qa'], loader: () => import('./commands/qa.js').then(m => m.registerQACommands) },
-  { names: ['loop'], loader: () => import('./commands/loop.js').then(m => m.registerLoopCommands) },
-  { names: ['schedule'], loader: () => import('./commands/schedule.js').then(m => m.registerScheduleCommands) },
-  { names: ['doctor'], loader: () => import('./commands/doctor.js').then(m => m.registerDoctorCommands) },
-  { names: ['observe', 'log'], loader: () => import('./commands/observe.js').then(m => m.registerObserveCommands) },
-  { names: ['retro'], loader: () => import('./commands/retro.js').then(m => m.registerRetroCommands) },
-  { names: ['graph'], loader: () => import('./commands/graph.js').then(m => m.registerGraphCommands) },
-  { names: ['completion', '__complete'], loader: () => import('./commands/completion.js').then(m => m.registerCompletionCommands) },
-  { names: ['update'], loader: () => import('./commands/update.js').then(m => m.registerUpdateCommand) },
+  { names: ['host'], tier: 'advanced', loader: () => import('./commands/host.js').then(m => m.registerHostCommands) },
+  { names: ['plugin'], tier: 'advanced', loader: () => import('./commands/plugin.js').then(m => m.registerPluginCommands) },
+  { names: ['experience'], tier: 'advanced', loader: () => import('./commands/experience.js').then(m => m.registerExperienceCommands) },
+  { names: ['signal'], tier: 'internal', loader: () => import('./commands/signal.js').then(m => m.registerSignalCommands) },
+  { names: ['tmux'], tier: 'internal', loader: () => import('./commands/tmux.js').then(m => m.registerTmuxCommands) },
+  { names: ['kanban'], tier: 'advanced', loader: () => import('./commands/kanban.js').then(m => m.registerKanbanCommands) },
+  { names: ['debug'], tier: 'internal', loader: () => import('./commands/debug.js').then(m => m.registerDebugCommands) },
+  { names: ['isolate'], tier: 'internal', loader: () => import('./commands/isolate.js').then(m => m.registerIsolateCommands) },
+  { names: ['backlog'], tier: 'core', loader: () => import('./commands/backlog.js').then(m => m.registerBacklogCommands) },
+  { names: ['run'], tier: 'core', loader: () => import('./commands/run.js').then(m => m.registerRunCommands) },
+  { names: ['execute', 'reconcile'], tier: 'core', loader: () => import('./commands/execute.js').then(m => m.registerExecuteCommands) },
+  { names: ['qa'], tier: 'core', loader: () => import('./commands/qa.js').then(m => m.registerQACommands) },
+  { names: ['loop'], tier: 'advanced', loader: () => import('./commands/loop.js').then(m => m.registerLoopCommands) },
+  { names: ['schedule'], tier: 'advanced', loader: () => import('./commands/schedule.js').then(m => m.registerScheduleCommands) },
+  { names: ['doctor'], tier: 'internal', loader: () => import('./commands/doctor.js').then(m => m.registerDoctorCommands) },
+  { names: ['observe', 'log'], tier: 'advanced', loader: () => import('./commands/observe.js').then(m => m.registerObserveCommands) },
+  { names: ['retro'], tier: 'internal', loader: () => import('./commands/retro.js').then(m => m.registerRetroCommands) },
+  { names: ['graph'], tier: 'internal', loader: () => import('./commands/graph.js').then(m => m.registerGraphCommands) },
+  { names: ['completion'], tier: 'internal', loader: () => import('./commands/completion.js').then(m => m.registerCompletionCommands) },
+  { names: ['update'], tier: 'advanced', loader: () => import('./commands/update.js').then(m => m.registerUpdateCommand) },
 ];
+
+export const INTERNAL_PROTOCOL_COMMANDS = new Map<string, CommandEntry['loader']>([
+  ['__complete', () => import('./commands/completion.js').then(m => m.registerCompletionProtocol)],
+]);
 
 /** Build the argv expected by Commander when launching a nested command. */
 export function buildCommandArgv(command: string, args: string[], subcommand?: string): string[] {
@@ -54,19 +59,25 @@ export function buildCommandArgv(command: string, args: string[], subcommand?: s
 export async function dispatchCommand(command: string, args: string[], context: CommandRegistrationContext = {}): Promise<void> {
   if (command === '--help' || command === '-h') {
     const program = new Command();
-    program.name('afk').version('0.1.0').exitOverride();
-    const registrations = await Promise.all(COMMANDS.map(entry => entry.loader()));
+    program.name('afk').version('0.1.0').exitOverride()
+      .option('--advanced', 'Show core and advanced commands')
+      .option('--all', 'Show all command tiers');
+    program.parseOptions(args);
+    const { all, advanced } = program.opts<{ all?: boolean; advanced?: boolean }>();
+    const entries = COMMANDS.filter(({ tier }) => all || tier === 'core' || (advanced && tier === 'advanced'));
+    const registrations = await Promise.all(entries.map(entry => entry.loader()));
     for (const register of registrations) register(program);
     await program.parseAsync(['node', 'afk', command, ...args]);
     return;
   }
 
-  const entry = COMMANDS.find(candidate => candidate.names.includes(command));
-  if (!entry) {
+  const loader = INTERNAL_PROTOCOL_COMMANDS.get(command)
+    ?? COMMANDS.find(candidate => candidate.names.includes(command))?.loader;
+  if (!loader) {
     throw new Error(`Unknown command '${command}'. Run 'afk --help' to see available commands.`);
   }
 
-  const register = await entry.loader();
+  const register = await loader();
   const program = new Command();
   program.name('afk').version('0.1.0').exitOverride();
   register(program, { ...context, argv: ['node', 'afk', command, ...args] });

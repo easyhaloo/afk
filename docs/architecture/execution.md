@@ -21,6 +21,10 @@ Applications consume shared packages through declared exports. Shared packages m
 
 ## Execution entry points
 
+Top-level help lists core commands by default. `afk --help --advanced` adds
+advanced commands and `afk --help --all` adds internal-tier commands. Each
+registered command remains callable directly.
+
 For session review and distillation into a Skill, workflow, or CLI change, use the current Agent’s [`retro` Skill](plugins.md#agent-learning-workflow). The entries below document CLI execution.
 
 - `afk`: open the interactive TUI.

@@ -20,7 +20,6 @@ describe('CLI hard cutover registry', () => {
       'completion',
       'host',
       'plugin',
-      '__complete',
     ]));
     expect(new Set(names).size).toBe(names.length);
   });

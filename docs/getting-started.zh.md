@@ -149,6 +149,9 @@ afk backlog show --id 229
 
 ## 基本使用
 
+核心命令包括 `backlog`、`run`、`execute`（及配套的 `reconcile`）和 `qa`。
+`afk --help --advanced` 展开进阶命令，`afk --help --all` 查看所有层级。
+
 ### Backlog 操作
 
 ```bash

@@ -21,6 +21,9 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 
 ## 执行入口
 
+顶层帮助默认展示核心命令。`afk --help --advanced` 展开进阶命令，
+`afk --help --all` 进一步展开内部层级命令。各层级命令均可直接调用。
+
 会话复盘及 Skill、workflow、CLI 沉淀由当前 Agent 调用 [`retro` Skill](plugins.zh.md#agent-学习工作流) 完成。以下列出 CLI 的执行入口。
 
 - `afk`：打开交互式 TUI。

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,6 +70,21 @@ describe("project workflow template IPC", () => {
     await api.deleteTemplate({ workspace, templateId: definition.name });
     await expect(loader.load(definition.name, { bypassCache: true })).rejects.toThrow(/not found/);
     await expect(loader.load("copy")).resolves.toEqual(duplicate.definition);
+  });
+
+  it("edits a legacy project template by its file alias without renaming the definition", async () => {
+    const templateId = "legacy-alias";
+    const target = projectFile(templateId, "yaml");
+    const original = await api.createTemplate({ workspace, definition: draft() });
+    await rename(projectFile(original.id), target);
+    const replacement = { ...original.definition, description: "Edited in the project" };
+    const updated = await api.updateTemplate({ workspace, templateId, definition: replacement });
+    expect(updated).toMatchObject({ id: templateId, definition: replacement });
+    await expect(new TemplateLoader({ projectRoot: workspace }).load(templateId)).resolves.toEqual(replacement);
+    await expect(readFile(projectFile(original.id))).rejects.toMatchObject({ code: "ENOENT" });
+    const before = await readFile(target);
+    await expect(api.updateTemplate({ workspace, templateId, definition: { ...replacement, name: templateId } })).rejects.toThrow(/不能更改模板 ID/);
+    expect(await readFile(target)).toEqual(before);
   });
 
   it("isolates same-name IPC mutations by project root", async () => {

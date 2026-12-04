@@ -324,7 +324,7 @@ test("keeps workflow instance identity across all surfaces and separates health 
   await expect(instance).toContainText("审计进度：执行中");
   if (process.env.AFK_UI_EVIDENCE_DIR) await page.screenshot({ path: `${process.env.AFK_UI_EVIDENCE_DIR}/workflow-instance-stale-health.png` });
   await instance.getByLabel("查看当前工作流定义").click();
-  await expect(page.getByLabel("工作流画布编辑器")).toBeVisible();
+  await expect(page.getByRole("region", { name: "模板设计器" })).toBeVisible();
   await page.getByRole("radio", { name: "运行实例", exact: true }).click();
   await expect(instance.getByLabel("本次工作流快照")).toContainText(stepId);
   await instance.getByLabel("查看本次执行环境").click();

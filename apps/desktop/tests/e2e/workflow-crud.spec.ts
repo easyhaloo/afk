@@ -1,7 +1,7 @@
 import { test, expect, E2E_HOME_PATH } from "./_helpers/launch.js";
 import { navButton } from "./_helpers/nav.js";
 import type { Page, TestInfo } from "@playwright/test";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dump, load } from "js-yaml";
 import type { WorkflowTemplateStepSummary } from "../../shared/ipc-contract.js";
@@ -121,65 +121,97 @@ test.describe("Workflow CRUD and graph evidence", () => {
     expect(result.remaining).not.toContain("review-custom");
   });
 
-  test("creates, reads, updates and deletes managed steps through the UI and persists rewired dependencies", async ({ page }, testInfo) => {
-    await page.setViewportSize({ width: 1680, height: 1000 });
+  test("creates a project template, refreshes the library, and reopens the saved definition", async ({ page }) => {
     await openLibrary(page);
-    await page.getByRole("button", { name: "新建工作流" }).click();
-    for (const [name, label] of [["添加 Agent 步骤", "实现功能"], ["添加审查 Agent", "质量审查"], ["添加 Agent 步骤", "交付结果"]]) {
-      await page.getByRole("button", { name: "添加工作流步骤" }).click();
-      await page.getByRole("menuitem", { name, exact: true }).click();
-      await page.getByLabel("节点名称", { exact: true }).fill(label);
+    await page.getByRole("button", { name: "新建模板" }).click();
+    const designer = page.getByRole("region", { name: "模板设计器" });
+    await designer.getByLabel("模板 ID").fill("sequential-review");
+    await designer.getByRole("textbox", { name: "Prompt", exact: true }).fill("Implement the next work item.");
+    await designer.getByRole("button", { name: "保存模板" }).click();
+    await expect(designer.getByRole("alert")).toContainText("内置保留名称");
+    await designer.getByLabel("模板 ID").fill("created-in-designer");
+    await designer.getByRole("button", { name: "保存模板" }).click();
+    await expect(designer.getByRole("heading", { name: "created-in-designer" })).toBeVisible();
+    await page.getByRole("radio", { name: "模板库", exact: true }).click();
+    await expect(page.getByRole("article", { name: "created-in-designer" })).toBeVisible();
+    await page.reload();
+    await openLibrary(page);
+    await page.getByRole("article", { name: "created-in-designer" }).getByRole("button", { name: "编辑" }).click();
+    await expect(designer.getByRole("textbox", { name: "Prompt", exact: true })).toHaveValue("Implement the next work item.");
+  });
+
+  test("copies a built-in, edits real steps, and saves run settings without rewriting its YAML", async ({ page }) => {
+    await openLibrary(page);
+    await page.getByRole("radio", { name: "审查", exact: true }).click();
+    await page.getByRole("searchbox", { name: "搜索模板" }).fill("sequential-review");
+    const card = page.locator(".workflow-library-card");
+    await expect(card).toHaveCount(1);
+    await card.getByRole("button", { name: "预览" }).click();
+    const designer = page.getByRole("region", { name: "模板设计器" });
+    await expect(designer.getByRole("textbox", { name: "Prompt", exact: true })).toBeDisabled();
+    await designer.getByRole("button", { name: "复制为项目模板" }).click();
+    await expect(designer.getByRole("heading", { name: "sequential-review-copy" })).toBeVisible();
+    await expect(designer.getByRole("textbox", { name: "Prompt", exact: true })).toBeEnabled();
+    await expect(designer.getByLabel("添加依赖")).toBeDisabled();
+    await expect(designer.getByLabel("添加依赖").locator("option")).toHaveText(["选择前置步骤"]);
+    await designer.getByRole("button", { name: "fix", exact: true }).click();
+    await designer.getByRole("textbox", { name: "Prompt", exact: true }).fill("Repair the implementation with a regression test.");
+    await designer.getByRole("combobox", { name: "角色", exact: true }).selectOption("verifier");
+    await designer.getByLabel("添加依赖").selectOption("implement");
+    await designer.getByRole("combobox", { name: "条件来源步骤", exact: true }).selectOption("implement");
+    await designer.getByRole("combobox", { name: "状态等于", exact: true }).selectOption("completed");
+    await designer.getByRole("combobox", { name: "状态不等于", exact: true }).selectOption("failed");
+    const saveTemplate = designer.getByRole("button", { name: "保存模板" });
+    await saveTemplate.click();
+    await expect(saveTemplate).toHaveText("保存模板");
+    await expect(saveTemplate).toBeDisabled();
+    const root = await page.evaluate(async () => (await window.afkDesktop.snapshot("")).workspace.root);
+    const file = path.join(root, ".afk", "templates", "sequential-review-copy.yml");
+    const before = await readFile(file);
+    const definition = load(before.toString()) as { steps: unknown[] };
+    expect(definition.steps).toContainEqual(expect.objectContaining({
+      id: "fix", role: "verifier", prompt: "Repair the implementation with a regression test.",
+      dependsOn: ["review", "implement"], when: { step: "implement", equals: "completed", notEquals: "failed" },
+    }));
+    await page.getByRole("radio", { name: "运行设置" }).click();
+    await page.getByRole("button", { name: "默认模板" }).click();
+    await page.getByRole("option", { name: "sequential-review-copy", exact: true }).click();
+    await page.getByLabel("最大重试", { exact: true }).fill("5");
+    const saveSettings = page.getByRole("button", { name: "保存运行设置" });
+    await saveSettings.click();
+    await expect(saveSettings).toHaveText("保存运行设置");
+    await expect(saveSettings).toBeDisabled();
+    expect(await readFile(file)).toEqual(before);
+    const saved = await page.evaluate(async (workspace) => (await window.afkDesktop.snapshot(workspace)).workflow, root);
+    expect(saved).toMatchObject({ templateName: "sequential-review-copy", maxRetries: 5 });
+  });
+
+  test("guards unsaved changes and resets the designer when switching projects", async ({ page, electronApp }) => {
+    await openLibrary(page);
+    await page.getByRole("button", { name: "新建模板" }).click();
+    await page.getByLabel("模板 ID").fill("unsaved-in-first-project");
+    await page.getByRole("radio", { name: "运行设置" }).click();
+    const dialog = page.getByRole("dialog", { name: "放弃未保存的更改？" });
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(page.getByLabel("模板 ID")).toHaveValue("unsaved-in-first-project");
+    const target = await mkdtemp(path.join(E2E_HOME_PATH, "second-project-"));
+    try {
+      await mkdir(path.join(target, ".afk"));
+      await electronApp.evaluate(({ dialog }, directory) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+      }, target);
+      const switcher = page.getByRole("button", { name: "选择本地工作区" });
+      await switcher.click();
+      await dialog.getByRole("button", { name: "放弃更改并离开" }).click();
+      await expect(switcher).toHaveAttribute("title", target);
+      await expect(page.getByRole("region", { name: "模板库" })).toBeVisible();
+      await page.getByRole("button", { name: "新建模板" }).click();
+      await expect(page.getByLabel("模板 ID")).toHaveValue("");
+      await page.getByRole("radio", { name: "模板库", exact: true }).click();
+      await dialog.getByRole("button", { name: "放弃更改并离开" }).click();
+    } finally {
+      await rm(target, { recursive: true, force: true });
     }
-    const save = page.getByRole("button", { name: "保存", exact: true });
-    await save.click();
-    await expect(save).toBeDisabled();
-    await expect(page.locator(".workflow-editor-node.custom-node")).toHaveCount(3);
-    const created = await page.evaluate(() => window.afkDesktop.snapshot(""));
-    const templatePath = path.join(created.workspace.root, ".afk/templates/afk-control-workflow.yml");
-    const readDefinition = async () => load(await readFile(templatePath, "utf8")) as { steps: WorkflowTemplateStepSummary[] };
-    expect((await readDefinition()).steps.map(step => step.role)).toEqual(["implementer", "reviewer", "implementer"]);
-    await expectGraphFits(page);
-    await capture(page, testInfo, "crud-01-created");
-
-    await page.reload();
-    await openLibrary(page);
-    await page.locator(".workflow-library-card").filter({ hasText: "自定义工作流" }).click();
-    await expect(page.locator(".workflow-editor-node.custom-node .workflow-editor-node-copy > b")).toHaveText(["实现功能", "质量审查", "交付结果"]);
-    await page.locator(".workflow-editor-node.custom-node").filter({ hasText: "质量审查" }).click();
-    await expect(page.getByLabel("节点名称", { exact: true })).toHaveValue("质量审查");
-    await capture(page, testInfo, "crud-02-reloaded");
-    await page.getByLabel("节点名称", { exact: true }).fill("验收审查");
-    await page.getByRole("textbox", { name: "节点说明", exact: true }).fill("验证测试结果及验收条件");
-    await page.getByRole("textbox", { name: "执行指令", exact: true }).fill("Run the acceptance checks and report PASS or FAIL.");
-    await page.getByRole("button", { name: "执行 Agent", exact: true }).click();
-    await page.getByRole("option", { name: "codex", exact: true }).click();
-    await save.click();
-    await expect(save).toBeDisabled();
-    await page.reload();
-    await openLibrary(page);
-    await page.locator(".workflow-library-card").filter({ hasText: "自定义工作流" }).click();
-    await page.locator(".workflow-editor-node.custom-node").filter({ hasText: "验收审查" }).click();
-    await expect(page.getByRole("textbox", { name: "节点说明", exact: true })).toHaveValue("验证测试结果及验收条件");
-    await expect(page.getByRole("textbox", { name: "执行指令", exact: true })).toHaveValue("Run the acceptance checks and report PASS or FAIL.");
-    await expect(page.getByRole("button", { name: "执行 Agent", exact: true })).toContainText("codex");
-    expect((await readDefinition()).steps[1]).toMatchObject({ provider: "codex", role: "reviewer", prompt: "Run the acceptance checks and report PASS or FAIL." });
-    await capture(page, testInfo, "crud-03-updated");
-
-    const removedId = created.workflow.canvasNodes[1].id;
-    await page.getByRole("button", { name: "移除节点", exact: true }).click();
-    await save.click();
-    await expect(save).toBeDisabled();
-    await page.reload();
-    await openLibrary(page);
-    await page.locator(".workflow-library-card").filter({ hasText: "自定义工作流" }).click();
-    await expect(page.locator(".workflow-editor-node.custom-node .workflow-editor-node-copy > b")).toHaveText(["实现功能", "交付结果"]);
-    const remaining = (await readDefinition()).steps;
-    expect(remaining.map(step => step.id)).toEqual([created.workflow.canvasNodes[0].id, created.workflow.canvasNodes[2].id]);
-    expect(remaining[1].dependsOn).toEqual([remaining[0].id]);
-    expect(remaining.some(step => step.dependsOn?.includes(removedId))).toBe(false);
-    await expect(page.locator(".workflow-edge")).toHaveCount(2);
-    await expectGraphFits(page);
-    await capture(page, testInfo, "crud-04-deleted-and-rewired");
   });
 
   test("discovers, refreshes and removes AFK home YAML definitions without changing built-in templates", async ({ page }, testInfo) => {
@@ -192,13 +224,15 @@ test.describe("Workflow CRUD and graph evidence", () => {
     const cards = page.locator(".workflow-library-card");
     await expect(cards.filter({ hasText: "project-crud" })).toBeVisible();
     const initialCount = await cards.count();
-    await cards.filter({ hasText: "project-crud" }).click();
+    await cards.filter({ hasText: "project-crud" }).getByRole("button", { name: "预览" }).click();
+    await page.getByRole("button", { name: "查看依赖图" }).click();
     await expect(page.locator(".workflow-editor-node")).toHaveCount(2);
     await capture(page, testInfo, "project-crud-01-created");
     await writeFile(filename, dump({ name: "project-crud", version: 1, steps: executableSteps(scenarios[2].steps) }));
     await page.reload();
     await openLibrary(page);
-    await cards.filter({ hasText: "project-crud" }).click();
+    await cards.filter({ hasText: "project-crud" }).getByRole("button", { name: "预览" }).click();
+    await page.getByRole("button", { name: "查看依赖图" }).click();
     await expect(page.locator(".workflow-editor-node")).toHaveCount(5);
     await expect(page.locator(".workflow-edge")).toHaveCount(5);
     await capture(page, testInfo, "project-crud-02-updated");
@@ -217,13 +251,12 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await writeFile(configPath, dump({ customIntegration: { enabled: true, label: "preserve-me" } }));
     await page.reload();
     await openLibrary(page);
-    await page.locator(".workflow-library-card").first().click();
-    await page.locator(".workflow-editor-node.origin-node").click();
-    const save = page.getByRole("button", { name: "保存", exact: true });
+    await page.getByRole("radio", { name: "运行设置" }).click();
+    const save = page.getByRole("button", { name: "保存运行设置", exact: true });
     const originalConfig = await readFile(configPath, "utf8");
     await page.getByLabel("目标分支", { exact: true }).fill("invalid..branch");
     await save.click();
-    await expect(page.getByRole("alert")).toContainText("目标分支不是有效 Git 分支名");
+    await expect(page.getByRole("alert")).toContainText(/目标分支\s*不是有效 Git 分支名/);
     expect(await readFile(configPath, "utf8")).toBe(originalConfig);
     await capture(page, testInfo, "config-01-validation");
     await page.getByLabel("目标分支", { exact: true }).fill("feature/workflow-e2e");
@@ -236,8 +269,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
     expect(load(await readFile(configPath, "utf8"))).toMatchObject({ customIntegration: { enabled: true, label: "preserve-me" }, workflowHardTimeout: 750000, maxRetries: 4 });
     await page.reload();
     await openLibrary(page);
-    await page.locator(".workflow-library-card.active").click();
-    await page.locator(".workflow-editor-node.origin-node").click();
+    await page.getByRole("radio", { name: "运行设置" }).click();
     for (const [label, value] of [["目标分支", "feature/workflow-e2e"], ["基准分支", "develop"], ["tmux 会话", "afk-workflow-e2e"], ["最大重试", "4"], ["工作流超时（分钟）", "12.5"]]) {
       await expect(page.getByLabel(label, { exact: true })).toHaveValue(value);
     }
@@ -246,31 +278,6 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await page.getByRole("button", { name: "还原", exact: true }).click();
     await expect(page.getByLabel("最大重试", { exact: true })).toHaveValue("4");
     await expect(save).toBeDisabled();
-  });
-
-  test("saves twelve managed nodes and keeps their layout after reopening", async ({ page }, testInfo) => {
-    await page.setViewportSize({ width: 1680, height: 1000 });
-    await openLibrary(page);
-    await page.getByRole("button", { name: "新建工作流" }).click();
-    for (let index = 0; index < 12; index += 1) {
-      await page.getByRole("button", { name: "添加工作流步骤" }).click();
-      await page.getByRole("menuitem", { name: index % 3 === 2 ? "添加审查 Agent" : "添加 Agent 步骤", exact: true }).click();
-      await page.getByLabel("节点名称", { exact: true }).fill(`步骤 ${index + 1}`);
-    }
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
-    const saved = await page.evaluate(() => window.afkDesktop.snapshot(""));
-    expect(saved.workflow.canvasNodes).toHaveLength(12);
-    expect(saved.workflow.canvasNodes.every(node => node.x <= 1400 && node.y <= 440)).toBe(true);
-    await page.reload();
-    await openLibrary(page);
-    await page.locator(".workflow-library-card").filter({ hasText: "自定义工作流" }).click();
-    await expect(page.locator(".workflow-editor-node.custom-node")).toHaveCount(12);
-    await expect(page.locator(".workflow-edge")).toHaveCount(12);
-    const reopened = await page.evaluate(() => window.afkDesktop.snapshot(""));
-    expect(reopened.workflow.canvasNodes).toEqual(saved.workflow.canvasNodes);
-    await expectGraphFits(page);
-    await capture(page, testInfo, "managed-twelve-nodes");
   });
 
   for (const scenario of scenarios) {
@@ -286,7 +293,8 @@ test.describe("Workflow CRUD and graph evidence", () => {
       }
       await page.reload();
       await openLibrary(page);
-      await page.locator(".workflow-library-card").filter({ hasText: `e2e-${scenario.name}` }).click();
+      await page.locator(".workflow-library-card").filter({ hasText: `e2e-${scenario.name}` }).getByRole("button", { name: "预览" }).click();
+      await page.getByRole("button", { name: "查看依赖图" }).click();
       await expect(page.locator(".workflow-editor-node")).toHaveCount(scenario.steps.length + 1);
       await expect(page.locator(".workflow-edge")).toHaveCount(scenario.steps.reduce((count, step) => count + Math.max(1, step.dependsOn.length), 0));
       await expect(page.locator(".workflow-graph-warning")).toHaveCount(0);
@@ -294,7 +302,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
         await page.locator(".workflow-editor-node").filter({ has: page.getByText(step.id, { exact: true }) }).click();
         const dependencies = page.getByRole("region", { name: "前置依赖", exact: true });
         await expect(dependencies.locator(".workflow-dependency-chip")).toHaveText(step.dependsOn);
-        if (!step.dependsOn.length) await expect(dependencies).toContainText("无前置步骤");
+        if (!step.dependsOn.length) await expect(dependencies).toContainText("无前置依赖。");
         if (step.when) await expect(page.locator(".workflow-studio-inspector")).toContainText(`${step.when.step} = ${step.when.equals}`);
         await expect(page.getByRole("button", { name: "移除节点", exact: true })).toHaveCount(0);
       }
@@ -317,7 +325,8 @@ test.describe("Workflow CRUD and graph evidence", () => {
         await navButton(page, "设置").click();
         await page.getByRole("radiogroup", { name: "界面主题" }).getByRole("radio", { name: "深色" }).click();
         await page.locator(".primary-nav").getByRole("button", { name: "工作流", exact: true }).click();
-        if (await page.locator(".workflow-library-card").count()) await page.locator(".workflow-library-card").filter({ hasText: "e2e-conditional" }).click();
+        await page.getByRole("article", { name: "e2e-conditional" }).getByRole("button", { name: "预览" }).click();
+        await page.getByRole("button", { name: "查看依赖图" }).click();
         await expectGraphFits(page);
         await capture(page, testInfo, "graph-conditional-dark-1024");
       }

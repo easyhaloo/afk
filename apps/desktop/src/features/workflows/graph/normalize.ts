@@ -1,18 +1,8 @@
 import type { WorkflowTemplateStepSummary } from "../../../../shared/ipc-contract.js";
 import { CANVAS_NODE_WIDTH } from "./canvas-layout.js";
 
-export type GraphDiagnostic = {
-  code: "semantic/missing-dependency" | "semantic/cycle";
-  stepId: string;
-  dependencyId?: string;
-  message: string;
-};
-
-export type NormalizedWorkflow = {
-  steps: WorkflowTemplateStepSummary[];
-  order: string[];
-  diagnostics: GraphDiagnostic[];
-};
+import { normalizeWorkflowSteps, workflowDependencies } from "../../../../shared/workflow-steps.js";
+export { normalizeWorkflowSteps } from "../../../../shared/workflow-steps.js";
 
 export type WorkflowNodePosition = { x: number; y: number };
 
@@ -25,64 +15,23 @@ export function workflowStepTrack(step?: WorkflowTemplateStepSummary): WorkflowC
   return step?.when ? "conditional" : step?.kind === "system" ? "system" : "agent";
 }
 
-export function workflowConditionLabelWidth(when: WorkflowTemplateStepSummary["when"]): number {
-  return when ? Math.max(72, `${when.step} = ${when.equals}`.length * 7 + 14) : 0;
+export function workflowConditionLabel(when: NonNullable<WorkflowTemplateStepSummary["when"]>): string {
+  return when.equals !== undefined ? `${when.step} = ${when.equals}` : `${when.step} ≠ ${when.notEquals}`;
 }
 
-export function normalizeWorkflowSteps(input: readonly WorkflowTemplateStepSummary[]): NormalizedWorkflow {
-  const steps = input.map((step) => ({ ...step, dependsOn: [...step.dependsOn] }));
-  const byId = new Map(steps.map((step) => [step.id, step]));
-  const diagnostics: GraphDiagnostic[] = [];
-
-  for (const step of steps) {
-    for (const dependencyId of step.dependsOn) {
-      if (!byId.has(dependencyId)) {
-        diagnostics.push({
-          code: "semantic/missing-dependency",
-          stepId: step.id,
-          dependencyId,
-          message: `${step.id} depends on missing step ${dependencyId}`,
-        });
-      }
-    }
-  }
-
-  const order: string[] = [];
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  let hasCycle = false;
-  const visit = (step: WorkflowTemplateStepSummary) => {
-    if (visited.has(step.id)) return;
-    if (visiting.has(step.id)) {
-      hasCycle = true;
-      return;
-    }
-    visiting.add(step.id);
-    for (const dependencyId of step.dependsOn) {
-      const dependency = byId.get(dependencyId);
-      if (dependency) visit(dependency);
-    }
-    visiting.delete(step.id);
-    visited.add(step.id);
-    order.push(step.id);
-  };
-  steps.forEach(visit);
-  if (hasCycle) {
-    diagnostics.push({ code: "semantic/cycle", stepId: "", message: "workflow template contains a dependency cycle" });
-    return { steps, order: [], diagnostics };
-  }
-  return { steps, order, diagnostics };
+export function workflowConditionLabelWidth(when: WorkflowTemplateStepSummary["when"]): number {
+  return when ? Math.max(72, workflowConditionLabel(when).length * 7 + 14) : 0;
 }
 
 export function workflowStepLayout(input: readonly WorkflowTemplateStepSummary[]): Map<string, WorkflowNodePosition> {
   const normalized = normalizeWorkflowSteps(input);
-  if (normalized.diagnostics.some((diagnostic) => diagnostic.code === "semantic/cycle")) return new Map();
+  if (normalized.diagnostics.some((diagnostic) => diagnostic.code !== "semantic/missing-dependency")) return new Map();
   const byId = new Map(normalized.steps.map((step) => [step.id, step]));
   const depth = new Map<string, number>();
   const depthOf = (step: WorkflowTemplateStepSummary): number => {
     const cached = depth.get(step.id);
     if (cached !== undefined) return cached;
-    const parents = step.dependsOn.map((id) => byId.get(id)).filter((item): item is WorkflowTemplateStepSummary => Boolean(item));
+    const parents = workflowDependencies(step).map((id) => byId.get(id)).filter((item): item is WorkflowTemplateStepSummary => Boolean(item));
     const value = parents.length ? Math.max(...parents.map(depthOf)) + 1 : 0;
     depth.set(step.id, value);
     return value;

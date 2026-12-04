@@ -29,8 +29,9 @@ import { createJumpserverService } from "../services/jumpserver-service.js";
 import { createJumpserverCli } from "../adapters/jumpserver-cli.js";
 import { createJmsConnectionService } from "../services/jms-connection-service.js";
 import { createJumpserverCredentialService } from "../services/jumpserver-credential-service.js";
+import { WorkflowTemplateSchema } from "@afk/runtime/domain/templates/types";
 import { resolveTemplateProjectRoot } from "@afk/runtime/execution";
-import { saveWorkflowConfig, snapshot } from "../services/desktop-service.js";
+import { createTemplate, deleteTemplate, duplicateTemplate, saveWorkflowConfig, snapshot, updateTemplate } from "../services/desktop-service.js";
 import { createSshService } from "../services/ssh-service.js";
 import { createExternalUrlService } from "../services/external-url-service.js";
 import { createProviderWorkItemApplicationFacade, createWorkItemApplicationAdapter } from "../work-items/application-adapter.js";
@@ -97,6 +98,24 @@ function registerHandlerMulti<Schemas extends [HandlerSchema, ...HandlerSchema[]
       throw error instanceof Error ? error : new Error(String(error));
     }
   });
+}
+
+function templateRequest<Key extends string>(value: unknown, ...keys: Key[]) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("无效的模板请求");
+  const input = value as Record<Key | "workspace", unknown>;
+  const expected = ["workspace", ...keys];
+  if (Object.keys(input).length !== expected.length || expected.some(key => !Object.hasOwn(input, key))) {
+    throw new Error("无效的模板请求参数");
+  }
+  if (typeof input.workspace !== "string" || input.workspace.includes("\0") || !path.isAbsolute(input.workspace)) {
+    throw new Error("模板请求必须指定项目工作区的绝对路径");
+  }
+  return { input, workspace: input.workspace };
+}
+
+function templateId(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-z0-9-]+$/.test(value)) throw new Error("无效的模板 ID");
+  return value;
 }
 
 function validSession(value: string) {
@@ -425,6 +444,23 @@ export function registerIpcHandlers(deps: { jumpserverService?: unknown } = {}) 
   registerHandler(IPC_CHANNELS.learningKnowledgePublish, parseKnowledgePublish, input => learningService.knowledge.publish(input));
   registerHandler(IPC_CHANNELS.learningKnowledgeReconcile, parseLearningQuery, input => learningService.knowledge.reconcile(input));
   registerHandler(IPC_CHANNELS.appearanceSave, (v: unknown) => v, (appearance) => saveAppearance(appearance));
+  const listTemplateSystemActions = () => pluginService.withRuntime(async runtime => runtime.listSystemActions());
+  registerHandler(IPC_CHANNELS.createTemplate, value => {
+    const { workspace, input } = templateRequest(value, "definition");
+    return { workspace, definition: WorkflowTemplateSchema.parse(input.definition) };
+  }, request => createTemplate(request, listTemplateSystemActions));
+  registerHandler(IPC_CHANNELS.updateTemplate, value => {
+    const { workspace, input } = templateRequest(value, "templateId", "definition");
+    return { workspace, templateId: templateId(input.templateId), definition: WorkflowTemplateSchema.parse(input.definition) };
+  }, request => updateTemplate(request, listTemplateSystemActions));
+  registerHandler(IPC_CHANNELS.deleteTemplate, value => {
+    const { workspace, input } = templateRequest(value, "templateId");
+    return { workspace, templateId: templateId(input.templateId) };
+  }, request => deleteTemplate(request));
+  registerHandler(IPC_CHANNELS.duplicateTemplate, value => {
+    const { workspace, input } = templateRequest(value, "templateId", "newTemplateId");
+    return { workspace, templateId: templateId(input.templateId), newTemplateId: templateId(input.newTemplateId) };
+  }, request => duplicateTemplate(request, listTemplateSystemActions));
   registerHandlerMulti(IPC_CHANNELS.workflowSave, [
     (v) => backlogWorkspace(v, "workflowSave"),
     (v) => v,

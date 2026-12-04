@@ -86,6 +86,41 @@ async function expectGraphFits(page: Page) {
 }
 
 test.describe("Workflow CRUD and graph evidence", () => {
+  test("runs project template CRUD through the Electron preload", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const api = window.afkDesktop;
+      const snapshot = await api.snapshot("");
+      const workspace = snapshot.workspace.root;
+      const duplicate = await api.duplicateTemplate({ workspace, templateId: "sequential-review", newTemplateId: "review-copy" });
+      const created = await api.createTemplate({ workspace, definition: { ...duplicate.definition, name: "review-custom" } });
+      const templateId = created.id;
+      const definition = { ...created.definition, steps: created.definition.steps.map((step, index) => index === 0 ? { ...step, prompt: "Project-only prompt" } : step) };
+      await api.updateTemplate({ workspace, templateId, definition });
+      let updateError = "";
+      const invalid = { ...definition, steps: definition.steps.map((step, index) => index === 0 ? { ...step, dependsOn: [step.id] } : step) };
+      try { await api.updateTemplate({ workspace, templateId, definition: invalid }); }
+      catch (error) { updateError = (error as Error).message; }
+      const reloaded = await api.snapshot(workspace);
+      await api.saveWorkflow(workspace, { ...reloaded.workflow, templateName: templateId });
+      let deletionError = "";
+      try { await api.deleteTemplate({ workspace, templateId }); }
+      catch (error) { deletionError = (error as Error).message; }
+      await api.saveWorkflow(workspace, { ...reloaded.workflow, templateName: "simple-loop" });
+      await api.deleteTemplate({ workspace, templateId });
+      return {
+        definition: reloaded.workflowTemplates.find(template => template.id === templateId)?.definition,
+        deletionError,
+        updateError,
+        remaining: (await api.snapshot(workspace)).workflowTemplates.map(template => template.id),
+      };
+    });
+    expect(result.definition?.steps[0].prompt).toBe("Project-only prompt");
+    expect(result.deletionError).toContain("运行设置仍在使用");
+    expect(result.updateError).toContain("dependency cycle");
+    expect(result.remaining).toContain("review-copy");
+    expect(result.remaining).not.toContain("review-custom");
+  });
+
   test("creates, reads, updates and deletes managed steps through the UI and persists rewired dependencies", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1680, height: 1000 });
     await openLibrary(page);

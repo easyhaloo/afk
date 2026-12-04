@@ -156,6 +156,10 @@
       "types": "./dist/application/work-item/runnability.d.ts",
       "import": "./dist/application/work-item/runnability.js"
     },
+    "./domain/templates/builtin": {
+      "types": "./dist/domain/templates/builtin.d.ts",
+      "import": "./dist/domain/templates/builtin.js"
+    },
     "./domain/templates/loader": {
       "types": "./dist/domain/templates/loader.d.ts",
       "import": "./dist/domain/templates/loader.js"

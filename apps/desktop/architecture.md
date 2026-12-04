@@ -39,6 +39,15 @@ applications. Launch receipts come from
 `~/.afk/workspaces/<workspace-hash>/work-item-runs.json`; configuration and
 Electron user data live in `~/.afk/config.yml` and `~/.afk/desktop/`.
 
+Workflow template snapshots carry the Runtime definition alongside display fields.
+The template CRUD IPC methods accept an explicit project workspace. Main resolves
+it with the same project-root rule as execution, validates with the Runtime schema
+and compiler, then atomically writes project YAML under `.afk/templates/`.
+Existing user templates under `~/.afk/workflows/` remain readable. Built-in IDs are
+reserved for project writes. Duplication copies the authoritative built-in definition
+when given a built-in ID. A prompt file reference can be copied within its original
+directory. Cross-directory duplication requires an inline prompt.
+
 Learning governance uses `shared/learning-contract.ts` and
 `electron/services/learning-service.ts` through fixed `learning:*` IPC channels.
 Main derives visible projects from the work-item inventory and dispatches the

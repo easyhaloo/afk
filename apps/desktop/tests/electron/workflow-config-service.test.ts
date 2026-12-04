@@ -3,9 +3,9 @@ import { workspaceStateDirectory } from "@afk/runtime/infrastructure/workspace";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { load } from "js-yaml";
+import { dump, load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveProjectTemplate, saveWorkflowConfig, snapshot } from "../../electron/services/desktop-service.js";
+import { saveProjectTemplate, saveWorkflowConfig, snapshot, updateTemplate } from "../../electron/services/desktop-service.js";
 
 vi.mock("../../electron/adapters/process-executor.js", () => ({ executable: async () => undefined, firstLine: () => "" }));
 vi.mock("../../electron/adapters/resource-adapter.js", () => ({ listAfkContainers: async () => [], listAfkTmux: async () => [] }));
@@ -55,6 +55,21 @@ describe("workflow definition persistence", () => {
     expect((await snapshot(second)).workflow.templateName).toBe("simple-loop");
   });
 
+  it("keeps full definitions out of the legacy canvas writer", async () => {
+    const saved = await saveNode();
+    const templateId = saved.templateName!;
+    const templatePath = path.join(directory, ".afk", "templates", `${templateId}.yml`);
+    const existing = await new TemplateLoader({ projectRoot: directory }).load(templateId);
+    const definition = { ...existing, steps: existing.steps.map(step => ({ ...step, parallel: "checks", timeoutMs: 2000 })) };
+    await updateTemplate({ workspace: directory, templateId, definition });
+    const before = await readFile(templatePath);
+    const reopened = await snapshot(directory);
+    expect(reopened.workflow.canvasNodes).toEqual([]);
+    await expect(saveWorkflowConfig(directory, saved)).rejects.toThrow(/模板编辑接口/);
+    await saveWorkflowConfig(directory, { ...reopened.workflow, maxRetries: 5 });
+    expect(await readFile(templatePath)).toEqual(before);
+  });
+
   it.each([
     ["duplicate step IDs", [{ id: "one" }, { id: "one" }], /duplicate/i],
     ["cyclic dependencies", [{ id: "one", dependsOn: ["two"] }, { id: "two", dependsOn: ["one"] }], /cycle/i],
@@ -88,6 +103,29 @@ describe("workflow definition persistence", () => {
     await saveWorkflowConfig(first, { ...workflow, templateName: undefined, canvasNodes: [] });
     expect((await snapshot(first)).workflow.templateName).toBeUndefined();
     expect((await snapshot(second)).workflow.templateName).toBe("legacy");
+  });
+
+  it("reads an old managed layout without hiding fields the legacy editor cannot preserve", async () => {
+    const templateName = "afk-control-workflow";
+    const legacyDirectory = path.join(workspaceStateDirectory(), "workflows");
+    const file = path.join(legacyDirectory, `${templateName}.yml`);
+    const definition = {
+      name: templateName, version: 1, defaultProvider: node.provider,
+      description: "AFK Control managed workflow template",
+      steps: [{ id: node.id, kind: "agent", role: "implementer", prompt: node.prompt, provider: node.provider }],
+    };
+    await mkdir(legacyDirectory, { recursive: true });
+    await writeFile(path.join(workspaceStateDirectory(), "config.yml"), dump({ template: templateName, desktop: { canvas: { nodes: [node] } } }));
+    await writeFile(file, dump(definition));
+    expect((await snapshot(directory)).workflow.canvasNodes).toEqual([node]);
+
+    const rich = dump({ ...definition, steps: definition.steps.map(step => ({ ...step, timeoutMs: 2000 })) });
+    await writeFile(file, rich);
+    const reopened = await snapshot(directory);
+    expect(reopened.workflow.canvasNodes).toEqual([]);
+    await saveWorkflowConfig(directory, { ...reopened.workflow, maxRetries: 5 });
+    expect(await readFile(file, "utf8")).toBe(rich);
+    await expect(readFile(path.join(directory, ".afk", "templates", `${templateName}.yml`))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("discovers and persists a plugin agent in the default and per-step provider fields", async () => {

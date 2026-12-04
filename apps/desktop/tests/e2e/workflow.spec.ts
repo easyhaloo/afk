@@ -178,9 +178,11 @@ test.describe("Workflow studio", () => {
     const stage = page.locator(".workflow-editor-stage");
     await expectOccupiesSpace(page, ".workflow-editor-stage", 200);
 
-    await expect(page.locator(".workflow-canvas-track")).toHaveCount(2);
+    const tracks = page.locator(".workflow-canvas-track");
+    await expect(tracks).toHaveCount(3);
+    await expect(tracks.filter({ hasText: "条件分支" })).toHaveCount(1);
     expect(await page.locator(".workflow-editor-node:not(.origin-node)").evaluateAll(nodes => new Set(nodes.map(node => Math.round(node.getBoundingClientRect().top))).size)).toBe(1);
-    expect(await page.locator(".workflow-canvas-track").evaluateAll(bands => bands.every((band, index) => bands.slice(index + 1).every(other => {
+    expect(await tracks.evaluateAll(bands => bands.every((band, index) => bands.slice(index + 1).every(other => {
       const left = band.getBoundingClientRect();
       const right = other.getBoundingClientRect();
       return left.right <= right.left || right.right <= left.left || left.bottom <= right.top || right.bottom <= left.top;

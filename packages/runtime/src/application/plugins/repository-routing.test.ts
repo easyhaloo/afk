@@ -44,7 +44,7 @@ async function fixture(kind: Kind, selected = 'alpha') {
     const path = join(root, id);
     await mkdir(path);
     const commit = String(index + 1).repeat(40);
-    const checkoutBranch = kind === 'qa' ? 'feat/task-qa' : 'feat/task';
+    const checkoutBranch = 'feat/task';
     gitState.set(path, { commit, branch: checkoutBranch });
     const provider: RepositoryProvider = {
       id, capabilities: { read: true, clone: true, push: true, prepare: true, checkout: true, publish: true, cleanup: true },
@@ -78,7 +78,7 @@ async function fixture(kind: Kind, selected = 'alpha') {
   const branches = { createBranch: vi.fn(async () => { throw new Error('default branch used'); }), createVerificationWorktree: vi.fn(async () => { throw new Error('default QA used'); }),
     verificationRevision: GitBranchProvider.prototype.verificationRevision,
     mergeFeatureIntoBaseline: vi.fn(async () => ({ merged: true, conflicts: [] })), commit: vi.fn(async () => ({ sha: '', skippedBinaryFiles: [] })), push: vi.fn(async () => {}), cleanup: vi.fn(async () => {}) };
-  const change = { id: 'pr42', url: 'https://fixture.test/42', state: 'open', sourceBranch: kind === 'qa' ? 'feat/task-qa' : 'feat/task', targetBranch: 'main', mergeState: 'mergeable' };
+  const change = { id: 'pr42', url: 'https://fixture.test/42', state: 'open', sourceBranch: 'feat/task', targetBranch: 'main', mergeState: 'mergeable' };
   const bundle = { backlog: { get: vi.fn(async () => ({ ...item })), claim: vi.fn(async () => ({ item, heartbeat: async () => {}, release: claimRelease })), getActiveRework: vi.fn(async () => undefined), transition: vi.fn(async () => {}), setExecutionMode: vi.fn(async () => {}) }, branches,
     changes: { findForBacklog: vi.fn(async () => null), create: vi.fn(async () => change), get: vi.fn(async () => change) } };
   const execution = { id: 'fake', metadata: { provider: 'claude-code', transport: 'process' }, waitForResult: vi.fn(async () => ({ version: 1, runId: 'fake', provider: 'fixture', status: 'completed', commits: [], structuredOutput: { type: 'goal_complete', kind: kind === 'qa' ? 'qa' : 'task', result: 'PASS', summary: 'done' } })), kill: vi.fn(async () => { if (controls.executionPending) throw new Error('owned execution stop unconfirmed'); }), pending: () => controls.executionPending, captureOutput: vi.fn(async () => ''), captureSession: vi.fn(async () => undefined) };
@@ -116,7 +116,7 @@ describe.each<Kind>(['workflow', 'qa'])('%s selected Repository production routi
     expect(f.signals.every(signal => signal === f.signals[0])).toBe(true);
     const prepared = vi.mocked(chosen.prepare!).mock.calls[0][0];
     expect(prepared.repository).toEqual({ url: 'api', ref: 'main' });
-    expect(chosen.checkout).toHaveBeenCalledWith({ workspaceId: selected + '-handle', branch: kind === 'qa' ? 'feat/task-qa' : 'feat/task',
+    expect(chosen.checkout).toHaveBeenCalledWith({ workspaceId: selected + '-handle', branch: 'feat/task',
       ...(kind === 'qa' ? { ref: 'feat/task' } : {}) }, expect.anything());
     expect(prepared.runId).toBe(kind === 'qa' ? vi.mocked(f.runtimeManager.start).mock.calls[0][0].runId : 'exact-run-42');
   });
@@ -275,9 +275,9 @@ describe('D04 trusted QA branch controls', () => {
     expect(await f.run()).toMatchObject({ success: true });
     expect(f.repository.workingBranch).toBe('feat/task');
     expect(vi.mocked(f.providers[0].prepare!).mock.calls[0][0].repository.ref).toBe('main');
-    expect(f.providers[0].checkout).toHaveBeenCalledWith({ workspaceId: 'alpha-handle', branch: 'feat/task-qa', ref: 'feat/task' }, expect.anything());
+    expect(f.providers[0].checkout).toHaveBeenCalledWith({ workspaceId: 'alpha-handle', branch: 'feat/task', ref: 'feat/task' }, expect.anything());
     expect(f.agent.createExecution).toHaveBeenCalledWith(expect.objectContaining({ worktreePath: join(f.root, 'alpha') }));
-    expect(f.bundle.changes.create).toHaveBeenCalledWith(expect.objectContaining({ sourceBranch: 'feat/task-qa' }));
+    expect(f.bundle.changes.create).toHaveBeenCalledWith(expect.objectContaining({ sourceBranch: 'feat/task' }));
     expect(vi.mocked(f.providers[0].prepare!).mock.calls[0][0].runId).toBe(vi.mocked(f.runtimeManager.start).mock.calls[0][0].runId);
   });
   it('rejects conflicting implementation refs before acquiring a Provider lease or allocating', async () => {
@@ -310,6 +310,6 @@ describe('D04 source branch selection', () => {
     f.controls.sourceCommit = 'c'.repeat(40);
     expect(await f.run()).toMatchObject({ success: true });
     expect(f.providers[0].prepare).toHaveBeenCalledWith(expect.objectContaining({ repository: { url: 'api', ref: 'main' } }), expect.anything());
-    expect(f.providers[0].checkout).toHaveBeenCalledWith({ workspaceId: 'alpha-handle', branch: 'feat/task-qa', ref: 'feat/task' }, expect.anything());
+    expect(f.providers[0].checkout).toHaveBeenCalledWith({ workspaceId: 'alpha-handle', branch: 'feat/task', ref: 'feat/task' }, expect.anything());
   });
 });

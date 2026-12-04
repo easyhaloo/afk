@@ -232,6 +232,31 @@ async function fixture(kind: Kind, phase: Phase, processHook: boolean | 'verific
     mirrorEntered, mirrorRelease, mirrorGet, eventRoot, onSession };
 }
 
+it('keeps verification unavailable while the implementation worktree is still being cleaned up', async () => {
+  const f = await fixture('workflow', 'before-agent');
+  f.stopHanging();
+  const cleaning = deferred<void>();
+  const cleaned = deferred<void>();
+  f.providers.branches.cleanup.mockImplementationOnce(async () => {
+    cleaning.resolve();
+    await cleaned.promise;
+  });
+  const running = f.run();
+  try {
+    await Promise.race([cleaning.promise, running]);
+    expect(f.providers.branches.cleanup).toHaveBeenCalledTimes(1);
+    expect(f.push).toHaveBeenCalled();
+    expect(f.providers.backlog.transition).not.toHaveBeenCalledWith('42', 'verification', undefined);
+  } finally {
+    cleaned.resolve();
+    await running;
+  }
+  expect(await running).toMatchObject({ success: true });
+  expect(f.release).toHaveBeenCalledTimes(1);
+  expect(f.providers.backlog.transition.mock.calls.filter(([, state]: unknown[]) => state === 'verification'))
+    .toEqual([['42', 'verification', undefined]]);
+});
+
 it.each<Kind>(['workflow', 'qa'])('records observed usage once when cancelling a running %s agent', async kind => {
   const f = await fixture(kind, 'init');
   f.stopHanging();
@@ -944,7 +969,7 @@ describe.each<Kind>(['workflow', 'qa'])('%s terminal resource cleanup', kind => 
           expect(f.create).toHaveBeenCalledTimes(1);
         } else {
           expect(f.release).not.toHaveBeenCalled();
-          expect(result).toMatchObject({ error: expect.objectContaining({ cause: expect.objectContaining({ implementationHandedOff: true }) }) });
+          expect(result).toMatchObject({ error: expect.objectContaining({ cause: expect.objectContaining({ implementationHandedOff: false }) }) });
         }
         const failureResult = result as { error: { cause: { recovery: { scope: RunResourceScope } } } };
         const retained = failureResult.error.cause.recovery.scope;

@@ -305,9 +305,8 @@ export async function confirmBacklogMerge(
   }
   const change = await changes.findForBacklog(item, { preferredTargetBranch: expectedTargetBranch });
   if (!change) throw new Error(`backlog ${id} must have an associated change`);
-  const verificationBranch = `${item.branchName}-qa`;
-  if (change.sourceBranch !== verificationBranch && change.sourceBranch !== item.branchName) {
-    throw new Error(`associated change ${change.id} must use source branch ${verificationBranch} or ${item.branchName}`);
+  if (change.sourceBranch !== item.branchName) {
+    throw new Error(`associated change ${change.id} must use source branch ${item.branchName}`);
   }
   if (change.targetBranch !== expectedTargetBranch) {
     throw new Error(`associated change ${change.id} must target ${expectedTargetBranch}${await describeChangeCandidates(changes, item)}`);
@@ -367,8 +366,7 @@ export async function reconcileMergedBacklog(
   if (!change) {
     return { reconciled: false, reason: `backlog ${id} has no associated change`, item };
   }
-  const verificationBranch = `${item.branchName}-qa`;
-  if (change.sourceBranch !== verificationBranch && change.sourceBranch !== item.branchName) {
+  if (change.sourceBranch !== item.branchName) {
     return { reconciled: false, reason: `associated change ${change.id} uses source branch ${change.sourceBranch}`, item };
   }
   if (change.targetBranch !== expectedTargetBranch) {

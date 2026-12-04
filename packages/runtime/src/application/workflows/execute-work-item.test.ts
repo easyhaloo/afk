@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { loadWorkItemExecution, replayRun } from '@afk/application';
 import { executeWorkItem, reconcileWorkItemMerge, type ExecuteWorkItemDependencies } from './execute-work-item.js';
 import { encodeWorkItemIdForPath, type BacklogItem } from '../../domain/backlog/index.js';
+import type { ChangeAssociationOptions } from '../../domain/backlog/change-association.js';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { getObservationSignal, RunObserver } from '../../observability/run-observer.js';
 import { createRunObserver } from '../../infrastructure/observability/run-observer-factory.js';
@@ -43,10 +44,10 @@ async function setup(overrides: Partial<BacklogItem> = {}) {
   const process = vi.fn(async () => { current.state = 'merge_ready'; return { success: true, mrUrl: 'https://github.com/acme/api/pull/5' }; });
   const changes: {
     get?: Mock<[], Promise<ChangeRequest>>;
-    findForBacklog: Mock<[], Promise<Pick<ChangeRequest, 'id' | 'url' | 'state'> | null>>;
+    findForBacklog: Mock<[BacklogItem, ChangeAssociationOptions?], Promise<Pick<ChangeRequest, 'id' | 'url' | 'state'> | null>>;
     verifyIssueAssociation: Mock<[], Promise<undefined>>;
   } = {
-    findForBacklog: vi.fn<[], Promise<Pick<ChangeRequest, 'id' | 'url' | 'state'> | null>>(async () => current.state === 'merge_ready' || current.state === 'done' ? {
+    findForBacklog: vi.fn<[BacklogItem, ChangeAssociationOptions?], Promise<Pick<ChangeRequest, 'id' | 'url' | 'state'> | null>>(async () => current.state === 'merge_ready' || current.state === 'done' ? {
       id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open' as const,
     } : null),
     verifyIssueAssociation: vi.fn(async () => undefined),
@@ -314,12 +315,12 @@ describe('executeWorkItem', () => {
     context.request.targetBranch = 'main';
     context.providers.backlog.transition = vi.fn(async (_id, state) => { current.state = state; });
     deps.createContext = vi.fn(async () => context);
-    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' }));
+    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open', sourceBranch: 'afk/backlog-42', targetBranch: 'main' }));
     expect((await executeWorkItem(input, deps)).status).toBe('merge_ready');
     current.workItemId = undefined;
     await expect(reconcileWorkItemMerge(input, deps)).resolves.toMatchObject({ status: 'merge_ready' });
     expect(context.providers.backlog.transition).not.toHaveBeenCalled();
-    changes.get.mockResolvedValue({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' });
+    changes.get.mockResolvedValue({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42', targetBranch: 'main' });
     await expect(reconcileWorkItemMerge(input, deps)).resolves.toMatchObject({ status: 'done' });
     await expect(reconcileWorkItemMerge(input, deps)).resolves.toMatchObject({ status: 'done' });
     const result = await deps.loadExecution('attempt-1');
@@ -338,9 +339,9 @@ describe('executeWorkItem', () => {
     context.providers.backlog.transition = vi.fn();
     deps.createContext = vi.fn(async () => context);
     await executeWorkItem(input, deps);
-    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/other', state: 'merged', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' }));
+    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/other', state: 'merged', sourceBranch: 'afk/backlog-42', targetBranch: 'main' }));
     await expect(reconcileWorkItemMerge(input, deps)).rejects.toThrow(/identity/);
-    changes.get.mockResolvedValue({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' });
+    changes.get.mockResolvedValue({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42', targetBranch: 'main' });
     changes.verifyIssueAssociation.mockRejectedValueOnce(new Error('not linked'));
     await expect(reconcileWorkItemMerge(input, deps)).rejects.toThrow('not linked');
     expect(context.providers.backlog.transition).not.toHaveBeenCalled();
@@ -357,7 +358,7 @@ describe('executeWorkItem', () => {
     context.providers.backlog.transition = vi.fn(async (_id, state) => { current.state = state; });
     deps.createContext = vi.fn(async () => context);
     await executeWorkItem(input, deps);
-    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' }));
+    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42', targetBranch: 'main' }));
     deps.recordAudit = vi.fn(async () => { throw new Error('audit unavailable'); });
     await expect(reconcileWorkItemMerge(input, deps)).rejects.toThrow('audit unavailable');
     expect((await deps.loadExecution('attempt-1')).summary.status).toBe('awaiting_merge');
@@ -376,7 +377,7 @@ describe('executeWorkItem', () => {
     context.providers.backlog.transition = vi.fn(async (_id, state) => { current.state = state; });
     deps.createContext = vi.fn(async () => context);
     await observer.record({ traceId: 'attempt-1', runId: 'attempt-1', workItemId, profileId: 'test', attempt: 1, actor: { kind: 'system', id: 'qa' } }, { kind: 'qa.passed' });
-    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' }));
+    changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => ({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'merged', sourceBranch: 'afk/backlog-42', targetBranch: 'main' }));
     const journalDirectory = join(workspaceDataDirectory(directory), 'executions');
     await mkdir(journalDirectory, { recursive: true });
     await expect(reconcileWorkItemMerge(input, deps)).rejects.toThrow(/awaiting a verified root PR merge/);
@@ -398,7 +399,7 @@ describe('executeWorkItem', () => {
     context.providers.backlog.setExecutionMode = vi.fn();
     deps.createContext = vi.fn(async () => context);
     await observer.record({ traceId: 'attempt-1', runId: 'attempt-1', workItemId, profileId: 'test', attempt: 1, actor: { kind: 'system', id: 'qa' } }, { kind: 'qa.passed' });
-    const change = { id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' };
+    const change = { id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main' };
     changes.findForBacklog.mockResolvedValue(change);
     changes.get = vi.fn<[], Promise<ChangeRequest>>(async () => change);
     const journalDirectory = join(workspaceDataDirectory(directory), 'executions');
@@ -908,8 +909,10 @@ describe('executeWorkItem', () => {
     // A reworked work item is expected to carry the review request of the
     // attempt that failed; the verification refreshes its evidence.
     const { deps, run, changes } = await setup({ state: 'rework' });
-    changes.findForBacklog.mockResolvedValue({ id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open' });
-    await executeWorkItem(input, deps);
+    const open = { id: '5', url: 'https://github.com/acme/api/pull/5', state: 'open' as const };
+    const landed = { id: '4', url: 'https://github.com/acme/api/pull/4', state: 'merged' as const };
+    changes.findForBacklog.mockImplementation(async (_item, options) => options?.intent === 'alive' ? open : landed);
+    await expect(executeWorkItem(input, deps)).resolves.toMatchObject({ status: 'merge_ready', changeUrl: open.url });
     expect(run).toHaveBeenCalled();
   });
 
@@ -1072,7 +1075,7 @@ describe('executeWorkItem hybrid geelib assembly', () => {
   }
 
   function gitTracker(): TrackerProvider {
-    const change = { platform: 'github', projectId: 'acme/api', title: 'QA', state: 'opened', sourceBranch: 'afk/backlog-1083121-qa', targetBranch: 'main' } as const;
+    const change = { platform: 'github', projectId: 'acme/api', title: 'QA', state: 'opened', sourceBranch: 'afk/backlog-1083121', targetBranch: 'main' } as const;
     const tracker: Partial<TrackerProvider> = {
       platform: 'github', projectId: 'acme/api', providerHost: 'github.com',
       getMR: async (id: number) => ({

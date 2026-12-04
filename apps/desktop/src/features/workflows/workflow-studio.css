@@ -86,3 +86,18 @@
   .workflow-designer-steps { grid-template-columns: minmax(0, 1fr); }
   .workflow-step-list { display: flex; flex-wrap: wrap; }
 }
+
+.workflow-node-slot { position: absolute; }
+.workflow-node-slot > .workflow-editor-node { left: 0; top: 0; }
+.workflow-wire-handle { position: absolute; z-index: 6; left: 188px; top: 48px; display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border: 1px solid var(--afk-accent); border-radius: 50%; background: var(--afk-panel); color: var(--afk-accent); cursor: crosshair; }
+.workflow-wire-handle[aria-pressed="true"] { background: var(--afk-accent-soft); }
+.workflow-editor-edges path.workflow-edge-hit { stroke: transparent; stroke-width: 9px; stroke-dasharray: none; marker-end: none; pointer-events: stroke; cursor: pointer; }
+.workflow-editor-edges path.workflow-wire-preview { stroke: var(--afk-accent); marker-end: none; }
+.workflow-studio-canvas .workflow-edge.selected-edge .workflow-edge-base { stroke: var(--afk-accent); stroke-width: 3; }
+.workflow-studio-canvas .workflow-edge.cyclic .workflow-edge-base { stroke: var(--fail); stroke-width: 2.5; }
+.workflow-studio-canvas .workflow-editor-node.invalid { border-color: var(--fail); }
+.workflow-node-diagnostic, .workflow-node-issues { color: var(--fail); }
+.workflow-node-issues { overflow-wrap: anywhere; }
+.workflow-studio-canvas .workflow-editor-node > .workflow-parallel-label { position: absolute; right: 12px; bottom: 7px; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--afk-muted); }
+.workflow-studio-inspector .workflow-config-section > button { margin-top: 6px; }
+.workflow-step-identity { margin-top: 12px; }

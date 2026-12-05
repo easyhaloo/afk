@@ -10,6 +10,7 @@ type Edge = { from: Node; to: Node; kind: "start" | "dependency" | "condition" }
 type GraphEditor = {
   connect: (from: string, to: string) => void;
   disconnect: (from: string, to: string, condition: boolean) => void;
+  editStep: (id: string) => void;
   stepControls: (id: string) => ReactNode;
 };
 
@@ -241,6 +242,7 @@ export function WorkflowGraphPreview({ name, graph, editor }: {
         <header><div><small>{editor ? "步骤详情" : "只读预览"}</small><b>{selectedNode.title}</b></div><button className="workflow-inspector-collapse" onClick={() => setInspectorOpen(false)} aria-label="收起配置栏"><ChevronRight size={15} /></button></header>
         <p>{selectedNode.caption}</p>
         {selectedNode.step && <div className="workflow-inspector-fields">
+          {editor && <button type="button" className="workflow-reset" onClick={() => editor.editStep(selectedNode.step!.id)}>编辑步骤表单</button>}
           {localDiagnostics && <ul className="workflow-node-issues" aria-label="步骤校验问题">{localDiagnostics.map((message, index) => <li key={index}>{message}</li>)}</ul>}
           <section className="workflow-config-section" aria-label="前置依赖">
             <h3>前置依赖</h3>

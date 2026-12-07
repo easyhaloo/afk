@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Step, WorkflowTemplate } from "@afk/runtime/domain/templates/types";
 import type { WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
 import { normalizeWorkflowSteps, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
 import { WorkflowGraphPreview } from "./WorkflowGraphPreview.js";
+
+type WorkflowTemplate = WorkflowTemplateSummary["definition"];
+type Step = WorkflowTemplate["steps"][number];
 
 const roles = ["agent", "implementer", "verifier", "reviewer", "planner"];
 const statuses = ["completed", "failed", "aborted", "timed_out"] as const;

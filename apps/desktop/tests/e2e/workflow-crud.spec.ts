@@ -185,6 +185,11 @@ test.describe("Workflow CRUD and graph evidence", () => {
     const designer = page.getByRole("region", { name: "模板设计器" });
     const variable = designer.getByRole("button", { name: "{iid}", exact: true });
     await expect(variable).toBeDisabled();
+    const metadata = designer.getByRole("group", { name: "模板元数据" });
+    await expect(metadata.getByLabel("分类")).toBeDisabled();
+    await expect(metadata.getByLabel("适用场景")).toBeDisabled();
+    await expect(metadata.getByLabel("新变量名")).toHaveCount(0);
+    await expect(metadata.getByRole("button", { name: "移除变量 iid" })).toHaveCount(0);
     await designer.getByRole("button", { name: "复制为项目模板" }).click();
     await expect(designer.getByRole("heading", { name: "issue-implementation-copy" })).toBeVisible();
     const prompt = designer.getByRole("textbox", { name: "Prompt", exact: true });
@@ -212,6 +217,66 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await expect(copy).toBeVisible();
     await page.getByRole("radio", { name: "自定义", exact: true }).click();
     await expect(copy).toHaveCount(0);
+  });
+
+  test("edits project metadata, rejects invalid values and reloads persisted metadata", async ({ page }) => {
+    const id = "metadata-editor";
+    const file = await openProjectGraph(page, id, [
+      { id: "prepare", kind: "agent", role: "planner", dependsOn: [] },
+      { id: "review", kind: "agent", role: "reviewer", dependsOn: ["prepare"] },
+    ]);
+    await graphNode(page, "review").click();
+    const inspector = page.locator(".workflow-studio-inspector");
+    await inspector.getByRole("button", { name: "编辑步骤表单" }).click();
+    const designer = page.getByRole("region", { name: "模板设计器" });
+    await expect(designer.getByRole("group", { name: "步骤 review" })).toBeVisible();
+
+    const metadata = designer.getByRole("group", { name: "模板元数据" });
+    const input = metadata.getByLabel("新变量名");
+    const add = metadata.getByRole("button", { name: "添加变量" });
+    const save = designer.getByRole("button", { name: "保存模板" });
+    const original = await readFile(file);
+    await metadata.getByLabel("分类").selectOption("review");
+    await metadata.getByLabel("适用场景").fill("审查发布候选版本");
+    await input.fill("{release}");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(add).toBeDisabled();
+    await expect(save).toBeDisabled();
+    expect(await readFile(file)).toEqual(original);
+
+    await input.fill("release");
+    await expect(save).toBeDisabled();
+    await input.press("Enter");
+    await input.fill("release");
+    await expect(metadata.getByText("该变量已声明。")).toBeVisible();
+    await expect(save).toBeDisabled();
+    await input.fill("temporary");
+    await add.click();
+    await metadata.getByRole("button", { name: "移除变量 temporary" }).click();
+    await expect(designer.getByRole("button", { name: "{release}", exact: true })).toBeEnabled();
+    await save.click();
+    await expect(save).toBeDisabled();
+    const saved = await readFile(file);
+    expect(load(saved.toString())).toMatchObject({ category: "review", useCase: "审查发布候选版本", variables: ["release"] });
+
+    const schemaError = await page.evaluate(async templateId => {
+      const api = window.afkDesktop;
+      const snapshot = await api.snapshot("");
+      const definition = snapshot.workflowTemplates.find(template => template.id === templateId)!.definition;
+      try {
+        await api.updateTemplate({ workspace: snapshot.workspace.root, templateId, definition: { ...definition, category: "unsupported" as never } });
+      } catch (error) { return (error as Error).message; }
+    }, id);
+    expect(schemaError).toContain("category");
+    expect(await readFile(file)).toEqual(saved);
+
+    await page.reload();
+    await openLibrary(page);
+    await page.getByRole("radio", { name: "审查", exact: true }).click();
+    await page.getByRole("article", { name: id }).getByRole("button", { name: "编辑" }).click();
+    await expect(metadata.getByLabel("分类")).toHaveValue("review");
+    await expect(metadata.getByLabel("适用场景")).toHaveValue("审查发布候选版本");
+    await expect(metadata.getByRole("button", { name: "移除变量 release" })).toBeVisible();
   });
 
   test("adds Agent, system action and conditional steps through the form", async ({ page }) => {

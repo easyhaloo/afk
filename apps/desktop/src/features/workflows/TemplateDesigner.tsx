@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { BUILTIN_SYSTEM_ACTIONS } from "@afk/workflow-graph/template/compiler";
 import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/workflow-graph/template/types";
@@ -141,7 +141,7 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
     : undefined;
   const readOnly = template?.source === "builtin" || template?.source === "user";
   const dirty = !readOnly && (Boolean(variable) || !template || JSON.stringify(draft) !== JSON.stringify(template.definition));
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const step = draft.steps.find(item => item.id === selectedId) ?? draft.steps[0];
   const inspection = useMemo(() => inspectWorkflowDraft(draft), [draft]);
   const [failedAction, setFailedAction] = useState<{ action: string; message: string }>();

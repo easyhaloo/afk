@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useState, type RefObject } from "react";
 import { Plus } from "lucide-react";
 import type { Snapshot, WorkflowConfigSummary, WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
 import { Empty } from "../../components/EmptyState.js";
@@ -83,7 +83,8 @@ export function Workflows({ snapshot, focusTemplateId, leaveState, onLeave, onTe
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copyError, setCopyError] = useState("");
-  useEffect(() => {
+  // The reload/close guard must see the committed form state before paint.
+  useLayoutEffect(() => {
     leaveState.current = { dirty, saving };
     return () => { leaveState.current = { dirty: false, saving: false }; };
   }, [leaveState, dirty, saving]);

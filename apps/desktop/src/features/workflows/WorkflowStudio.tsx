@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { WorkflowConfigSummary, WorkflowRunSettings } from "../../../shared/ipc-contract.js";
 import { SelectMenu } from "../../components/SelectMenu.js";
 
@@ -20,7 +20,7 @@ export function WorkflowStudio({ workspace, settings, templates, agentProviders,
   const [draft, setDraft] = useState<WorkflowRunSettings>(() => baseline);
   const [error, setError] = useState("");
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const patch = (changes: Partial<WorkflowRunSettings>) => {
     setDraft(value => ({ ...value, ...changes }));
     setError("");

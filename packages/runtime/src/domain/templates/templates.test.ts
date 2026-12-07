@@ -144,6 +144,7 @@ describe('Dependency resolver', () => {
     const plan = resolveExecutionPlan(t);
     expect(plan.groups.length).toBe(1);
     expect(plan.groups[0].steps.map(s => s.id)).toEqual(['a', 'b']);
+    expect(hasCycle(t)).toBe(false);
   });
 
   it('orders dependent steps correctly', () => {
@@ -218,6 +219,7 @@ describe('Dependency resolver', () => {
   it('rejects an unknown condition reference', () => {
     const template = mkTemplate([{ id: 'fix', when: { step: 'ghost', equals: 'failed' } }]);
     expect(() => resolveExecutionPlan(template)).toThrow(/unknown step/);
+    expect(() => hasCycle(template)).toThrow(/unknown step/);
   });
 
   it('detects cycles', () => {

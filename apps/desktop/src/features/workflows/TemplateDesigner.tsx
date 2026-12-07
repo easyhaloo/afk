@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
 import { inspectWorkflowDraft, replaceStepReferences, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
 import { SshConfirmDialog } from "../ssh/SshConfirmDialog.js";
@@ -110,7 +110,7 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
   const [error, setError] = useState("");
   const readOnly = template?.source === "builtin" || template?.source === "user";
   const dirty = !readOnly && (!template || JSON.stringify(draft) !== JSON.stringify(template.definition));
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const step = draft.steps.find(item => item.id === selectedId) ?? draft.steps[0];
   const inspection = useMemo(() => inspectWorkflowDraft(draft), [draft]);
   const [failedAction, setFailedAction] = useState<{ action: string; message: string }>();

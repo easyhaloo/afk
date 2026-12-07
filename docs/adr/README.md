@@ -36,3 +36,4 @@ for the workflow.
 | [ADR-0036](0036-schedule-scope.md) | A schedule is judged against the range it depends on | accepted | 2026-11-06 |
 | [ADR-0038](0038-workspace-resource-reclamation.md) | Workspace resource reclamation | accepted | 2026-11-12 |
 | [ADR-0039](0039-frozen-sandbox-isolation-contract.md) | Frozen sandbox isolation contract | accepted | 2026-12-04 |
+| [ADR-0040](0040-qa-shared-backlog-branch.md) | QA reuses the backlog branch | accepted | 2026-12-04 |

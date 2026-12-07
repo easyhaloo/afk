@@ -116,7 +116,8 @@ describe('LoopRunner manifest-bound execution', () => {
     internals.running = true;
     internals.emitEvent = vi.fn();
     await internals.poll();
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
 
     // No manifest was named, so the execution derives one from the work item
     // instead of being handed a path that does not exist.
@@ -151,7 +152,8 @@ describe('LoopRunner manifest-bound execution', () => {
     internals.running = true;
     internals.emitEvent = vi.fn();
     await internals.poll();
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
     expect(backlog.list).toHaveBeenCalledWith({ state: 'ready', executionMode: 'afk' });
     expect(backlog.list).toHaveBeenCalledWith({ state: 'rework', executionMode: 'afk' });
     expect(executeManagedWorkItem).toHaveBeenCalledOnce();
@@ -178,7 +180,8 @@ describe('LoopRunner manifest-bound execution', () => {
 
     await internals.poll();
 
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
     expect(executeManagedWorkItem).toHaveBeenCalledOnce();
   });
 
@@ -186,7 +189,7 @@ describe('LoopRunner manifest-bound execution', () => {
     const merged = { ...item, state: 'merge_ready' as const, executionMode: 'hitl' as const };
     const transition = vi.fn(async () => {});
     const findForBacklog = vi.fn(async () => ({
-      id: 'pr-42', state: 'merged' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main',
+      id: 'pr-42', state: 'merged' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main',
     }));
     const merge = vi.fn();
     const { providers, backlog } = providersFor([merged]);
@@ -211,7 +214,7 @@ describe('LoopRunner manifest-bound execution', () => {
     const { providers } = providersFor([pending]);
     (providers as any).backlog.transition = transition;
     (providers as any).changes = {
-      findForBacklog: vi.fn(async () => ({ id: 'pr-42', state: 'open' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' })),
+      findForBacklog: vi.fn(async () => ({ id: 'pr-42', state: 'open' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main' })),
       merge,
       get: vi.fn(),
     };

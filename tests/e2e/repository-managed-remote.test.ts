@@ -41,7 +41,14 @@ it.skipIf(!entry).each(['mounted', 'handle-only'] as const)('runs a described wo
           await git('-C', repository.config.path, 'worktree', 'add', '--detach', path, 'origin/main');
           sessions.set(id, runId);
         } else {
-          await git('-C', path, 'switch', '-c', body.branch, `origin/${body.ref ?? 'main'}`);
+          const commit = await git('-C', path, 'rev-parse', `origin/${body.ref ?? 'main'}`);
+          const existing = await git('-C', path, 'for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/${body.branch}`);
+          if (existing) {
+            if (existing !== `refs/heads/${body.branch} ${commit}`) throw new Error('existing branch differs from source');
+            await git('-C', path, 'switch', '--no-guess', body.branch);
+          } else {
+            await git('-C', path, 'switch', '--no-track', '-c', body.branch, commit);
+          }
         }
         result = { id, runId, repository: { url: name, ref: 'main' }, snapshot: await snapshot() };
       } else if (operation === 'snapshot') result = await snapshot();
@@ -72,14 +79,14 @@ it.skipIf(!entry).each(['mounted', 'handle-only'] as const)('runs a described wo
       lifecycle: { repositories: repositories.map(repo => ({ url: repo.name, ref: 'main' })), operations: ['prepare', 'checkout', 'publish', 'cleanup'] } }));
     await cli('plugin', 'configure', 'repository.remote-workspace', '--builtin', '--file', configFile);
     tracker.requests.length = 0;
-    const run = cli('run', '--template', 'issue-implementation', '--agent', 'claude-code', '--execution-mode', 'batch', '--backlog-id', workItemId,
-      '--execution-manifest', manifest, '--hard-timeout', '20000');
+    const run = () => cli('run', '--template', 'issue-implementation', '--agent', 'claude-code', '--execution-mode', 'batch', '--backlog-id', workItemId,
+      '--execution-manifest', manifest, '--hard-timeout', '35000');
     if (mode === 'handle-only') {
-      await expect(run).rejects.toMatchObject({ stderr: expect.stringContaining('requires lifecycle lease and read capabilities') });
+      await expect(run()).rejects.toMatchObject({ stderr: expect.stringContaining('requires lifecycle lease and read capabilities') });
       expect(receipts).toHaveLength(0);
       return;
     }
-    await run;
+    await run();
     const [runId] = JSON.parse(await cli('observe', 'runs', '--json'));
     const observation = JSON.parse(await cli('observe', runId, '--json'));
     expect(observation).toMatchObject({ integrity: { valid: true }, state: { run: { status: 'awaiting_human' }, humanGateId: 'merge:2' } });
@@ -101,10 +108,8 @@ it.skipIf(!entry).each(['mounted', 'handle-only'] as const)('runs a described wo
         await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' });
       }
       expect(await git('-C', bare, 'rev-parse', 'main')).toBe(seed);
-      for (const ref of [branch, `${branch}-qa`]) {
-        expect(await git('-C', bare, 'show', `${ref}:shared.txt`)).toBe(`applied ${name}`);
-        publications.push({ name, ref, commit: await git('-C', bare, 'rev-parse', ref), base: seed });
-      }
+      expect(await git('-C', bare, 'show', `${branch}:shared.txt`)).toBe(`applied ${name}`);
+      publications.push({ name, ref: branch, commit: await git('-C', bare, 'rev-parse', branch), base: seed });
       expect(tracker.requests).toContain(`POST /acme/${name}.git/git-receive-pack`);
       await expect(lstat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
     }
@@ -112,10 +117,24 @@ it.skipIf(!entry).each(['mounted', 'handle-only'] as const)('runs a described wo
     expect(sessions.size).toBe(0);
     await writeFile(join(root, 'receipt.json'), JSON.stringify({ installation, workItemId, runId, integrity: observation.integrity, humanGate: observation.state.humanGateId,
       publications, releasedClaims: [...claims], remainingSessions: sessions.size, receipts }, null, 2));
+    for (const round of [1, 2]) {
+      const previous = await Promise.all(repositories.map(({ bare }) => git('-C', bare, 'rev-parse', branch)));
+      tracker.labels.splice(0, tracker.labels.length, 'stage::rework', 'mode::afk');
+      await rm(join(root, 'primary'));
+      await writeFile(join(root, 'rework-round'), `${round}\n`);
+      expect(await run()).toContain('/merge_requests/2');
+      for (const [index, { name, bare }] of repositories.entries()) {
+        expect((await readFile(join(root, `${name}.head`), 'utf8')).trim()).toBe(previous[index]);
+        expect(await git('-C', bare, 'show', `${branch}:rework.txt`)).toBe(String(round));
+      }
+      expect(sessions.size).toBe(0);
+    }
+    expect(tracker.requests.filter(request => request === 'POST /api/v4/projects/7/merge_requests')).toHaveLength(1);
+    expect(tracker.requests.filter(request => request === 'PUT /api/v4/projects/7/merge_requests/2')).toHaveLength(2);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await tracker.close();
     if (process.env.AFK_E2E_KEEP_REPOSITORY === '1') console.info(`Remote workspace receipt directory: ${root}`);
     else await rm(root, { recursive: true, force: true });
   }
-}, 90_000);
+}, 150_000);

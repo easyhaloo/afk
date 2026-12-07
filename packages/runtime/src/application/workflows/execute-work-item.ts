@@ -517,7 +517,11 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             if (dependency.state !== 'done') throw new Error(`unmet dependency ${dependencyId}`);
           }
           if (!(await providers.backlog.isRunnable(item))) throw new Error(`work item ${workItemId} has unmet dependencies or is not runnable`);
-          const existing = await providers.changes.findForBacklog(item);
+          const changeLookup = {
+            intent: 'alive' as const,
+            preferredTargetBranch: declared?.targetRef ?? request.executionPlan?.targetRef ?? request.executionBaseBranch ?? request.targetBranch,
+          };
+          const existing = await providers.changes.findForBacklog(item, changeLookup);
           if (existing?.state === 'open') {
             // A previous attempt can leave a review request behind. A work item
             // that is being reworked is expected to have one: the verification
@@ -538,9 +542,14 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
                 agentRuntimeRequest: { mode: runRequest.executionMode, overrides: input.runOptions?.agentRuntimeOverrides },
               }),
             })))(providers, config, request);
+          // With an open review, the previous attempt has already published the working refs.
+          // Mounted providers need the existing ref explicitly to resume from its tip.
+          const repositories = existing?.state === 'open' && existing.sourceBranch === item.branchName
+            ? request.repositories?.map(repository => ({ ...repository, sourceBranch: repository.workingBranch }))
+            : request.repositories;
           const projectSettings = await readProjectWorkflowSettings(input.template === undefined ? input.templateProjectRoot : undefined);
           const template = selectWorkflowTemplate(input.template, projectSettings.template, request.template);
-          const implementationResult = await implementation.run({ ...request, template, templateProjectRoot: input.templateProjectRoot, session: executionId,
+          const implementationResult = await implementation.run({ ...request, repositories, template, templateProjectRoot: input.templateProjectRoot, session: executionId,
             purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,
             observationRunId: executionId, observationWorkItemId: workItemId, observationRunOwner: 'caller', auditRequired: true });
@@ -628,7 +637,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               );
             }
           }
-          const change = qaResult.success ? await providers.changes.findForBacklog(item) : null;
+          const change = qaResult.success ? await providers.changes.findForBacklog(item, changeLookup) : null;
           const finalItem = qaResult.success ? await providers.backlog.get(request.backlogId) : null;
           const published = change && change.id && change.url && change.url === qaResult.mrUrl
             && (change.state === 'open' || change.state === 'merged');
@@ -767,7 +776,7 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     if (!change?.id || !change.url
       || (publication && (change.id !== publication.id || change.url !== publication.url))
       || (item.changeRequest && item.changeRequest.id !== change.id)
-      || (change.sourceBranch !== item.branchName && change.sourceBranch !== `${item.branchName}-qa`)
+      || change.sourceBranch !== item.branchName
       || change.targetBranch !== targetBranch) {
       throw new Error('provider change request identity mismatch');
     }

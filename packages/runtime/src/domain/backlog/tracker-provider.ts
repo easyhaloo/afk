@@ -307,6 +307,7 @@ export class TrackerBacklogProvider implements BacklogProvider {
         state,
         sourceBranch: change.sourceBranch,
         targetBranch: change.targetBranch,
+        ...(typeof change.draft === 'boolean' ? { draft: change.draft } : {}),
         ...(change.url ? { url: change.url } : {}),
         ...(change.mergeState ? { mergeState: change.mergeState } : {}),
       },

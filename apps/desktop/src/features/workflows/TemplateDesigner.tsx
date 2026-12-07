@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import { BUILTIN_SYSTEM_ACTIONS } from "@afk/runtime/domain/templates/compiler";
-import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/runtime/domain/templates/types";
+import { BUILTIN_SYSTEM_ACTIONS } from "@afk/workflow-graph/template/compiler";
+import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/workflow-graph/template/types";
 import type { WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
 import { inspectWorkflowDraft, replaceStepReferences, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
 import { SshConfirmDialog } from "../ssh/SshConfirmDialog.js";

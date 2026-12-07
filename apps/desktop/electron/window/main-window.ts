@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, dialog } from "electron";
 import path from "node:path";
 import { installNavigationGuard } from "../security/navigation-guard.js";
 
@@ -42,6 +42,17 @@ export async function createMainWindow() {
     },
   });
   installNavigationGuard(window.webContents);
+  window.webContents.on("will-prevent-unload", event => {
+    const choice = dialog.showMessageBoxSync(window, {
+      type: "warning",
+      message: "放弃未保存的更改？",
+      buttons: ["继续编辑", "放弃更改"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (choice === 1) event.preventDefault();
+  });
   if (process.env.ELECTRON_RENDERER_URL) await window.loadURL(process.env.ELECTRON_RENDERER_URL);
   else await window.loadFile(path.join(appRoot, "dist/index.html"));
   return window;

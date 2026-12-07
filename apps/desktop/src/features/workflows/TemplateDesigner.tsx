@@ -1,6 +1,7 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
-import { normalizeWorkflowSteps, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
+import { inspectWorkflowDraft, replaceStepReferences, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
+import { SshConfirmDialog } from "../ssh/SshConfirmDialog.js";
 import { WorkflowGraphPreview } from "./WorkflowGraphPreview.js";
 
 type WorkflowTemplate = WorkflowTemplateSummary["definition"];
@@ -8,8 +9,6 @@ type Step = WorkflowTemplate["steps"][number];
 
 const roles = ["agent", "implementer", "verifier", "reviewer", "planner"];
 const statuses = ["completed", "failed", "aborted", "timed_out"] as const;
-
-type Condition = NonNullable<Step["when"]>;
 
 function availableDependencies(steps: Step[], stepId: string) {
   const downstream = new Set([stepId]);
@@ -75,6 +74,27 @@ function StepFields({ step, steps, onChange }: { step: Step; steps: Step[]; onCh
   </div>;
 }
 
+function StepIdentityFields({ id, steps, onChange }: { id: string; steps: Step[]; onChange: (replacement?: string) => void }) {
+  const [nextId, setNextId] = useState(id);
+  const [confirm, setConfirm] = useState<"rename" | "remove">();
+  const validRename = /^[a-z0-9-]+$/.test(nextId) && !steps.some(step => step.id === nextId);
+  const dependencies = steps.reduce((count, step) => count + (step.dependsOn?.filter(dependency => dependency === id).length ?? 0), 0);
+  const conditions = steps.filter(step => step.when?.step === id).length;
+  const verb = confirm === "remove" ? "移除" : "重命名";
+  return <div className="workflow-form-fields workflow-step-identity">
+    <label className="workflow-field"><span>步骤 ID</span><input value={nextId} onChange={event => setNextId(event.target.value)} /></label>
+    {nextId !== id && !validRename && <small>步骤 ID 必须唯一，且只包含小写字母、数字和连字符。</small>}
+    <div className="workflow-entry-actions">
+      <button type="button" className="workflow-reset" disabled={!validRename} onClick={() => setConfirm("rename")}>重命名步骤</button>
+      <button type="button" className="workflow-reset destructive" disabled={steps.length < 2} onClick={() => setConfirm("remove")}>移除步骤</button>
+    </div>
+    {confirm && <SshConfirmDialog title={`${verb}步骤 ${id}？`}
+      description={`${confirm === "remove" ? "将移除步骤" : `将步骤改名为 ${nextId}`}，并${confirm === "remove" ? "移除" : "更新"} ${dependencies} 处依赖引用和 ${conditions} 处条件引用。`}
+      confirmLabel={`确认${verb}`} confirmAriaLabel={`确认${verb}步骤 ${id}`} onCancel={() => setConfirm(undefined)}
+      onConfirm={() => { setConfirm(undefined); onChange(confirm === "remove" ? undefined : nextId); }} />}
+  </div>;
+}
+
 export function TemplateDesigner({ workspace, template, saving, onDirty, onSaving, onSaved, onCopy }: {
   workspace: string;
   template?: WorkflowTemplateSummary;
@@ -92,10 +112,16 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
   const dirty = !readOnly && (!template || JSON.stringify(draft) !== JSON.stringify(template.definition));
   useLayoutEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const step = draft.steps.find(item => item.id === selectedId) ?? draft.steps[0];
-  const referenced = step && draft.steps.some(item => workflowDependencies(summarizeWorkflowStep(item)).includes(step.id));
+  const inspection = useMemo(() => inspectWorkflowDraft(draft), [draft]);
+  const [failedAction, setFailedAction] = useState<{ action: string; message: string }>();
+  const graph = failedAction ? { ...inspection, diagnostics: [...inspection.diagnostics,
+    ...draft.steps.filter(item => item.kind === "system" && item.action === failedAction.action)
+      .map(item => ({ code: "compile" as const, stepId: item.id, message: failedAction.message }))] } : inspection;
+  const templateIssues = graph.diagnostics.filter(issue => !issue.stepId);
   const patch = (changes: Partial<WorkflowTemplate>) => {
     setDraft(value => ({ ...value, ...changes }));
     setError("");
+    setFailedAction(undefined);
   };
   const addStep = () => {
     let index = draft.steps.length + 1;
@@ -105,13 +131,7 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
     setSelectedId(id);
   };
   const save = async () => {
-    if (!dirty || saving) return;
-    const diagnostic = normalizeWorkflowSteps(draft.steps.map(summarizeWorkflowStep)).diagnostics[0];
-    if (diagnostic) { setError(diagnostic.message); return; }
-    if (draft.steps.some(item => item.when && !item.when.equals && !item.when.notEquals)) {
-      setError("执行条件至少需要一个状态约束。");
-      return;
-    }
+    if (!dirty || saving || inspection.diagnostics.length) return;
     onSaving(true);
     setError("");
     try {
@@ -122,22 +142,42 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
       setDraft(saved.definition);
       onSaved(saved);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const action = draft.steps.find(item => item.kind === "system" && message.includes(`unknown system action '${item.action}'`))?.action;
+      if (action) { setFailedAction({ action, message }); setShowGraph(true); }
+      else setError(message);
     } finally { onSaving(false); }
   };
+  const stepControls = (id: string) => <StepIdentityFields key={id} id={id} steps={draft.steps} onChange={replacement => {
+    patch({ steps: replaceStepReferences(draft.steps, id, replacement) });
+    setSelectedId(replacement);
+  }} />;
   return <section className="workflow-designer" aria-label="模板设计器">
     <header className="workflow-entry-heading">
       <h1>{template?.name ?? "新建模板"}</h1>
       <div className="workflow-entry-actions">
         {readOnly && <span>只读</span>}
         {dirty && <span className="workflow-dirty">未保存</span>}
-        {template ? <button className="workflow-reset" disabled={saving} onClick={() => setShowGraph(value => !value)}>{showGraph ? "返回步骤表单" : "查看依赖图"}</button> : null}
+        <button className="workflow-reset" disabled={saving} onClick={() => setShowGraph(value => !value)}>{showGraph ? "返回步骤表单" : "查看依赖图"}</button>
         {readOnly ? <button className="workflow-save" disabled={saving} onClick={() => onCopy(template)}>复制为项目模板</button>
-          : <button className="workflow-save" disabled={!dirty || saving} onClick={() => void save()}>{saving ? "保存中…" : "保存模板"}</button>}
+          : <button className="workflow-save" disabled={!dirty || saving || inspection.diagnostics.length > 0} onClick={() => void save()}>{saving ? "保存中…" : "保存模板"}</button>}
       </div>
     </header>
     {error && <p className="workflow-entry-error" role="alert">{error}</p>}
-    {showGraph && template ? <WorkflowGraphPreview template={{ ...template, steps: draft.steps.map(summarizeWorkflowStep) }} /> : <div className="workflow-entry-form">
+    {dirty && templateIssues.length > 0 && <ul className="workflow-node-issues" aria-label="模板校验问题">
+      {templateIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}
+    </ul>}
+    {showGraph ? <WorkflowGraphPreview name={draft.name} graph={graph} editor={readOnly || saving ? undefined : {
+      stepControls,
+      connect: (from, to) => {
+        setSelectedId(to);
+        patch({ steps: draft.steps.map(item => item.id === to && !item.dependsOn?.includes(from)
+          ? { ...item, dependsOn: [...(item.dependsOn ?? []), from] } : item) });
+      },
+      disconnect: (from, to, condition) => patch({ steps: draft.steps.map(item => item.id === to
+        ? condition ? { ...item, when: undefined } : { ...item, dependsOn: item.dependsOn?.filter(id => id !== from) }
+        : item) }),
+    }} /> : <div className="workflow-entry-form">
       <fieldset disabled={saving || readOnly} className="workflow-form-fields">
         <label className="workflow-field"><span>模板 ID</span><input value={template?.id ?? draft.name} readOnly={Boolean(template)} placeholder="my-project-workflow" onChange={event => patch({ name: event.target.value })} /></label>
         <label className="workflow-field"><span>说明</span><input value={draft.description ?? ""} onChange={event => patch({ description: event.target.value })} /></label>
@@ -150,10 +190,8 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
         </div>
         {step && <fieldset className="workflow-step-form" disabled={saving || readOnly} aria-label={`步骤 ${step.id}`}>
           <StepFields step={step} steps={draft.steps} onChange={changes => patch({ steps: draft.steps.map(item => item.id === step.id ? { ...item, ...changes } : item) })} />
-          {!readOnly ? <button type="button" className="workflow-reset destructive" disabled={draft.steps.length < 2 || referenced} title={referenced ? "先移除此步骤的依赖或条件引用" : undefined} onClick={() => {
-            patch({ steps: draft.steps.filter(item => item.id !== step.id) });
-            setSelectedId(undefined);
-          }}>移除步骤</button> : null}
+          {graph.diagnostics.filter(issue => issue.stepId === step.id).map((issue, index) => <p className="workflow-node-issues" key={index}>{issue.message}</p>)}
+          {!readOnly && stepControls(step.id)}
         </fieldset>}
       </div>
     </div>}

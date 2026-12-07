@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
 import { normalizeWorkflowSteps, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
 import { WorkflowGraphPreview } from "./WorkflowGraphPreview.js";
@@ -90,7 +90,7 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
   const [error, setError] = useState("");
   const readOnly = template?.source === "builtin" || template?.source === "user";
   const dirty = !readOnly && (!template || JSON.stringify(draft) !== JSON.stringify(template.definition));
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useLayoutEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const step = draft.steps.find(item => item.id === selectedId) ?? draft.steps[0];
   const referenced = step && draft.steps.some(item => workflowDependencies(summarizeWorkflowStep(item)).includes(step.id));
   const patch = (changes: Partial<WorkflowTemplate>) => {

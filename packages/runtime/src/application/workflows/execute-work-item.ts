@@ -39,6 +39,7 @@ import { createSandboxProvider } from '../../infrastructure/sandbox/index.js';
 import { recordExecutionExperience, recordSuccessfulExperience } from '../learning/runtime.js';
 import { createFailureDiagnostic } from './failure-diagnostic.js';
 import type { WorkflowTemplate } from '../../domain/templates/types.js';
+import { readProjectWorkflowSettings, selectWorkflowTemplate } from '../../domain/templates/loader.js';
 
 export interface ExecuteWorkItemInput {
   workItemId: string;
@@ -46,6 +47,7 @@ export interface ExecuteWorkItemInput {
   executionId?: string;
   manifestPath?: string;
   template?: string;
+  templateProjectRoot?: string;
   project?: string;
   signal?: AbortSignal;
   runOptions?: Omit<WorkflowRunCliInput, 'backlogId'> & { backlogId?: string };
@@ -545,7 +547,9 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           const repositories = existing?.state === 'open' && existing.sourceBranch === item.branchName
             ? request.repositories?.map(repository => ({ ...repository, sourceBranch: repository.workingBranch }))
             : request.repositories;
-          const implementationResult = await implementation.run({ ...request, repositories, template: input.template ?? request.template, session: executionId,
+          const projectSettings = await readProjectWorkflowSettings(input.template === undefined ? input.templateProjectRoot : undefined);
+          const template = selectWorkflowTemplate(input.template, projectSettings.template, request.template);
+          const implementationResult = await implementation.run({ ...request, repositories, template, templateProjectRoot: input.templateProjectRoot, session: executionId,
             purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,
             observationRunId: executionId, observationWorkItemId: workItemId, observationRunOwner: 'caller', auditRequired: true });

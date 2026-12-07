@@ -1011,8 +1011,8 @@ describe('QARunner execution boundary', () => {
         ...(managed ? {
           repositories: [{ name: 'wiki', checkoutPath: 'wiki', platform: 'github', projectKey: 'acme/wiki', repoRoot: checkout, baseBranch: 'main',
             workingBranch: item.branchName, primary: true }],
-          prepareRepositories: { prepare: vi.fn(async () => ({ repositories: [], primary: { handle: { path: checkout } },
-            release: vi.fn(async () => {}) })) } as any,
+          prepareRepositories: { prepare: vi.fn(async () => ({ repositories: [], primary: { handle: { path: checkout, branch: item.branchName } },
+            finish: vi.fn(async () => {}), release: vi.fn(async () => {}) })) } as any,
         } : {}),
       });
       const runtimeRunId = `qa-60-${Date.now()}-runtime`;
@@ -2394,7 +2394,7 @@ describe('QARunner execution boundary', () => {
 });
 
 describe('QARunner workspace independence', () => {
-  it('rebuilds a released workspace before creating the QA worktree and releases it afterwards', async () => {
+  it('rebuilds the released workspace and uses its owned checkout for QA', async () => {
     // implementation releases its checkout on success, so QA must not depend
     // on it: the repository root is gone by the time QA starts.
     const f = fixture();
@@ -2402,17 +2402,11 @@ describe('QARunner workspace independence', () => {
     const release = vi.fn(async () => { order.push('release'); });
     const workspace = {
       repositories: [],
-      primary: { handle: { path: '/rebuilt/repo' } },
+      primary: { handle: { path: worktreePath, branch: 'afk/backlog-60' } },
       finish: vi.fn(async () => {}),
       release,
     };
     const prepareRepositories = { prepare: vi.fn(async () => { order.push('prepare'); return workspace; }) };
-    f.branches.createVerificationWorktree.mockImplementation(async () => {
-      order.push('createVerificationWorktree');
-      return { branchName: 'afk/backlog-60', worktreePath: worktreePath };
-    });
-    f.branches.cleanup.mockImplementation(async () => { order.push('cleanup'); });
-
     const runner = new QARunner(f.providers, config, {
       sandboxProvider: f.sandboxProvider,
       agentProvider: f.agentProvider,
@@ -2432,7 +2426,10 @@ describe('QARunner workspace independence', () => {
       '/workspace',
       expect.objectContaining({ claims: expect.arrayContaining([expect.any(String)]), assertClosed: expect.any(Function) }),
     );
-    expect(order).toEqual(['prepare', 'createVerificationWorktree', 'cleanup', 'release']);
+    expect(f.sandboxProvider.create).toHaveBeenCalledWith(expect.objectContaining({ worktreePath, branch: 'afk/backlog-60' }));
+    expect(f.branches.createVerificationWorktree).not.toHaveBeenCalled();
+    expect(f.branches.cleanup).not.toHaveBeenCalled();
+    expect(order).toEqual(['prepare', 'release']);
     expect(workspace.finish).not.toHaveBeenCalled();
   });
 

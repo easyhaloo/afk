@@ -385,10 +385,8 @@ export class QARunner {
         workspace = await this.prepareWorkspace(id, leaseScope, runtimeRunId, backlog.branchName, options);
         if (workspace) leaseScope.registerExternalResource({ finish: async outcome => {
           // Runs while repository ownership is still held, after stopping the agent and sandbox.
-          if (workspace!.publish) {
-            await workspace!.heartbeat?.();
-            await cleanupLifecycle();
-          }
+          await workspace!.heartbeat?.();
+          await cleanupLifecycle();
           await restoreBudgetCheckout?.();
           if (runtimeErrorSummary || outcome.status !== 'success') await workspace!.finish({ status: 'failed' });
           else await workspace!.release();
@@ -435,11 +433,14 @@ export class QARunner {
       stopHeartbeat = () => { heartbeatStopped = true; stopTimer(); };
       await withCancellation(() => effect('qa.lifecycle', () => dispatcher.run('init', { ...lifecycleBase, projectName: undefined })), options);
       const handle = await effect('qa.workspace', async () => {
-        const handle = workspace?.publish
+        if (workspace && workspace.primary.handle.branch !== backlog.branchName) {
+          throw new Error(`Managed QA checkout does not match backlog branch ${backlog.branchName}`);
+        }
+        const handle = workspace
           ? { worktreePath: workspace.primary.handle.path, branchName: workspace.primary.handle.branch }
           : await this.providers.branches.createVerificationWorktree(backlog, baselineBranch);
         worktreePath = handle.worktreePath;
-        if (!workspace?.publish) leaseScope.registerStepHandle({ branch: handle.branchName, path: worktreePath, isNewBranch: true },
+        if (!workspace) leaseScope.registerStepHandle({ branch: handle.branchName, path: worktreePath, isNewBranch: true },
           () => this.providers.branches.cleanup(worktreePath!, { preserve: !!runtimeErrorSummary && reworkReason === undefined }));
         return handle;
       });
@@ -473,7 +474,7 @@ export class QARunner {
       await prepareReview();
       await this.logWorktreeDiagnostics(id, 'branches-merged', worktreePath);
 
-      const qaTemplate = await new TemplateLoader({ projectRoot: this.projectRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
+      const qaTemplate = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
       controller.signal.throwIfAborted();
       const qaSteps = compileTemplate(qaTemplate).groups.flatMap(group => group.steps);
       const [qaStep] = qaSteps;
@@ -947,7 +948,7 @@ export class QARunner {
     saveCheckpoint: (docPath: string) => Promise<void>,
   ): Promise<{ resolved: boolean; summary: string; failureCode?: RunFailureReasonCode }> {
     logger.info({ backlogId, worktreePath, targetBranch, conflicts }, 'merge conflict detected; resolving it in the QA worktree');
-    const template = await new TemplateLoader({ projectRoot: this.projectRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
+    const template = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
     const steps = compileTemplate(template).groups.flatMap(group => group.steps);
     const [step] = steps;
     if (steps.length !== 1 || !step || step.kind !== 'agent' || typeof step.prompt !== 'string') {

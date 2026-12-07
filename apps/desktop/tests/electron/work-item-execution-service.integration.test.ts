@@ -80,7 +80,7 @@ setTimeout(() => process.exit(0), 400);
       const result = await service.start({
         workItemId: item.id,
         repositories: [{ ...project, checkoutPath: "repositories/api", baseBranch: "main" }],
-      });
+      }, root);
       expect(result.runId).toBeTruthy();
 
       const running = (await persistedRunStore.load(result.workspace.root))[0];
@@ -107,7 +107,7 @@ setTimeout(() => process.exit(0), 400);
       expect(invocation.pid).toBe(childPid);
       expect(JSON.parse(invocation.args[0])).toEqual({
         workItemId: item.id, manifestPath: path.join(workspaceDataDirectory(result.workspace.root), "execution-manifest.json"),
-        executionId: result.runId,
+        executionId: result.runId, templateProjectRoot: root,
       });
 
       const terminal = await waitFor(async () => {

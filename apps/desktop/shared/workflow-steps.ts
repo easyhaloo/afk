@@ -1,5 +1,5 @@
-import { compileTemplate } from "@afk/runtime/domain/templates/compiler";
-import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/runtime/domain/templates/types";
+import { compileTemplate } from "@afk/workflow-graph/template/compiler";
+import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/workflow-graph/template/types";
 import type { WorkflowTemplateStepSummary } from "./ipc-contract.js";
 
 export type GraphDiagnostic = {

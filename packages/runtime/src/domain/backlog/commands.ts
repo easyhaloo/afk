@@ -201,12 +201,26 @@ export async function retryBacklog(
   provider: QABacklogProvider,
   id: string,
   reason: string,
+  publishedChange?: { id: string; fallbackTargetBranch: string },
 ): Promise<BacklogItem> {
   const summary = requiredReason(reason);
   const item = await provider.get(id);
-  if (item.state === 'rework' && item.executionMode === 'afk') return item;
-  if (item.state !== 'blocked' || item.executionMode !== 'hitl') {
-    throw new Error(`invalid lifecycle transition: retry requires blocked + hitl for backlog ${id}`);
+  if (publishedChange) {
+    const change = item.changeRequest;
+    if (change?.id !== publishedChange.id || change.state !== 'open' || change.draft !== true
+      || change.sourceBranch !== `${item.branchName}-qa`
+      || change.targetBranch !== await resolveExpectedTargetBranch(provider, item, publishedChange.fallbackTargetBranch)) {
+      throw new Error(`retry with --published-change requires the matching open draft QA change for backlog ${id}`);
+    }
+    if (item.state === 'rework' && item.executionMode === 'afk') return item;
+    if (item.state !== 'merge_ready' || item.executionMode !== 'hitl') {
+      throw new Error(`retry with --published-change requires merge_ready + hitl for backlog ${id}`);
+    }
+  } else {
+    if (item.state === 'rework' && item.executionMode === 'afk') return item;
+    if (item.state !== 'blocked' || item.executionMode !== 'hitl') {
+      throw new Error(`invalid lifecycle transition: retry requires blocked + hitl for backlog ${id}`);
+    }
   }
   // A retry answers the previous operator request, so it closes first: the
   // provider keeps at most one open operator rework record, and an attempt

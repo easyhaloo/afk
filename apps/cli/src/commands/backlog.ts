@@ -1193,9 +1193,13 @@ export async function runBacklogRetry(
   provider: QABacklogProvider,
   id: string,
   reason: string,
-  options: JsonMode = {},
+  options: JsonMode & { publishedChange?: string } = {},
 ): Promise<void> {
-  await runLifecycleAction('backlog.retry', options, () => retryBacklog(provider, id, reason), `Backlog ${id} queued for rework`);
+  const publishedChange = options.publishedChange === undefined ? undefined : {
+    id: options.publishedChange,
+    fallbackTargetBranch: getWorkflowConfig().targetBranch,
+  };
+  await runLifecycleAction('backlog.retry', options, () => retryBacklog(provider, id, reason, publishedChange), `Backlog ${id} queued for rework`);
 }
 
 /**
@@ -1648,9 +1652,10 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
     });
 
   backlog.command('retry')
-    .description('Return blocked operator-owned work to autonomous rework')
+    .description('Return blocked or explicitly selected published work to autonomous rework')
     .requiredOption('--id <id>', 'Backlog ID')
     .requiredOption('--reason <text>', 'Retry reason')
+    .option('--published-change <id>', 'Open draft QA change to rework from merge_ready + hitl')
     .option('--project <project>', 'Provider project/repository')
     .option('--platform <platform>', 'Override provider detection (github|gitlab|geelib)')
     .option('--json', 'Emit structured JSON envelope to stdout')

@@ -148,7 +148,7 @@ async function main(): Promise<void> {
     const change = (await tracker.listMRs({ state: 'opened', perPage: 100 }))
       .find(candidate => candidate.title === `Backlog ${backlogId}: ${title}`);
     assert(change, 'root backlog did not create an open merge request');
-    assert.equal(change.sourceBranch, `${final.branchName}-qa`, 'merge request source branch does not match the QA branch');
+    assert.equal(change.sourceBranch, final.branchName, 'merge request source branch does not match the backlog branch');
     assert.equal(change.targetBranch, workflow.targetBranch, 'root backlog merge request targets the wrong baseline');
     await assertRemoteFixture(change.sourceBranch, fixturePath, fixtureContent, workflow.targetBranch);
     console.log(`Codex E2E merge request: ${change.url}`);
@@ -165,7 +165,7 @@ async function main(): Promise<void> {
       tracker,
       backlogId,
       title,
-      branches: [workingBranch, `${workingBranch}-qa`],
+      branches: [workingBranch],
     });
   }
 }

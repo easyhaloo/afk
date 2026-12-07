@@ -994,7 +994,8 @@ describe.each<Kind>(['workflow', 'qa'])('%s terminal resource cleanup', kind => 
 });
 
 it.each(['sandbox', 'lifecycle', 'worktree', 'workspace'])('QA continues independent terminal cleanup after %s fails', async resource => {
-  const f = await fixture('qa', 'before-agent', false, true);
+  const managed = resource === 'workspace' || resource === 'sandbox';
+  const f = await fixture('qa', 'before-agent', false, managed);
   f.stopHanging();
   const failure = new Error(`owned ${resource} cleanup failed`);
   const cleanup = vi.fn(async () => { if (resource === 'lifecycle') throw failure; });
@@ -1015,16 +1016,16 @@ it.each(['sandbox', 'lifecycle', 'worktree', 'workspace'])('QA continues indepen
   expect(result).toMatchObject({ success: false, error: expect.objectContaining({ message: expect.stringContaining(failure.message) }) });
   expect(f.sandbox.close).toHaveBeenCalled();
   expect(cleanup).toHaveBeenCalled();
-  expect(f.providers.branches.cleanup).toHaveBeenCalledTimes(resource === 'sandbox' ? 0 : 1);
-  const deferredWorkspace = resource === 'sandbox' || resource === 'worktree';
-  expect(f.releaseWorkspace.mock.calls.length + f.finishWorkspace.mock.calls.length).toBe(deferredWorkspace ? 0 : 1);
+  expect(f.providers.branches.cleanup).toHaveBeenCalledTimes(managed ? 0 : 1);
+  const needsRetry = resource !== 'lifecycle';
+  expect(f.releaseWorkspace.mock.calls.length + f.finishWorkspace.mock.calls.length).toBe(resource === 'workspace' ? 1 : 0);
   expect(f.runtimeManager.finish).toHaveBeenCalled();
-  if (deferredWorkspace) {
+  if (needsRetry) {
     const retained = (result as { error: { cause: { recovery: { scope: RunResourceScope } } } }).error.cause.recovery.scope;
     expect(retained.ownershipClaims.length).toBeGreaterThan(0);
     await retained.finish({ status: 'failed' });
-    expect(f.providers.branches.cleanup).toHaveBeenCalledTimes(resource === 'sandbox' ? 1 : 2);
-    expect(f.finishWorkspace).toHaveBeenCalledTimes(1);
+    expect(f.providers.branches.cleanup).toHaveBeenCalledTimes(managed ? 0 : 2);
+    expect(f.finishWorkspace).toHaveBeenCalledTimes(managed ? 1 : 0);
     expect(retained.ownershipClaims).toHaveLength(0);
   }
 });

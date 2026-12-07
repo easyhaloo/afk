@@ -148,7 +148,7 @@ describe('trusted context production integration', () => {
     expect(await fs.readFile(join(fixture.checkout, '.afk/experience-context.md'), 'utf8')).toContain(`experience:${fixture.record.id}`);
     const qa = await qaProcess(fixture, experienceContext, false, { repositories: [repository],
       prepareRepositories: { prepare: async () => ({ repositories: [repository], primary: { repoRoot: fixture.checkout,
-        handle: { path: fixture.checkout } }, release: async () => {}, finish: async () => {} }) },
+        handle: { path: fixture.checkout, branch: repository.workingBranch } }, release: async () => {}, finish: async () => {} }) },
       runtimeManager: { start: async () => {}, heartbeat: async () => {}, finish: async () => {},
         writeDiagnostics: async () => {}, appendActivity: async () => {} } });
     expect(qa.result.success).toBe(true);

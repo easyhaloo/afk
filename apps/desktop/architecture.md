@@ -120,15 +120,20 @@ process services and adapters. Workflow graph normalization and layout are
 pure functions so malformed dependencies and cycles can produce diagnostics
 without crashing React.
 
-Workflow definition saving and discovery belong to
-`electron/services/desktop-service.ts`. After saving, the renderer uses the
-fresh main-process snapshot rather than reconstructing roles, providers or
-dependencies. Unsaved drafts never enter the template library. Empty managed
-workflows are rejected before either configuration or template files are
-written; clearing the final node leaves an empty draft and preserves the last
-saved definition. Selecting a built-in template retains the managed canvas
-layout, returned as `WorkflowTemplateSummary.canvasNodes` when rediscovered,
-so the managed definition can be reopened and selected again.
+The Workflows page has three entries. Template Library searches and filters the
+current project's catalog and can duplicate a template into that project.
+Template Designer edits a draft of the full Runtime definition and presents a
+read-only dependency graph. Built-in and user-scope definitions are read-only
+in Desktop. Template saves go through `createTemplate` or `updateTemplate` in
+`electron/services/desktop-service.ts`, where the Runtime schema and compiler
+validate the definition before it is written. The renderer refreshes the catalog
+with the saved definition returned by main.
+
+Run Settings selects the project's default template and saves execution options
+through `saveWorkflow`. Its request omits `canvasNodes`, so main writes only
+configuration and project settings. The legacy canvas contract remains supported
+for existing callers. The Designer and Run Settings have independent drafts and
+prompt before navigation would discard changes.
 
 ## Plugin Settings and Runtime Ownership
 
@@ -233,11 +238,11 @@ To verify the plugin Settings lifecycle in a packaged app, set
 receipt identifying the packaged renderer.
 
 Workflow coverage lives in `workflow.spec.ts` and `workflow-crud.spec.ts`.
-The CRUD suite edits managed steps through the UI, checks the saved YAML after
-reload, and exercises project template discovery, updates and removal through
-their supported filesystem source. It also loads seven graph structures from
-`.yml` and `.yaml` files and checks node geometry and dependencies at wide and
-narrow viewport sizes. Successful screenshots and graph definitions can be kept
+The CRUD suite creates and duplicates project templates, edits step fields,
+checks workspace changes and verifies that saving run settings preserves the
+selected template's YAML byte for byte. It also loads seven graph structures
+from `.yml` and `.yaml` files and checks their dependencies and geometry at wide
+and narrow viewport sizes. Successful screenshots and graph definitions can be kept
 outside the generated test directory:
 
 ```bash

@@ -1,7 +1,7 @@
 import { workspaceDataDirectory, executionWorkspacePath, executionManifestPath } from '../../infrastructure/workspace.js';
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { loadWorkItemExecution, replayRun } from '@afk/application';
@@ -20,7 +20,11 @@ import { ExperienceContextProvider, experienceStorePath, verifyExperienceRun } f
 import { ExperienceStore } from '../learning/experience-store.js';
 import { PluginRuntime } from '../plugins/runtime.js';
 import { WorkflowRunner, type RunnerOptions } from '../workflow-engine.js';
-import { TemplateLoader } from '../../domain/templates/loader.js';
+import { simpleGit } from 'simple-git';
+import { runWorkflowCli } from './run-cmd.js';
+import * as executeModule from './execute-work-item.js';
+import * as runRequestModule from './run-request.js';
+import { projectTemplateDirectory, projectWorkflowSettingsPath, TemplateLoader } from '../../domain/templates/loader.js';
 import type { ChangeRequest } from '../../infrastructure/tracker/changes/provider.js';
 import type { TrackerProvider } from '../../domain/tracker/types.js';
 
@@ -112,6 +116,60 @@ describe('executeWorkItem', () => {
       expect(loading).not.toHaveBeenCalled();
       expect(verify).not.toHaveBeenCalled();
     } finally { observed.mockRestore(); loading.mockRestore(); }
+  });
+  it('executes the same latest project definition through the Worker input and CLI, even with a conflicting checkout', async () => {
+    const { deps, directory } = await setup();
+    vi.stubEnv('HOME', directory);
+    vi.stubEnv('AFK_EVENT_STORE_DIR', join(directory, 'events'));
+    const checkout = join(directory, 'managed-checkout');
+    const projects = [join(directory, 'alpha'), join(directory, 'beta')];
+    for (const root of [...projects, checkout]) {
+      await mkdir(projectTemplateDirectory(root), { recursive: true });
+      await mkdir(join(root, 'nested'));
+      await simpleGit(root).init();
+      await writeFile(join(projectTemplateDirectory(root), 'shared.yaml'), JSON.stringify({
+        name: 'shared', version: 1, steps: [{ id: 'run', role: 'implementer', prompt: root === checkout ? 'wrong checkout' : 'old version' }],
+      }));
+    }
+    for (const root of projects) {
+      const settings = projectWorkflowSettingsPath(root);
+      await mkdir(dirname(settings), { recursive: true });
+      await writeFile(settings, JSON.stringify({ template: 'shared' }));
+      await writeFile(join(projectTemplateDirectory(root), 'shared.yaml'), JSON.stringify({
+        name: 'shared', version: 1, steps: [{ id: 'run', role: 'implementer', prompt: root }],
+      }));
+    }
+    deps.createImplementation = undefined;
+    const context = deps.createContext!;
+    deps.createContext = async (...args) => {
+      const result = await context(...args);
+      result.request.repoRoot = checkout;
+      return result;
+    };
+    const run = executeWorkItem;
+    const execute = vi.spyOn(executeModule, 'executeWorkItem').mockImplementation((entry, dependencies) => run(entry, { ...deps, ...dependencies }));
+    const request = vi.spyOn(runRequestModule, 'resolveWorkflowRunRequest').mockResolvedValue({ workItemId, repoRoot: checkout } as Awaited<ReturnType<typeof runRequestModule.resolveWorkflowRunRequest>>);
+    const observed = vi.spyOn(WorkflowRunner.prototype as unknown as {
+      runObserved: (...args: unknown[]) => Promise<{ success: boolean }>;
+    }, 'runObserved').mockResolvedValue({ success: false });
+    const cwd = vi.spyOn(process, 'cwd');
+    try {
+      for (const [index, root] of projects.entries()) {
+        cwd.mockReturnValue(checkout);
+        await expect(run({ ...input, executionId: `worker-${index}`, template: undefined, templateProjectRoot: root }, deps)).resolves.toMatchObject({ status: 'blocked' });
+        cwd.mockReturnValue(join(root, 'nested'));
+        await expect(runWorkflowCli({ backlogId: workItemId, session: `cli-${index}`, executionManifestPath: input.manifestPath })).resolves.toMatchObject({ success: false });
+        const [worker, cli] = observed.mock.calls.slice(-2).map(call => call[3]);
+        expect(worker).toMatchObject({ steps: [{ prompt: root }] });
+        expect(cli).toEqual(worker);
+      }
+      expect(observed).toHaveBeenCalledTimes(4);
+    } finally {
+      cwd.mockRestore();
+      observed.mockRestore();
+      request.mockRestore();
+      execute.mockRestore();
+    }
   });
   it('starts inline QA when implementation removes the launch checkout', async () => {
     const { deps, current, run, directory } = await setup();
@@ -665,7 +723,8 @@ describe('executeWorkItem', () => {
       await expect(executeWorkItem(input, deps)).resolves.toMatchObject({ status: 'blocked' });
       expect(qaSignal?.aborted).toBe(true);
       expect(qaSignal?.reason).toEqual(new Error('QA deadline exceeded (25ms)'));
-      expect(auditSignals).toEqual([
+      const lifecycleKinds = ['qa.started', 'qa.failed', 'run.finished'];
+      expect(auditSignals.filter(event => lifecycleKinds.includes(event.kind))).toEqual([
         { kind: 'qa.started', signal: undefined, aborted: undefined },
         { kind: 'qa.failed', signal: qaSignal, aborted: true },
         { kind: 'run.finished', signal: qaSignal, aborted: true },
@@ -676,6 +735,9 @@ describe('executeWorkItem', () => {
       expect([...records.values()].map(record => JSON.parse(Buffer.from(record.bytes).toString()).kind)).toEqual(['qa.passed']);
       const history = [];
       for await (const event of store.read(input.executionId)) history.push(event);
+      const acquisition = history.filter(event => event.idempotencyKey?.includes(':qa.acquire:'));
+      expect(acquisition.map(event => event.type)).toEqual(['decision.made', 'effect.started', 'effect.completed']);
+      expect(new Set(acquisition.map(event => event.idempotencyKey)).size).toBe(1);
       const summary = `QA execution failed: ${outcome === 'throws' ? original.message : 'QA deadline exceeded (25ms)'}`;
       expect(history.find(event => event.type === 'qa.failed')?.data).toMatchObject({
         kind: 'qa.failed', reason: 'blocked', reasonCode: 'qa_execution_failed', summary,

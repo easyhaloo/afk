@@ -365,6 +365,19 @@ steps:
     expect(t.name).toBe('custom');
   });
 
+  it('preserves explicit CLI lookup of a legacy user filename alias', async () => {
+    const wfDir = path.join(homeDir, '.afk', 'workflows');
+    await afs.mkdir(wfDir, { recursive: true });
+    await afs.writeFile(path.join(wfDir, 'Custom.review.yaml'), `
+name: custom
+version: 1
+steps: [{ id: only, role: implementer, prompt: hi }]
+`);
+    await expect(new TemplateLoader({ projectRoot, homeDir }).loadWithSource('Custom.review')).resolves.toMatchObject({
+      source: 'user', template: { name: 'custom' },
+    });
+  });
+
   it('returns source metadata and resolves prompt files relative to the template', async () => {
     const wfDir = path.join(homeDir, '.afk', 'workflows');
     await afs.mkdir(wfDir, { recursive: true });
@@ -377,9 +390,13 @@ steps:
     role: implementer
     prompt: { file: prompt.md }
 `);
-    const result = await new TemplateLoader({ projectRoot, homeDir }).loadWithSource('relative');
+    const loader = new TemplateLoader({ projectRoot, homeDir });
+    const result = await loader.loadWithSource('relative');
     expect(result.source).toBe('user');
     expect(result.template.steps[0]?.prompt).toEqual({ file: path.join(wfDir, 'prompt.md') });
+    const editable = await loader.load('relative', { preservePromptPaths: true });
+    expect(editable.steps[0]?.prompt).toEqual({ file: 'prompt.md' });
+    expect((await loader.load('relative')).steps[0]?.prompt).toEqual(result.template.steps[0]?.prompt);
   });
 
   it('throws TemplateError when nothing matches and not builtin', async () => {

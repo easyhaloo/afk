@@ -1,5 +1,12 @@
 import { resolve as resolvePath } from 'path';
+import { simpleGit } from 'simple-git';
 import { JumpProjectResolver, type ProjectResolver } from './resolver.js';
+
+/** Resolve the local project independently of any managed execution request. */
+export async function resolveTemplateProjectRoot(directory: string): Promise<string> {
+  const root = resolvePath(directory);
+  return simpleGit(root).revparse(['--show-toplevel']).then(gitRoot => gitRoot.trim(), () => root);
+}
 
 /** Immutable repository identity carried through a workflow run. */
 export interface ProjectContext {

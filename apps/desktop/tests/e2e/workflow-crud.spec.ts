@@ -13,13 +13,13 @@ const scenarios: Array<{ name: string; extension: string; steps: WorkflowTemplat
   { name: "linear", extension: "yaml", steps: [
     { id: "implement", kind: "agent", role: "implementer", dependsOn: [] },
     { id: "review", kind: "agent", role: "reviewer", dependsOn: ["implement"] },
-    { id: "publish", kind: "system", role: "system", action: "publish-changes", dependsOn: ["review"] },
+    { id: "publish", kind: "system", role: "system", action: "publish-change", dependsOn: ["review"] },
   ] },
   { name: "diamond", extension: "yml", steps: [
     { id: "implement", kind: "agent", role: "implementer", dependsOn: [] },
     { id: "verify", kind: "agent", role: "verifier", dependsOn: ["implement"] },
     { id: "review", kind: "agent", role: "reviewer", dependsOn: ["implement"] },
-    { id: "publish", kind: "system", role: "system", action: "publish-changes", dependsOn: ["verify", "review"] },
+    { id: "publish", kind: "system", role: "system", action: "publish-change", dependsOn: ["verify", "review"] },
   ] },
   { name: "multiple-roots", extension: "yaml", steps: [
     { id: "frontend", kind: "agent", role: "implementer", dependsOn: [] },
@@ -28,8 +28,8 @@ const scenarios: Array<{ name: string; extension: string; steps: WorkflowTemplat
   ] },
   { name: "conditional", extension: "yml", steps: [
     { id: "review", kind: "agent", role: "reviewer", dependsOn: [] },
-    { id: "publish", kind: "system", role: "system", action: "publish-changes", dependsOn: ["review"], when: { step: "review", equals: "PASS" } },
-    { id: "repair", kind: "agent", role: "implementer", dependsOn: ["review"], when: { step: "review", equals: "FAIL" } },
+    { id: "publish", kind: "system", role: "system", action: "publish-change", dependsOn: ["review"], when: { step: "review", equals: "completed" } },
+    { id: "repair", kind: "agent", role: "implementer", dependsOn: ["review"], when: { step: "review", equals: "failed" } },
   ] },
   { name: "long-chain", extension: "yaml", steps: Array.from({ length: 12 }, (_, index) => ({
     id: `step-${index + 1}`, kind: "agent", role: "implementer", dependsOn: index ? [`step-${index}`] : [],
@@ -39,9 +39,13 @@ const scenarios: Array<{ name: string; extension: string; steps: WorkflowTemplat
     ...Array.from({ length: 5 }, (_, index): WorkflowTemplateStepSummary => ({
       id: `review-${index + 1}`, kind: "agent", role: "reviewer", dependsOn: ["prepare"],
     })),
-    { id: "publish", kind: "system", role: "system", action: "publish-changes", dependsOn: Array.from({ length: 5 }, (_, index) => `review-${index + 1}`) },
+    { id: "publish", kind: "system", role: "system", action: "publish-change", dependsOn: Array.from({ length: 5 }, (_, index) => `review-${index + 1}`) },
   ] },
 ];
+
+function executableSteps(steps: WorkflowTemplateStepSummary[]) {
+  return steps.map(step => step.kind === "agent" ? { ...step, prompt: `Run ${step.id}.` } : step);
+}
 
 async function openLibrary(page: Page) {
   await navButton(page, "设置").click();
@@ -82,6 +86,41 @@ async function expectGraphFits(page: Page) {
 }
 
 test.describe("Workflow CRUD and graph evidence", () => {
+  test("runs project template CRUD through the Electron preload", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const api = window.afkDesktop;
+      const snapshot = await api.snapshot("");
+      const workspace = snapshot.workspace.root;
+      const duplicate = await api.duplicateTemplate({ workspace, templateId: "sequential-review", newTemplateId: "review-copy" });
+      const created = await api.createTemplate({ workspace, definition: { ...duplicate.definition, name: "review-custom" } });
+      const templateId = created.id;
+      const definition = { ...created.definition, steps: created.definition.steps.map((step, index) => index === 0 ? { ...step, prompt: "Project-only prompt" } : step) };
+      await api.updateTemplate({ workspace, templateId, definition });
+      let updateError = "";
+      const invalid = { ...definition, steps: definition.steps.map((step, index) => index === 0 ? { ...step, dependsOn: [step.id] } : step) };
+      try { await api.updateTemplate({ workspace, templateId, definition: invalid }); }
+      catch (error) { updateError = (error as Error).message; }
+      const reloaded = await api.snapshot(workspace);
+      await api.saveWorkflow(workspace, { ...reloaded.workflow, templateName: templateId });
+      let deletionError = "";
+      try { await api.deleteTemplate({ workspace, templateId }); }
+      catch (error) { deletionError = (error as Error).message; }
+      await api.saveWorkflow(workspace, { ...reloaded.workflow, templateName: "simple-loop" });
+      await api.deleteTemplate({ workspace, templateId });
+      return {
+        definition: reloaded.workflowTemplates.find(template => template.id === templateId)?.definition,
+        deletionError,
+        updateError,
+        remaining: (await api.snapshot(workspace)).workflowTemplates.map(template => template.id),
+      };
+    });
+    expect(result.definition?.steps[0].prompt).toBe("Project-only prompt");
+    expect(result.deletionError).toContain("运行设置仍在使用");
+    expect(result.updateError).toContain("dependency cycle");
+    expect(result.remaining).toContain("review-copy");
+    expect(result.remaining).not.toContain("review-custom");
+  });
+
   test("creates, reads, updates and deletes managed steps through the UI and persists rewired dependencies", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1680, height: 1000 });
     await openLibrary(page);
@@ -96,7 +135,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await expect(save).toBeDisabled();
     await expect(page.locator(".workflow-editor-node.custom-node")).toHaveCount(3);
     const created = await page.evaluate(() => window.afkDesktop.snapshot(""));
-    const templatePath = path.join(E2E_HOME_PATH, ".afk/workflows/afk-control-workflow.yml");
+    const templatePath = path.join(created.workspace.root, ".afk/templates/afk-control-workflow.yml");
     const readDefinition = async () => load(await readFile(templatePath, "utf8")) as { steps: WorkflowTemplateStepSummary[] };
     expect((await readDefinition()).steps.map(step => step.role)).toEqual(["implementer", "reviewer", "implementer"]);
     await expectGraphFits(page);
@@ -147,7 +186,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
     const directory = path.join(E2E_HOME_PATH, ".afk/workflows");
     await mkdir(directory, { recursive: true });
     const filename = path.join(directory, "project-crud.yaml");
-    await writeFile(filename, dump({ name: "project-crud", version: 1, steps: scenarios[0].steps }));
+    await writeFile(filename, dump({ name: "project-crud", version: 1, steps: executableSteps(scenarios[0].steps) }));
     await page.reload();
     await openLibrary(page);
     const cards = page.locator(".workflow-library-card");
@@ -156,7 +195,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await cards.filter({ hasText: "project-crud" }).click();
     await expect(page.locator(".workflow-editor-node")).toHaveCount(2);
     await capture(page, testInfo, "project-crud-01-created");
-    await writeFile(filename, dump({ name: "project-crud", version: 1, steps: scenarios[2].steps }));
+    await writeFile(filename, dump({ name: "project-crud", version: 1, steps: executableSteps(scenarios[2].steps) }));
     await page.reload();
     await openLibrary(page);
     await cards.filter({ hasText: "project-crud" }).click();
@@ -238,8 +277,8 @@ test.describe("Workflow CRUD and graph evidence", () => {
     test(`renders ${scenario.name} from .${scenario.extension} with correct dependencies and responsive geometry`, async ({ page }, testInfo) => {
       const directory = path.join(E2E_HOME_PATH, ".afk/workflows");
       await mkdir(directory, { recursive: true });
-      const document = dump({ name: `e2e-${scenario.name}`, version: 1, steps: scenario.steps });
-      await writeFile(path.join(directory, `${scenario.name}.${scenario.extension}`), document);
+      const document = dump({ name: `e2e-${scenario.name}`, version: 1, steps: executableSteps(scenario.steps) });
+      await writeFile(path.join(directory, `e2e-${scenario.name}.${scenario.extension}`), document);
       await testInfo.attach(`${scenario.name}.${scenario.extension}`, { body: document, contentType: "application/yaml" });
       if (process.env.AFK_UI_EVIDENCE_DIR) {
         await mkdir(process.env.AFK_UI_EVIDENCE_DIR, { recursive: true });

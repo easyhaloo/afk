@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { randomUUID } from 'node:crypto';
 import { logger } from '../../infrastructure/io/index.js';
 import { DEFAULT_LOOP_RUN_TAG, loopPidFilePath, loopStatusFilePath } from '../../infrastructure/process/pid-file.js';
 import type { ProviderBundle } from '../../infrastructure/provider/providers.js';
@@ -10,6 +11,8 @@ import { readExecutionManifest } from '../workflows/execution-manifest.js';
 import { executeWorkItem } from '../workflows/execute-work-item.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
 import type { AgentProviderRegistry } from '../../domain/agents/index.js';
+import { isEffectAuditError, RunCoordinator, type EffectObservation, type RunEffect } from '../../coordinator/run-coordinator.js';
+import { createOrchestrationObserver } from '../plugins/observability.js';
 
 export interface LoopRunnerOptions {
   plugins?: PluginRuntime;
@@ -29,6 +32,7 @@ export interface LoopRunnerOptions {
   managedExecution: { workItemId: string; manifestPath?: string };
   readManifest?: typeof readExecutionManifest;
   executeManagedWorkItem?: typeof executeWorkItem;
+  recordAudit?: (context: EffectObservation['context'], ...args: Parameters<EffectObservation['record']>) => Promise<unknown>;
   /**
    * The run directory this loop is filed under: `~/.afk/loop-runs/<runTag>/`.
    *
@@ -94,6 +98,11 @@ const POLL_RETRY_DELAY_MS = 5_000;
  */
 export class LoopRunner {
   private readonly opts: InternalOptions;
+  private readonly effect: RunEffect;
+  private statusWrite?: Promise<void>;
+  private starting = false;
+  private pidWrite?: Promise<void>;
+  private ownsPid = false;
   private inExecution = new Map<string, ChainContext>();
 
   // Dedup + counters
@@ -125,6 +134,14 @@ export class LoopRunner {
       workItemId: parseWorkItemId(options.managedExecution.workItemId).id,
       manifestPath: options.managedExecution.manifestPath,
     };
+    const runId = randomUUID();
+    const context: EffectObservation['context'] = {
+      traceId: runId, runId, workItemId: managedExecution.workItemId, attempt: 1,
+      profileId: process.env.AFK_PROFILE ?? 'default', actor: { kind: 'loop', id: 'loop' },
+    };
+    const observer = options.recordAudit ? undefined : createOrchestrationObserver(options.plugins);
+    this.effect = RunCoordinator.bind({ context, record: (data, auditOptions) =>
+      options.recordAudit ? options.recordAudit(context, data, auditOptions) : observer!.record(context, data, auditOptions) });
     this.opts = {
       pollIntervalMs: options.pollIntervalMs ?? DEFAULTS.pollIntervalMs,
       statusIntervalMs: options.statusIntervalMs ?? DEFAULTS.statusIntervalMs,
@@ -149,9 +166,10 @@ export class LoopRunner {
    * Resolves when the loop exits (--max-iterations reached or stop() called).
    */
   async start(): Promise<void> {
-    if (this.running || this.stopPromise) {
+    if (this.starting || this.running || this.stopPromise) {
       throw new Error('LoopRunner already started');
     }
+    this.starting = true;
     this.infrastructureError = undefined;
     try {
       await this.validateManagedExecution();
@@ -159,11 +177,26 @@ export class LoopRunner {
       this.infrastructureError = (error as Error).message;
       logger.error({ error: this.infrastructureError }, 'loop startup precondition failed');
       throw error;
+    } finally {
+      this.starting = false;
     }
     if (this.stopping) return;
-    this.running = true;
     this.startTime = Date.now();
-    this.writePidFile();
+    this.starting = true;
+    this.pidWrite = this.effect('loop.pid', () => {
+      if (this.stopping) return;
+      this.writePidFile();
+      this.ownsPid = true;
+    });
+    try {
+      await this.pidWrite;
+    } catch (error) {
+      await this.stopAfterFailure(error);
+    } finally {
+      this.starting = false;
+    }
+    if (this.stopping) return this.stopPromise;
+    this.running = true;
 
     this.emitEvent(`started (poll=${this.opts.pollIntervalMs}ms, status=${this.opts.statusIntervalMs}ms)`);
     logger.info(
@@ -179,7 +212,13 @@ export class LoopRunner {
     // its item still marked in progress, with nothing executing it any more:
     // the previous process died holding the claim. The poll only looks for
     // work that has not started, so such an item would never move again.
-    await this.recoverOrphanedClaims();
+    try {
+      await this.recoverOrphanedClaims();
+    } catch (error) {
+      await this.stopAfterFailure(error);
+    }
+
+    if (!this.running) return this.stopPromise;
 
     // Initial poll — don't wait a full interval to notice the first issue
     void this.poll();
@@ -191,6 +230,15 @@ export class LoopRunner {
     await new Promise<void>(resolve => {
       this.stopResolve = resolve;
     });
+    await this.stopPromise;
+  }
+
+  private async stopAfterFailure(error: unknown): Promise<never> {
+    try { await this.stop(); }
+    catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Loop failed and PID cleanup was not confirmed', { cause: error });
+    }
+    throw error;
   }
 
   private async validateManagedExecution(): Promise<void> {
@@ -232,7 +280,11 @@ export class LoopRunner {
   }
 
   private async drain(): Promise<void> {
-    if (!this.running) return;
+    if (!this.running) {
+      await this.pidWrite?.catch(() => undefined);
+      await this.releasePidFile();
+      return;
+    }
     this.running = false;
     this.emitEvent('stopping: clearing timers and draining...');
 
@@ -270,8 +322,20 @@ export class LoopRunner {
       this.emitEvent('stopped: all in-flight drained');
     }
 
-    this.deletePidFile();
-    if (this.stopResolve) this.stopResolve();
+    try {
+      await this.statusWrite;
+      await this.releasePidFile();
+    } finally {
+      this.stopResolve?.();
+    }
+  }
+
+  private async releasePidFile(): Promise<void> {
+    if (!this.ownsPid) return;
+    await this.effect('loop.pid', () => {
+      this.deletePidFile();
+      this.ownsPid = false;
+    });
   }
 
   /**
@@ -430,12 +494,12 @@ export class LoopRunner {
       if (!this.opts.backlogIds.has(id)) continue;
       try {
         const expectedTargetBranch = await resolveExpectedTargetBranch(this.providers.backlog, candidate, this.opts.targetBranch);
-        const outcome = await reconcileMergedBacklog(
+        const outcome = await this.effect('loop.reconcile', () => reconcileMergedBacklog(
           this.providers.backlog,
           this.providers.changes,
           id,
           expectedTargetBranch,
-        );
+        ));
         if (outcome.reconciled) {
           this.emitEvent(`${id} reconciled to done: ${outcome.reason}`);
           logger.info({ iid: id, reason: outcome.reason }, 'merged backlog reconciled to done');
@@ -477,7 +541,7 @@ export class LoopRunner {
       const existing = await this.findChangeRequest(issue);
       const state = existing?.state === 'open' ? 'rework' : 'ready';
       logger.warn({ iid: issueId, state, changeRequest: existing?.id }, 'recovering a claim left behind by a previous run');
-      await this.providers.backlog.transition(issueId, state);
+      await this.effect('loop.recover_claim', () => this.providers.backlog.transition(issueId, state));
       this.emitEvent(`${issueId} recovered from a previous run — returned to the queue as ${state}`);
     }
   }
@@ -510,11 +574,11 @@ export class LoopRunner {
         || (item.project && (item.project.platform !== identity.platform || item.project.projectKey !== identity.projectKey))) {
         throw new Error(`backlog ${iid} work item identity does not match ${managed.workItemId}`);
       }
-      const result = await this.opts.executeManagedWorkItem({
+      const result = await this.effect('loop.execute', () => this.opts.executeManagedWorkItem({
         workItemId: managed.workItemId,
         ...(managed.manifestPath ? { manifestPath: managed.manifestPath } : {}),
         template: this.opts.template,
-      });
+      }));
       const elapsed = formatDuration(Date.now() - startedAt);
       if (result.status === 'merge_ready' || result.status === 'done') {
         this.completed++;
@@ -534,13 +598,14 @@ export class LoopRunner {
       const message = (error as Error).message;
       this.failed++;
       this.lastError.set(iid, `execution: ${message}`);
+      if (isEffectAuditError(error)) this.infrastructureError = message;
       this.emitEvent(`${iid} execution failed: ${message}`);
       logger.error({ iid, err: error }, 'execution failed');
     } finally {
       this.inExecution.delete(iid);
       this.inFlight.delete(iid);
       if (this.opts.maxIterations !== undefined && this.completed >= this.opts.maxIterations) {
-        void this.stop();
+        void this.stop().catch(error => logger.error({ error }, 'loop shutdown failed'));
       }
     }
   }
@@ -616,12 +681,7 @@ export class LoopRunner {
     try {
       fs.unlinkSync(this.opts.pidFilePath);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        logger.warn(
-          { err, path: this.opts.pidFilePath },
-          'failed to delete pid file'
-        );
-      }
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
   }
 
@@ -630,7 +690,7 @@ export class LoopRunner {
    * `getStatus()` plus pid and startedAt for human display.
    */
   private writeStatusFile(): void {
-    try {
+    const persist = () => this.effect('loop.status', () => {
       fs.mkdirSync(path.dirname(this.opts.statusFilePath), { recursive: true });
       const status = this.getStatus();
       fs.writeFileSync(
@@ -641,12 +701,13 @@ export class LoopRunner {
           2
         )
       );
-    } catch (err) {
+    });
+    this.statusWrite = (this.statusWrite ?? Promise.resolve()).then(persist).catch(err => {
       logger.warn(
         { err, path: this.opts.statusFilePath },
         'failed to write status file'
       );
-    }
+    });
   }
 }
 

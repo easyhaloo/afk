@@ -35,3 +35,4 @@ for the workflow.
 | [ADR-0035](0035-rework-records-are-revisable.md) | A rework record is correctable | accepted | 2026-11-06 |
 | [ADR-0036](0036-schedule-scope.md) | A schedule is judged against the range it depends on | accepted | 2026-11-06 |
 | [ADR-0038](0038-workspace-resource-reclamation.md) | Workspace resource reclamation | accepted | 2026-11-12 |
+| [ADR-0039](0039-frozen-sandbox-isolation-contract.md) | Frozen sandbox isolation contract | accepted | 2026-12-04 |

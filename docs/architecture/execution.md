@@ -21,6 +21,10 @@ Applications consume shared packages through declared exports. Shared packages m
 
 ## Execution entry points
 
+Top-level help lists core commands by default. `afk --help --advanced` adds
+advanced commands and `afk --help --all` adds internal-tier commands. Each
+registered command remains callable directly.
+
 For session review and distillation into a Skill, workflow, or CLI change, use the current Agent’s [`retro` Skill](plugins.md#agent-learning-workflow). The entries below document CLI execution.
 
 - `afk`: open the interactive TUI.
@@ -109,6 +113,16 @@ Renaming `~/.loop-workspace`, or changing the work-item directory layout, re-key
 Only the first half is recoverable — a manifest records its `workItemId`, so the new key can be recomputed. The second half carries no id inside it, so it cannot be re-keyed without a separate pass over `sessions/*.json` or a declared loss. A layout change is therefore a migration with two mechanisms, not a `mv`. Prefer an explicit design (ADR) over an in-place edit.
 
 ## Managed lifecycle
+
+Desktop uses the selected workspace. `afk run` and `afk execute` use the invocation directory.
+Both use the enclosing Git root when available, then
+resolve named templates from `<project>/.afk/templates/`, then
+`~/.afk/workflows/`, registered plugins, and builtins. An explicit YAML path
+selects that file. The managed checkout has its own execution role and does not
+supply template definitions. Desktop saves its default choice per project in
+`~/.afk/workspaces/<key>/workflow-settings.json`. Projects without a saved choice
+inherit the existing user default. Clearing the project choice uses the standard
+default name `issue-implementation`. Editing a user template in Desktop saves a project copy.
 
 For `afk run`, both execution and learning use the exact template snapshot loaded
 for routing, including across managed request resolution. A learning template

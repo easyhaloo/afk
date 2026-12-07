@@ -28,6 +28,13 @@ describe("workflow graph normalization", () => {
     expect(result.order).toEqual([]);
   });
 
+  it("treats when references as dependencies and detects duplicate IDs", () => {
+    const conditional = { ...step("review"), when: { step: "implement", notEquals: "failed" as const } };
+    expect(normalizeWorkflowSteps([conditional, step("implement")]).order).toEqual(["implement", "review"]);
+    expect(normalizeWorkflowSteps([conditional, step("implement", ["review"])]).diagnostics[0].code).toBe("semantic/cycle");
+    expect(normalizeWorkflowSteps([step("review"), step("review")]).diagnostics[0].code).toBe("semantic/duplicate-step");
+  });
+
   it("produces deterministic layered positions for valid steps", () => {
     const steps = [step("implement"), step("review", ["implement"]), step("publish", ["review"])];
 

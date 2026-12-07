@@ -116,7 +116,8 @@ describe('LoopRunner manifest-bound execution', () => {
     internals.running = true;
     internals.emitEvent = vi.fn();
     await internals.poll();
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
 
     // No manifest was named, so the execution derives one from the work item
     // instead of being handed a path that does not exist.
@@ -151,7 +152,8 @@ describe('LoopRunner manifest-bound execution', () => {
     internals.running = true;
     internals.emitEvent = vi.fn();
     await internals.poll();
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
     expect(backlog.list).toHaveBeenCalledWith({ state: 'ready', executionMode: 'afk' });
     expect(backlog.list).toHaveBeenCalledWith({ state: 'rework', executionMode: 'afk' });
     expect(executeManagedWorkItem).toHaveBeenCalledOnce();
@@ -178,7 +180,8 @@ describe('LoopRunner manifest-bound execution', () => {
 
     await internals.poll();
 
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
     expect(executeManagedWorkItem).toHaveBeenCalledOnce();
   });
 

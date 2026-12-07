@@ -73,8 +73,8 @@ async function qaProcess(fixture: Awaited<ReturnType<typeof setup>>, experienceC
   const providers = { backlog: { get: async () => ({ ...item }), transition: async () => {}, setExecutionMode: async () => {},
       getActiveRework: async () => undefined, createRework: async () => ({ id: 'r1', cycle: 1, attempt: 1 }), resolveRework: async () => {} },
     changes: { findForBacklog: async () => null, create: async () => ({ id: 'pr-42', url: 'https://example.test/pr/42', mergeState: 'mergeable' }),
-      get: async () => ({ id: 'pr-42', state: 'open', sourceBranch: 'qa-42', targetBranch: 'main', mergeState: 'mergeable' }) },
-    branches: { createVerificationWorktree: async () => ({ branchName: 'qa-42', worktreePath: fixture.checkout }),
+      get: async () => ({ id: 'pr-42', state: 'open', sourceBranch: item.branchName, targetBranch: 'main', mergeState: 'mergeable' }) },
+    branches: { createVerificationWorktree: async () => ({ branchName: item.branchName, worktreePath: fixture.checkout }),
       verificationRevision: async () => (await fixture.git.revparse('HEAD')).trim(),
       commit: async () => ({ sha: fixture.revision, skippedBinaryFiles: [] }), mergeFeatureIntoBaseline: async () => ({ merged: true, conflicts: [] }),
       listUnresolvedConflicts: async () => [], push: async () => {}, cleanup: async () => {} } };
@@ -148,7 +148,7 @@ describe('trusted context production integration', () => {
     expect(await fs.readFile(join(fixture.checkout, '.afk/experience-context.md'), 'utf8')).toContain(`experience:${fixture.record.id}`);
     const qa = await qaProcess(fixture, experienceContext, false, { repositories: [repository],
       prepareRepositories: { prepare: async () => ({ repositories: [repository], primary: { repoRoot: fixture.checkout,
-        handle: { path: fixture.checkout } }, release: async () => {}, finish: async () => {} }) },
+        handle: { path: fixture.checkout, branch: repository.workingBranch } }, release: async () => {}, finish: async () => {} }) },
       runtimeManager: { start: async () => {}, heartbeat: async () => {}, finish: async () => {},
         writeDiagnostics: async () => {}, appendActivity: async () => {} } });
     expect(qa.result.success).toBe(true);

@@ -79,11 +79,11 @@ function fixture(workspacePath = worktreePath) {
   const changes = {
     findForBacklog: vi.fn(async (): Promise<ChangeRequest | null> => null),
     create: vi.fn(async ({ sourceBranch, targetBranch }: any) => ({ id: 'pr-60', sourceBranch, targetBranch, url: 'https://example.test/pr/60', mergeState: 'mergeable' })),
-    get: vi.fn(async () => ({ id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main', mergeState: 'mergeable', url: 'https://example.test/pr/60' })),
+    get: vi.fn(async () => ({ id: 'pr-60', state: 'open', sourceBranch: 'afk/backlog-60', targetBranch: 'main', mergeState: 'mergeable', url: 'https://example.test/pr/60' })),
     merge: vi.fn(async () => {}),
   };
   const branches = {
-    createVerificationWorktree: vi.fn(async () => ({ branchName: 'qa-60', worktreePath: workspacePath })),
+    createVerificationWorktree: vi.fn(async () => ({ branchName: 'afk/backlog-60', worktreePath: workspacePath })),
     commit: vi.fn(async () => ({ sha: 'commit-60', skippedBinaryFiles: [] })),
     verificationRevision: vi.fn(async (_path: string, _branch: string, _ownedContextPaths?: readonly string[]) => 'commit-60'),
     mergeFeatureIntoBaseline: vi.fn(async (): Promise<{ merged: boolean; conflicts: string[] }> => ({ merged: true, conflicts: [] })),
@@ -375,20 +375,20 @@ describe('QARunner plugin publication policies', () => {
       await git.add('.gitignore');
       await git.commit('base');
       await git.raw(['branch', '-M', 'main']);
-      await git.checkoutLocalBranch('qa-60');
+      await git.checkoutLocalBranch('afk/backlog-60');
       await simpleGit(remotePath).init(true);
       await git.addRemote('origin', remotePath);
-      await git.push('origin', 'qa-60');
+      await git.push('origin', 'afk/backlog-60');
       await simpleGit().clone(remotePath, publisherPath);
       const publisher = simpleGit(publisherPath);
-      await publisher.checkout('qa-60');
+      await publisher.checkout('afk/backlog-60');
       await publisher.addConfig('user.email', 'test@example.com');
       await publisher.addConfig('user.name', 'Test');
       const advanceRemote = async () => {
         await writeFile(join(publisherPath, 'remote-work.txt'), 'remote work\n');
         await publisher.add('remote-work.txt');
         await publisher.commit('remote work');
-        await publisher.push('origin', 'qa-60');
+        await publisher.push('origin', 'afk/backlog-60');
       };
       if (state === 'before-review' || state === 'diverged') {
         await writeFile(join(repoPath, 'local-work.txt'), 'local work\n');
@@ -399,7 +399,7 @@ describe('QARunner plugin publication policies', () => {
 
       const current = fixture();
       const branches = new GitBranchProvider(repoPath);
-      current.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: repoPath });
+      current.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'afk/backlog-60', worktreePath: repoPath });
       current.providers.branches.commit = vi.fn((path: string, message: string) => branches.commit(path, message));
       current.providers.branches.verificationRevision = vi.fn((path: string, branch: string) => branches.verificationRevision(path, branch));
       current.providers.branches.push = vi.fn((branch: string, path: string, commit?: string) => branches.push(branch, path, commit));
@@ -430,12 +430,12 @@ describe('QARunner plugin publication policies', () => {
       expect(preparePush.mock.invocationCallOrder[0]).toBeLessThan(current.agentProvider.createExecution.mock.invocationCallOrder[0]);
       expect(current.changes.create).toHaveBeenCalledTimes(shouldPublish ? 1 : 0);
       if (state !== 'new-head') expect((await git.revparse(['HEAD'])).trim()).toBe(reviewedHead);
-      const remoteHead = (await simpleGit(remotePath).revparse(['qa-60'])).trim();
+      const remoteHead = (await simpleGit(remotePath).revparse(['afk/backlog-60'])).trim();
       if (shouldPublish) expect(remoteHead).toBe(reviewedHead);
       else if (state === 'ahead' || state === 'diverged') {
         expect(remoteHead).toBe((await publisher.revparse(['HEAD'])).trim());
         expect(remoteHead).not.toBe(reviewedHead);
-        await expect(simpleGit(remotePath).raw(['show', 'qa-60:local-work.txt'])).rejects.toThrow();
+        await expect(simpleGit(remotePath).raw(['show', 'afk/backlog-60:local-work.txt'])).rejects.toThrow();
         expect(result.summary).toMatch(/rejected|failed to push/i);
       } else {
         expect(current.providers.branches.push).not.toHaveBeenCalled();
@@ -456,7 +456,7 @@ describe('QARunner plugin publication policies', () => {
     const onCommit = vi.fn(async () => {});
     const onBeforePublish = vi.fn(async () => {
       expect(preparePush).toHaveBeenCalledOnce();
-      expect(onCommit).toHaveBeenCalledWith('commit-60', 'qa-60');
+      expect(onCommit).toHaveBeenCalledWith('commit-60', 'afk/backlog-60');
       if (policy === 'deny') throw new Error('policy denied');
     });
     const plugins = await policyRuntime({ name: 'prepared-publication', failureMode: 'required', onBeforePublish });
@@ -467,7 +467,7 @@ describe('QARunner plugin publication policies', () => {
       const result = await runner.process('60');
       expect(result.success).toBe(policy === 'allow');
       if (policy !== 'allow') expect(result.summary).toContain(policy === 'deny' ? 'policy denied' : 'preparation failed');
-      expect(preparePush).toHaveBeenCalledWith('qa-60', worktreePath);
+      expect(preparePush).toHaveBeenCalledWith('afk/backlog-60', worktreePath);
       expect(current.agentProvider.createExecution).toHaveBeenCalledTimes(policy === 'prepare-fails' ? 0 : 1);
       if (policy !== 'prepare-fails') {
         expect(preparePush.mock.invocationCallOrder[0]).toBeLessThan(current.agentProvider.createExecution.mock.invocationCallOrder[0]);
@@ -676,7 +676,7 @@ describe('QARunner plugin publication policies', () => {
     Object.assign(current.changes, { refresh });
     if (publication === 'refresh') {
       current.changes.findForBacklog.mockResolvedValue({
-        id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main',
+        id: 'pr-60', state: 'open', sourceBranch: 'afk/backlog-60', targetBranch: 'main',
       } as never);
     }
     const onBeforePublish = vi.fn(async () => {})
@@ -689,7 +689,7 @@ describe('QARunner plugin publication policies', () => {
       });
       expect(await runner.process('60')).toMatchObject({ success: false, summary: expect.stringContaining('publication evidence rejected') });
       expect(onBeforePublish).toHaveBeenCalledTimes(2);
-      expect(current.branches.push).toHaveBeenCalledWith('qa-60', worktreePath, 'commit-60');
+      expect(current.branches.push).toHaveBeenCalledWith('afk/backlog-60', worktreePath, 'commit-60');
       expect(current.changes.create).not.toHaveBeenCalled();
       expect(refresh).not.toHaveBeenCalled();
       expect(current.changes.merge).not.toHaveBeenCalled();
@@ -721,7 +721,7 @@ describe('QARunner plugin publication policies', () => {
       expect(onBeforePublish).toHaveBeenCalledWith(expect.objectContaining({ iid: 60, worktreePath }));
       expect(onInit.mock.invocationCallOrder[0]).toBeLessThan(current.agentProvider.createExecution.mock.invocationCallOrder[0]);
       expect(beforeChange).toHaveBeenCalledWith('publish', expect.objectContaining({ id: backlogId }));
-      expect(onCommit).toHaveBeenCalledWith('commit-60', 'qa-60');
+      expect(onCommit).toHaveBeenCalledWith('commit-60', 'afk/backlog-60');
       expect(onCommit.mock.invocationCallOrder[0]).toBeLessThan(onBeforePublish.mock.invocationCallOrder[0]!);
       expect(onBeforePublish.mock.invocationCallOrder[0]).toBeLessThan(current.branches.push.mock.invocationCallOrder[0]);
       expect(onBeforePublish.mock.invocationCallOrder[1]).toBeLessThan(current.changes.create.mock.invocationCallOrder[0]);
@@ -984,7 +984,7 @@ describe('QARunner execution boundary', () => {
       await mkdir(checkout);
       const git = simpleGit(checkout);
       await git.init();
-      await git.checkoutLocalBranch('qa-60');
+      await git.checkoutLocalBranch('afk/backlog-60');
       await writeFile(join(checkout, '.gitignore'), '/.afk/backlog-context.md\n/.afk/experience-context.md\n');
       await git.add('.gitignore');
       await git.raw(['-c', 'user.name=QA fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'Freeze QA input']);
@@ -1011,8 +1011,8 @@ describe('QARunner execution boundary', () => {
         ...(managed ? {
           repositories: [{ name: 'wiki', checkoutPath: 'wiki', platform: 'github', projectKey: 'acme/wiki', repoRoot: checkout, baseBranch: 'main',
             workingBranch: item.branchName, primary: true }],
-          prepareRepositories: { prepare: vi.fn(async () => ({ repositories: [], primary: { handle: { path: checkout } },
-            release: vi.fn(async () => {}) })) } as any,
+          prepareRepositories: { prepare: vi.fn(async () => ({ repositories: [], primary: { handle: { path: checkout, branch: item.branchName } },
+            finish: vi.fn(async () => {}), release: vi.fn(async () => {}) })) } as any,
         } : {}),
       });
       const runtimeRunId = `qa-60-${Date.now()}-runtime`;
@@ -1041,7 +1041,7 @@ describe('QARunner execution boundary', () => {
       const commits = events.filter(event => event.data.kind === 'commit.recorded');
       if (passed) {
         expect(commits).toHaveLength(1);
-        expect(commits[0]).toMatchObject({ data: { phase: 'qa', commitSha: revision, branch: 'qa-60' } });
+        expect(commits[0]).toMatchObject({ data: { phase: 'qa', commitSha: revision, branch: 'afk/backlog-60' } });
         expect(commits[0].sequence).toBeGreaterThan(target[0].sequence);
         expect(commits[0].sequence).toBeLessThan(events.find(event => event.data.kind === 'qa.passed')!.sequence);
       } else if (verdict !== 'cleanup-failed') expect(commits).toHaveLength(0);
@@ -1069,7 +1069,7 @@ describe('QARunner execution boundary', () => {
     current.providers.backlog.get.mockImplementation(async () => item);
     current.providers.backlog.transition.mockImplementation(async (_id: string, state: string) => { item.state = state; });
     current.providers.backlog.setExecutionMode.mockImplementation(async (_id: string, mode: string) => { item.executionMode = mode; });
-    const change = { ...await current.providers.changes.get(), sourceBranch: `${item.branchName}-qa` };
+    const change = { ...await current.providers.changes.get(), sourceBranch: item.branchName };
     current.providers.branches.createVerificationWorktree.mockResolvedValue({ branchName: change.sourceBranch, worktreePath: root });
     current.providers.changes.get.mockResolvedValue(change);
     const verifyIssueAssociation = vi.fn(async () => {});
@@ -1561,6 +1561,11 @@ describe('QARunner execution boundary', () => {
       failedCriteria: [{ id: 'search-shortcut', expected: '/s enters search', actual: '/ does not enter search' }],
     }));
     expect(f.providers.backlog.transition).not.toHaveBeenCalledWith('60', 'blocked', expect.anything());
+    expect(f.providers.branches.cleanup).toHaveBeenCalledWith(expect.any(String), { preserve: false });
+    const transition = vi.mocked(f.providers.backlog.transition);
+    const rework = transition.mock.calls.findIndex(([, state]: unknown[]) => state === 'rework');
+    expect(rework).toBeGreaterThanOrEqual(0);
+    expect(vi.mocked(f.providers.branches.cleanup).mock.invocationCallOrder[0]).toBeLessThan(transition.mock.invocationCallOrder[rework]!);
     expect(runtime.finish).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
       status: 'blocked', errorSummary: expect.stringContaining('search shortcut failed'),
     }));
@@ -1728,9 +1733,9 @@ describe('QARunner execution boundary', () => {
     expect(result).toMatchObject({ success: true });
     expect(mergeFeatureIntoBaseline).toHaveBeenCalledWith(worktreePath, 'main', 'afk/backlog-60');
     expect(f.providers.branches.commit).not.toHaveBeenCalled();
-    expect(f.providers.branches.push).toHaveBeenCalledWith('qa-60', worktreePath, 'commit-60');
+    expect(f.providers.branches.push).toHaveBeenCalledWith('afk/backlog-60', worktreePath, 'commit-60');
     expect(f.providers.changes.create).toHaveBeenCalledWith(expect.objectContaining({
-      sourceBranch: 'qa-60', targetBranch: 'main', draft: false,
+      sourceBranch: 'afk/backlog-60', targetBranch: 'main', draft: false,
     }));
     expect(f.providers.changes.merge).not.toHaveBeenCalled();
     expect(f.providers.backlog.transition).toHaveBeenCalledWith('60', 'merge_ready', expect.anything());
@@ -1750,7 +1755,7 @@ describe('QARunner execution boundary', () => {
 
     await runner.process('60');
 
-    expect(onCommit).toHaveBeenCalledWith('commit-60', 'qa-60');
+    expect(onCommit).toHaveBeenCalledWith('commit-60', 'afk/backlog-60');
   });
 
   it('resolves a merge conflict in the QA worktree before verifying', async () => {
@@ -1844,7 +1849,7 @@ describe('QARunner execution boundary', () => {
   it('sends a published change request that conflicts back for another round', async () => {
     const f = fixture();
     f.changes.get.mockResolvedValue({
-      id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main',
+      id: 'pr-60', state: 'open', sourceBranch: 'afk/backlog-60', targetBranch: 'main',
       mergeState: 'conflict', url: 'https://example.test/pr/60',
     });
     const runner = new QARunner(f.providers, config, {
@@ -1869,7 +1874,7 @@ describe('QARunner execution boundary', () => {
   it('escalates a change request whose target branch already carries it instead of redoing the work', async () => {
     const f = fixture();
     f.changes.get.mockResolvedValue({
-      id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main',
+      id: 'pr-60', state: 'open', sourceBranch: 'afk/backlog-60', targetBranch: 'main',
       mergeState: 'baseline_advanced', url: 'https://example.test/pr/60',
     });
     const runner = new QARunner(f.providers, config, {
@@ -1896,7 +1901,7 @@ describe('QARunner execution boundary', () => {
 
   it('keeps a change request the platform has not judged yet out of the conflict path', async () => {    const f = fixture();
     f.changes.get.mockResolvedValue({
-      id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main',
+      id: 'pr-60', state: 'open', sourceBranch: 'afk/backlog-60', targetBranch: 'main',
       mergeState: 'unknown', url: 'https://example.test/pr/60',
     });
     const runner = new QARunner(f.providers, config, {
@@ -1921,7 +1926,7 @@ describe('QARunner execution boundary', () => {
   it('hands a conflict that outlived the attempt limit to a person', async () => {
     const f = fixture();
     f.changes.get.mockResolvedValue({
-      id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main',
+      id: 'pr-60', state: 'open', sourceBranch: 'afk/backlog-60', targetBranch: 'main',
       mergeState: 'conflict', url: 'https://example.test/pr/60',
     });
     // The previous round is still open: a conflict means it did not do its
@@ -1958,7 +1963,7 @@ describe('QARunner execution boundary', () => {
     const root = await mkdtemp(join(tmpdir(), 'afk-qa-artifacts-'));
     await mkdir(join(root, '.afk'), { recursive: true });
     await writeFile(join(root, '.afk', 'artifacts.txt'), '/tmp/boot.png\n', 'utf-8');
-    f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: root });
+    f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'afk/backlog-60', worktreePath: root });
     const runner = new QARunner(f.providers, config, {
       sandboxProvider: f.sandboxProvider,
       agentProvider: f.agentProvider,
@@ -2007,7 +2012,7 @@ describe('QARunner execution boundary', () => {
   it('records that a QA run published no artifact manifest', async () => {
     const f = fixture();
     const root = await mkdtemp(join(tmpdir(), 'afk-qa-no-artifacts-'));
-    f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: root });
+    f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'afk/backlog-60', worktreePath: root });
     const appendActivity = vi.fn(async () => ({}));
     const runner = new QARunner(f.providers, config, {
       sandboxProvider: f.sandboxProvider,
@@ -2056,7 +2061,7 @@ describe('QARunner execution boundary', () => {
 
     await runner.process('60');
 
-    expect(onCommit).toHaveBeenCalledWith('commit-60', 'qa-60');
+    expect(onCommit).toHaveBeenCalledWith('commit-60', 'afk/backlog-60');
   });
 
   it.each([false, true])('checks the verified checkout before starting a fresh QA session (moved=%s)', async moved => {
@@ -2132,7 +2137,7 @@ describe('QARunner execution boundary', () => {
       expect(f.agentProvider.createExecution).toHaveBeenCalledOnce();
       const newer = change === 'same' || change === 'dirty checkout' ? inputs : { ...inputs, [change]: 'd'.repeat(40) };
       merge.mockResolvedValue({ merged: true, conflicts: [], inputs: newer });
-      f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'qa-60', worktreePath: fresh });
+      f.branches.createVerificationWorktree.mockResolvedValue({ branchName: 'afk/backlog-60', worktreePath: fresh });
       f.branches.verificationRevision.mockResolvedValue('new-merge-commit');
       const resume = () => new QARunner(f.providers, config, { ...dependencies, contextHighTokens: 50, maxHandoffs: change === 'same' ? 3 : 2 })
         .process('60', { resume: true });
@@ -2296,20 +2301,29 @@ describe('QARunner execution boundary', () => {
     expect(fixtureData.providers.backlog.setExecutionMode).toHaveBeenCalledWith('60', 'hitl');
   });
 
-  it('reuses a matching open change instead of creating a duplicate for an audited attempt', async () => {
-    const fixtureData = fixture();
-    fixtureData.changes.findForBacklog.mockResolvedValue({
-      id: 'pr-60', state: 'open', sourceBranch: 'qa-60', targetBranch: 'main', url: 'https://example.test/pr/60',
-    });
+  it('refreshes the same open change on the backlog branch across rework rounds', async () => {
+    const f = fixture();
+    const item = await f.providers.backlog.get('60');
+    const existing = { ...await f.changes.get(), state: 'open', mergeState: 'mergeable' } satisfies ChangeRequest;
+    const refresh = vi.fn(async () => existing);
+    Object.assign(f.changes, { refresh });
+    f.changes.create.mockResolvedValue(existing);
+    f.changes.findForBacklog.mockResolvedValueOnce(null).mockResolvedValue(existing);
     const afterPublication = vi.fn(async () => {});
-    const runner = new QARunner(fixtureData.providers, config, {
-      sandboxProvider: fixtureData.sandboxProvider, agentProvider: fixtureData.agentProvider,
-      executionMode: 'batch', mergeFeatureIntoBaseline: vi.fn(async () => ({ merged: true, conflicts: [] })),
-      beforeChange: vi.fn(async () => {}), afterPublication,
-    });
-    expect(await runner.process('60')).toMatchObject({ success: true, mrUrl: 'https://example.test/pr/60' });
-    expect(fixtureData.changes.create).not.toHaveBeenCalled();
-    expect(afterPublication).toHaveBeenCalledWith(expect.objectContaining({ id: 'pr-60' }));
+    for (const commit of ['round-1', 'round-2', 'round-3']) {
+      f.branches.verificationRevision.mockResolvedValue(commit);
+      const runner = new QARunner(f.providers, config, {
+        sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider,
+        executionMode: 'batch', mergeFeatureIntoBaseline: vi.fn(async () => ({ merged: true, conflicts: [] })),
+        beforeChange: vi.fn(async () => {}), afterPublication,
+      });
+      expect(await runner.process(item.id)).toMatchObject({ success: true, mrUrl: existing.url });
+      expect(f.branches.push).toHaveBeenLastCalledWith(item.branchName, worktreePath, commit);
+      expect(afterPublication).toHaveBeenLastCalledWith(expect.objectContaining({ id: existing.id }));
+    }
+    expect(f.changes.create).toHaveBeenCalledTimes(1);
+    expect(f.changes.create).toHaveBeenCalledWith(expect.objectContaining({ sourceBranch: item.branchName }));
+    expect(refresh.mock.calls).toEqual(Array.from({ length: 2 }, () => [existing.id, item, expect.any(Object), worktreePath]));
   });
 
   it('publishes an organizational child backlog and waits for a human to merge it', async () => {
@@ -2380,7 +2394,7 @@ describe('QARunner execution boundary', () => {
 });
 
 describe('QARunner workspace independence', () => {
-  it('rebuilds a released workspace before creating the QA worktree and releases it afterwards', async () => {
+  it('rebuilds the released workspace and uses its owned checkout for QA', async () => {
     // implementation releases its checkout on success, so QA must not depend
     // on it: the repository root is gone by the time QA starts.
     const f = fixture();
@@ -2388,17 +2402,11 @@ describe('QARunner workspace independence', () => {
     const release = vi.fn(async () => { order.push('release'); });
     const workspace = {
       repositories: [],
-      primary: { handle: { path: '/rebuilt/repo' } },
+      primary: { handle: { path: worktreePath, branch: 'afk/backlog-60' } },
       finish: vi.fn(async () => {}),
       release,
     };
     const prepareRepositories = { prepare: vi.fn(async () => { order.push('prepare'); return workspace; }) };
-    f.branches.createVerificationWorktree.mockImplementation(async () => {
-      order.push('createVerificationWorktree');
-      return { branchName: 'qa-60', worktreePath: worktreePath };
-    });
-    f.branches.cleanup.mockImplementation(async () => { order.push('cleanup'); });
-
     const runner = new QARunner(f.providers, config, {
       sandboxProvider: f.sandboxProvider,
       agentProvider: f.agentProvider,
@@ -2418,7 +2426,10 @@ describe('QARunner workspace independence', () => {
       '/workspace',
       expect.objectContaining({ claims: expect.arrayContaining([expect.any(String)]), assertClosed: expect.any(Function) }),
     );
-    expect(order).toEqual(['prepare', 'createVerificationWorktree', 'cleanup', 'release']);
+    expect(f.sandboxProvider.create).toHaveBeenCalledWith(expect.objectContaining({ worktreePath, branch: 'afk/backlog-60' }));
+    expect(f.branches.createVerificationWorktree).not.toHaveBeenCalled();
+    expect(f.branches.cleanup).not.toHaveBeenCalled();
+    expect(order).toEqual(['prepare', 'release']);
     expect(workspace.finish).not.toHaveBeenCalled();
   });
 

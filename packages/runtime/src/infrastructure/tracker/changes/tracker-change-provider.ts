@@ -132,38 +132,13 @@ export class TrackerChangeProvider implements ChangeProvider {
    * listing happens to answer in.
    */
   async findForBacklog(backlog: BacklogItem, options: ChangeAssociationOptions = {}): Promise<ChangeRequest | null> {
-    const { scope } = await this.candidatesForBacklog(backlog);
-    return selectChangeAssociation(scope, options);
+    return selectChangeAssociation(await this.listForBacklog(backlog), options);
   }
 
-  /**
-   * Every change request that shares a branch of a backlog item.
-   *
-   * The changes of the branch that carries the item come first; the changes
-   * on the other branch of the item follow, because a person reading a failed
-   * reconciliation has to see them too.
-   */
+  /** Every change request sourced from the backlog branch. */
   async listForBacklog(backlog: BacklogItem): Promise<ChangeRequest[]> {
-    const { scope, others } = await this.candidatesForBacklog(backlog);
-    return [...scope, ...others];
-  }
-
-  /**
-   * The changes that carry the work of a backlog item.
-   *
-   * The verification branch is where the change of an item is published; the
-   * branch of the item itself is the fallback for a change that was published
-   * without one. The changes on the branch that was not taken are kept
-   * apart: they are not the item's change, but they are the alternatives a
-   * person has to know about.
-   */
-  private async candidatesForBacklog(backlog: BacklogItem): Promise<{ scope: ChangeRequest[]; others: ChangeRequest[] }> {
     const changes = await this.tracker.listMRs({ state: 'all' });
-    const { scope, others } = scopeChangeCandidates(changes, backlog.branchName);
-    return {
-      scope: await Promise.all(scope.map(candidate => this.readCandidate(candidate))),
-      others: await Promise.all(others.map(candidate => this.readCandidate(candidate))),
-    };
+    return Promise.all(scopeChangeCandidates(changes, backlog.branchName).map(candidate => this.readCandidate(candidate)));
   }
 
   /**

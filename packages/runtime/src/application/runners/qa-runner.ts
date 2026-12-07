@@ -280,6 +280,7 @@ export class QARunner {
     let standaloneObserver: ReturnType<typeof createPluginRunObserver> | undefined;
     let standaloneStarted = false;
     let processResult: QAProcessResult | undefined;
+    let reworkReason: string | undefined;
     let admitted = false;
     let ownershipAcquired = false;
     let restoreBudgetCheckout: (() => Promise<void>) | undefined;
@@ -381,13 +382,11 @@ export class QARunner {
       });
       controller.signal.throwIfAborted();
       const prepareWorkspace = async () => {
-        workspace = await this.prepareWorkspace(id, leaseScope, runtimeRunId, `${backlog.branchName}-qa`, options);
+        workspace = await this.prepareWorkspace(id, leaseScope, runtimeRunId, backlog.branchName, options);
         if (workspace) leaseScope.registerExternalResource({ finish: async outcome => {
           // Runs while repository ownership is still held, after stopping the agent and sandbox.
-          if (workspace!.publish) {
-            await workspace!.heartbeat?.();
-            await cleanupLifecycle();
-          }
+          await workspace!.heartbeat?.();
+          await cleanupLifecycle();
           await restoreBudgetCheckout?.();
           if (runtimeErrorSummary || outcome.status !== 'success') await workspace!.finish({ status: 'failed' });
           else await workspace!.release();
@@ -434,12 +433,15 @@ export class QARunner {
       stopHeartbeat = () => { heartbeatStopped = true; stopTimer(); };
       await withCancellation(() => effect('qa.lifecycle', () => dispatcher.run('init', { ...lifecycleBase, projectName: undefined })), options);
       const handle = await effect('qa.workspace', async () => {
-        const handle = workspace?.publish
+        if (workspace && workspace.primary.handle.branch !== backlog.branchName) {
+          throw new Error(`Managed QA checkout does not match backlog branch ${backlog.branchName}`);
+        }
+        const handle = workspace
           ? { worktreePath: workspace.primary.handle.path, branchName: workspace.primary.handle.branch }
           : await this.providers.branches.createVerificationWorktree(backlog, baselineBranch);
         worktreePath = handle.worktreePath;
-        if (!workspace?.publish) leaseScope.registerStepHandle({ branch: handle.branchName, path: worktreePath, isNewBranch: true },
-          () => this.providers.branches.cleanup(worktreePath!, { preserve: !!runtimeErrorSummary }));
+        if (!workspace) leaseScope.registerStepHandle({ branch: handle.branchName, path: worktreePath, isNewBranch: true },
+          () => this.providers.branches.cleanup(worktreePath!, { preserve: !!runtimeErrorSummary && reworkReason === undefined }));
         return handle;
       });
       worktreePath = handle.worktreePath;
@@ -772,6 +774,7 @@ export class QARunner {
           }
         },
         () => withCancellation(() => effect('qa.lifecycle', () => dispatcher.run('before-publish', context)), options), options,
+        reason => { reworkReason = reason; },
         change => { publication = change; }, workspace?.publish && (async () => {
           await effect('qa.cleanup', () => leaseScope.stopExecutions());
           await assertVerified();
@@ -821,6 +824,14 @@ export class QARunner {
         leaseScope.cleanupOwnership.assertClosed();
       }));
       if (lifecycleContext && !lifecycleCleanupStarted) await attempt('lifecycle', cleanupLifecycle);
+      if (reworkReason !== undefined && cleanupErrors.length === 0 && !controller.signal.aborted) {
+        // Only make the item runnable after QA releases the shared checkout.
+        const reason = reworkReason;
+        await attempt('rework handoff', async () => {
+          await effect('qa.provider_state', () => this.providers.backlog.setExecutionMode(id, 'afk'));
+          await effect('qa.provider_state', () => this.providers.backlog.transition(id, 'rework', { reason }));
+        });
+      }
       if (cleanupErrors.length) {
         runtimeErrorSummary += `; cleanup ownership unconfirmed for run ${runtimeRunId}, worktree ${worktreePath ?? this.projectRoot}`;
         if (publication) runtimeErrorSummary += `; published change ${publication.id} remains at ${publication.url}`;
@@ -1112,12 +1123,13 @@ export class QARunner {
     assertVerified: () => Promise<void>,
     recordVerifiedCommit: () => Promise<void>,
     beforePublish: () => Promise<void>,
-    options?: ProviderOperationOptions,
+    options: ProviderOperationOptions,
+    queueRework: (reason: string) => void,
     onPublished?: (change: ChangeRequest) => void,
     publishRepository?: () => Promise<void>,
   ): Promise<QAProcessResult> {
     await withCancellation(() => undefined, options);
-    if (signal.result === 'FAIL') return this.routeQARework(effect, backlogId, signal as QAFailure);
+    if (signal.result === 'FAIL') return this.routeQARework(effect, backlogId, signal as QAFailure, queueRework);
 
     try {
       const backlog = await this.providers.backlog.get(backlogId);
@@ -1137,7 +1149,7 @@ export class QARunner {
       // is an optional pre-publish hook, not a gate for the lookup. Without it
       // a standalone `afk qa` re-run would try to create a second MR for the
       // same source branch and the provider would reject it (409).
-      const existing = await this.providers.changes.findForBacklog(backlog, { preferredTargetBranch: targetBranch });
+      const existing = await this.providers.changes.findForBacklog(backlog, { preferredTargetBranch: targetBranch, intent: 'alive' });
       if (existing && (existing.state !== 'open' || existing.sourceBranch !== verificationBranch || existing.targetBranch !== targetBranch)) {
         throw new Error(`existing change request ${existing.id} does not match QA branch and target`);
       }
@@ -1204,6 +1216,7 @@ export class QARunner {
           await this.markBlocked(effect, backlogId, summary);
           return { success: false, summary, failureCode: 'merge_conflict' };
         }
+        queueRework(summary);
         logger.warn({ backlogId, changeId: mr.id, reworkId: rework.id, detail: verdict.detail }, 'published change request conflicts with the target branch');
         return { success: false, rework: true, summary, failureCode: 'merge_conflict' };
       }
@@ -1264,7 +1277,9 @@ export class QARunner {
     }
   }
 
-  private async routeQARework(effect: RunEffect, backlogId: string, signal: QAFailure): Promise<QAProcessResult> {
+  private async routeQARework(
+    effect: RunEffect, backlogId: string, signal: QAFailure, queueRework: (reason: string) => void,
+  ): Promise<QAProcessResult> {
     const active = await this.providers.backlog.getActiveRework(backlogId);
     const limit = this.config.maxQaReworkAttempts;
     const record: NewReworkRecord = {
@@ -1283,8 +1298,7 @@ export class QARunner {
       await this.markBlocked(effect, backlogId, summary);
       return { success: false, summary, failureCode: 'qa_rework', failedCriteria: signal.failedCriteria };
     }
-    await effect('qa.provider_state', () => this.providers.backlog.transition(backlogId, 'rework', { reason: `QA rework ${rework.id}: ${signal.summary}` }));
-    await effect('qa.provider_state', () => this.providers.backlog.setExecutionMode(backlogId, 'afk'));
+    queueRework(`QA rework ${rework.id}: ${signal.summary}`);
     logger.info({ backlogId, reworkId: rework.id, cycle: rework.cycle, attempt: rework.attempt }, 'QA failure persisted rework record');
     return { success: false, rework: true, summary: signal.summary, failureCode: 'qa_rework', failedCriteria: signal.failedCriteria };
   }
@@ -1356,8 +1370,6 @@ export class QARunner {
       logger.warn({ backlogId, error }, 'could not open a conflict rework record');
       return undefined;
     }
-    await effect('qa.provider_state', () => this.providers.backlog.transition(backlogId, 'rework', { reason: summary }));
-    await effect('qa.provider_state', () => this.providers.backlog.setExecutionMode(backlogId, 'afk'));
     return rework;
   }
 

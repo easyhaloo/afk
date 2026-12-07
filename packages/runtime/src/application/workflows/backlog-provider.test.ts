@@ -11,7 +11,7 @@ import type { BacklogClaim, BacklogItem } from '../../domain/backlog/index.js';
 import { planReworkRevision } from '../../domain/backlog/rework-revision.js';
 import type { AgentProvider } from '../../domain/agents/types.js';
 import type { RunObserver } from '../../observability/run-observer.js';
-import { assertWorkspaceOwnershipAvailable, type ExecutionCleanupOwnership } from './resource-scope.js';
+import { RunResourceScope, assertWorkspaceOwnershipAvailable, type ExecutionCleanupOwnership } from './resource-scope.js';
 
 const observer = { record: vi.fn(async () => undefined) } as unknown as RunObserver;
 
@@ -183,7 +183,7 @@ describe('WorkflowRunner backlog provider mode', () => {
     await expect(subject.autoWrapup(42, process.cwd(), 'worker-a', 'main')).resolves.toEqual({ success: true });
     expect(subject.pushBranch).toHaveBeenCalledWith(process.cwd());
     expect(bundle.changes.create).not.toHaveBeenCalled();
-    expect(bundle.backlog.transition).toHaveBeenCalledWith('42', 'verification', undefined);
+    expect(bundle.backlog.transition).not.toHaveBeenCalled();
   });
 
   it('adds structured AC feedback only to a corrective implementation prompt', async () => {
@@ -310,6 +310,40 @@ describe('WorkflowRunner backlog provider mode', () => {
     expect(primarySandbox.close).not.toHaveBeenCalled();
   });
 
+  it('uses the explicit step branch while the backlog branch is checked out', async () => {
+    const subject = runner(providers(vi.fn(async () => null))) as any;
+    const repoRoot = await mkdtemp(join(tmpdir(), 'afk-named-step-'));
+    const scope = new RunResourceScope({ repoRoot, baseBranch: 'main' });
+    try {
+      const git = simpleGit(repoRoot);
+      await git.raw(['init', '-b', 'main']);
+      await git.raw(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'seed']);
+      await git.checkoutLocalBranch(item.branchName);
+      subject.repoRoot = repoRoot;
+      subject.activeBacklog = item;
+      subject.resourceScope = scope;
+      subject.observationContext = { traceId: 'test', runId: 'test', workItemId: item.id, profileId: 'test', attempt: 1,
+        actor: { kind: 'system', id: 'test' } };
+      subject.sandboxProvider = { create: vi.fn(async () => ({ close: async () => {} })) };
+      subject.heartbeatRuntime = vi.fn(async () => {});
+      subject.runPhase = vi.fn(async () => ({ completed: true }));
+
+      const step = await subject.runStep({ id: 'plan', prompt: 'Plan', branch: { type: 'named', branch: 'plan-step' } }, {
+        iid: 42, session: 'plan', primaryWtPath: repoRoot, primaryBranch: item.branchName, baseBranch: 'main',
+        hardTimeoutMs: 1_000, completionTimeoutMs: 1_000, contextHighTokens: 1_000, budget: {}, executionMode: 'batch',
+      }, {});
+
+      expect(step).toMatchObject({ status: 'completed', branch: 'plan-step' });
+      await expect(simpleGit(step.worktreePath).revparse(['--abbrev-ref', 'HEAD'])).resolves.toBe('plan-step');
+      await expect(git.revparse(['--abbrev-ref', 'HEAD'])).resolves.toBe(item.branchName);
+      await scope.finish({ status: 'success' });
+      expect((await git.branchLocal()).all).not.toContain('plan-step');
+    } finally {
+      await scope.finish({ status: 'failed' });
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it('retries a diagnosable AC failure in the same implementation branch', async () => {
     const bundle = providers(vi.fn(async () => null));
     const subject = runner(bundle) as any;
@@ -353,18 +387,46 @@ describe('WorkflowRunner backlog provider mode', () => {
     expect(subject.runStep).not.toHaveBeenCalled();
   });
 
-  it('claims backlog before execution and transitions a successful run to verification', async () => {
+  it('keeps implementation in progress until the runner has released its resources', async () => {
     const { claim: backlogClaim, release } = claimed();
     const claim = vi.fn(async () => backlogClaim);
     const bundle = providers(claim);
     const subject = runner(bundle) as any;
     subject.runBody = vi.fn(async () => ({ success: true, url: 'https://change/1' }));
 
-    await expect(subject.run({ iid: 42, backlogId: '42', session: 'worker-a', targetBranch: 'main', baseBranch: 'main' })).resolves.toMatchObject({ success: true });
+    const releasing = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    vi.mocked(release).mockImplementationOnce(async () => {
+      releasing.resolve();
+      await released.promise;
+    });
+    const running = subject.run({ iid: 42, backlogId: '42', session: 'worker-a', targetBranch: 'main', baseBranch: 'main' });
+    try {
+      await Promise.race([releasing.promise, running]);
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(bundle.backlog.transition).not.toHaveBeenCalledWith('42', 'verification', undefined);
+    } finally {
+      released.resolve();
+      await running;
+    }
+    await expect(running).resolves.toMatchObject({ success: true });
     expect(claim).toHaveBeenCalledWith('42', 'worker-a');
     expect(bundle.backlog.transition).toHaveBeenCalledWith('42', 'verification', undefined);
     expect(subject.activeBacklog).toBe(item);
     expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks the backlog if the post-cleanup QA handoff fails', async () => {
+    const { claim, release } = claimed();
+    const bundle = providers(vi.fn(async () => claim));
+    const subject = runner(bundle) as any;
+    subject.runBody = vi.fn(async () => ({ success: true }));
+    const error = new Error('verification transition failed');
+    bundle.backlog.transition.mockRejectedValueOnce(error);
+
+    await expect(subject.run({ iid: 42, backlogId: '42', session: 'worker-a', targetBranch: 'main', baseBranch: 'main' })).rejects.toBe(error);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(bundle.backlog.transition).toHaveBeenLastCalledWith('42', 'blocked', { reason: 'workflow crashed: verification transition failed' });
   });
 
   it('commits the agent work before the branch is published', async () => {

@@ -156,6 +156,11 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await openLibrary(page);
     await page.getByRole("button", { name: "新建模板" }).click();
     const designer = page.getByRole("region", { name: "模板设计器" });
+    const recommendedRole = designer.getByRole("combobox", { name: "推荐角色", exact: true });
+    await expect(recommendedRole.locator("option:enabled")).toHaveText(["agent", "implementer", "verifier", "reviewer", "planner"]);
+    await recommendedRole.selectOption("planner");
+    await expect(designer.getByLabel("角色", { exact: true })).toHaveValue("planner");
+    await designer.getByLabel("角色", { exact: true }).fill("security-auditor");
     await designer.getByLabel("模板 ID").fill("sequential-review");
     await designer.getByRole("textbox", { name: "Prompt", exact: true }).fill("Implement the next work item.");
     await designer.getByRole("button", { name: "保存模板" }).click();
@@ -169,6 +174,136 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await openLibrary(page);
     await page.getByRole("article", { name: "created-in-designer" }).getByRole("button", { name: "编辑" }).click();
     await expect(designer.getByRole("textbox", { name: "Prompt", exact: true })).toHaveValue("Implement the next work item.");
+    await expect(designer.getByLabel("角色", { exact: true })).toHaveValue("security-auditor");
+  });
+
+  test("filters copied templates by category and persists variables inserted at the Prompt selection", async ({ page }) => {
+    await openLibrary(page);
+    await page.getByRole("radio", { name: "实现", exact: true }).click();
+    const builtin = page.getByRole("article", { name: "Issue 实现", exact: true });
+    await builtin.getByRole("button", { name: "预览" }).click();
+    const designer = page.getByRole("region", { name: "模板设计器" });
+    const variable = designer.getByRole("button", { name: "{iid}", exact: true });
+    await expect(variable).toBeDisabled();
+    const metadata = designer.getByRole("group", { name: "模板元数据" });
+    await expect(metadata.getByLabel("分类")).toBeDisabled();
+    await expect(metadata.getByLabel("适用场景")).toBeDisabled();
+    await expect(metadata.getByLabel("新变量名")).toHaveCount(0);
+    await expect(metadata.getByRole("button", { name: "移除变量 iid" })).toHaveCount(0);
+    await designer.getByRole("button", { name: "复制为项目模板" }).click();
+    await expect(designer.getByRole("heading", { name: "issue-implementation-copy" })).toBeVisible();
+    const prompt = designer.getByRole("textbox", { name: "Prompt", exact: true });
+    await prompt.fill("Issue TARGET is ready");
+    await prompt.evaluate((textarea: HTMLTextAreaElement) => textarea.setSelectionRange(6, 12));
+    await variable.click();
+    await expect(prompt).toHaveValue("Issue {iid} is ready");
+    await expect(prompt).toBeFocused();
+    await prompt.press("!");
+    await expect(prompt).toHaveValue("Issue {iid}! is ready");
+    await designer.getByLabel("并行分组标签").fill("implementation-lane");
+    const save = designer.getByRole("button", { name: "保存模板" });
+    await save.click();
+    await expect(save).toBeDisabled();
+    const definition = await page.evaluate(async () => {
+      const snapshot = await window.afkDesktop.snapshot("");
+      return snapshot.workflowTemplates.find(template => template.id === "issue-implementation-copy")?.definition;
+    });
+    expect(definition).toMatchObject({ category: "implementation", useCase: expect.any(String), variables: ["iid"] });
+    expect(definition?.steps[0]).toMatchObject({ prompt: "Issue {iid}! is ready", parallel: "implementation-lane" });
+
+    await page.getByRole("radio", { name: "模板库", exact: true }).click();
+    const copy = page.getByRole("article", { name: "issue-implementation-copy" });
+    await page.getByRole("radio", { name: "实现", exact: true }).click();
+    await expect(copy).toBeVisible();
+    await page.getByRole("radio", { name: "自定义", exact: true }).click();
+    await expect(copy).toHaveCount(0);
+  });
+
+  test("edits project metadata, rejects invalid values and reloads persisted metadata", async ({ page }) => {
+    const id = "metadata-editor";
+    const file = await openProjectGraph(page, id, [
+      { id: "prepare", kind: "agent", role: "planner", dependsOn: [] },
+      { id: "review", kind: "agent", role: "reviewer", dependsOn: ["prepare"] },
+    ]);
+    await graphNode(page, "review").click();
+    const inspector = page.locator(".workflow-studio-inspector");
+    await inspector.getByRole("button", { name: "编辑步骤表单" }).click();
+    const designer = page.getByRole("region", { name: "模板设计器" });
+    await expect(designer.getByRole("group", { name: "步骤 review" })).toBeVisible();
+
+    const metadata = designer.getByRole("group", { name: "模板元数据" });
+    const input = metadata.getByLabel("新变量名");
+    const add = metadata.getByRole("button", { name: "添加变量" });
+    const save = designer.getByRole("button", { name: "保存模板" });
+    const original = await readFile(file);
+    await metadata.getByLabel("分类").selectOption("review");
+    await metadata.getByLabel("适用场景").fill("审查发布候选版本");
+    await input.fill("{release}");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(add).toBeDisabled();
+    await expect(save).toBeDisabled();
+    expect(await readFile(file)).toEqual(original);
+
+    await input.fill("release");
+    await expect(save).toBeDisabled();
+    await input.press("Enter");
+    await input.fill("release");
+    await expect(metadata.getByText("该变量已声明。")).toBeVisible();
+    await expect(save).toBeDisabled();
+    await input.fill("temporary");
+    await add.click();
+    await metadata.getByRole("button", { name: "移除变量 temporary" }).click();
+    await expect(designer.getByRole("button", { name: "{release}", exact: true })).toBeEnabled();
+    await save.click();
+    await expect(save).toBeDisabled();
+    const saved = await readFile(file);
+    expect(load(saved.toString())).toMatchObject({ category: "review", useCase: "审查发布候选版本", variables: ["release"] });
+
+    const schemaError = await page.evaluate(async templateId => {
+      const api = window.afkDesktop;
+      const snapshot = await api.snapshot("");
+      const definition = snapshot.workflowTemplates.find(template => template.id === templateId)!.definition;
+      try {
+        await api.updateTemplate({ workspace: snapshot.workspace.root, templateId, definition: { ...definition, category: "unsupported" as never } });
+      } catch (error) { return (error as Error).message; }
+    }, id);
+    expect(schemaError).toContain("category");
+    expect(await readFile(file)).toEqual(saved);
+
+    await page.reload();
+    await openLibrary(page);
+    await page.getByRole("radio", { name: "审查", exact: true }).click();
+    await page.getByRole("article", { name: id }).getByRole("button", { name: "编辑" }).click();
+    await expect(metadata.getByLabel("分类")).toHaveValue("review");
+    await expect(metadata.getByLabel("适用场景")).toHaveValue("审查发布候选版本");
+    await expect(metadata.getByRole("button", { name: "移除变量 release" })).toBeVisible();
+  });
+
+  test("adds Agent, system action and conditional steps through the form", async ({ page }) => {
+    await openLibrary(page);
+    await page.getByRole("button", { name: "新建模板" }).click();
+    const designer = page.getByRole("region", { name: "模板设计器" });
+    await designer.getByLabel("模板 ID").fill("typed-steps");
+    const prompt = designer.getByRole("textbox", { name: "Prompt", exact: true });
+    await prompt.fill("Prepare the change.");
+    const add = designer.getByRole("combobox", { name: "添加步骤", exact: true });
+    await add.selectOption("agent");
+    await prompt.fill("Check the work.");
+    await add.selectOption("conditional");
+    await expect(designer.getByRole("combobox", { name: "条件来源步骤", exact: true })).toHaveValue("step-2");
+    await prompt.fill("Continue after the check.");
+    await add.selectOption("queue-qa");
+    await expect(designer.getByLabel("系统动作")).toHaveValue("queue-qa");
+    await designer.getByLabel("添加依赖").selectOption("step-3");
+    await designer.getByRole("button", { name: "保存模板" }).click();
+    await expect(designer.getByRole("heading", { name: "typed-steps" })).toBeVisible();
+    const steps = await page.evaluate(async () => (await window.afkDesktop.snapshot("")).workflowTemplates
+      .find(template => template.id === "typed-steps")?.definition.steps);
+    expect(steps?.slice(1)).toMatchObject([
+      { id: "step-2", role: "agent", prompt: "Check the work." },
+      { id: "step-3", when: { step: "step-2", equals: "completed" } },
+      { id: "step-4", kind: "system", action: "queue-qa", dependsOn: ["step-3"] },
+    ]);
   });
 
   test("copies a built-in, edits real steps, and saves run settings without rewriting its YAML", async ({ page }) => {
@@ -187,7 +322,7 @@ test.describe("Workflow CRUD and graph evidence", () => {
     await expect(designer.getByLabel("添加依赖").locator("option")).toHaveText(["选择前置步骤"]);
     await designer.getByRole("button", { name: "fix", exact: true }).click();
     await designer.getByRole("textbox", { name: "Prompt", exact: true }).fill("Repair the implementation with a regression test.");
-    await designer.getByRole("combobox", { name: "角色", exact: true }).selectOption("verifier");
+    await designer.getByRole("combobox", { name: "推荐角色", exact: true }).selectOption("verifier");
     await designer.getByLabel("添加依赖").selectOption("implement");
     await designer.getByRole("combobox", { name: "条件来源步骤", exact: true }).selectOption("implement");
     await designer.getByRole("combobox", { name: "状态等于", exact: true }).selectOption("completed");

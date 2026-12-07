@@ -15,10 +15,51 @@ import {
   _resetTemplateRegistry,
 } from './registry.js';
 import { builtinTemplates } from './builtin.js';
-import type { WorkflowTemplate, StepResult, WhenClause } from './types.js';
+import { WorkflowTemplateSchema, type WorkflowTemplate, type StepResult, type WhenClause } from './types.js';
+
+describe('Built-in template metadata', () => {
+  it.each(builtinTemplates())('declares all prompt variables in $name', template => {
+    const parsed = WorkflowTemplateSchema.parse(template);
+    expect(parsed.category).toBeDefined();
+    expect(parsed.useCase).toMatch(/\S/);
+    const variables = new Set(template.steps.flatMap(({ prompt }) => {
+      // Built-ins use inline prompts, so all their placeholder text lives here.
+      if (prompt === undefined) return [];
+      if (typeof prompt !== 'string') throw new Error('Read the built-in prompt file before checking its variables');
+      return Array.from(prompt.matchAll(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g), match => match[1]);
+    }));
+    expect(parsed.variables?.slice().sort()).toEqual([...variables].sort());
+  });
+
+  it.each(builtinTemplates())('keeps each parallel group of $name in one execution layer', template => {
+    const layers = new Map<string, number>();
+    for (const { level, steps } of resolveExecutionPlan(template).groups) {
+      for (const { parallel } of steps) {
+        if (parallel === undefined) continue;
+        if (layers.has(parallel)) expect(level, `parallel group ${parallel}`).toBe(layers.get(parallel));
+        layers.set(parallel, level);
+      }
+    }
+  });
+});
 
 describe('Template schema — validation', () => {
   const loader = new TemplateLoader();
+
+  it('still loads legacy YAML with a custom role and no metadata', () => {
+    const template = loader.parseAndValidate(`
+name: legacy
+version: 1
+steps:
+  - id: scan
+    role: security-auditor
+    prompt: Check the changes.
+`, 'legacy');
+    expect(template.steps[0].role).toBe('security-auditor');
+    expect(template.category).toBeUndefined();
+    expect(template.useCase).toBeUndefined();
+    expect(template.variables).toBeUndefined();
+  });
 
   it('rejects templates with no steps', () => {
     expect(() => loader.parseAndValidate(`

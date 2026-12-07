@@ -1,14 +1,15 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Plus, X } from "lucide-react";
+import { BUILTIN_SYSTEM_ACTIONS } from "@afk/workflow-graph/template/compiler";
+import { WorkflowTemplateSchema, type Step, type WorkflowTemplate } from "@afk/workflow-graph/template/types";
 import type { WorkflowTemplateSummary } from "../../../shared/ipc-contract.js";
 import { inspectWorkflowDraft, replaceStepReferences, summarizeWorkflowStep, workflowDependencies } from "../../../shared/workflow-steps.js";
 import { SshConfirmDialog } from "../ssh/SshConfirmDialog.js";
 import { WorkflowGraphPreview } from "./WorkflowGraphPreview.js";
 
-type WorkflowTemplate = WorkflowTemplateSummary["definition"];
-type Step = WorkflowTemplate["steps"][number];
-
 const roles = ["agent", "implementer", "verifier", "reviewer", "planner"];
 const statuses = ["completed", "failed", "aborted", "timed_out"] as const;
+const categories = WorkflowTemplateSchema.innerType().shape.category.unwrap().options;
 
 function availableDependencies(steps: Step[], stepId: string) {
   const downstream = new Set([stepId]);
@@ -31,7 +32,20 @@ function availableDependencies(steps: Step[], stepId: string) {
   return steps.filter(step => !downstream.has(step.id));
 }
 
-function StepFields({ step, steps, onChange }: { step: Step; steps: Step[]; onChange: (patch: Partial<Step>) => void }) {
+function StepFields({ step, steps, variables, onChange }: {
+  step: Step;
+  steps: Step[];
+  variables?: readonly string[];
+  onChange: (patch: Partial<Step>) => void;
+}) {
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const insertVariable = (variable: string) => {
+    const prompt = promptRef.current;
+    if (!prompt) return;
+    prompt.setRangeText(`{${variable}}`, prompt.selectionStart, prompt.selectionEnd, "end");
+    onChange({ prompt: prompt.value });
+    prompt.focus();
+  };
   const options = availableDependencies(steps, step.id);
   const allowed = new Set(options.map(item => item.id));
   const dependencies = step.dependsOn ?? [];
@@ -42,13 +56,24 @@ function StepFields({ step, steps, onChange }: { step: Step; steps: Step[]; onCh
   };
   return <div className="workflow-form-fields">
     {step.kind === "system" ? <label className="workflow-field"><span>系统动作</span><input readOnly value={step.action ?? ""} /></label> : <>
-      <label className="workflow-field"><span>角色</span><select value={step.role ?? ""} onChange={event => onChange({ role: event.target.value })}>
-        {step.role && !roles.includes(step.role) ? <option value={step.role}>{step.role}</option> : null}
-        {roles.map(role => <option key={role}>{role}</option>)}
+      <label className="workflow-field"><span>推荐角色</span><select aria-label="推荐角色" value={roles.includes(step.role ?? "") ? step.role : ""} onChange={event => {
+        if (event.target.value) onChange({ role: event.target.value });
+      }}>
+        <option value="" disabled>选择推荐角色</option>
+        {roles.map(role => <option key={role} value={role}>{role}</option>)}
       </select></label>
+      <label className="workflow-field"><span>角色</span><input value={step.role ?? ""} onChange={event => onChange({ role: event.target.value })} /></label>
       {filePrompt ? <label className="workflow-field"><span>Prompt 文件路径</span><input value={step.prompt && typeof step.prompt === "object" ? step.prompt.file : ""} onChange={event => onChange({ prompt: { file: event.target.value } })} /></label>
-        : <label className="workflow-field"><span>Prompt</span><textarea rows={7} value={typeof step.prompt === "string" ? step.prompt : ""} onChange={event => onChange({ prompt: event.target.value })} /></label>}
+        : <>
+          <label className="workflow-field"><span>Prompt</span><textarea ref={promptRef} rows={7} value={typeof step.prompt === "string" ? step.prompt : ""} onChange={event => onChange({ prompt: event.target.value })} /></label>
+          {variables?.length ? <div className="workflow-field" role="group" aria-label="插入 Prompt 变量">
+            <span>插入变量</span>
+            <div className="workflow-dependency-list">{[...new Set(variables)].map(variable =>
+              <button type="button" className="workflow-reset" key={variable} onClick={() => insertVariable(variable)}>{`{${variable}}`}</button>)}</div>
+          </div> : null}
+        </>}
     </>}
+    <label className="workflow-field"><span>并行分组标签</span><input value={step.parallel ?? ""} onChange={event => onChange({ parallel: event.target.value || undefined })} /></label>
     <div className="workflow-field">
       <span>前置依赖</span>
       {dependencies.length ? <div className="workflow-dependency-list">{dependencies.map(id => <button type="button" className="workflow-dependency-chip" key={id} aria-label={`移除依赖 ${id}`} onClick={() => onChange({ dependsOn: dependencies.filter(item => item !== id) })}>{id} ×</button>)}</div> : null}
@@ -108,8 +133,14 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
   const [selectedId, setSelectedId] = useState<string | undefined>(draft.steps[0]?.id);
   const [showGraph, setShowGraph] = useState(false);
   const [error, setError] = useState("");
+  const [variableInput, setVariableInput] = useState("");
+  const variable = variableInput.trim();
+  const variables = draft.variables ?? [];
+  const variableIssue = !variable ? undefined : variables.includes(variable) ? "该变量已声明。"
+    : !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(variable) ? "变量名须以英文字母或下划线开头，且只包含英文字母、数字和下划线。"
+    : undefined;
   const readOnly = template?.source === "builtin" || template?.source === "user";
-  const dirty = !readOnly && (!template || JSON.stringify(draft) !== JSON.stringify(template.definition));
+  const dirty = !readOnly && (Boolean(variable) || !template || JSON.stringify(draft) !== JSON.stringify(template.definition));
   useLayoutEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const step = draft.steps.find(item => item.id === selectedId) ?? draft.steps[0];
   const inspection = useMemo(() => inspectWorkflowDraft(draft), [draft]);
@@ -123,15 +154,19 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
     setError("");
     setFailedAction(undefined);
   };
-  const addStep = () => {
+  const addStep = (type: string) => {
+    if (!type) return;
     let index = draft.steps.length + 1;
     while (draft.steps.some(item => item.id === `step-${index}`)) index++;
     const id = `step-${index}`;
-    patch({ steps: [...draft.steps, { id, role: "agent", prompt: "" }] });
+    const action = BUILTIN_SYSTEM_ACTIONS.find(action => action === type);
+    const added: Step = action ? { id, kind: "system", action } : { id, role: "agent", prompt: "" };
+    if (type === "conditional" && step) added.when = { step: step.id, equals: "completed" };
+    patch({ steps: [...draft.steps, added] });
     setSelectedId(id);
   };
   const save = async () => {
-    if (!dirty || saving || inspection.diagnostics.length) return;
+    if (!dirty || saving || variable || inspection.diagnostics.length) return;
     onSaving(true);
     setError("");
     try {
@@ -160,15 +195,17 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
         {dirty && <span className="workflow-dirty">未保存</span>}
         <button className="workflow-reset" disabled={saving} onClick={() => setShowGraph(value => !value)}>{showGraph ? "返回步骤表单" : "查看依赖图"}</button>
         {readOnly ? <button className="workflow-save" disabled={saving} onClick={() => onCopy(template)}>复制为项目模板</button>
-          : <button className="workflow-save" disabled={!dirty || saving || inspection.diagnostics.length > 0} onClick={() => void save()}>{saving ? "保存中…" : "保存模板"}</button>}
+          : <button className="workflow-save" disabled={!dirty || saving || Boolean(variable) || inspection.diagnostics.length > 0} onClick={() => void save()}>{saving ? "保存中…" : "保存模板"}</button>}
       </div>
     </header>
     {error && <p className="workflow-entry-error" role="alert">{error}</p>}
+    {showGraph && variable && <p className="workflow-entry-error">请返回步骤表单，添加或清空待输入的变量后再保存。</p>}
     {dirty && templateIssues.length > 0 && <ul className="workflow-node-issues" aria-label="模板校验问题">
       {templateIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}
     </ul>}
     {showGraph ? <WorkflowGraphPreview name={draft.name} graph={graph} editor={readOnly || saving ? undefined : {
       stepControls,
+      editStep: (id) => { setSelectedId(id); setShowGraph(false); },
       connect: (from, to) => {
         setSelectedId(to);
         patch({ steps: draft.steps.map(item => item.id === to && !item.dependsOn?.includes(from)
@@ -182,14 +219,52 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
         <label className="workflow-field"><span>模板 ID</span><input value={template?.id ?? draft.name} readOnly={Boolean(template)} placeholder="my-project-workflow" onChange={event => patch({ name: event.target.value })} /></label>
         <label className="workflow-field"><span>说明</span><input value={draft.description ?? ""} onChange={event => patch({ description: event.target.value })} /></label>
       </fieldset>
+      <fieldset disabled={saving || readOnly} className="workflow-form-fields">
+        <legend>模板元数据</legend>
+        <label className="workflow-field"><span>分类</span><select value={draft.category ?? ""} onChange={event => patch({ category: categories.find(category => category === event.target.value) })}>
+          <option value="">未分类</option>
+          {categories.map(category => <option key={category}>{category}</option>)}
+        </select></label>
+        <label className="workflow-field"><span>适用场景</span><input value={draft.useCase ?? ""} onChange={event => patch({ useCase: event.target.value || undefined })} /></label>
+        <div className="workflow-field" role="group" aria-label="变量声明">
+          <span>变量声明</span>
+          <div className="workflow-dependency-list">
+            {variables.map((name, index) => <span className="workflow-dependency-chip" key={index}>{`{${name}}`}
+              {!readOnly && <button type="button" className="workflow-reset" aria-label={`移除变量 ${name}`} onClick={() => patch({ variables: variables.filter((_, position) => position !== index) })}><X size={12} /></button>}
+            </span>)}
+            {variables.length === 0 && <small>未声明变量</small>}
+          </div>
+        </div>
+        {!readOnly && <form className="workflow-field" onSubmit={event => {
+          event.preventDefault();
+          if (!variable || variableIssue || saving) return;
+          patch({ variables: [...variables, variable] });
+          setVariableInput("");
+        }}>
+          <label className="workflow-field"><span>新变量名</span><input value={variableInput} onChange={event => setVariableInput(event.target.value)}
+            aria-invalid={Boolean(variableIssue)} aria-describedby={variable ? "workflow-variable-hint" : undefined} /></label>
+          {variable && <small id="workflow-variable-hint">{variableIssue ?? "添加或清空此变量名后即可保存。"}</small>}
+          <div className="workflow-entry-actions"><button type="submit" className="workflow-reset" aria-label="添加变量" disabled={!variable || Boolean(variableIssue)}><Plus size={14} /></button></div>
+        </form>}
+      </fieldset>
       <div className="workflow-designer-steps">
         <div className="workflow-step-list">
           <h2>步骤</h2>
           {draft.steps.map(item => <button type="button" className="workflow-reset" aria-pressed={step?.id === item.id} key={item.id} onClick={() => setSelectedId(item.id)}>{item.id}</button>)}
-          {!readOnly ? <button className="workflow-reset" type="button" disabled={saving} onClick={addStep}>添加步骤</button> : null}
+          {!readOnly && <label className="workflow-field">
+            <span>添加步骤</span>
+            <select value="" disabled={saving} onChange={event => addStep(event.target.value)}>
+              <option value="">选择步骤类型</option>
+              <option value="agent">Agent 步骤</option>
+              <optgroup label="系统动作">
+                {BUILTIN_SYSTEM_ACTIONS.map(action => <option key={action} value={action}>{action}</option>)}
+              </optgroup>
+              <option value="conditional" disabled={!step}>条件分支步骤</option>
+            </select>
+          </label>}
         </div>
         {step && <fieldset className="workflow-step-form" disabled={saving || readOnly} aria-label={`步骤 ${step.id}`}>
-          <StepFields step={step} steps={draft.steps} onChange={changes => patch({ steps: draft.steps.map(item => item.id === step.id ? { ...item, ...changes } : item) })} />
+          <StepFields step={step} steps={draft.steps} variables={draft.variables} onChange={changes => patch({ steps: draft.steps.map(item => item.id === step.id ? { ...item, ...changes } : item) })} />
           {graph.diagnostics.filter(issue => issue.stepId === step.id).map((issue, index) => <p className="workflow-node-issues" key={index}>{issue.message}</p>)}
           {!readOnly && stepControls(step.id)}
         </fieldset>}

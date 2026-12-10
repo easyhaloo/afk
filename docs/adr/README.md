@@ -6,6 +6,8 @@ for the workflow.
 
 ## Index
 
+> **Historical numbering note:** `0029` ([`0029-worktree-claim-lifetime.md`](0029-worktree-claim-lifetime.md), [`0029-jumpserver-assets-through-jms.md`](0029-jumpserver-assets-through-jms.md)) and `0030` ([`0030-host-capability-plugin.md`](0030-host-capability-plugin.md), [`0030-afk-worktrees-are-invisible.md`](0030-afk-worktrees-are-invisible.md)) historically have two accepted ADR files each. All four files are kept in place to preserve existing cross-links.
+
 | Number | Title | Status | Date |
 |--------|-------|--------|------|
 | [ADR-0001-desktop](0001-desktop-deferred-and-declined-refactors.md) | Desktop 端延后与拒绝的重构 | accepted | 2026-09-21 |
@@ -24,7 +26,7 @@ for the workflow.
 | [ADR-0024](0024-prd-baseline-branches.md) | PRD baseline branches | accepted | 2026-11-05 |
 | [ADR-0027](0027-scheduler-timer-re-evaluation-and-wait-reasons.md) | The scheduler re-evaluates on a timer, and says why it waits | accepted | 2026-11-05 |
 | [ADR-0030](0030-host-capability-plugin.md) | Shared host and capability plugins | accepted | 2026-11-06 |
-| [ADR-0037](0028-rework-attempt-budget-per-cycle.md) | The QA rework budget belongs to a cycle, not to the item's life | accepted | 2026-11-05 |
+| [ADR-0028](0028-rework-attempt-budget-per-cycle.md) | The QA rework budget belongs to a cycle, not to the item's life | accepted | 2026-11-05 |
 | [ADR-0029](0029-worktree-claim-lifetime.md) | A worktree claim belongs to the attempt that took it | accepted | 2026-11-05 |
 | [ADR-0030](0030-afk-worktrees-are-invisible.md) | AFK's own worktrees are invisible to the user's repository | accepted | 2026-11-05 |
 | [ADR-0029](0029-jumpserver-assets-through-jms.md) | JumpServer assets are opened through the jms CLI | accepted | 2026-11-05 |
@@ -35,3 +37,8 @@ for the workflow.
 | [ADR-0035](0035-rework-records-are-revisable.md) | A rework record is correctable | accepted | 2026-11-06 |
 | [ADR-0036](0036-schedule-scope.md) | A schedule is judged against the range it depends on | accepted | 2026-11-06 |
 | [ADR-0038](0038-workspace-resource-reclamation.md) | Workspace resource reclamation | accepted | 2026-11-12 |
+| [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md) | PRD stateful aggregate and slice integration lifecycle | proposed | 2026-12-10 |
+| [ADR-0040](0040-prd-authorization-and-baseline-auto-merge.md) | PRD authorization and baseline auto-merge | proposed | 2026-12-10 |
+| [ADR-0041](0041-prd-entry-contract-and-slice-dor.md) | PRD entry contract and slice Definition of Ready | proposed | 2026-12-10 |
+| [ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md) | Dual-mode E2E verification and composable build/deployment providers | proposed | 2026-12-10 |
+| [ADR-0043](0043-shared-staging-environment-leases.md) | Shared staging environment leases, interference detection, and integration restoration | proposed | 2026-12-10 |

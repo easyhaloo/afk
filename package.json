@@ -17,6 +17,7 @@
     "application:build": "pnpm --filter @afk/application build",
     "application:test": "pnpm --filter @afk/application test",
     "docs:check": "node scripts/check-doc-links.mjs",
+    "docs:check:commands": "node scripts/check-skill-commands.mjs",
     "dev": "pnpm --filter afk dev",
     "pretest": "npm run build",
     "test": "node --test scripts/learning-benefit-report.test.mjs && pnpm -r --filter \"!afk-control-electron\" test && vitest run",

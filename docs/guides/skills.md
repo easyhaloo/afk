@@ -697,64 +697,64 @@ tests/api-workflow/
 
 ### 11. afk-to-prd
 
-**Purpose:** Synthesize requirements alignment records into a publishable PRD (Product Requirements Document)
+**Purpose:** Clarify and confirm product requirements, then create, review, revise, validate, and publish a concise AI-ready PRD containing confirmed product decisions only
 
 **Triggering Scenarios:**
-- Requirements interview/alignment completed, sufficient alignment records exist
-- Need structured PRD for release and subsequent breakdown
+- Requirements interview/alignment is complete and a confirmed, formal PRD is needed
+- An existing PRD needs formal Review or Revise against explicit feedback
 
 **Workflow:**
-1. **Verify Alignment Records** — Optional: read code to verify bounded contexts and architecture decisions
-2. **Draft PRD** — Use `references/prd-template.md` template, includes: Problem Statement, Users & Jobs, Bounded Contexts, User Stories, Key Decisions, Open Risks, Non-Goals
-3. **Gate Confirmation** — User approves before publishing
-4. **Publish** — Create a Backlog item with the PRD link and relevant business tags
+1. **Inspect Context** — Read the user's request, existing PRD, alignment notes, and relevant product documentation; always read `references/prd-template.md` before creating or revising
+2. **Clarify Before Drafting** — Identify missing or conflicting product decisions and ask focused questions; treat a decision as confirmed only when explicitly confirmed by the user or established by an authoritative applicable source (never invent behavior/metrics or ask users to choose internal code structure); keep clarifying instead of publishing if material product decisions remain unresolved
+3. **Write the Standard PRD** — Draft with `references/prd-template.md`, keeping required sections (Background & Problem, Goals & Success Measures, Users & User Stories, Scope, Functional Requirements & Acceptance Criteria) and applicable optional sections (Business Rules, Product Constraints & Quality Requirements, Related Flow or State Model, Confirmed Product Decisions, Traceability). Use stable IDs: `GOAL-###`, `USER-###`, `FR-###`, `AC-###`, `BR-###`, and `NFR-###` (never reuse retired IDs), with at least one testable AC per FR. Keep requirements **implementation-neutral** — describe observable product behaviors and external guarantees only, with no code snippets, file/symbol paths, internal module structures, database schemas, frameworks, internal algorithms, deployment topology, test commands, issue IDs, or task breakdowns
+4. **Validate and Review** — Run `python3 skills/afk-to-prd/scripts/validate_prd.py /path/to/PRD.md` to verify required sections, table rows, `Given/When/Then` ACs, unique/resolved stable IDs, no unresolved placeholders (`TBD`/`TODO`/`Unknown`/`Proposed`), and no code fences or code-level details; then perform semantic review for explicit confirmation and consistency (read `references/diagram-guidelines.md` if a Mermaid diagram materially clarifies a confirmed flow or lifecycle)
+5. **Approval and Publication** — Present the PRD and validation findings, and request an explicit outcome: **Approve** (write/publish the approved PRD artifact and stop), **Revise** (incorporate feedback, re-check confirmation, and re-validate), or **Clarify** (return to clarification; do not publish); this skill never creates Backlog items
 
 **Design Decisions:**
 
-**Why use a template?**
-- Ensure consistent PRD output format, each AC uses 3-field format: `<text> -- <evidence_type> -- <check_command>`
-- `evidence_type` controlled vocabulary: test | curl | log | manual | none
+**Why enforce implementation-neutral PRDs with stable IDs and `validate_prd.py`?**
+- Keeping the PRD focused on observable product promises prevents premature technical lock-in around code paths, internal module layouts, or test commands; repository analysis, verification inference (`evidenceType` / `checkCommand`), and technical designs belong downstream in `afk-to-issues` or separate ADRs (`references/adr-process.md`)
+- Stable IDs (`GOAL-###`, `USER-###`, `FR-###`, `AC-###`, `BR-###`, `NFR-###`) give `afk-to-issues` unambiguous requirement-to-task traceability
+- `validate_prd.py` catches structural defects, incomplete `Given/When/Then` criteria, dangling ID references, unresolved placeholders, and suspected code-level details before approval
 
-**Why limit synthesis scope?**
-- Only synthesize existing information, don't invent user stories
-- Unresolved open questions go directly into Open Risks, don't auto-resolve
+**Why restrict published PRDs to confirmed decisions only?**
+- Only explicitly confirmed facts and decisions are synthesized; unresolved decisions stay in clarification rather than leaking `TBD`, open questions, or unapproved assumptions into a published PRD
 
 **Collaboration with Other Skills:**
-- **Prerequisite** ← **afk-grill-me** or **afk-grill-me-context** output
-- **Output** → PRD.md → **afk-to-issues** breaks down into executable issues
+- **Prerequisite** ← **afk-grill-me** or **afk-grill-me-context** (or direct user requirements / an existing PRD for Review or Revise)
+- **Output** → Approved, validated PRD (`PRD.md`) → **afk-to-issues** (performs repository analysis, task slicing, verification inference, and backlog creation)
 
 ---
 
 ### 12. afk-to-issues
 
-**Purpose:** Break down requirements (PRD or free text) into tracker issues, with machine-verifiable acceptance criteria
+**Purpose:** Analyze approved requirements (PRD or aligned context) and one or more target repositories, decompose required changes into a provider-neutral backlog manifest with traceable acceptance criteria, cross-repository dependencies, execution modes, and business tags, and after explicit HITL approval, create and verify backlog records directly via the AFK CLI
 
 **Triggering Scenarios:**
-- Approved PRD needs breakdown into executable issues
-- Any requirements context needs quick breakdown
+- Approved PRD needs decomposition into executable backlog items (PRD Mode)
+- Aligned requirement context needs decomposition without a formal PRD (Direct Mode)
 
 **Workflow:**
-1. **Select Mode** — PRD Mode (has PRD) or Direct Mode (free text)
-2. **Read Code Infer Verification Method** — Infer `evidence_type` for each acceptance criteria (test/curl/log/manual)
-3. **Slice** — Split requirements into independent Backlog items using vertical/horizontal strategy
-4. **Isolation Analysis** — Determine if `need::isolate` needed (database changes, middleware config, etc.)
-5. **Draft** — Fill all Backlog manifest fields
-6. **Self-check** — Run each `check_command` in sandbox, confirm non-zero exit
-7. **Gate** — Present all drafts + DAG + labeling scheme, wait for approval
-8. **Handoff** — After approval, emit the provider-neutral manifest; the external Backlog system resolves IDs and relationships
+1. **Select Mode & Read Inputs** — Choose PRD Mode (approved PRD with stable requirement/AC IDs) or Direct Mode (aligned context without a PRD, assigning draft-local IDs if needed without altering an approved PRD)
+2. **Mandatory Repository Analysis** — Follow `references/multi-repository-analysis.md` (required even for a single repository): establish accessible target repositories, inspect default branches, module boundaries, API/schema/event contracts, tests, and existing backlog items, and build an internal Change Analysis (`reuse`, `extend`, `add`, `migrate`, `unknown`) plus cross-repository coordination constraints
+3. **Slice & Infer Verification** — Follow `references/ddd-slicing.md` and `references/issue-template.md` to split into independently verifiable vertical slices (typically one repository per task) forming one acyclic global dependency DAG. Populate canonical `project` (`platform:projectKey`), draft-local `ref`, `parentId`, `baseBacklogId`, `dependsOn`, `executionMode` (`afk` | `hitl`), and business `tags` (never encode state or execution mode in tag names). In the issue `description`, infer repository-grounded, non-mutating acceptance checks (`- [ ] <ac_text> -- <evidence_type> -- <check_command>`, where `evidence_type` is `test | curl | log | manual | none`)
+4. **Self-Quality Gate** — Verify requirement coverage, grounded change scope, acyclic global DAG, cross-repository producer/consumer contract alignment, meaningful non-mutating acceptance checks (never using always-success placeholders like `echo` or mistaking exit 0 for product acceptance), and reuse of existing backlog items
+5. **HITL Approval Gate** — Present the Change Analysis summary, target repositories, task scopes/non-goals, source requirement IDs, cross-repo dependencies, rollout risks, verification methods, and open questions; wait for explicit approval
+6. **Create & Verify via AFK CLI** — Preserve the approved manifest for audit/recovery; inspect `afk backlog apply-manifest --help`, run `afk backlog apply-manifest <file> --dry-run` to validate references/DAG and preview the topological creation plan, then apply with `afk backlog apply-manifest <file> --idempotency-key <prefix>` so retries return existing records rather than duplicating them. Read back every created item via the CLI to verify target project, title/body, execution mode, tags, parent/dependency links, and URL, and save a creation ledger (resuming from verified entries on partial failure)
 
 **Design Decisions:**
 
 **Why distinguish PRD Mode and Direct Mode?**
-- PRD Mode has structured input, slicing is more precise
-- Direct Mode supports fast path, can start without PRD
+- PRD Mode builds directly on structured, ID-traceable product requirements for precise slicing
+- Direct Mode provides a fast path when aligned context already exists without a formal PRD
 
-**Why isolation analysis?**
-- Issues needing middleware (MySQL, Redis, etc.) require special tagging for scheduler to start isolated containers
+**Why create and verify directly via `afk backlog apply-manifest` instead of stopping at a raw manifest?**
+- Stopping at an unapplied manifest for external import breaks topological resolution of cross-repository `ref` edges and leaves partial failures unrecoverable
+- Running `--dry-run` first validates the global DAG and canonical `project` keys locally; applying with `--idempotency-key <prefix>` writes records and relationships idempotently, and CLI read-back verification plus the creation ledger prevent duplicate items on retry
 
 **Collaboration with Other Skills:**
 - **Prerequisite** ← **afk-to-prd** output (PRD Mode)
-- **Output** → Provider Backlog items → **afk-implement** or **afk-scheduler**
+- **Output** → Verified Provider Backlog items → **afk-implement** / **afk-do**, or **`afk schedule --parent <canonical-id>`** / **afk-scheduler**
 
 ---
 
@@ -788,32 +788,31 @@ tests/api-workflow/
 
 ### 14. afk-scheduler
 
-**Purpose:** Background scheduler — Based on `blocked_by` dependency DAG, automatically launches multiple issue implementation sessions in waves
+**Purpose:** Multi-item dependency-aware scheduler — Coordinates executable descendants under a canonical parent across repositories via `afk schedule --parent <canonical-id>`, respecting `dependsOn` dependencies, repository leases, and the human merge gate
 
 **Triggering Scenarios:**
-- Multiple AFK Backlog items need execution in dependency order
-- Need automatic scheduling and monitoring of background implementation sessions
+- Multiple AFK Backlog items under a PRD / parent work item need dependency-aware scheduling across one or more repositories
+- Need wave preview (`--dry-run`), bounded concurrent dispatch (`--max-concurrent`), or continuous watching (`--watch`) for external merges and operator retries
 
 **Workflow:**
-1. **Build DAG** — Read Backlog items with `executionMode: afk`, `state: ready`, and `dependsOn`
-2. **Calculate Waves** — Topological sort: unblocked goes into Wave 1, subsequent waves after blocks clear
-3. **Launch Gate** — Manual mode: show wave plan, confirm before launch; Auto mode: idempotent scan, launch immediately
-4. **Execute Waves** — Poll MR status every 60 seconds, wave proceeds to next after all MRs in wave are merged
-5. **Complete** — Notify human gate after all waves complete
+1. **Check Scope & Preconditions** — Invoke `afk schedule --parent <canonical-id>` to read the parent work item, transitive descendants, and dependencies from the credential-scoped inventory, reject dependency cycles, and verify runnability (`state` is `ready` or `rework`, `executionMode: afk`, managed and execution-eligible, no child items, and all `dependsOn` dependencies are `done`)
+2. **Wave Preview & Launch Gate** — Manual mode (`/afk-scheduler`) runs `afk schedule --parent <canonical-id> --dry-run` to preview dependency waves (`Wave 1`, `Wave 2`, ...), baseline branch, and wait reasons without claiming items, starting agents, or mutating provider state, and confirms before launch; Auto mode (`/afk-scheduler auto`) skips confirmation and launches `afk schedule --parent <canonical-id>` directly via idempotent scanning (subsequent preview waves assume prior waves have been human-merged and reconciled to `done`)
+3. **Bounded Dispatch & Repository Lease Arbitration** — Run `afk schedule --parent <canonical-id>` with `--max-concurrent`, `--load-limit`, and `--poll-interval` (default 5000 ms); overlapping multi-repository manifests serialize via repository leases, while disjoint-repository items execute concurrently within bounded capacity, each delegating to managed `executeWorkItem` (implementation → independent QA → Change Request publication)
+4. **Re-evaluation & Watching (`--watch`)** — Re-evaluate dispatch whenever an execution completes or `--poll-interval` elapses so idle capacity fills promptly; without `--watch`, exit once the currently dispatchable wave completes and nothing else can launch; with `--watch`, keep running until `SIGINT`/`SIGTERM`, backing off on transient inventory read errors (up to 5 minutes) while picking up newly merged dependencies or operator retries (`rework` + `afk`)
+5. **Human Merge Gate & Reconciliation** — AFK does **not** merge Change Requests on a human's behalf (see [ADR-0031](../adr/0031-publish-boundary.md)): QA-passed items stop at `merge_ready` + `hitl`, and downstream dependent items wait (`dependency_not_ready` / `awaiting_human`) until a human merges the upstream PR/MR (or explicitly invokes `afk backlog confirm-merge`) and reconciles it to `done` (`afk reconcile` / `afk backlog reconcile-merge`)
 
 **Design Decisions:**
 
-**Why execute in waves?**
-- Ensure correct dependency order: Wave N+1 only launches after Wave N fully completes
-- Issues within same wave execute in parallel, improving efficiency
+**Why use `afk schedule --parent <canonical-id>` instead of launching individual work items separately?**
+- `afk schedule` manages the whole parent tree in one runtime: it prevents dependency cycles, serializes conflicting repository sets via leases, enforces `--load-limit` and per-cycle rework budgets, and reports exact wait constraints (`dependency_not_ready`, `capacity_full`, `repository_busy`, `system_overloaded`, `awaiting_human`, `attempt_limit_reached`, `visibility_unknown`, `not_executable`); unlike `afk loop start`, which only loops over one manifest-bound item at a time
 
-**Why auto mode skips confirmation?**
-- Idempotent design, suitable for cron scheduled execution
-- Only launches issues not already launched, no duplicates
+**Why stop at `merge_ready` and require `done` before unlocking downstream waves?**
+- Per AFK's publish boundary and human merge gate ([ADR-0031](../adr/0031-publish-boundary.md)), target branches and merge decisions belong to humans, and AFK never merges autonomously; requiring human merge plus reconciliation to `done` ensures downstream slices build on landed, human-accepted upstream changes
 
-**Collaboration with Other Skills:**
-- **Calls** → `afk run --backlog-id <id>` — Launch implementation for each Backlog item
-- **Output** → Merged MRs → Human review
+**Collaboration with Other Skills & Commands:**
+- **Prerequisite** ← **afk-to-issues** — Creates the parent/child tree and `dependsOn` DAG in provider backlogs
+- **Executes** → `afk schedule --parent <canonical-id> [--max-concurrent <count>] [--poll-interval <ms>] [--watch] [--dry-run] [--json]` — Dispatches eligible items into managed `executeWorkItem` runs
+- **Output** → Change Requests at `merge_ready` (`hitl`) → Human review, merge, and reconciliation (`afk reconcile` / `afk backlog reconcile-merge`) to reach `done` and unlock subsequent waves
 
 ---
 

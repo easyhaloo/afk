@@ -71,6 +71,11 @@ ADR 记录已经作出的架构决策，不替代当前实现说明。
 | [0034](adr/0034-transient-failure-is-not-permanent-failure.md) | A temporary failure is not a permanent failure | accepted |
 | [0035](adr/0035-rework-records-are-revisable.md) | A rework record is correctable | accepted |
 | [0036](adr/0036-schedule-scope.md) | A schedule is judged against the range it depends on | accepted |
+| [0039](adr/0039-prd-stateful-aggregate-and-slice-integration.md) | PRD stateful aggregate and slice integration lifecycle | proposed |
+| [0040](adr/0040-prd-authorization-and-baseline-auto-merge.md) | PRD authorization and baseline auto-merge | proposed |
+| [0041](adr/0041-prd-entry-contract-and-slice-dor.md) | PRD entry contract and slice Definition of Ready | proposed |
+| [0042](adr/0042-dual-mode-e2e-and-deployment-providers.md) | Dual-mode E2E verification and composable build/deployment providers | proposed |
+| [0043](adr/0043-shared-staging-environment-leases.md) | Shared staging environment leases, interference detection, and integration restoration | proposed |
 
 ## 保留的研究材料（research/）
 

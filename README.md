@@ -243,7 +243,6 @@ Skills 按使用目的进行逻辑分类，目录与触发命令保持原样。�
 
 | Skill | Purpose |
 |---|---|
-| [`/afk-scheduler`](skills/afk-scheduler/) | Schedule work items by dependencies |
 | [`/afk-hand-off`](skills/afk-hand-off/) | Capture progress, decisions, blockers, and next steps |
 | [`/session-time-analysis`](skills/session-time-analysis/) | Analyze session time distribution and bottlenecks |
 

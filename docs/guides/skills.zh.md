@@ -51,7 +51,6 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 
 | Skill | Trigger | 说明 |
 |---|---|---|
-| [afk-scheduler](../../skills/afk-scheduler/) | `/afk-scheduler` | 按依赖关系调度多个工作项 |
 | [afk-hand-off](../../skills/afk-hand-off/) | `/afk-hand-off` | 记录进度、决策、阻塞与下一步 |
 | [session-time-analysis](../../skills/session-time-analysis/) | `/session-time-analysis` | 分析会话耗时分布与瓶颈 |
 
@@ -84,7 +83,6 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 - **`afk-do` 与 `afk-implement`**：`afk-do` 是任务分析和方法选择入口；`afk-implement` 负责具体实现流程。
 - **`afk-testing`、`afk-change-driven-testing` 与 `afk-qa`**：前者负责测试专业工作；第二个专注于变更范围内的存量流程补测且不改生产行为；`afk-qa` 是独立验收门禁。
 - **`afk-grill-me` 与 `afk-grill-me-context`**：前者从模糊需求开始访谈；后者基于已有材料找缺口并验证。
-- **`afk-scheduler` 与 `afk-hand-off`**：前者按依赖关系调度工作项；后者保存可交接的会话状态。
 
 分类是导航层，不是要求每个任务依次调用所有 Skill。
 
@@ -115,7 +113,6 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 /afk-testing ─────────────→ 测试设计、执行、诊断、有效性审查
 /afk-change-driven-testing → 存量代码补测，不修改生产行为
 
-/afk-scheduler ──────→ 多 issues 依赖感知调度
 /afk-branch-migrate ─→ 跨分支代码迁移
 /md-to-pdf ──────────→ Markdown 转 PDF
 /reasoning-guard ────→ 会话内推理路径看护
@@ -730,7 +727,7 @@ tests/api-workflow/
 
 **与其他 skills 协作：**
 - **前置** ← **afk-to-prd** 的输出（PRD Mode）
-- **输出** → 经回读校验的 Provider Backlog 工作项 → **afk-implement** / **afk-do**，或交由 **`afk schedule --parent <canonical-id>`** / **afk-scheduler** 调度执行
+- **输出** → 经回读校验的 Provider Backlog 工作项 → **afk-implement** / **afk-do**，或交由 **`afk schedule --parent <canonical-id>`** 调度执行
 
 ---
 
@@ -762,37 +759,7 @@ tests/api-workflow/
 
 ---
 
-### 14. afk-scheduler
-
-**作用：** 多工作项依赖感知调度器 — 基于 `afk schedule --parent <canonical-id>` 在跨仓库范围内按 `dependsOn` 依赖图、仓库租约与人工合并门禁编排可执行子项
-
-**触发场景：**
-- 某个 PRD / 父工作项下的多个 AFK Backlog 子项需要按依赖顺序跨仓执行
-- 需要波次预览（`--dry-run`）、有界并发控制（`--max-concurrent`）或持续监听外部合并与人工重试（`--watch`）
-
-**工作流程：**
-1. **范围与可执行性校验** — 通过 `afk schedule --parent <canonical-id>` 读取父项及其传递后代与依赖，拒绝依赖环，并校验可执行性（`state` 为 `ready` 或 `rework`、`executionMode: afk`、托管且可执行、无子任务，且所有 `dependsOn` 依赖均已达到 `done`）
-2. **波次预览与启动门控** — Manual 模式（`/afk-scheduler`）先运行 `afk schedule --parent <canonical-id> --dry-run`，在不认领工作项、不启动 Agent 且不修改 Provider 状态的前提下预览依赖波次（`Wave 1`、`Wave 2` …）、基线分支与等待原因，并请人确认后启动；Auto 模式（`/afk-scheduler auto`）跳过波次确认，以幂等扫描直接启动 `afk schedule --parent <canonical-id>`（预览中的后续波次以前序波次完成人工合并与 reconcile 为前提）
-3. **有界派发与仓库租约仲裁** — 执行 `afk schedule --parent <canonical-id>`，支持 `--max-concurrent`、`--load-limit` 与 `--poll-interval`（默认 5000 ms）；共享/重叠仓库集合的任务按仓库租约串行，不重叠仓库的任务在全局容量上限内并发执行，单条被派发的条目委托给受管闭环 `executeWorkItem`（实现 → 独立 QA → 发布 Change Request）
-4. **重评估与持续监听（`--watch`）** — 每当有执行结束或 `--poll-interval` 到期时重新评估可派发项以填满空闲槽位；不带 `--watch` 时在当前可派发波次结束后退出，带 `--watch` 时持续运行直到 `SIGINT`/`SIGTERM`，遇到临时清单读取失败会退避重试（上限 5 分钟），并在依赖合并或人工标记 `rework` 时补派
-5. **人工合并门禁与对账** — AFK **不会**代人合并变更请求（见 [ADR-0031](../adr/0031-publish-boundary.md)）：通过 QA 的条目前进到 `merge_ready` + `hitl` 后即停止等待人工合并；下游依赖项会保持等待（如 `dependency_not_ready` / `awaiting_human`），直到人工合并上游 PR/MR（或显式执行 `afk backlog confirm-merge`）并通过 `afk reconcile` / `afk backlog reconcile-merge` 核对为 `done` 后才解锁
-
-**设计决策：**
-
-**为什么使用 `afk schedule --parent <canonical-id>` 统一调度，而不是逐条启动单个工作项？**
-- `afk schedule` 在同一调度运行时内读取全平台清单、按仓库租约串行重叠仓、控制并发与单分钟系统负载（`--load-limit`）、按返工轮次限制重试，并能精确输出每条等待项的阻塞约束（`dependency_not_ready`、`capacity_full`、`repository_busy`、`system_overloaded`、`awaiting_human`、`attempt_limit_reached`、`visibility_unknown`、`not_executable`）；同时区别于仅针对单个绑定 manifest 条目循环执行的 `afk loop start`
-
-**为什么停在 `merge_ready` 且必须等 `done` 才解锁下游波次？**
-- 依据 AFK 的发布边界与人工合并门禁（[ADR-0031](../adr/0031-publish-boundary.md)），目标分支与合并决定权归人所有，AFK 从不自动合并；只有人工合并并经 reconcile 确认为 `done` 后，依赖该上游变更的下游切片才会从正确的基线继续执行
-
-**与其他 skills / 命令协作：**
-- **前置** ← **afk-to-issues** — 在目标仓库 Backlog 中创建父子关系与 `dependsOn` 依赖图
-- **执行** → `afk schedule --parent <canonical-id> [--max-concurrent <count>] [--poll-interval <ms>] [--watch] [--dry-run] [--json]` — 派发可执行子项走受管 `executeWorkItem` 闭环
-- **输出** → 处于 `merge_ready`（`hitl`）的 Change Requests → 人工审查合并后经 `afk reconcile` / `afk backlog reconcile-merge` 进入 `done` 并解锁后续波次
-
----
-
-### 15. md-to-pdf
+### 14. md-to-pdf
 
 **作用：** 将 Markdown 文档（含 Mermaid 图、表格、中英文混排）转换为精美的 A4 PDF
 
@@ -816,7 +783,7 @@ tests/api-workflow/
 
 ---
 
-### 16. afk-skill-craft
+### 15. afk-skill-craft
 
 **作用：** 创建新 SKILL.md、诊断现有 skill 质量问题、或重构对齐 SKILL-GUIDE 标准
 
@@ -849,7 +816,7 @@ tests/api-workflow/
 
 ---
 
-### 17. reasoning-guard
+### 16. reasoning-guard
 
 **作用：** 会话内推理路径看护 — 检测编码 agent 在多轮对话中的推理退化，注入纠正提示
 
@@ -891,7 +858,6 @@ tests/api-workflow/
 - **afk-implement** — TDD 实现
 - **afk-qa** — 独立验证
 - **afk-branch-migrate** — 跨分支迁移
-- **afk-scheduler** — 后台调度
 - **md-to-pdf** — 文档转换
 - **reasoning-guard** — 推理路径看护
 - **afk-skill-craft** — Skill 创建/诊断/重构

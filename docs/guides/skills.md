@@ -47,7 +47,6 @@ These categories help users discover skills by goal. They do not define a mandat
 ### Orchestration & Session Continuity
 | Skill | Trigger | Description |
 |---|---|---|
-| [afk-scheduler](../../skills/afk-scheduler/) | `/afk-scheduler` | Schedule work items by dependencies |
 | [afk-hand-off](../../skills/afk-hand-off/) | `/afk-hand-off` | Preserve progress, decisions, blockers, and next steps |
 | [session-time-analysis](../../skills/session-time-analysis/) | `/session-time-analysis` | Analyze session time distribution and bottlenecks |
 
@@ -77,7 +76,6 @@ Use the existing `retro` skill in the current Agent session to turn task evidenc
 - **`afk-do` vs. `afk-implement`**: `afk-do` is the task-analysis and methodology-selection entry point; `afk-implement` executes the implementation workflow.
 - **`afk-testing`, `afk-change-driven-testing`, and `afk-qa`**: the first handles specialist testing work; the second adds focused tests for changed legacy flows without changing production behavior; `afk-qa` is the independent acceptance gate.
 - **`afk-grill-me` vs. `afk-grill-me-context`**: the first interviews from an ambiguous request; the second finds and validates gaps in existing materials.
-- **`afk-scheduler` vs. `afk-hand-off`**: the first schedules work items by dependencies; the second preserves state for a safe handoff.
 
 Categories are for navigation; they do not require every task to invoke every skill.
 
@@ -108,7 +106,6 @@ User Request
 /afk-testing ─────────────→ Test design, execution, diagnosis, effectiveness audit
 /afk-change-driven-testing → Legacy coverage expansion without production changes
 
-/afk-scheduler ──────→ Multi-issue Dependency-aware Scheduling
 /afk-branch-migrate ─→ Cross-branch Code Migration
 /md-to-pdf ──────────→ Markdown to PDF
 /reasoning-guard ────→ In-session Reasoning Path Guardian
@@ -754,7 +751,7 @@ tests/api-workflow/
 
 **Collaboration with Other Skills:**
 - **Prerequisite** ← **afk-to-prd** output (PRD Mode)
-- **Output** → Verified Provider Backlog items → **afk-implement** / **afk-do**, or **`afk schedule --parent <canonical-id>`** / **afk-scheduler**
+- **Output** → Verified Provider Backlog items → **afk-implement** / **afk-do**, or **`afk schedule --parent <canonical-id>`**
 
 ---
 
@@ -786,37 +783,7 @@ tests/api-workflow/
 
 ---
 
-### 14. afk-scheduler
-
-**Purpose:** Multi-item dependency-aware scheduler — Coordinates executable descendants under a canonical parent across repositories via `afk schedule --parent <canonical-id>`, respecting `dependsOn` dependencies, repository leases, and the human merge gate
-
-**Triggering Scenarios:**
-- Multiple AFK Backlog items under a PRD / parent work item need dependency-aware scheduling across one or more repositories
-- Need wave preview (`--dry-run`), bounded concurrent dispatch (`--max-concurrent`), or continuous watching (`--watch`) for external merges and operator retries
-
-**Workflow:**
-1. **Check Scope & Preconditions** — Invoke `afk schedule --parent <canonical-id>` to read the parent work item, transitive descendants, and dependencies from the credential-scoped inventory, reject dependency cycles, and verify runnability (`state` is `ready` or `rework`, `executionMode: afk`, managed and execution-eligible, no child items, and all `dependsOn` dependencies are `done`)
-2. **Wave Preview & Launch Gate** — Manual mode (`/afk-scheduler`) runs `afk schedule --parent <canonical-id> --dry-run` to preview dependency waves (`Wave 1`, `Wave 2`, ...), baseline branch, and wait reasons without claiming items, starting agents, or mutating provider state, and confirms before launch; Auto mode (`/afk-scheduler auto`) skips confirmation and launches `afk schedule --parent <canonical-id>` directly via idempotent scanning (subsequent preview waves assume prior waves have been human-merged and reconciled to `done`)
-3. **Bounded Dispatch & Repository Lease Arbitration** — Run `afk schedule --parent <canonical-id>` with `--max-concurrent`, `--load-limit`, and `--poll-interval` (default 5000 ms); overlapping multi-repository manifests serialize via repository leases, while disjoint-repository items execute concurrently within bounded capacity, each delegating to managed `executeWorkItem` (implementation → independent QA → Change Request publication)
-4. **Re-evaluation & Watching (`--watch`)** — Re-evaluate dispatch whenever an execution completes or `--poll-interval` elapses so idle capacity fills promptly; without `--watch`, exit once the currently dispatchable wave completes and nothing else can launch; with `--watch`, keep running until `SIGINT`/`SIGTERM`, backing off on transient inventory read errors (up to 5 minutes) while picking up newly merged dependencies or operator retries (`rework` + `afk`)
-5. **Human Merge Gate & Reconciliation** — AFK does **not** merge Change Requests on a human's behalf (see [ADR-0031](../adr/0031-publish-boundary.md)): QA-passed items stop at `merge_ready` + `hitl`, and downstream dependent items wait (`dependency_not_ready` / `awaiting_human`) until a human merges the upstream PR/MR (or explicitly invokes `afk backlog confirm-merge`) and reconciles it to `done` (`afk reconcile` / `afk backlog reconcile-merge`)
-
-**Design Decisions:**
-
-**Why use `afk schedule --parent <canonical-id>` instead of launching individual work items separately?**
-- `afk schedule` manages the whole parent tree in one runtime: it prevents dependency cycles, serializes conflicting repository sets via leases, enforces `--load-limit` and per-cycle rework budgets, and reports exact wait constraints (`dependency_not_ready`, `capacity_full`, `repository_busy`, `system_overloaded`, `awaiting_human`, `attempt_limit_reached`, `visibility_unknown`, `not_executable`); unlike `afk loop start`, which only loops over one manifest-bound item at a time
-
-**Why stop at `merge_ready` and require `done` before unlocking downstream waves?**
-- Per AFK's publish boundary and human merge gate ([ADR-0031](../adr/0031-publish-boundary.md)), target branches and merge decisions belong to humans, and AFK never merges autonomously; requiring human merge plus reconciliation to `done` ensures downstream slices build on landed, human-accepted upstream changes
-
-**Collaboration with Other Skills & Commands:**
-- **Prerequisite** ← **afk-to-issues** — Creates the parent/child tree and `dependsOn` DAG in provider backlogs
-- **Executes** → `afk schedule --parent <canonical-id> [--max-concurrent <count>] [--poll-interval <ms>] [--watch] [--dry-run] [--json]` — Dispatches eligible items into managed `executeWorkItem` runs
-- **Output** → Change Requests at `merge_ready` (`hitl`) → Human review, merge, and reconciliation (`afk reconcile` / `afk backlog reconcile-merge`) to reach `done` and unlock subsequent waves
-
----
-
-### 15. md-to-pdf
+### 14. md-to-pdf
 
 **Purpose:** Convert Markdown documents (including Mermaid diagrams, tables, mixed Chinese/English) to beautifully formatted A4 PDF
 
@@ -840,7 +807,7 @@ tests/api-workflow/
 
 ---
 
-### 16. afk-skill-craft
+### 15. afk-skill-craft
 
 **Purpose:** Create new SKILL.md, diagnose existing skill quality issues, or refactor to align with SKILL-GUIDE standards
 
@@ -873,7 +840,7 @@ tests/api-workflow/
 
 ---
 
-### 17. reasoning-guard
+### 16. reasoning-guard
 
 **Purpose:** In-session reasoning path guardian — Detect coding agent reasoning degradation in multi-turn conversations, inject corrective prompts
 
@@ -915,7 +882,6 @@ Each skill solves one category of problems, avoiding feature overlap:
 - **afk-implement** — TDD implementation
 - **afk-qa** — Independent verification
 - **afk-branch-migrate** — Cross-branch migration
-- **afk-scheduler** — Background scheduling
 - **md-to-pdf** — Document conversion
 - **reasoning-guard** — Reasoning path guardian
 - **afk-skill-craft** — Skill create/diagnose/refactor

@@ -9,6 +9,7 @@ export const BOARD_LANES = [
   { state: 'in_progress', label: 'Processing', shortLabel: 'processing' },
   { state: 'verification', label: 'Verification', shortLabel: 'verify' },
   { state: 'merge_ready', label: 'Merge', shortLabel: 'merge' },
+  { state: 'integrated', label: 'Integrated', shortLabel: 'integrated' },
   { state: 'rework', label: 'Rework', shortLabel: 'rework' },
   { state: 'blocked', label: 'Blocked', shortLabel: 'blocked' },
   { state: 'done', label: 'Done', shortLabel: 'done' },
@@ -103,12 +104,13 @@ export function getBoardColumns(lanes: BoardLane[]): BoardColumn[] {
   });
   const blocked = lanes.find(lane => lane.state === 'blocked')?.items ?? [];
   const rework = lanes.find(lane => lane.state === 'rework')?.items ?? [];
+  const integrated = lanes.find(lane => lane.state === 'integrated')?.items ?? [];
   const done = lanes.find(lane => lane.state === 'done')?.items ?? [];
 
   return [
     ...primaryColumns,
     { key: 'attention', label: 'Attention', shortLabel: 'attention', kind: 'attention', items: [...blocked, ...rework] },
-    { key: 'done', label: 'Done', shortLabel: 'done', kind: 'done', state: 'done', items: done },
+    { key: 'done', label: 'Done', shortLabel: 'done', kind: 'done', state: 'done', items: [...integrated, ...done] },
   ];
 }
 

@@ -29,6 +29,7 @@ export function backlogStateColor(state: BacklogStatusLabel): string {
   if (state === 'in_progress') return 'yellow';
   if (state === 'verification') return 'magenta';
   if (state === 'merge_ready') return 'blue';
+  if (state === 'integrated') return 'cyan';
   if (state === 'done') return 'green';
   return 'cyan';
 }

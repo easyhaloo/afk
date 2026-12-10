@@ -14,6 +14,9 @@ import type { WorkItem, WorkState } from "@afk/core";
 import type { BacklogExecutionMode, BacklogKind, BacklogState } from "../../shared/backlog-contract.js";
 
 export function toCoreWorkStateFromBacklog(state: BacklogState | undefined): WorkState | undefined {
+  if (state === "integrated") {
+    return toCoreWorkState(state as Parameters<typeof toCoreWorkState>[0]) ?? "done";
+  }
   return toCoreWorkState(state);
 }
 
@@ -29,7 +32,7 @@ export function toCoreWorkItemFromBacklog(input: {
   baseBacklogId?: string;
   dependsOn: readonly string[];
 }): WorkItem {
-  const state = toCoreWorkState(input.state);
+  const state = toCoreWorkStateFromBacklog(input.state);
   return {
     id: input.id,
     title: input.title,

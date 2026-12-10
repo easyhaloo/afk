@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
 const mocks = vi.hoisted(() => ({
+  authorizePrd: vi.fn(),
   checkPrdEntryContract: vi.fn(),
   detail: vi.fn(),
   warning: vi.fn(),
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@afk/runtime/execution', async importOriginal => ({
   ...(await importOriginal<typeof import('@afk/runtime/execution')>()),
+  authorizePrd: mocks.authorizePrd,
   checkPrdEntryContract: mocks.checkPrdEntryContract,
 }));
 
@@ -155,5 +157,133 @@ describe('prd CLI', () => {
     const entry = COMMANDS.find(candidate => candidate.names.includes('prd'));
     expect(entry).toBeDefined();
     expect(await entry?.loader()).toBe(registerPrdCommands);
+  });
+
+  describe('authorize subcommand', () => {
+    function authorizedResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        status: 'authorized' as const,
+        prdBodyDigest: 'a'.repeat(64),
+        requirementIds: ['FR-001', 'AC-001'],
+        notificationSent: true,
+      };
+    }
+
+    function revokedResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        status: 'revoked' as const,
+        prdBodyDigest: 'a'.repeat(64),
+        requirementIds: ['FR-001', 'AC-001'],
+        notificationSent: false,
+      };
+    }
+
+    it('authorizes a PRD with approval evidence and prints human-readable summary', async () => {
+      mocks.authorizePrd.mockResolvedValueOnce(authorizedResult());
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--approval-evidence', '/tmp/approval.txt',
+        '--agent', 'claude',
+        '--session', 'sess-123',
+      ]);
+
+      expect(mocks.authorizePrd).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        approvalEvidencePath: '/tmp/approval.txt',
+        agent: 'claude',
+        sessionId: 'sess-123',
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD baseline auto-merge authorized for github:acme/prd#1');
+      expect(mocks.warning).not.toHaveBeenCalled();
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Status: authorized');
+      expect(details).toContain(`PRD body digest: ${'a'.repeat(64)}`);
+      expect(details).toContain('Requirement IDs: FR-001, AC-001');
+      expect(details).toContain('Notification sent: yes');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('revokes PRD authorization with --revoke and --reason without requiring --approval-evidence', async () => {
+      mocks.authorizePrd.mockResolvedValueOnce(revokedResult());
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--revoke',
+        '--reason', 'Scope changed',
+      ]);
+
+      expect(mocks.authorizePrd).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        revoke: true,
+        reason: 'Scope changed',
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD baseline auto-merge authorization revoked for github:acme/prd#1');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Status: revoked');
+      expect(details).toContain('Notification sent: no');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('emits JSON output for authorize and --revoke when --json is passed', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const authorized = authorizedResult();
+      mocks.authorizePrd.mockResolvedValueOnce(authorized);
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--approval-evidence', '/tmp/approval.txt',
+        '--json',
+      ]);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(authorized);
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+
+      const revoked = revokedResult();
+      mocks.authorizePrd.mockResolvedValueOnce(revoked);
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--revoke',
+        '--reason', 'Superseded',
+        '--json',
+      ]);
+
+      expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toEqual(revoked);
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('requires --approval-evidence when authorizing without --revoke', async () => {
+      await expect(invoke(['authorize', '--id', 'github:acme/prd#1'])).rejects.toThrow('--approval-evidence');
+      expect(mocks.authorizePrd).not.toHaveBeenCalled();
+    });
+
+    it('requires --id before calling authorizePrd', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'authorize', '--approval-evidence', '/tmp/approval.txt'])).rejects.toThrow();
+      expect(mocks.authorizePrd).not.toHaveBeenCalled();
+    });
+
+    it('routes unexpected authorizePrd errors through handleCommandError', async () => {
+      mocks.authorizePrd.mockRejectedValueOnce(new Error('approval evidence missing'));
+
+      await expect(invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--approval-evidence', '/tmp/missing.txt',
+      ])).rejects.toThrow('approval evidence missing');
+    });
   });
 });

@@ -12,7 +12,7 @@ import { readPluginConfiguration, type PluginConfiguration } from './configurati
 import { createCapabilityLifecycle } from './integrations.js';
 import { selectManagedRepository } from './repository-lifecycle.js';
 import type { ContextFragment } from '../../plugin-sdk/capabilities.js';
-import { executeWorkItem } from '../workflows/execute-work-item.js';
+import { executeWorkItem, reconcileWorkItemMerge } from '../workflows/execute-work-item.js';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { parseCanonicalProject, parseWorkItemId } from '../../domain/work-item/identity.js';
 import { importManagedIssue, syncManagedIssue, managedIssueStateMapSchema } from './managed-issues.js';
@@ -119,8 +119,30 @@ async function configureDefaultPluginRuntime(runtime: PluginRuntime, options: De
           const deliveryId = currentTriggerDeliveryId();
           const executionId = input.executionId ?? (deliveryId && createHash('sha256').update(`${deliveryId}\0${input.workItemId}`).digest('hex'));
           const result = await executeWorkItem({ ...input, executionId }, { plugins: runtime, agentProviderRegistry: runtime.getAgentProviderRegistry() });
-          if (result.status !== 'done' && result.status !== 'merge_ready') throw new Error(`Managed execution stopped: ${result.status}`);
+          if (result.status !== 'done' && result.status !== 'merge_ready' && result.status !== 'integrated') throw new Error(`Managed execution stopped: ${result.status}`);
           return result;
+        });
+        context.registerSystemAction('change.reconcile', async action => {
+          const envelope = action && typeof action === 'object' && 'workItemId' in action ? action : (action as { input?: unknown } | null)?.input;
+          const input = z.object({
+            workItemId: identifier,
+            executionId: identifier.optional(),
+            changeId: identifier.optional(),
+          }).strict().parse(envelope);
+          parseWorkItemId(input.workItemId);
+          const result = await reconcileWorkItemMerge(
+            {
+              workItemId: input.workItemId,
+              ...(input.executionId !== undefined ? { executionId: input.executionId } : {}),
+              ...(input.changeId !== undefined ? { changeId: input.changeId } : {}),
+            },
+            { plugins: runtime, agentProviderRegistry: runtime.getAgentProviderRegistry() },
+          );
+          return {
+            reconciled: result.status === 'done' || result.status === 'integrated',
+            status: result.status,
+            ...(result.changeUrl !== undefined ? { changeUrl: result.changeUrl } : {}),
+          };
         });
         context.registerSystemAction('capability.invoke', async (context, operation) => {
           const envelope = context && typeof context === 'object' ? context as { input?: unknown } : undefined;

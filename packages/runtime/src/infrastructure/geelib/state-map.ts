@@ -35,6 +35,7 @@ const AFK_TO_NATIVE: Readonly<Record<BacklogState, NativeStateName>> = {
   in_progress: '修复中',
   verification: '已修复',
   merge_ready: '已验证',
+  integrated: '已验证',
   done: '已验证',
   blocked: '延期',
   rework: '重新打开',

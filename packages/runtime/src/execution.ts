@@ -1,4 +1,26 @@
-export { executeWorkItem, reconcileWorkItemMerge, type ExecuteWorkItemInput, type ExecuteWorkItemResult } from './application/workflows/execute-work-item.js';
+export {
+  executeWorkItem,
+  reconcileWorkItemMerge,
+  type BaselineAutoMergeOptions,
+  type ExecuteWorkItemInput,
+  type ExecuteWorkItemResult,
+  type ExecuteWorkItemStatus,
+} from './application/workflows/execute-work-item.js';
+export {
+  authorizePrd,
+  type PrdAuthorizeDependencies,
+  type PrdAuthorizeOptions,
+  type PrdAuthorizeResult,
+} from './application/workflows/prd-authorize.js';
+export {
+  parsePrdAuthorizationRecord,
+  type PrdAuthorizationRecord,
+} from './domain/backlog/prd-authorization.js';
+export {
+  evaluateBaselineAutoMerge,
+  type BaselineAutoMergeDecision,
+  type BaselineAutoMergeInput,
+} from './domain/backlog/prd-auto-merge.js';
 export { readExecutionManifest } from './application/workflows/execution-manifest.js';
 export { resolveWorkflowRunRequest } from './application/workflows/run-request.js';
 export { parseExecutionPlan, createExecutionPlan, type ExecutionPlan } from './domain/backlog/execution-plan.js';

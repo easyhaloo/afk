@@ -228,6 +228,11 @@ export class GitLabClient implements TrackerProvider {
   async getMR(id: number): Promise<TrackedMR> {
     const mr = await this.client.MergeRequests.show(this.projectId, id) as any;
     const mergeStatus = mr.detailed_merge_status ?? mr.merge_status;
+    const headSha = typeof mr.diff_refs?.head_sha === 'string' && mr.diff_refs.head_sha
+      ? mr.diff_refs.head_sha
+      : typeof mr.sha === 'string' && mr.sha
+        ? mr.sha
+        : undefined;
     return {
       id: mr.iid,
       platform: 'gitlab',
@@ -242,6 +247,7 @@ export class GitLabClient implements TrackerProvider {
           ? false
           : undefined,
       mergeState: mergeStateOf(mergeStatus, mr.diff_refs),
+      ...(headSha ? { headSha } : {}),
       url: mr.web_url,
       projectId: String(this.projectId),
       pipeline: mr.head_pipeline ? { status: mr.head_pipeline.status } : undefined,
@@ -262,6 +268,7 @@ export class GitLabClient implements TrackerProvider {
       state: mr.state === 'merged' ? 'merged' : mr.state === 'opened' ? 'opened' : 'closed',
       sourceBranch: mr.source_branch as string,
       targetBranch: mr.target_branch as string,
+      ...(typeof mr.sha === 'string' && mr.sha ? { headSha: mr.sha } : {}),
       url: mr.web_url as string,
       projectId: String(this.projectId),
     }));
@@ -287,6 +294,7 @@ export class GitLabClient implements TrackerProvider {
       shouldRemoveSourceBranch: options.deleteSourceBranch ?? true,
       squash: options.squash ?? false,
       mergeCommitMessage: options.mergeCommitMessage,
+      ...(options.expectedSha ? { sha: options.expectedSha } : {}),
     });
   }
 

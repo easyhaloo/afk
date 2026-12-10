@@ -48,6 +48,60 @@ describe('evaluateRunnability', () => {
 
   it('refuses a state AFK does not start work from', () => {
     expect(evaluateRunnability(subject({ state: 'done' })).reason).toBe('state_not_runnable');
+    expect(evaluateRunnability(subject({ state: 'integrated' }))).toEqual({
+      runnable: false,
+      reason: 'state_not_runnable',
+      blockedBy: [],
+    });
+  });
+
+  it('unlocks intra-PRD dependencies when integrated on the shared baseline', () => {
+    const result = evaluateRunnability(subject({
+      parentId: 'github:acme/prd#10',
+      dependencies: [
+        { id: 'github:acme/api#11', state: 'integrated', parentId: 'github:acme/prd#10' },
+        { id: 'github:acme/web#12', state: 'done' },
+      ],
+    }));
+    expect(result).toEqual({ runnable: true, blockedBy: [] });
+  });
+
+  it('blocks on integrated dependencies across PRDs or with missing parentId', () => {
+    const crossPrd = evaluateRunnability(subject({
+      parentId: 'github:acme/prd#10',
+      dependencies: [
+        { id: 'github:acme/api#21', state: 'integrated', parentId: 'github:acme/prd#20' },
+        { id: 'github:acme/api#22', state: 'integrated' },
+      ],
+    }));
+    expect(crossPrd).toEqual({
+      runnable: false,
+      reason: 'dependency_not_done',
+      blockedBy: ['github:acme/api#21', 'github:acme/api#22'],
+    });
+
+    const missingSubjectParent = evaluateRunnability(subject({
+      dependencies: [
+        { id: 'github:acme/api#21', state: 'integrated', parentId: 'github:acme/prd#10' },
+      ],
+    }));
+    expect(missingSubjectParent).toEqual({
+      runnable: false,
+      reason: 'dependency_not_done',
+      blockedBy: ['github:acme/api#21'],
+    });
+
+    const emptyParents = evaluateRunnability(subject({
+      parentId: '',
+      dependencies: [
+        { id: 'github:acme/api#21', state: 'integrated', parentId: '' },
+      ],
+    }));
+    expect(emptyParents).toEqual({
+      runnable: false,
+      reason: 'dependency_not_done',
+      blockedBy: ['github:acme/api#21'],
+    });
   });
 
   it('refuses an item without a lifecycle position', () => {

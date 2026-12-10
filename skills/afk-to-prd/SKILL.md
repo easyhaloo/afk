@@ -86,7 +86,8 @@ When the user explicitly selects **Approve**:
    - For an existing PRD Issue (for example, in **Revise** mode), update its body with `afk backlog revise --id <prd> --project <platform:projectKey> --description-file <path/to/PRD.md>`, and ensure its organizational role is `prd` (`afk backlog role --id <prd> --kind prd` if unset).
    - Read back the published PRD Issue with `afk backlog show --id <prd>` and record its canonical `<platform:projectKey>#<issueNumber>` ID and `webUrl`.
 2. **Preserve alignment context (`CONTEXT.md`) on the PRD Issue**: if prior `afk-grill-me` or `afk-grill-me-context` alignment context (`CONTEXT.md`) exists, preserve it on that PRD Issue (for example, as a comment or attachment reference) so requirements traceability is never lost in `/tmp/`. Keep the PRD Issue body itself free of unresolved questions or implementation details.
-3. **Report readiness verification**: return the canonical PRD ID and URL, and note that downstream readiness can be verified with `afk prd check --id <prd>`.
+3. **Authorize PRD baseline auto-merge (explicit Approve only)**: write the user's verbatim approval evidence (the explicit approval message or transcript excerpt) to a temporary file and invoke `afk prd authorize --id <prd> --approval-evidence <file>` (optionally passing `--agent` and `--session` when available). Only run `afk prd authorize` after the user explicitly selects **Approve** and the final PRD Issue body has been persisted — never invoke it on **Revise** or **Clarify**.
+4. **Report readiness verification**: return the canonical PRD ID and URL, and note that downstream readiness can be verified with `afk prd check --id <prd>`.
 
 ## Completion criteria
 
@@ -105,6 +106,7 @@ A PRD is ready only when:
 11. The user explicitly approves publication.
 12. The approved PRD is published or updated as a canonical Provider PRD Issue (`role=prd`) via the AFK CLI with its canonical ID and URL confirmed, rather than remaining only a local markdown file.
 13. Any prior `afk-grill-me` / `afk-grill-me-context` alignment context (`CONTEXT.md`) is preserved on the PRD Issue (for example, as a comment or attachment reference) rather than stranded only in `/tmp/`.
+14. PRD baseline auto-merge authorization is recorded via `afk prd authorize --id <prd> --approval-evidence <file>` using the verbatim explicit **Approve** evidence.
 
 ## References
 

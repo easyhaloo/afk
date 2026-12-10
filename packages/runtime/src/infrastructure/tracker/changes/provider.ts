@@ -15,6 +15,7 @@ export interface ChangeRequest {
    * a reason that is not a conflict.
    */
   mergeState?: ChangeMergeState;
+  headSha?: string;
   url?: string;
   /** The body of the change request — it names the issues it closes. */
   description?: string;
@@ -61,6 +62,6 @@ export interface ChangeProvider {
    * differ per platform.
    */
   refresh?(id: string, backlog: BacklogItem, evidence: Omit<VerificationEvidence, 'artifacts'>, worktreePath?: string): Promise<ChangeRequest>;
-  merge(id: string): Promise<void>;
+  merge(id: string, options?: { expectedSha?: string }): Promise<void>;
   close(id: string, reason?: string): Promise<void>;
 }

@@ -43,6 +43,7 @@ const stateLabels: Record<Exclude<GlobalWorkItem["state"], undefined>, string> =
   in_progress: "执行中",
   verification: "验证中",
   merge_ready: "待合并",
+  integrated: "已合入基线",
   done: "已完成",
   blocked: "已阻塞",
 };

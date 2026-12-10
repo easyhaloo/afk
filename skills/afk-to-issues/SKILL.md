@@ -225,11 +225,29 @@ execution base, verification, and cross-repository dependencies. Prefer
 single-repository tasks; justify exceptions. Use stable draft keys until the
 provider assigns IDs.
 
+Follow `references/issue-template.md` for every slice Issue body (`description`):
+
+- In PRD Mode, every slice Issue body MUST include `## Traceability` referencing
+  the PRD's `FR-###` and `AC-###` IDs (and `BR-###` when present), and every
+  in-scope `FR-###` in the PRD MUST be covered by at least one slice.
+- Every slice Issue body MUST include machine-checkable acceptance criteria in
+  `## Acceptance Criteria` formatted as
+  `- [ ] <ac_text> -- <evidence_type> -- <check_command>` (unchecked `- [ ]`,
+  `evidence_type` in `test | curl | log | manual | none`, and no `--` inside
+  `<ac_text>`).
+
 ### 4. Self-quality gate
 
 Check:
 
-- Every in-scope PRD requirement is covered or explicitly blocked with a reason.
+- Every in-scope PRD requirement (`FR-###`) is covered by at least one slice's
+  `## Traceability` section (or explicitly blocked with a reason).
+- In PRD Mode, every slice Issue body includes `## Traceability` referencing
+  the PRD's `FR-###` and `AC-###` IDs (and `BR-###` when present).
+- Every slice Issue body includes machine-checkable acceptance criteria formatted
+  as `- [ ] <ac_text> -- <evidence_type> -- <check_command>` (unchecked `- [ ]`,
+  valid `evidence_type` in `test | curl | log | manual | none`, no `--` inside
+  `<ac_text>`).
 - No task introduces unconfirmed product behavior.
 - Every task has a known project and grounded change scope.
 - No duplicate, orphan, unjustified oversized, or implementation-only task.
@@ -277,12 +295,21 @@ a manifest or ask the user to manually import/apply it.
    uses the target repository's configured base branch in this case. Use
    `dependsOn` separately when completion ordering is required.
 5. After creation, read every created item back using the CLI and verify its
-   target project, title/body, execution mode, tags, parent/dependency links,
+   target project, title/body (including `## Traceability` and machine-checkable
+   `## Acceptance Criteria`), execution mode, tags, parent/dependency links,
    and returned URL. Validate the global graph against the approved plan.
-6. Save a creation ledger containing plan identity, draft key, target project,
-   canonical item ID, URL, creation result, and verification result. On partial
-   failure, resume from verified ledger entries and reuse idempotency keys;
-   do not recreate successful items or pretend the whole plan succeeded.
+6. When decomposing under a PRD, run `afk prd check --id <prd>` after
+   `afk backlog apply-manifest` and read-back verification to confirm the PRD
+   entry contract (including PRD `role=prd`, complete `FR-###` coverage, and
+   each slice's `## Traceability` and machine-checkable acceptance criteria /
+   Definition of Ready) passes before handing off to
+   `afk schedule --parent <prd>`. If `afk prd check --id <prd>` fails, resolve
+   the missing contract items and re-run until it passes.
+7. Save a creation ledger containing plan identity, draft key, target project,
+   canonical item ID, URL, creation result, and verification result (including
+   the `afk prd check --id <prd>` outcome in PRD Mode). On partial failure,
+   resume from verified ledger entries and reuse idempotency keys; do not
+   recreate successful items or pretend the whole plan succeeded.
 
 If the CLI, credentials, target repository, or provider cannot support a
 required operation, stop and report the exact blocker. Never claim creation
@@ -307,3 +334,5 @@ succeeded without provider confirmation and read-back verification.
   identities during topological creation.
 - Treat a partial multi-repository creation as partial until all records and
   relationships have been verified.
+- In PRD Mode, never hand off to `afk schedule --parent <prd>` before
+  `afk prd check --id <prd>` passes.

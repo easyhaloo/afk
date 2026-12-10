@@ -4,6 +4,20 @@ export { resolveWorkflowRunRequest } from './application/workflows/run-request.j
 export { parseExecutionPlan, createExecutionPlan, type ExecutionPlan } from './domain/backlog/execution-plan.js';
 export { scheduleWorkItems, scheduleWaitReason, describeScheduleWaitReason, inventoryBackoffMs, type ScheduleOptions, type ScheduleResult,
   type ScheduleStatus, type ScheduleWaitContext, type ScheduleWaitReason, type ScheduleWaitingItem, type ScheduleInventory, type ScheduleScopeReport } from './application/runners/scheduler.js';
+export { checkPrdEntryContract, type PrdCheckOptions, type PrdCheckDependencies } from './application/workflows/prd-check.js';
+export {
+  evaluatePrdEntryContract,
+  computePrdBodyDigest,
+  stripPrdAuthorizationBlock,
+  formatPrdEntryContractFailure,
+  type PrdE2eDeclaration,
+  type PrdEntryCheckName,
+  type PrdEntryCheckStatus,
+  type PrdEntryCheckItem,
+  type PrdSliceDorViolation,
+  type PrdEntryCheckReport,
+  type EvaluatePrdEntryContractInput,
+} from './domain/backlog/prd-entry-contract.js';
 export { assessScheduleScope, computeScheduleScope, type ScheduleScope, type ScheduleScopeAssessment } from './domain/backlog/schedule-scope.js';
 export { inspectWorkspaceDisk, type WorkspaceDiskReport } from './application/workflows/workspace-disk.js';
 export { ExperienceStore, type ExperienceRecord, type ExperienceStatus, type RecordFailureInput, type ExperienceVerification, type ExperienceExchange, type ExperienceMetrics, type ExperienceAdoptionContext, type ExperienceAdoptionReceipt, type ExperienceAdoptionResult, type ExperienceOutcomeEvent, type ExperienceOutcomeReceipt } from './application/learning/experience-store.js';

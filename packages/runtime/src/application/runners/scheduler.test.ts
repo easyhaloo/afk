@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { describeScheduleWaitReason, inventoryBackoffMs, scheduleWaitReason, scheduleWorkItems, scheduledDescendants, schedulerCapacity, type ScheduleInventory } from './scheduler.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
+import { computePrdBodyDigest } from '../../domain/backlog/prd-entry-contract.js';
 import type { GlobalWorkItem } from '../../domain/work-item/types.js';
 import { executionManifestPath } from '../../infrastructure/workspace.js';
 
@@ -551,5 +552,101 @@ describe('describeScheduleWaitReason', () => {
     expect(describeScheduleWaitReason('attempt_limit_reached')).toBe('waiting for an operator retry (attempt budget spent)');
     expect(describeScheduleWaitReason('awaiting_human')).toBe('waiting for a person');
     expect(describeScheduleWaitReason('not_executable')).toBe('not executable by AFK');
+  });
+});
+
+describe('scheduler PRD entry contract enforcement', () => {
+  const rawPrdBody = [
+    '# PRD: Enforced Entry',
+    '',
+    '| Requirement ID | Requirement | Priority | Acceptance criteria |',
+    '|---|---|---|---|',
+    '| FR-001 | API serves status | Must | AC-001: Given request, when GET /status, then returns 200 |',
+  ].join('\n');
+
+  function authorizedPrdDescription(body: string = rawPrdBody): string {
+    return `${body}\n\n<!-- afk:prd-authorization ${JSON.stringify({
+      status: 'authorized',
+      prdBodyDigest: computePrdBodyDigest(body),
+    })} -->`;
+  }
+
+  it('rejects an invalid PRD before claiming or executing any slice when enforcePrdEntryContract is true', async () => {
+    const parent = item('acme/prd', 1, { kind: 'prd', description: rawPrdBody });
+    const child = item('acme/api', 2, {
+      parentId: parent.id,
+      description: 'missing AC and traces',
+    });
+    const execute = vi.fn();
+
+    await expect(
+      scheduleWorkItems(
+        { parent: parent.id, enforcePrdEntryContract: true },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute },
+      ),
+    ).rejects.toThrow(/PRD entry contract failed.*\[authorization\].*FR-001.*Slice DoR violation/s);
+
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('allows a valid PRD even when E2E declaration is deferred', async () => {
+    const parent = item('acme/prd', 1, {
+      kind: 'prd',
+      state: undefined,
+      description: authorizedPrdDescription(),
+    });
+    const child = item('acme/api', 2, {
+      parentId: parent.id,
+      description: [
+        '## Acceptance Criteria',
+        '- [ ] Status returns 200 -- test -- pnpm --filter @afk/api test',
+        '',
+        '## Traceability',
+        '- Requirements: FR-001',
+        '- Acceptance Criteria: AC-001',
+      ].join('\n'),
+    });
+    const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => {
+      child.state = 'done';
+      return { workItemId, executionId: 'attempt-1', status: 'done' as const };
+    });
+
+    const result = await scheduleWorkItems(
+      { parent: parent.id, enforcePrdEntryContract: true },
+      { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute },
+    );
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith({ workItemId: child.id });
+    expect(result.executions).toHaveLength(1);
+  });
+
+  it('rejects a PRD with invalid e2eMode declaration when enforcePrdEntryContract is true', async () => {
+    const bodyWithInvalidE2e = `${rawPrdBody}\n\nE2E Mode: production`;
+    const parent = item('acme/prd', 1, {
+      kind: 'prd',
+      description: authorizedPrdDescription(bodyWithInvalidE2e),
+    });
+    const child = item('acme/api', 2, {
+      parentId: parent.id,
+      description: [
+        '## Acceptance Criteria',
+        '- [ ] Status returns 200 -- test -- pnpm --filter @afk/api test',
+        '',
+        '## Traceability',
+        '- Requirements: FR-001',
+        '- Acceptance Criteria: AC-001',
+      ].join('\n'),
+    });
+    const execute = vi.fn();
+
+    await expect(
+      scheduleWorkItems(
+        { parent: parent.id, enforcePrdEntryContract: true },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute },
+      ),
+    ).rejects.toThrow(/\[e2e_declaration\]/);
+
+    expect(execute).not.toHaveBeenCalled();
   });
 });

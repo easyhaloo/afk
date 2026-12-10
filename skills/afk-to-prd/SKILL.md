@@ -21,7 +21,7 @@ disallowed-tools: >-
 | Review | Existing PRD | Findings and pass/fail review; do not silently edit |
 | Revise | Existing PRD and explicit feedback | Updated, re-confirmed, validated PRD |
 
-**Boundary:** This skill owns product clarification and the PRD artifact only. It does not prescribe code or internal architecture, split implementation tasks, create issues/backlog records, select branches, start implementation, or run QA workflows. After approval, stop; `afk-to-issues` owns repository analysis, task decomposition, dependency planning, and backlog creation.
+**Boundary:** This skill owns product clarification and the PRD artifact only. It does not prescribe code or internal architecture, split implementation tasks, create implementation slice issues, select branches, start implementation, or run QA workflows. When the user explicitly selects **Approve**, it persists/publishes the approved PRD as a canonical Provider PRD Issue (`role=prd`) via the AFK CLI and stops; `afk-to-issues` owns repository analysis, task decomposition, dependency planning, and slice backlog creation.
 
 ## Workflow
 
@@ -73,11 +73,20 @@ The validator checks structure and common textual defects; it cannot prove that 
 
 Present the PRD and validation findings, then request an explicit outcome:
 
-- **Approve** — write/publish the approved artifact and stop.
+- **Approve** — publish the approved PRD as a canonical Provider PRD Issue (`role=prd`) via the AFK CLI and stop.
 - **Revise** — incorporate feedback, re-check confirmation, and validate again.
 - **Clarify** — return to clarification; do not publish.
 
 Do not publish or hand off an unapproved draft. An approved PRD contains confirmed product facts and decisions only; never leave `TBD`, `TODO`, `Unknown`, `Proposed`, open questions, or unapproved assumptions in it.
+
+When the user explicitly selects **Approve**:
+
+1. **Publish or update the canonical Provider PRD Issue (`role=prd`) via the AFK CLI** rather than leaving only a local markdown file:
+   - For a new PRD, run `afk backlog create "<title>" --project <platform:projectKey> --kind prd --mode hitl --description-file <path/to/PRD.md>` (verify with `--dry-run` first and pass `--idempotency-key <key>` when helpful).
+   - For an existing PRD Issue (for example, in **Revise** mode), update its body with `afk backlog revise --id <prd> --project <platform:projectKey> --description-file <path/to/PRD.md>`, and ensure its organizational role is `prd` (`afk backlog role --id <prd> --kind prd` if unset).
+   - Read back the published PRD Issue with `afk backlog show --id <prd>` and record its canonical `<platform:projectKey>#<issueNumber>` ID and `webUrl`.
+2. **Preserve alignment context (`CONTEXT.md`) on the PRD Issue**: if prior `afk-grill-me` or `afk-grill-me-context` alignment context (`CONTEXT.md`) exists, preserve it on that PRD Issue (for example, as a comment or attachment reference) so requirements traceability is never lost in `/tmp/`. Keep the PRD Issue body itself free of unresolved questions or implementation details.
+3. **Report readiness verification**: return the canonical PRD ID and URL, and note that downstream readiness can be verified with `afk prd check --id <prd>`.
 
 ## Completion criteria
 
@@ -94,6 +103,8 @@ A PRD is ready only when:
 9. No code-level implementation detail or unnecessary technical design is included.
 10. Tables and optional diagrams improve clarity without making the document verbose.
 11. The user explicitly approves publication.
+12. The approved PRD is published or updated as a canonical Provider PRD Issue (`role=prd`) via the AFK CLI with its canonical ID and URL confirmed, rather than remaining only a local markdown file.
+13. Any prior `afk-grill-me` / `afk-grill-me-context` alignment context (`CONTEXT.md`) is preserved on the PRD Issue (for example, as a comment or attachment reference) rather than stranded only in `/tmp/`.
 
 ## References
 

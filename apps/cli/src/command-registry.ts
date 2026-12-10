@@ -30,6 +30,7 @@ export const COMMANDS: CommandEntry[] = [
   { names: ['debug'], loader: () => import('./commands/debug.js').then(m => m.registerDebugCommands) },
   { names: ['isolate'], loader: () => import('./commands/isolate.js').then(m => m.registerIsolateCommands) },
   { names: ['backlog'], loader: () => import('./commands/backlog.js').then(m => m.registerBacklogCommands) },
+  { names: ['prd'], loader: () => import('./commands/prd.js').then(m => m.registerPrdCommands) },
   { names: ['run'], loader: () => import('./commands/run.js').then(m => m.registerRunCommands) },
   { names: ['execute', 'reconcile'], loader: () => import('./commands/execute.js').then(m => m.registerExecuteCommands) },
   { names: ['qa'], loader: () => import('./commands/qa.js').then(m => m.registerQACommands) },

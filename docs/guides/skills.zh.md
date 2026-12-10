@@ -51,7 +51,6 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 
 | Skill | Trigger | 说明 |
 |---|---|---|
-| [afk-scheduler](../../skills/afk-scheduler/) | `/afk-scheduler` | 按依赖关系调度多个工作项 |
 | [afk-hand-off](../../skills/afk-hand-off/) | `/afk-hand-off` | 记录进度、决策、阻塞与下一步 |
 | [session-time-analysis](../../skills/session-time-analysis/) | `/session-time-analysis` | 分析会话耗时分布与瓶颈 |
 
@@ -84,7 +83,6 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 - **`afk-do` 与 `afk-implement`**：`afk-do` 是任务分析和方法选择入口；`afk-implement` 负责具体实现流程。
 - **`afk-testing`、`afk-change-driven-testing` 与 `afk-qa`**：前者负责测试专业工作；第二个专注于变更范围内的存量流程补测且不改生产行为；`afk-qa` 是独立验收门禁。
 - **`afk-grill-me` 与 `afk-grill-me-context`**：前者从模糊需求开始访谈；后者基于已有材料找缺口并验证。
-- **`afk-scheduler` 与 `afk-hand-off`**：前者按依赖关系调度工作项；后者保存可交接的会话状态。
 
 分类是导航层，不是要求每个任务依次调用所有 Skill。
 
@@ -115,7 +113,6 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 /afk-testing ─────────────→ 测试设计、执行、诊断、有效性审查
 /afk-change-driven-testing → 存量代码补测，不修改生产行为
 
-/afk-scheduler ──────→ 多 issues 依赖感知调度
 /afk-branch-migrate ─→ 跨分支代码迁移
 /md-to-pdf ──────────→ Markdown 转 PDF
 /reasoning-guard ────→ 会话内推理路径看护
@@ -673,64 +670,64 @@ tests/api-workflow/
 
 ### 11. afk-to-prd
 
-**作用：** 将需求对齐记录合成为可发布的 PRD（产品需求文档）
+**作用：** 澄清并确认产品需求，将已确认的产品决策编写、评审、修订并校验为简洁、可直接拆解的 PRD（产品需求文档）
 
 **触发场景：**
-- 已完成需求访谈/对齐，有足够的对齐记录
-- 需要结构化的 PRD 用于发布和后续分解
+- 已完成需求访谈/对齐，需要产出已确认的正式 PRD
+- 需要对现有 PRD 进行评审（Review）或按明确反馈修订（Revise）
 
 **工作流程：**
-1. **验证对齐记录** — 可选读代码验证 bounded contexts 和架构决策
-2. **起草 PRD** — 使用 `references/prd-template.md` 模板，包含：Problem Statement、Users & Jobs、Bounded Contexts、User Stories、Key Decisions、Open Risks、Non-Goals
-3. **门控确认** — 用户批准后才发布
-4. **发布** — 创建包含 PRD 链接和业务标签的 Backlog 工作项
+1. **检查上下文** — 读取用户请求、既有 PRD、对齐记录及相关产品文档；创建或修订前始终读取 `references/prd-template.md`
+2. **起草前澄清** — 识别缺失或冲突的产品决策并聚焦提问；仅将用户明确确认或权威适用来源确立的内容视为已确认，不编造行为/指标，也不让用户替内部代码结构做决定；存在未决关键产品决策时继续澄清而不发布正式 PRD
+3. **编写标准 PRD** — 按 `references/prd-template.md` 起草，包含必需章节（Background & Problem、Goals & Success Measures、Users & User Stories、Scope、Functional Requirements & Acceptance Criteria）及适用的可选章节（Business Rules、Product Constraints & Quality Requirements、Related Flow or State Model、Confirmed Product Decisions、Traceability）。使用稳定 ID：`GOAL-###`、`USER-###`、`FR-###`、`AC-###`、`BR-###`、`NFR-###`（不复用已退役 ID），每条 FR 至少对应一条可测试的 AC。需求保持**实现中立**——只描述可观测的产品行为与外部契约保证，不包含代码片段、文件/符号路径、内部模块结构、数据库 Schema、框架选型、内部算法、部署拓扑、测试命令、issue ID 或任务拆解
+4. **校验与评审** — 运行 `python3 skills/afk-to-prd/scripts/validate_prd.py /path/to/PRD.md` 进行结构与缺陷检查（必需章节顺序、表格必填列、`Given/When/Then` 验收标准、稳定 ID 唯一性与引用解析、禁止 `TBD`/`TODO`/`Unknown`/`Proposed` 等未决占位符、禁止代码块与代码级细节），随后再人工语义核对确认与一致性；若流程或状态模型图能显著消除歧义，则参考 `references/diagram-guidelines.md`
+5. **门控确认与发布** — 展示 PRD 与校验结果，请求用户明确决策：**Approve**（写入/发布已批准的 PRD 产物并停止）、**Revise**（吸收反馈、重新确认并再次校验）或 **Clarify**（退回澄清，不发布）；本 Skill 不创建 Backlog 工作项
 
 **设计决策：**
 
-**为什么用模板？**
-- 保证 PRD 输出格式一致，每个 AC 使用 3 字段格式：`<text> -- <evidence_type> -- <check_command>`
-- `evidence_type` 受控词汇：test | curl | log | manual | none
+**为什么保持 PRD 实现中立并使用稳定 ID 与 `validate_prd.py`？**
+- PRD 只固定用户与外部消费方可见的产品承诺，不提前绑定代码路径、内部模块边界或测试命令；仓库分析、验证命令推断（`evidenceType` / `checkCommand`）与技术实现方案分别留给下游 `afk-to-issues` 或独立 ADR（`references/adr-process.md`）
+- 稳定 ID（`GOAL-###`、`USER-###`、`FR-###`、`AC-###`、`BR-###`、`NFR-###`）让 `afk-to-issues` 能精确建立需求到工单的可追溯映射
+- `validate_prd.py` 在批准前自动拦截缺失结构、未写全 `Given/When/Then` 的 AC、悬空 ID 引用、未决占位符以及误入的代码级细节
 
-**为什么限制合成范围？**
-- 只合成已有信息，不发明用户故事
-- 未解决的开放问题直接放入 Open Risks，不自动解决
+**为什么只允许写入已确认的产品决策？**
+- 只合成明确确认的事实与决策，不杜撰用户故事或业务策略；未解决的问题留在澄清阶段继续收敛，不在正式 PRD 中保留 `TBD`、未决问题或未经确认的假设
 
 **与其他 skills 协作：**
-- **前置** ← **afk-grill-me** 或 **afk-grill-me-context** 的输出
-- **输出** → PRD.md → **afk-to-issues** 拆解为可执行 issues
+- **前置** ← **afk-grill-me** 或 **afk-grill-me-context**（或直接输入需求 / 待评审修订的现有 PRD）
+- **输出** → 已批准并校验通过的 PRD（`PRD.md`）→ **afk-to-issues**（负责仓库分析、切片拆解、验证推断与创建 Backlog 记录）
 
 ---
 
 ### 12. afk-to-issues
 
-**作用：** 将需求（PRD 或自由文本）拆解为 tracker issues，附带机器可验证的验收标准
+**作用：** 分析已批准需求（PRD 或对齐上下文）及一个或多个目标代码仓库，将变更拆解为带可追溯验收标准、跨仓依赖、执行模式与业务标签的 provider-neutral Backlog manifest，并在人工明确批准后直接通过 AFK CLI 创建与校验工作项
 
 **触发场景：**
-- 已批准的 PRD 需要分解为可执行 issues
-- 任何需求上下文需要快速拆解
+- 已批准的 PRD 需要按代码仓边界分解为可执行 Backlog 工作项（PRD Mode）
+- 已有充分对齐的需求上下文但无正式 PRD，需要直接拆解建单（Direct Mode）
 
 **工作流程：**
-1. **选择模式** — PRD Mode（有 PRD）或 Direct Mode（自由文本）
-2. **读代码推理验证方式** — 为每个验收标准推断 `evidence_type`（test/curl/log/manual）
-3. **切片** — 按垂直/水平策略将需求切分为独立 Backlog
-4. **隔离分析** — 判断是否需要 `need::isolate`（数据库变更、中间件配置等）
-5. **草拟** — 填充 Backlog manifest 全部字段
-6. **自检** — 在沙箱中运行每个 `check_command`，确认非零退出
-7. **门控** — 展示所有草稿 + DAG + 标签方案，等待批准
-8. **交接** — 批准后输出 provider-neutral manifest，由外部 Backlog 系统解析 ID 和关系
+1. **选择模式与读取输入** — 区分 PRD Mode（读取已批准 PRD 并提取稳定需求/AC ID）或 Direct Mode（基于对齐上下文，必要时在不改动原 PRD 的前提下分配草稿局部 ID）
+2. **强制仓库分析** — 按 `references/multi-repository-analysis.md` 执行仓库分析（单仓同样必需）：确定可访问的目标仓库集合，核查默认分支、边界、API/Schema/事件契约、现有测试及已有未完成 Backlog，形成内部 Change Analysis（标记 `reuse` / `extend` / `add` / `migrate` / `unknown`）及跨仓协调约束
+3. **切片与推导验证** — 按 `references/ddd-slicing.md` 与 `references/issue-template.md` 切分为可独立验证的垂直切片（通常每项对应一个仓库），构建全局无环依赖 DAG。为条目设置规范 `project`（`platform:projectKey`）、局部 `ref`、`parentId`、`baseBacklogId`、`dependsOn`、`executionMode`（`afk` | `hitl`）和纯业务 `tags`（不在标签名中编码状态或执行模式）；在正文 `description` 中依据仓库证据推断非变更状态的验收检查（`- [ ] <ac_text> -- <evidence_type> -- <check_command>`，`evidence_type` 为 `test | curl | log | manual | none`）
+4. **质量自检** — 核查需求覆盖率、grounded 变更范围、全局 DAG 无环、跨仓生产者/消费者契约一致、验收检查真实且非占位符（不用 `echo` 等恒真命令冒充验收）、不重复创建已有 Backlog
+5. **HITL 门控批准** — 展示 Change Analysis 摘要、各任务目标仓、范围与非目标、来源需求 ID、跨仓依赖、发布风险、验证方式及未决问题，等待人工明确批准
+6. **通过 AFK CLI 创建与回读校验** — 保留已批准 manifest 作为审计/恢复产物；检查 `afk backlog apply-manifest --help`，先运行 `afk backlog apply-manifest <file> --dry-run` 校验本地引用/DAG 与拓扑创建计划，再使用 `afk backlog apply-manifest <file> --idempotency-key <prefix>` 幂等创建记录并写入跨仓关系；随后通过 CLI 回读每一条已创建工作项，核对其目标项目、标题/正文、执行模式、标签、父子/依赖链接及返回 URL，并保存创建台账（部分失败时按台账与幂等键续跑，不重复建单）
 
 **设计决策：**
 
 **为什么区分 PRD Mode 和 Direct Mode？**
-- PRD Mode 有结构化输入，切片更精确
-- Direct Mode 支持快速路径，无需 PRD 即可开始
+- PRD Mode 基于结构化且含稳定 ID 的正式 PRD，切片边界与需求追溯更精确
+- Direct Mode 在已有对齐上下文时提供快速路径，无需额外先补一份正式 PRD
 
-**为什么需要隔离分析？**
-- 需要中间件（MySQL、Redis 等）的 issue 需要特殊标记，scheduler 才能启动隔离容器
+**为什么批准后直接调用 `afk backlog apply-manifest` 并回读校验，而不是只输出清单？**
+- 仅输出 manifest 交由外部人工导入容易破坏跨仓 `ref` 到规范 ID 的拓扑解析，也难以处理部分失败重试
+- 先 `--dry-run` 校验、再 `--idempotency-key <prefix>` 幂等应用，并结合 CLI 逐条回读校验与创建台账，可确保跨仓 `parentId`、`baseBacklogId`、`dependsOn` 关系准确落地且重试安全
 
 **与其他 skills 协作：**
 - **前置** ← **afk-to-prd** 的输出（PRD Mode）
-- **输出** → Provider Backlog → **afk-implement** 或 **afk-scheduler**
+- **输出** → 经回读校验的 Provider Backlog 工作项 → **afk-implement** / **afk-do**，或交由 **`afk schedule --parent <canonical-id>`** 调度执行
 
 ---
 
@@ -762,38 +759,7 @@ tests/api-workflow/
 
 ---
 
-### 14. afk-scheduler
-
-**作用：** 后台调度器 — 基于 `blocked_by` 依赖 DAG，自动按波次启动多个 issues 的实现会话
-
-**触发场景：**
-- 多个 AFK Backlog 工作项需要按依赖顺序执行
-- 需要自动调度和监控后台实现会话
-
-**工作流程：**
-1. **构建 DAG** — 读取 `executionMode: afk`、`state: ready` 且具有 `dependsOn` 的 Backlog
-2. **计算波次** — 拓扑排序：无阻塞的放入 Wave 1，阻塞解除后放入后续波次
-3. **启动门控** — 手动模式：展示波次计划，确认后启动；自动模式：幂等扫描，立即启动
-4. **执行波次** — 每 60 秒轮询 MR 状态，波次内所有 MR 合并后进入下一波
-5. **完成** — 所有波次完成后通知人工 gate
-
-**设计决策：**
-
-**为什么分波次执行？**
-- 确保依赖关系正确：Wave N+1 只在 Wave N 全部完成后启动
-- 同一波次内的 issues 并行执行，提高效率
-
-**为什么自动模式跳过确认？**
-- 幂等设计，适合 cron 定时执行
-- 只启动未被启动的 issues，不重复
-
-**与其他 skills 协作：**
-- **调用** → `afk run --backlog-id <id>` — 启动每个 Backlog 工作项的实现
-- **输出** → 合并的 MRs → 人工审查
-
----
-
-### 15. md-to-pdf
+### 14. md-to-pdf
 
 **作用：** 将 Markdown 文档（含 Mermaid 图、表格、中英文混排）转换为精美的 A4 PDF
 
@@ -817,7 +783,7 @@ tests/api-workflow/
 
 ---
 
-### 16. afk-skill-craft
+### 15. afk-skill-craft
 
 **作用：** 创建新 SKILL.md、诊断现有 skill 质量问题、或重构对齐 SKILL-GUIDE 标准
 
@@ -850,7 +816,7 @@ tests/api-workflow/
 
 ---
 
-### 17. reasoning-guard
+### 16. reasoning-guard
 
 **作用：** 会话内推理路径看护 — 检测编码 agent 在多轮对话中的推理退化，注入纠正提示
 
@@ -892,7 +858,6 @@ tests/api-workflow/
 - **afk-implement** — TDD 实现
 - **afk-qa** — 独立验证
 - **afk-branch-migrate** — 跨分支迁移
-- **afk-scheduler** — 后台调度
 - **md-to-pdf** — 文档转换
 - **reasoning-guard** — 推理路径看护
 - **afk-skill-craft** — Skill 创建/诊断/重构

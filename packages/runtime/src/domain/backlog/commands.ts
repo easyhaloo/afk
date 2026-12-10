@@ -360,6 +360,7 @@ export async function reconcileMergedBacklog(
   changes: BacklogChangeProvider,
   id: string,
   expectedTargetBranch: string,
+  readLinkedChange?: (item: BacklogItem) => Promise<BacklogChangeRequest | null>,
 ): Promise<BacklogMergeReconciliation> {
   const item = await provider.get(id);
   // A closed issue derives as done even when its label still says "merge
@@ -376,19 +377,21 @@ export async function reconcileMergedBacklog(
   if ((labeledState !== 'merge_ready' && labeledState !== 'blocked') || item.executionMode !== 'hitl') {
     return { reconciled: false, reason: `backlog ${id} is ${labeledState}/${item.executionMode}; only merge_ready or blocked + hitl can be reconciled`, item };
   }
-  const change = await changes.findForBacklog(item, { preferredTargetBranch: expectedTargetBranch });
+  const change = readLinkedChange
+    ? await readLinkedChange(item)
+    : await changes.findForBacklog(item, { preferredTargetBranch: expectedTargetBranch });
   if (!change) {
     return { reconciled: false, reason: `backlog ${id} has no associated change`, item };
   }
-  if (change.sourceBranch !== item.branchName) {
+  if (!readLinkedChange && change.sourceBranch !== item.branchName) {
     return { reconciled: false, reason: `associated change ${change.id} uses source branch ${change.sourceBranch}`, item };
   }
   if (change.targetBranch !== expectedTargetBranch) {
-    const candidates = await describeChangeCandidates(changes, item);
+    const candidates = readLinkedChange ? '' : await describeChangeCandidates(changes, item);
     return { reconciled: false, reason: `associated change ${change.id} targets ${change.targetBranch}, not ${expectedTargetBranch}${candidates}`, item };
   }
   if (change.state !== 'merged') {
-    const candidates = await describeChangeCandidates(changes, item);
+    const candidates = readLinkedChange ? '' : await describeChangeCandidates(changes, item);
     return { reconciled: false, reason: `associated change ${change.id} is ${change.state}; the human merge gate is still open${candidates}`, item };
   }
   await provider.transition(id, 'done', { changeId: change.id });

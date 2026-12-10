@@ -242,7 +242,7 @@ function WorkItemRunInspector({ runId, startedAt, status, statusLabel, summary, 
   </section>;
 }
 
-export function WorkItemsPage({ focusWorkItemId, agentRuntimes = [], defaultAgent = "claude-code", onAttach, onWorkflow, onCreate, onReviewMerge }: { focusWorkItemId?: string; agentRuntimes?: AgentRuntime[]; defaultAgent?: string; onAttach?: (runId: string) => void; onWorkflow?: (runId: string, workItemId: string) => void; onCreate?: () => void; onReviewMerge?: () => void } = {}) {
+export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], defaultAgent = "claude-code", onAttach, onWorkflow, onCreate, onReviewMerge }: { workspace?: string; focusWorkItemId?: string; agentRuntimes?: AgentRuntime[]; defaultAgent?: string; onAttach?: (runId: string) => void; onWorkflow?: (runId: string, workItemId: string) => void; onCreate?: () => void; onReviewMerge?: () => void } = {}) {
   const [inventory, setInventory] = useState<WorkItemInventoryResult>(emptyInventory);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -485,7 +485,9 @@ export function WorkItemsPage({ focusWorkItemId, agentRuntimes = [], defaultAgen
     setStartingRun(true);
     setRunError("");
     try {
-      const result: WorkItemRunStartResult = await window.afkDesktop.workItems.start(input);
+      const result: WorkItemRunStartResult = await (workspace === undefined
+        ? window.afkDesktop.workItems.start(input)
+        : window.afkDesktop.workItems.start(input, workspace));
       if (runRequestVersion.current !== currentRequestVersion || selectedWorkItemId.current !== workItemId) return;
       setRunNotice(`运行已创建：${result.workspace.root}`);
       setRunSetupOpen(false);

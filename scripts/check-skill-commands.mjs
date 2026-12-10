@@ -57,17 +57,18 @@ function propertyNameText(name) {
 
 /**
  * Extract all registered top-level command names and aliases from the `COMMANDS`
- * registry source in `apps/cli/src/command-registry.ts`.
+ * registry source in `apps/cli/src/command-registry.ts`, including internal
+ * protocol commands registered through `INTERNAL_PROTOCOL_COMMANDS`.
  */
 export function extractRegisteredCommands(registrySource) {
   const sourceFile = ts.createSourceFile('command-registry.ts', registrySource, ts.ScriptTarget.Latest, true);
   let commandsArray = null;
+  let internalProtocolMap = null;
 
   const visit = node => {
-    if (commandsArray) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'COMMANDS' && node.initializer) {
-      commandsArray = unwrapExpression(node.initializer);
-      return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (node.name.text === 'COMMANDS') commandsArray = unwrapExpression(node.initializer);
+      if (node.name.text === 'INTERNAL_PROTOCOL_COMMANDS') internalProtocolMap = unwrapExpression(node.initializer);
     }
     ts.forEachChild(node, visit);
   };
@@ -78,6 +79,18 @@ export function extractRegisteredCommands(registrySource) {
   }
 
   const registered = new Set();
+  if (internalProtocolMap && ts.isNewExpression(internalProtocolMap)
+      && internalProtocolMap.arguments?.length > 0) {
+    const entries = unwrapExpression(internalProtocolMap.arguments[0]);
+    if (entries && ts.isArrayLiteralExpression(entries)) {
+      for (const element of entries.elements) {
+        const pair = unwrapExpression(element);
+        if (!pair || !ts.isArrayLiteralExpression(pair) || pair.elements.length === 0) continue;
+        const key = unwrapExpression(pair.elements[0]);
+        if (key && ts.isStringLiteralLike(key) && key.text.length > 0) registered.add(key.text);
+      }
+    }
+  }
   for (const element of commandsArray.elements) {
     const entry = unwrapExpression(element);
     if (!entry || !ts.isObjectLiteralExpression(entry)) continue;

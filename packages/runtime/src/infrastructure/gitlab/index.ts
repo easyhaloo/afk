@@ -235,6 +235,7 @@ export class GitLabClient implements TrackerProvider {
       state: mr.state === 'merged' ? 'merged' : mr.state === 'opened' ? 'opened' : 'closed',
       sourceBranch: mr.source_branch,
       targetBranch: mr.target_branch,
+      draft: mr.draft ?? mr.work_in_progress,
       ...(mr.description ? { description: mr.description } : {}),
       mergeable: mergeStatus === 'mergeable' || mergeStatus === 'can_be_merged'
         ? true

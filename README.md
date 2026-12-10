@@ -178,23 +178,15 @@ afk backlog create "Title" --description-file ./description.md --tag feature
 afk backlog tag add --id <id> --tag bug
 afk backlog tag remove --id <id> --tag bug
 
-# Execution and automation
-afk                                  # Interactive TUI panel
-afk kanban                           # Kanban board
-afk execute --work-item-id github:owner/repo#123 --execution-manifest <path>
-afk observe executions --work-item-id github:owner/repo#123 --json
+# Execution
 afk run --backlog-id <id>            # Implementation-stage entry
-afk qa --backlog-id <id>             # Standalone QA
-afk loop start --daemon --backlog-id <id> --work-item-id github:owner/repo#123 --execution-manifest <path>
-
-# Infrastructure and diagnostics
-afk tmux create-session --name <name> --dir <path>
-afk isolate up
-afk debug reproduce <cmd>
-afk signal goal-complete --summary "<summary>"
+afk execute --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk qa --backlog-id <id>              # Standalone QA
 ```
 
-Full command reference: `afk --help`.
+Use `afk --help` for core commands, `afk --help --advanced` to include advanced
+commands, and `afk --help --all` for every command tier. Run `afk` with no
+arguments to open the interactive TUI.
 
 ## Execution Model
 

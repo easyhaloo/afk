@@ -1,13 +1,13 @@
-# ADR-0043 — Shared staging environment leases, interference detection, and integration restoration
+# ADR-0048 — Shared staging environment leases, interference detection, and integration restoration
 
 - **Status:** proposed
 - **Date:** 2026-12-10
 - **Decision Drivers:** single shared staging environment defaulting to integration-line versions, preventing concurrent PRD deployment collisions, detecting out-of-band overwrites without false code rework, bounded environment occupancy, guaranteed post-E2E restoration
-- **Related:** [ADR-0022](0022-execution-plan-and-repository-leases.md), [ADR-0027](0027-scheduler-timer-re-evaluation-and-wait-reasons.md), [ADR-0038](0038-workspace-resource-reclamation.md), [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), [ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)
+- **Related:** [ADR-0022](0022-execution-plan-and-repository-leases.md), [ADR-0027](0027-scheduler-timer-re-evaluation-and-wait-reasons.md), [ADR-0038](0038-workspace-resource-reclamation.md), [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md), [ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)
 
 ## Context
 
-AFK operates against a **single shared staging environment** whose steady-state baseline runs each repository's integration-line version. When multiple PRDs reach E2E verification concurrently under `e2eMode: staging` ([ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)), or when an engineer manually deploys to staging for interactive debugging:
+AFK operates against a **single shared staging environment** whose steady-state baseline runs each repository's integration-line version. When multiple PRDs reach E2E verification concurrently under `e2eMode: staging` ([ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)), or when an engineer manually deploys to staging for interactive debugging:
 
 1. Concurrent PRD deployments overwrite one another's workloads and invalidate E2E verdicts.
 2. Leaving a PRD's `prd/<n>` build running on staging after E2E finishes—especially after a failure—contaminates the shared environment for subsequent PRDs and manual testing.
@@ -18,14 +18,14 @@ AFK operates against a **single shared staging environment** whose steady-state 
 
 ### 1. Steady-state integration-line invariant
 
-The shared staging environment runs the integration-line baseline by default. Every staging verification cycle captures a live pre-deploy snapshot via `deployment.provider.snapshot` ([ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)) and is obligated to restore staging to that snapshot before relinquishing control.
+The shared staging environment runs the integration-line baseline by default. Every staging verification cycle captures a live pre-deploy snapshot via `deployment.provider.snapshot` ([ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)) and is obligated to restore staging to that snapshot before relinquishing control.
 
 ### 2. Persistent environment leases with FIFO queueing
 
 Extend AFK's repository lease architecture ([ADR-0022](0022-execution-plan-and-repository-leases.md): persisted lease records, generation fencing, heartbeat renewal, and conservative dead-owner handling per [ADR-0038](0038-workspace-resource-reclamation.md)) to named environments (such as `staging`):
 
 - **Exclusive actuation:** Only the PRD (or manual operator lease) holding the active generation-fenced environment lease may invoke `deployment.provider` mutations or staging verification.
-- **FIFO ordering in `awaiting_staging`:** PRDs converging under `e2eMode: staging` enter `awaiting_staging` ([ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md)) and acquire the staging lease strictly in first-in, first-out entry order.
+- **FIFO ordering in `awaiting_staging`:** PRDs converging under `e2eMode: staging` enter `awaiting_staging` ([ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md)) and acquire the staging lease strictly in first-in, first-out entry order.
 - **Explicit wait reasons:** Extending [ADR-0027](0027-scheduler-timer-re-evaluation-and-wait-reasons.md), `afk schedule` reports and the PRD Issue status surface the exact holder and queue depth (for example, `"staging held by PRD #31; 2 ahead in queue"` or `"staging held by manual operator lease: <reason>"`).
 - **Throughput telemetry:** Queue wait durations in `awaiting_staging` are recorded as metrics so empirical bottleneck data informs whether ephemeral per-PRD environments (such as isolated namespaces) are warranted later.
 
@@ -35,7 +35,7 @@ Each staging lease occupancy (`deploy + E2E verification + snapshot restoration`
 
 ### 4. Mandatory pre-deploy snapshot and pre/post-E2E interference detection
 
-Because target services expose no application-level `/version` endpoint ([ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)), the deployment platform API serves as the single authority for what is running:
+Because target services expose no application-level `/version` endpoint ([ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)), the deployment platform API serves as the single authority for what is running:
 
 1. **Pre-deploy snapshot:** Immediately after acquiring the staging lease and before any `deploy` call, Runtime invokes `deployment.provider.snapshot` across all recipe repositories and persists the resulting integration-line version snapshot.
 2. **Pre-E2E and post-E2E interference checks:** Runtime re-reads running workload images/digests via `deployment.provider.snapshot` **immediately before E2E tests start** (after rollout readiness) and **immediately after E2E tests finish** (before restoration).

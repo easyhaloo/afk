@@ -37,8 +37,10 @@ for the workflow.
 | [ADR-0035](0035-rework-records-are-revisable.md) | A rework record is correctable | accepted | 2026-11-06 |
 | [ADR-0036](0036-schedule-scope.md) | A schedule is judged against the range it depends on | accepted | 2026-11-06 |
 | [ADR-0038](0038-workspace-resource-reclamation.md) | Workspace resource reclamation | accepted | 2026-11-12 |
-| [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md) | PRD stateful aggregate and slice integration lifecycle | proposed | 2026-12-10 |
-| [ADR-0040](0040-prd-authorization-and-baseline-auto-merge.md) | PRD authorization and baseline auto-merge | proposed | 2026-12-10 |
-| [ADR-0041](0041-prd-entry-contract-and-slice-dor.md) | PRD entry contract and slice Definition of Ready | proposed | 2026-12-10 |
-| [ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md) | Dual-mode E2E verification and composable build/deployment providers | proposed | 2026-12-10 |
-| [ADR-0043](0043-shared-staging-environment-leases.md) | Shared staging environment leases, interference detection, and integration restoration | proposed | 2026-12-10 |
+| [ADR-0039](0039-frozen-sandbox-isolation-contract.md) | Frozen sandbox isolation contract | accepted | 2026-12-04 |
+| [ADR-0040](0040-qa-shared-backlog-branch.md) | QA reuses the backlog branch | accepted | 2026-12-04 |
+| [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md) | PRD stateful aggregate and slice integration lifecycle | proposed | 2026-12-10 |
+| [ADR-0045](0045-prd-authorization-and-baseline-auto-merge.md) | PRD authorization and baseline auto-merge | proposed | 2026-12-10 |
+| [ADR-0046](0046-prd-entry-contract-and-slice-dor.md) | PRD entry contract and slice Definition of Ready | proposed | 2026-12-10 |
+| [ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md) | Dual-mode E2E verification and composable build/deployment providers | proposed | 2026-12-10 |
+| [ADR-0048](0048-shared-staging-environment-leases.md) | Shared staging environment leases, interference detection, and integration restoration | proposed | 2026-12-10 |

@@ -1,6 +1,6 @@
 import { Command } from 'commander';
-import { describe, expect, it } from 'vitest';
-import { buildCommandArgv, COMMANDS, dispatchCommand } from './command-registry.js';
+import { describe, expect, it, vi } from 'vitest';
+import { buildCommandArgv, COMMANDS, dispatchCommand, INTERNAL_PROTOCOL_COMMANDS } from './command-registry.js';
 
 describe('CLI command registry and dispatcher', () => {
   it('exposes the canonical public command registry without duplicate routes', () => {
@@ -26,9 +26,12 @@ describe('CLI command registry and dispatcher', () => {
       'host',
       'plugin',
       'experience',
-      '__complete',
+      'update',
+      'reconcile',
     ]));
     expect(new Set(names).size).toBe(names.length);
+    expect(names).not.toContain('__complete');
+    expect([...INTERNAL_PROTOCOL_COMMANDS.keys()]).toEqual(['__complete']);
   });
 
   it.each(['backlog', 'run', 'execute', 'loop', 'schedule', 'doctor', 'qa', 'observe', 'log', 'retro', 'graph', 'completion', 'host', 'plugin', 'experience'])('loads the public %s command advertised by the registry', async name => {
@@ -96,6 +99,7 @@ describe('CLI command registry and dispatcher', () => {
     const name = '__async_dispatch_test__';
     const entry = {
       names: [name],
+      tier: 'internal' as const,
       loader: async () => (program: Command) => {
         program.command(name).action(async () => {
           await Promise.resolve();
@@ -125,8 +129,45 @@ describe('CLI command registry and dispatcher', () => {
     );
   });
 
+  const core = ['backlog', 'run', 'reconcile', 'execute', 'qa'];
+  const advanced = ['host', 'plugin', 'experience', 'kanban', 'loop', 'schedule', 'observe', 'log', 'update'];
+  const internal = ['signal', 'tmux', 'debug', 'isolate', 'doctor', 'retro', 'graph', 'completion'];
   it.each([
-    ['--help', [], 'Usage: afk'],
+    { flag: '--help', args: [], expected: core },
+    { flag: '-h', args: ['--advanced'], expected: [...core, ...advanced] },
+    { flag: '--help', args: ['--all'], expected: [...core, ...advanced, ...internal] },
+    { flag: '-h', args: ['--advanced', '--all'], expected: [...core, ...advanced, ...internal] },
+    { flag: '--help', args: ['--', '--all'], expected: core },
+  ])('lists the exact command tiers for $flag $args', async ({ flag, args, expected }) => {
+    let help = '';
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      help += chunk;
+      return true;
+    });
+    try {
+      await expect(dispatchCommand(flag, args)).rejects.toMatchObject({ code: 'commander.helpDisplayed' });
+    } finally {
+      write.mockRestore();
+    }
+    expect(help).toContain('Usage: afk');
+    expect(help).not.toContain('__complete');
+    const commands = help.split('Commands:\n')[1]?.matchAll(/^  (\w+)\b/gm) ?? [];
+    expect(Array.from(commands, ([, name]) => name).filter(name => name !== 'help').sort()).toEqual([...expected].sort());
+  });
+
+  it('dispatches the hidden shell completion protocol without output', async () => {
+    const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      await expect(dispatchCommand('__complete', ['backlog', 'show'])).resolves.toBeUndefined();
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it.each([
+    ['doctor', ['--help'], 'Usage: afk doctor'],
+    ['backlog', ['--help'], /Query commands:[\s\S]+show[\s\S]+Change commands:[\s\S]+create[\s\S]+Relationship commands:[\s\S]+relation[\s\S]+Rework commands:[\s\S]+retry/],
     ['backlog', ['tag', 'add', '--help'], 'Add a business tag'],
     ['backlog', ['tag', 'remove', '--help'], 'Remove a business tag'],
     ['observe', ['timeline', '--help'], 'Show ordered audit events for a run'],
@@ -147,6 +188,6 @@ describe('CLI command registry and dispatcher', () => {
     } finally {
       process.stdout.write = originalWrite;
     }
-    expect(captured.join('')).toContain(expectedHelp);
+    expect(captured.join('')).toMatch(expectedHelp);
   });
 });

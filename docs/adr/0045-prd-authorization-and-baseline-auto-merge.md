@@ -1,16 +1,16 @@
-# ADR-0040 — PRD authorization and baseline auto-merge
+# ADR-0045 — PRD authorization and baseline auto-merge
 
 - **Status:** proposed
 - **Date:** 2026-12-10
 - **Decision Drivers:** removing manual per-slice merge bottlenecks inside an approved PRD, preserving human control over repository integration lines and production, making LLM-written authorization auditable and revocable, keeping ADR-0031 publish boundaries intact
 - **Amends:** [AGENTS.md](../../AGENTS.md) (`The merge is a person's decision` workflow rule)
-- **Related:** [ADR-0024](0024-prd-baseline-branches.md), [ADR-0031](0031-publish-boundary.md), [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), [ADR-0041](0041-prd-entry-contract-and-slice-dor.md)
+- **Related:** [ADR-0024](0024-prd-baseline-branches.md), [ADR-0031](0031-publish-boundary.md), [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md), [ADR-0046](0046-prd-entry-contract-and-slice-dor.md)
 
 ## Context
 
 `AGENTS.md` previously enforced a blanket rule: AFK publishes a change request and stops there, and an agent never merges a pull request or merge request on a human's behalf. That rule protects repository integration lines (`main` / `master`) from unreviewed changes and complements [ADR-0031](0031-publish-boundary.md), which forbids coding and QA agents from pushing commits to target branches.
 
-Under [ADR-0024](0024-prd-baseline-branches.md) and [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), however, PRD slices accumulate on isolated `prd/<n>` baseline branches across one or more repositories before a single consolidated review merges `prd/<n>` into the integration line. Requiring a human to manually click Merge on every intermediate slice targeting `prd/<n>`:
+Under [ADR-0024](0024-prd-baseline-branches.md) and [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md), however, PRD slices accumulate on isolated `prd/<n>` baseline branches across one or more repositories before a single consolidated review merges `prd/<n>` into the integration line. Requiring a human to manually click Merge on every intermediate slice targeting `prd/<n>`:
 
 - stalls multi-wave PRDs between every dependency step,
 - blocks automatic baseline convergence and PRD-level E2E verification, and
@@ -46,7 +46,7 @@ Authorization may be written by the LLM during an interactive `afk-to-prd` sessi
 
 ### 3. Six guardrails for baseline auto-merge
 
-Runtime executes an automated merge from a slice's change request into `prd/<n>` **only when all six guardrails hold**; if any check fails, the slice stays at `merge_ready` for human intervention (or routes to rework per [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md)):
+Runtime executes an automated merge from a slice's change request into `prd/<n>` **only when all six guardrails hold**; if any check fails, the slice stays at `merge_ready` for human intervention (or routes to rework per [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md)):
 
 1. **Target constraint:** The change request's target branch equals the slice's resolved PRD baseline branch (`prd/<n>` or explicit `Baseline Ref` per [ADR-0024](0024-prd-baseline-branches.md)). Never an integration line or any other branch.
 2. **Valid authorization:** The parent PRD carries a non-revoked authorization record whose recorded PRD body digest and requirement ID set match the current PRD Issue.
@@ -55,7 +55,7 @@ Runtime executes an automated merge from a slice's change request into `prd/<n>`
 5. **Autonomous execution mode:** The slice's `executionMode` is `afk`. Any slice marked `hitl` stops at `merge_ready` for human merge.
 6. **Pre-merge revocation check:** Non-revocation is verified immediately before invoking the provider merge API; revoking via `--revoke` takes effect immediately for all pending slices.
 
-After the provider merge API succeeds and readback confirms the merge, Runtime records an audit event `change.merged` (`actor=afk`, `policy=prd-authorization`, authorization reference) and transitions the slice to `integrated` ([ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md)). Webhook triggers connect to the same reconciliation path so human-merged change requests (including final `prd/<n> → integration line` merges) reconcile automatically without requiring manual `afk reconcile`.
+After the provider merge API succeeds and readback confirms the merge, Runtime records an audit event `change.merged` (`actor=afk`, `policy=prd-authorization`, authorization reference) and transitions the slice to `integrated` ([ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md)). Webhook triggers connect to the same reconciliation path so human-merged change requests (including final `prd/<n> → integration line` merges) reconcile automatically without requiring manual `afk reconcile`.
 
 ### 4. Boundary with ADR-0031 (Publish Boundary)
 

@@ -116,11 +116,12 @@ fi
       if (!visible) assert.equal(refs, `${seed} refs/heads/main`);
       else {
         const head = await git('-C', bare, 'rev-parse', branch);
-        assert.equal(await git('-C', bare, 'rev-parse', `${head}^`), seed);
+        const implementation = await git('-C', bare, 'rev-list', '--first-parent', '--reverse', `${seed}..${head}`);
+        const [revision] = implementation.split('\n');
+        assert.equal(await git('-C', bare, 'rev-parse', `${revision}^`), seed);
         assert.equal(await git('-C', bare, 'show', `${head}:parcel.html`), html.trim());
         assert.equal(await git('-C', bare, 'show', `${head}:parcel.css`), css.trim());
-        const qaHead = await git('-C', bare, 'rev-parse', `${branch}-qa`);
-        for (const published of [head, qaHead]) {
+        for (const published of new Set([revision, head])) {
           const gate = gates.find(gate => gate.phase === 'before-publish' && gate.revision === published);
           assert.ok(gate, `${name} remote commit missing from before-publish evidence`);
           for (const [file, blob] of Object.entries(gate.blobs)) {

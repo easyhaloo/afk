@@ -21,6 +21,10 @@ Applications consume shared packages through declared exports. Shared packages m
 
 ## Execution entry points
 
+Top-level help lists core commands by default. `afk --help --advanced` adds
+advanced commands and `afk --help --all` adds internal-tier commands. Each
+registered command remains callable directly.
+
 For session review and distillation into a Skill, workflow, or CLI change, use the current Agent’s [`retro` Skill](plugins.md#agent-learning-workflow). The entries below document CLI execution.
 
 - `afk`: open the interactive TUI.
@@ -66,6 +70,7 @@ For session review and distillation into a Skill, workflow, or CLI change, use t
 - `afk plugin serve-container --repository <path> --workspace-root <path> --sandbox <provider> --agent <providers...> --token-env <name> [--host <address>] [--port <number>] [--allow-remote]`: explicitly host remote-container sandbox/agent operations through shared registries. All five unbracketed flags are required; workspace root must already exist and bounds execution worktrees, agents form an explicit allowlist, and the environment token must be at least 32 bytes. Defaults to `127.0.0.1:8375`; non-loopback binding/clients require `--allow-remote`. SIGINT/SIGTERM close the service and dispose the runtime. Backend assembly and trust boundaries are documented in [Capability plugins](plugins.md).
 - `afk plugin list [--loaded] [--json]`: default to static inventory of builtin and configured installed plugins, including disabled entries, declared capabilities, configuration shape, credential dependency names and external tools. Do not import entries, construct providers, resolve secret references or run commands. Configuration validity does not establish activation or health. `--loaded` retains activation-based rows (`id`, `capabilities`, `providers`).
 - `afk plugin doctor [--plugin <id>] [--probe] [--loaded] [--json]`: default to static configuration/dependency diagnostics and unprobed tools; JSON is `{ inventory, diagnostics, externalTools }`. `--probe` permits only approved builtin command/location/exact version arguments or explicit host lookup without version arguments; no authentication, network, installation or downloads. Missing/outdated required tools and enabled configuration/dependency errors fail; incompatible host platforms report `unsupported`. Unknown/unprobed tools do not establish health. Backend tools remain `backend-required`; no host fallback. Custom executables report their configured binding as `unsupported`/`custom-binding` without probing the default. `--loaded` retains activation-based health/diagnostics and JSON `{ health, diagnostics }`; it may resolve credentials and cannot combine with `--probe`. SIGINT/SIGTERM cancels probes; bounded timeout/output and `cleanup: unconfirmed` semantics apply. See [Capability plugins](plugins.md).
+- `afk backlog retry --id <id> --reason <text> [--published-change <id>]`: start a new operator rework cycle from `blocked + hitl`, or from `merge_ready + hitl` when the given ID identifies the item's open draft QA change and the change targets the item's base ref. Only mark it ready for review after QA republishes the revised result.
 - `afk backlog baseline --id <prd>`: report the branch a PRD accumulates its slices on and the slices that inherit it; `--branch <name>` records the branch in the PRD's body.
 - `afk backlog associate --project <platform:projectKey> [--directory <path>]`: bind a repository directory to one provider project in the local tracker index, so commands run in that directory resolve the project without flags. A geelib project key is its numeric project id (`geelib:1843`). An inventory run binds every project the credentials reach; this command writes the one precise binding.
 - `afk backlog rework revise --id <backlog> --record <r2> --summary "<fact>"`: correct an open rework record to the current fact; the record keeps its id and its evidence, only the statement is replaced, and the correction keeps its own trail in the record.
@@ -108,6 +113,16 @@ Renaming `~/.loop-workspace`, or changing the work-item directory layout, re-key
 Only the first half is recoverable — a manifest records its `workItemId`, so the new key can be recomputed. The second half carries no id inside it, so it cannot be re-keyed without a separate pass over `sessions/*.json` or a declared loss. A layout change is therefore a migration with two mechanisms, not a `mv`. Prefer an explicit design (ADR) over an in-place edit.
 
 ## Managed lifecycle
+
+Desktop uses the selected workspace. `afk run` and `afk execute` use the invocation directory.
+Both use the enclosing Git root when available, then
+resolve named templates from `<project>/.afk/templates/`, then
+`~/.afk/workflows/`, registered plugins, and builtins. An explicit YAML path
+selects that file. The managed checkout has its own execution role and does not
+supply template definitions. Desktop saves its default choice per project in
+`~/.afk/workspaces/<key>/workflow-settings.json`. Projects without a saved choice
+inherit the existing user default. Clearing the project choice uses the standard
+default name `issue-implementation`. Editing a user template in Desktop saves a project copy.
 
 For `afk run`, both execution and learning use the exact template snapshot loaded
 for routing, including across managed request resolution. A learning template
@@ -448,7 +463,7 @@ notifications for its own thread and turn count. The work-item budget stores
 the cumulative native thread total. A missing or inconsistent resumed usage
 report fails the turn and prevents a new checkpoint. Each new cumulative reading must advance by the reported increment in every counter. Exact duplicate readings count once. Checkpoints require explicit completed status and matching native turn identities.
 
-The verification branch binds the same way. The QA reviewer resolves its
+The QA reviewer resolves its
 provider and its runtime together: a reviewer that names its own provider
 resolves the runtime that belongs to it, and a runtime the caller already
 probed is used as it is — the reviewer never probes the same runtime twice.
@@ -551,7 +566,7 @@ A temporary failure is not a permanent failure. A failed inventory read does not
 
 Execution must fail closed when required identity, manifest, claim, or verification evidence is missing or invalid. Recovery and reconciliation use the existing work-item identity and recorded state; reconciliation is not a shortcut for creating a new execution manifest. If the agent stops responding or verification cannot run, the system must preserve evidence and surface a recoverable state rather than treating the task as complete.
 
-The verification branch is the branch an earlier attempt published its change request from. When it is still there, the verification reuses that change request and refreshes its evidence instead of refusing to create a second branch with the same name — the merge into the baseline rewrites the branch anyway. The implementation branch is deliberately different: a branch that already exists may hold work that was never pushed, so a worktree for it is refused rather than reused. A preparation that fails gives its sharing guard back, so the attempt that follows reaches the real failure instead of a double prepare.
+Implementation and QA use `BacklogItem.branchName`. The runner advances the item to `verification` after implementation pushes and its execution resources are closed. The scheduler refuses new claims in both `in_progress` and `verification`. QA checks out the branch, merges in the current baseline, and records the commit it verifies. Publication checks that both the checkout `HEAD` and the published commit match that revision. After rework, QA refreshes the evidence on the existing open change request for the same source and target. See [ADR-0040](../adr/0040-qa-shared-backlog-branch.md).
 
 **The claim on a worktree belongs to the attempt that took it.** The guard that keeps two concurrent attempts off one writable branch is released when the attempt ends — whether the attempt deletes its worktree or keeps it as the evidence of its failure. A failed verification keeps its worktree, and that is a decision about the files, not about the claim: a claim that outlived its attempt refused every later verification of the same item in the same process, with a double-prepare error instead of the failure that really happened. The takeover of a leftover worktree is deterministic — whatever stands at the path, whether the registration for this branch, the registration for another branch, or the files the earlier attempt left behind, is released before the branch is checked out again. Whether a path is a worktree is answered by the repository (`git worktree list --porcelain`), and paths are compared with their links resolved, because that is the form Git records them in: a localized Git says "not a working tree" in its own words, and AFK does not parse Git's sentences. See [ADR-0029](../adr/0029-worktree-claim-lifetime.md).
 

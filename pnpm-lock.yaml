@@ -187,6 +187,9 @@ importers:
       '@afk/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@afk/workflow-graph':
+        specifier: workspace:*
+        version: link:../../packages/workflow-graph
       '@playwright/test':
         specifier: 1.62.1
         version: 1.62.1
@@ -341,6 +344,10 @@ importers:
         version: 1.6.1(@types/node@20.19.43)
 
   packages/workflow-graph:
+    dependencies:
+      zod:
+        specifier: ^3.22.4
+        version: 3.25.76
     devDependencies:
       '@types/node':
         specifier: ^20.11.0

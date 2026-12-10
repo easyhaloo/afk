@@ -1,15 +1,15 @@
-# ADR-0042 — Dual-mode E2E verification and composable build/deployment providers
+# ADR-0047 — Dual-mode E2E verification and composable build/deployment providers
 
 - **Status:** proposed
 - **Date:** 2026-12-10
 - **Decision Drivers:** clean test-pyramid separation between local slice UT/IT and PRD-level E2E, zero-CI overhead for locally runnable apps alongside full CI/K8s/Rancher support for complex systems, immutable digest pinning from job artifacts, snapshot-based rollback without service version endpoints, keeping production triggers human-only
-- **Related:** [ADR-0017](0017-capability-profiles-and-ports.md), [ADR-0030](0030-host-capability-plugin.md), [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), [ADR-0041](0041-prd-entry-contract-and-slice-dor.md), [ADR-0043](0043-shared-staging-environment-leases.md)
+- **Related:** [ADR-0017](0017-capability-profiles-and-ports.md), [ADR-0030](0030-host-capability-plugin.md), [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md), [ADR-0046](0046-prd-entry-contract-and-slice-dor.md), [ADR-0048](0048-shared-staging-environment-leases.md)
 
 ## Context
 
 AFK's existing `verification.provider` port (`packages/runtime/src/plugin-sdk/capabilities.ts`) binds verification strictly to a local repository checkout (`test-runner`, `static-scan`, `browser-check`), and the plugin capability set (`packages/runtime/src/plugin-sdk/profile.ts`) has no ports for CI artifact builds or environment deployments.
 
-Under [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), individual slices run local TDD (UT + IT) and independent QA, then converge onto `prd/<n>` before PRD-level E2E verification runs. Projects executing under AFK differ substantially in how E2E verification can run:
+Under [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md), individual slices run local TDD (UT + IT) and independent QA, then converge onto `prd/<n>` before PRD-level E2E verification runs. Projects executing under AFK differ substantially in how E2E verification can run:
 
 1. **Monoliths or locally runnable services** can start their service and middleware dependencies inside an isolated worktree or Docker/`afk isolate` environment and run PRD E2E directly without CI builds or a shared staging cluster.
 2. **Multi-repository or complex-dependency systems** must build artifacts and deploy to a shared staging environment—using heterogeneous delivery mechanisms: either a CI pipeline that already performs the deployment, or a CI build step followed by a Kubernetes or Rancher API rollout.
@@ -21,7 +21,7 @@ Under [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), individu
 ### 1. Enforce test-pyramid separation and dual E2E routing (`e2eMode: local | staging`)
 
 - **Local slice execution (`executing`):** Slices run TDD, unit tests (UT), integration tests (IT), and independent QA inside local worktrees/sandboxes. Standalone non-environment "local PRD integration acceptance" is retired.
-- **PRD-level E2E (`verifying_local` or `staging`):** After all slices reach `integrated` on `prd/<n>` and baseline convergence passes ([ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md)), Runtime routes by the declared `e2eMode`:
+- **PRD-level E2E (`verifying_local` or `staging`):** After all slices reach `integrated` on `prd/<n>` and baseline convergence passes ([ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md)), Runtime routes by the declared `e2eMode`:
 
 #### Mode 1: `e2eMode: local` (`verifying_local`)
 
@@ -34,7 +34,7 @@ Intended for monoliths and services runnable in local isolation without CI build
 
 #### Mode 2: `e2eMode: staging` (`awaiting_staging → staging`)
 
-Intended for multi-service or middleware-heavy PRDs requiring shared staging ([ADR-0043](0043-shared-staging-environment-leases.md)), using composable build and deployment providers.
+Intended for multi-service or middleware-heavy PRDs requiring shared staging ([ADR-0048](0048-shared-staging-environment-leases.md)), using composable build and deployment providers.
 
 ### 2. Split artifact building and deployment into two composable capability ports
 
@@ -56,7 +56,7 @@ Artifacts are pinned strictly by **immutable image digest** rather than mutable 
 | `snapshot` (`current`) | **Mandatory before every deployment.** Calls the deployment platform API (Kubernetes, Rancher, or CI environment interface) to capture the currently running workload snapshot (images, digests, configuration refs) and persists it as the authoritative rollback and post-E2E restoration baseline. |
 | `deploy({ environment, project, sha, artifacts? })` | Triggers deployment and returns `{ deploymentId }`. Pipeline-integrated recipes (`pipeline-deploy`) omit `artifacts`; split recipes (`build-then-deploy`) require digest-pinned `artifacts` from `build.provider`. |
 | `status(deploymentId)` | Reports deployment progress and terminal outcome (`succeeded` / `failed` / `timed_out`) with external diagnostic links. |
-| `rollback(snapshot)` | Restores target workloads to a persisted pre-deploy `snapshot` (used on deploy failure, E2E failure, interference, and mandatory post-E2E restoration per [ADR-0043](0043-shared-staging-environment-leases.md)). |
+| `rollback(snapshot)` | Restores target workloads to a persisted pre-deploy `snapshot` (used on deploy failure, E2E failure, interference, and mandatory post-E2E restoration per [ADR-0048](0048-shared-staging-environment-leases.md)). |
 
 #### Initial provider adapters
 
@@ -71,7 +71,7 @@ Artifacts are pinned strictly by **immutable image digest** rather than mutable 
 
 A PRD spanning multiple repositories declares an ordered `recipes` array in environment configuration (for example, backend before frontend), referencing only registered provider names, typed inputs, and `credential.provider` secret references—arbitrary inline shell commands are forbidden:
 
-1. Acquire the staging lease ([ADR-0043](0043-shared-staging-environment-leases.md)) and read/persist `snapshot` for **every** repository in the recipe before mutating any workload.
+1. Acquire the staging lease ([ADR-0048](0048-shared-staging-environment-leases.md)) and read/persist `snapshot` for **every** repository in the recipe before mutating any workload.
 2. Execute recipes sequentially in declared order, waiting for each repository's rollout readiness before starting the next.
 3. If any step fails, roll back already-updated repositories in **reverse order** to their saved pre-deploy snapshots and emit structured failure diagnostics.
 

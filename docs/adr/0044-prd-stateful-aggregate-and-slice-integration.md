@@ -1,10 +1,10 @@
-# ADR-0039 — PRD stateful aggregate and slice integration lifecycle
+# ADR-0044 — PRD stateful aggregate and slice integration lifecycle
 
 - **Status:** proposed
 - **Date:** 2026-12-10
 - **Decision Drivers:** end-to-end PRD delivery beyond slice publication, intra-PRD dependency unblocking without conflating baseline merge with integration-line `done`, deterministic baseline convergence, bounded automatic recovery before human escalation
 - **Revises:** [ADR-0024](0024-prd-baseline-branches.md) (baseline completion and integration lifecycle), [ADR-0022](0022-execution-plan-and-repository-leases.md) decision 7 (dependency completion for intra-PRD vs. cross-PRD edges)
-- **Related:** [ADR-0025](0025-structured-failure-diagnostics.md), [ADR-0028](0028-rework-attempt-budget-per-cycle.md), [ADR-0040](0040-prd-authorization-and-baseline-auto-merge.md), [ADR-0041](0041-prd-entry-contract-and-slice-dor.md), [ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md), [ADR-0043](0043-shared-staging-environment-leases.md)
+- **Related:** [ADR-0025](0025-structured-failure-diagnostics.md), [ADR-0028](0028-rework-attempt-budget-per-cycle.md), [ADR-0045](0045-prd-authorization-and-baseline-auto-merge.md), [ADR-0046](0046-prd-entry-contract-and-slice-dor.md), [ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md), [ADR-0048](0048-shared-staging-environment-leases.md)
 
 ## Context
 
@@ -50,9 +50,9 @@ stateDiagram-v2
 Four governance rules bind this lifecycle:
 
 - **Provider remains authoritative.** The PRD's aggregate state is written to the PRD Issue in the backlog provider (via structured labels or a managed body section); Runtime projects and audits transitions rather than maintaining a divergent private truth.
-- **Runtime owns state advancement.** Skills never self-declare `decomposed` or downstream states. Runtime advances the PRD only when verifiable evidence is present: persisted slices passing `afk prd check` ([ADR-0041](0041-prd-entry-contract-and-slice-dor.md)), slice `integrated` and UT/IT/QA receipts, baseline sync and coverage matrix reports, E2E verification reports, and—in `staging` mode—pre-deploy snapshots, deployment receipts, and restoration receipts. Every transition emits a corresponding audit event.
-- **Explicit wait states.** When a PRD waits in `awaiting_staging`, both scheduler reports and PRD status record the exact wait reason (including the current staging lease holder and queue position, per [ADR-0043](0043-shared-staging-environment-leases.md)).
-- **Delivery stops before production.** `delivered` is reached when humans merge all `prd/<n> → integration line` merge requests and reconciliation completes. Production deployment triggers remain human-initiated outside this aggregate ([ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)).
+- **Runtime owns state advancement.** Skills never self-declare `decomposed` or downstream states. Runtime advances the PRD only when verifiable evidence is present: persisted slices passing `afk prd check` ([ADR-0046](0046-prd-entry-contract-and-slice-dor.md)), slice `integrated` and UT/IT/QA receipts, baseline sync and coverage matrix reports, E2E verification reports, and—in `staging` mode—pre-deploy snapshots, deployment receipts, and restoration receipts. Every transition emits a corresponding audit event.
+- **Explicit wait states.** When a PRD waits in `awaiting_staging`, both scheduler reports and PRD status record the exact wait reason (including the current staging lease holder and queue position, per [ADR-0048](0048-shared-staging-environment-leases.md)).
+- **Delivery stops before production.** `delivered` is reached when humans merge all `prd/<n> → integration line` merge requests and reconciliation completes. Production deployment triggers remain human-initiated outside this aggregate ([ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)).
 
 ### 2. Introduce two-tier slice completion (`integrated` vs. `done`)
 
@@ -62,7 +62,7 @@ Slice `BacklogState` gains an intermediate state **`integrated`** between `merge
 |---|---|---|---|
 | `in_progress` | Local execution | TDD implementation and local UT/IT | — |
 | `verification` | Local QA | Independent QA verifying UT/IT and slice ACs | — |
-| `merge_ready` | Change request open | Waiting to merge into `prd/<n>` (auto-merge guardrails per ADR-0040 or `hitl` gate) | — |
+| `merge_ready` | Change request open | Waiting to merge into `prd/<n>` (auto-merge guardrails per ADR-0045 or `hitl` gate) | — |
 | **`integrated`** | **Merged into `prd/<n>` and read back** | Code is integrated on the PRD baseline branch, awaiting baseline convergence, PRD E2E, and final integration merge | Unlocks **intra-PRD** downstream slices (`dependsOn` within the same PRD); all slices reaching `integrated` triggers baseline convergence |
 | **`done`** | **Integration-line MR merged and reconciled** | Passed PRD-level E2E and landed on the repository's integration line (batch-transitioned by Runtime when PRD becomes `delivered`) | Unlocks **cross-PRD** external dependencies; unifies `done` semantics with standalone slices (`done` always means landed on the integration line) |
 
@@ -72,7 +72,7 @@ Once a slice reaches `integrated`, Runtime **never reopens it**. Its audit histo
 
 Local slice execution is scoped strictly to **TDD implementation, unit tests (UT), integration tests (IT), and independent QA** against slice-level acceptance criteria. Cross-slice and full-environment E2E verification moves out of individual slices and runs only after baseline convergence on `prd/<n>`.
 
-Once every slice in the PRD reaches `integrated`, Runtime executes two convergence gates before transitioning to `verifying_local` or `awaiting_staging` (routed by `e2eMode`, [ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)):
+Once every slice in the PRD reaches `integrated`, Runtime executes two convergence gates before transitioning to `verifying_local` or `awaiting_staging` (routed by `e2eMode`, [ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)):
 
 1. **Baseline sync.** Runtime merges the current head of each touched repository's integration line into `prd/<n>` with a merge commit (optionally also syncing periodically during `executing` to prevent late conflict buildup). If a merge conflict arises and conflicting files can be attributed to the PRD's change scope, Runtime generates a conflict-resolution rework slice and routes it back through local `executing`. Unattributable conflicts or integration advances that conflict during `awaiting_merge` escalate or re-enter convergence cleanly rather than bypassing checks.
 2. **FR/AC coverage matrix check.** Runtime builds a traceability matrix (`FR-### / AC-### → slice → merged PR → UT/IT & QA evidence`). Any requirement ID lacking a covering `integrated` slice or verified evidence blocks progression out of `executing`.
@@ -88,7 +88,7 @@ Routine failures recover automatically within bounded budgets before escalating 
 | | New commits pushed after QA (SHA drift) | Re-run independent QA on the new head revision | Counts toward slice rework budget |
 | | Attributable baseline sync conflict | Create conflict-resolution slice → local TDD + UT/IT + QA → `prd/<n>` | Unattributable conflict or budget exhausted |
 | | E2E functional failure or baseline compile/build failure (`work`) | Clean local isolation or restore staging snapshot, then create new rework slice in `executing` → merge to `prd/<n>` → rerun convergence + E2E | Exceeds PRD-level **`maxE2eReworkCycles`** (default `3`) |
-| | External staging overwrite interference or transient deploy/snapshot error (`environment`) | Restore staging snapshot, release lease, requeue to `awaiting_staging` (no code rework) | Exceeds **`maxEnvRetries`** (default `2`, [ADR-0043](0043-shared-staging-environment-leases.md)) |
+| | External staging overwrite interference or transient deploy/snapshot error (`environment`) | Restore staging snapshot, release lease, requeue to `awaiting_staging` (no code rework) | Exceeds **`maxEnvRetries`** (default `2`, [ADR-0048](0048-shared-staging-environment-leases.md)) |
 | **Non-exceptional wait** | Slice `executionMode` is `hitl`, or PRD authorization revoked / digest invalidated | Hold slice at `merge_ready` awaiting human merge or re-authorization | — |
 | | PRD E2E passed, awaiting integration-line merge | Hold PRD at `awaiting_merge` with `prd/<n> → integration line` MRs | — |
 | **Escalate to `blocked + hitl`** | Any automatic budget exhausted; missing local/staging tools, credentials, or config; entry/coverage gap; partial multi-repo integration merge failure; ambiguous lease/state | Preserve evidence and structured `FailureDiagnostic` ([ADR-0025](0025-structured-failure-diagnostics.md)), mark `blocked` + `hitl`, notify owner for triage (`retry` new cycle / `revise` / repair environment) | Resumes only after operator action |

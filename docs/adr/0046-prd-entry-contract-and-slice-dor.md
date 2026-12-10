@@ -1,9 +1,9 @@
-# ADR-0041 — PRD entry contract and slice Definition of Ready
+# ADR-0046 — PRD entry contract and slice Definition of Ready
 
 - **Status:** proposed
 - **Date:** 2026-12-10
 - **Decision Drivers:** fail-closed Runtime admission, keeping product discovery human-in-the-loop outside Runtime, deterministic requirement-to-slice traceability, blocking ambiguous or cyclic decompositions before execution
-- **Related:** [ADR-0021](0021-backlog-relation-carrying.md), [ADR-0024](0024-prd-baseline-branches.md), [ADR-0036](0036-schedule-scope.md), [ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md), [ADR-0040](0040-prd-authorization-and-baseline-auto-merge.md), [ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)
+- **Related:** [ADR-0021](0021-backlog-relation-carrying.md), [ADR-0024](0024-prd-baseline-branches.md), [ADR-0036](0036-schedule-scope.md), [ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md), [ADR-0045](0045-prd-authorization-and-baseline-auto-merge.md), [ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)
 
 ## Context
 
@@ -20,8 +20,8 @@ At the same time, product clarification and requirement authoring are inherently
 ### 1. Define the Skill-to-Runtime boundary at an approved PRD Issue
 
 - **Interactive Skills stay outside Runtime.** Requirements clarification (`afk-grill-me`) and PRD authoring/approval (`afk-to-prd`) remain human-in-the-loop Skills outside Runtime orchestration. Runtime never drafts, guesses, or alters product requirements.
-- **Runtime lifecycle starts at an approved PRD Issue (`role=prd`).** Once approved by the user in step 6 of `afk-to-prd`, the Skill must create or update the canonical PRD Issue (`role=prd`) in the backlog provider via the AFK CLI (rather than leaving a local-only file), preserve `afk-grill-me` alignment context as an attachment or comment on that Issue, and record authorization via `afk prd authorize` ([ADR-0040](0040-prd-authorization-and-baseline-auto-merge.md)).
-- **`afk-to-issues` sits on the admission boundary.** Slice decomposition remains a human-reviewed Skill, but slices must include `Traces: FR-xxx, AC-xxx` metadata and be persisted exclusively through `afk backlog apply-manifest`. Runtime determines the `decomposed` state ([ADR-0039](0039-prd-stateful-aggregate-and-slice-integration.md)) by re-verifying the persisted provider state—never by trusting a Skill self-report.
+- **Runtime lifecycle starts at an approved PRD Issue (`role=prd`).** Once approved by the user in step 6 of `afk-to-prd`, the Skill must create or update the canonical PRD Issue (`role=prd`) in the backlog provider via the AFK CLI (rather than leaving a local-only file), preserve `afk-grill-me` alignment context as an attachment or comment on that Issue, and record authorization via `afk prd authorize` ([ADR-0045](0045-prd-authorization-and-baseline-auto-merge.md)).
+- **`afk-to-issues` sits on the admission boundary.** Slice decomposition remains a human-reviewed Skill, but slices must include `Traces: FR-xxx, AC-xxx` metadata and be persisted exclusively through `afk backlog apply-manifest`. Runtime determines the `decomposed` state ([ADR-0044](0044-prd-stateful-aggregate-and-slice-integration.md)) by re-verifying the persisted provider state—never by trusting a Skill self-report.
 
 ### 2. Enforce `afk prd check --id <prd>` as a fail-closed entry gate
 
@@ -30,11 +30,11 @@ Introduce `afk prd check --id <prd>`, executed explicitly by operators/Skills an
 | Check | Contract rule | Failure behavior |
 |---|---|---|
 | **PRD identity & baseline** | Issue carries the `prd` role and its baseline branch (`prd/<n>` or declared `Baseline Ref` per [ADR-0024](0024-prd-baseline-branches.md)) resolves unambiguously. | Reject PRD admission and report the exact resolution failure. |
-| **Approval & authorization** | PRD Issue carries a valid, non-revoked structured authorization record whose embedded digest matches the current PRD body and requirement IDs ([ADR-0040](0040-prd-authorization-and-baseline-auto-merge.md)). | Reject PRD admission (stale or missing authorization). |
+| **Approval & authorization** | PRD Issue carries a valid, non-revoked structured authorization record whose embedded digest matches the current PRD body and requirement IDs ([ADR-0045](0045-prd-authorization-and-baseline-auto-merge.md)). | Reject PRD admission (stale or missing authorization). |
 | **Requirement ID integrity** | PRD defines unique, non-empty `FR-###` and `AC-###` identifiers and passes `validate_prd.py` structural checks (every `FR-###` has at least one testable `AC-###`; zero unresolved `TBD`/`TODO`/`Unknown`/`Proposed` placeholders). | Reject PRD admission with structural validation diagnostics. |
 | **Decomposition coverage** | Every `FR-###` in the PRD is referenced in at least one slice's `Traces:` field, and every `FR-###` / `AC-###` referenced by any slice exists in the PRD. | Keep PRD in `approved` (do not transition to `decomposed`) and list uncovered or dangling IDs. |
 | **Slice Definition of Ready (DoR)** | Every slice specifies machine-checkable acceptance criteria (explicit `evidence` type and/or executable verification command), resolvable and acyclic `dependsOn` relations ([ADR-0021](0021-backlog-relation-carrying.md)), and a target repository bound to a canonical project. | Leave affected slices unclaimable in `ready` and report the exact DoR violations. |
-| **E2E mode & environment declaration** | Project or PRD configuration explicitly declares `e2eMode: local \| staging` ([ADR-0042](0042-dual-mode-e2e-and-deployment-providers.md)): `local` requires local start, health, and E2E verification commands; `staging` requires ordered deployment recipes and environment verification configuration. | Allow local slice execution (`executing`) to proceed, but **block transition out of `executing` into E2E verification** once all slices reach `integrated` until the declaration is valid. |
+| **E2E mode & environment declaration** | Project or PRD configuration explicitly declares `e2eMode: local \| staging` ([ADR-0047](0047-dual-mode-e2e-and-deployment-providers.md)): `local` requires local start, health, and E2E verification commands; `staging` requires ordered deployment recipes and environment verification configuration. | Allow local slice execution (`executing`) to proceed, but **block transition out of `executing` into E2E verification** once all slices reach `integrated` until the declaration is valid. |
 
 ## Consequences
 

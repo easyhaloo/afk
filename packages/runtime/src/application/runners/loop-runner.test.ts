@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LoopRunner } from './loop-runner.js';
@@ -34,6 +34,66 @@ function providersFor(items: BacklogItem[] = [item]) {
 }
 
 describe('LoopRunner manifest-bound execution', () => {
+  it.each(['decision.made', 'effect.started', 'effect.completed'] as const)(
+    'persists %s at the loop attempt boundary', async boundary => {
+      const { providers, backlog } = providersFor();
+      const calls: string[] = [];
+      const executeManagedWorkItem = vi.fn(async () => {
+        calls.push('execute');
+        return { executionId: 'attempt', workItemId: selection.managedExecution.workItemId, status: 'merge_ready' as const };
+      });
+      const subject = new LoopRunner(providers, { ...selection, readManifest, executeManagedWorkItem,
+        recordAudit: async (_context, data) => {
+          calls.push(data.kind);
+          if (data.kind === boundary) throw new Error('audit unavailable');
+        },
+      });
+      const internals = subject as any;
+      await internals.validateManagedExecution();
+      internals.emitEvent = vi.fn();
+      await internals.runManagedChain('42');
+      const order = ['decision.made', 'effect.started', 'execute', 'effect.completed'];
+      expect(calls).toEqual(order.slice(0, order.indexOf(boundary) + 1));
+      expect(subject.getStatus().totals).toMatchObject({ completed: 0, failed: 1 });
+      expect(backlog.transition).not.toHaveBeenCalled();
+    });
+
+  it('blocks orphaned-claim recovery and merge reconciliation when their audit append fails', async () => {
+    const merged = { ...item, state: 'merge_ready' as const, executionMode: 'hitl' as const };
+    const claimed = { ...item, state: 'in_progress' as const };
+    const { providers, backlog, changes } = providersFor([merged, claimed]);
+    const subject = new LoopRunner(providers, { ...selection, readManifest, recordAudit: async (_context, data) => {
+      if (data.kind === 'effect.started') throw new Error('audit unavailable');
+    } });
+    const internals = subject as any;
+    await expect(internals.recoverOrphanedClaims()).rejects.toThrow('audit unavailable');
+    changes.findForBacklog.mockClear();
+    await internals.reconcileMergedChanges();
+    expect(changes.findForBacklog).not.toHaveBeenCalled();
+    expect(backlog.transition).not.toHaveBeenCalled();
+  });
+
+  it('cleans up its owned PID if the append after PID creation fails', async () => {
+    const { providers, backlog } = providersFor();
+    const root = await mkdtemp(join(tmpdir(), 'afk-loop-pid-audit-'));
+    const pidFilePath = join(root, 'loop.pid');
+    let firstCompletion = true;
+    const subject = new LoopRunner(providers, { ...selection, readManifest, pidFilePath,
+      recordAudit: async (_context, data) => {
+        if (data.kind === 'effect.completed' && data.effectKind === 'loop.pid' && firstCompletion) {
+          firstCompletion = false;
+          expect(await readFile(pidFilePath, 'utf8')).toBe(String(process.pid));
+          throw new Error('PID completion audit unavailable');
+        }
+      },
+    });
+    try {
+      await expect(subject.start()).rejects.toThrow('PID completion audit unavailable');
+      await expect(readFile(pidFilePath)).rejects.toHaveProperty('code', 'ENOENT');
+      expect(backlog.list).not.toHaveBeenCalled();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('rejects an ambiguous scope before any provider operation', () => {
     const { providers, backlog } = providersFor();
     expect(() => new LoopRunner(providers)).toThrow(/exactly one backlog ID and one work item ID/);
@@ -56,7 +116,8 @@ describe('LoopRunner manifest-bound execution', () => {
     internals.running = true;
     internals.emitEvent = vi.fn();
     await internals.poll();
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
 
     // No manifest was named, so the execution derives one from the work item
     // instead of being handed a path that does not exist.
@@ -91,7 +152,8 @@ describe('LoopRunner manifest-bound execution', () => {
     internals.running = true;
     internals.emitEvent = vi.fn();
     await internals.poll();
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
     expect(backlog.list).toHaveBeenCalledWith({ state: 'ready', executionMode: 'afk' });
     expect(backlog.list).toHaveBeenCalledWith({ state: 'rework', executionMode: 'afk' });
     expect(executeManagedWorkItem).toHaveBeenCalledOnce();
@@ -118,7 +180,8 @@ describe('LoopRunner manifest-bound execution', () => {
 
     await internals.poll();
 
-    await vi.waitFor(() => expect(subject.getStatus().totals.completed).toBe(1));
+    await internals.waitForDrain(new AbortController().signal);
+    expect(subject.getStatus().totals.completed).toBe(1);
     expect(executeManagedWorkItem).toHaveBeenCalledOnce();
   });
 
@@ -126,7 +189,7 @@ describe('LoopRunner manifest-bound execution', () => {
     const merged = { ...item, state: 'merge_ready' as const, executionMode: 'hitl' as const };
     const transition = vi.fn(async () => {});
     const findForBacklog = vi.fn(async () => ({
-      id: 'pr-42', state: 'merged' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main',
+      id: 'pr-42', state: 'merged' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main',
     }));
     const merge = vi.fn();
     const { providers, backlog } = providersFor([merged]);
@@ -151,7 +214,7 @@ describe('LoopRunner manifest-bound execution', () => {
     const { providers } = providersFor([pending]);
     (providers as any).backlog.transition = transition;
     (providers as any).changes = {
-      findForBacklog: vi.fn(async () => ({ id: 'pr-42', state: 'open' as const, sourceBranch: 'afk/backlog-42-qa', targetBranch: 'main' })),
+      findForBacklog: vi.fn(async () => ({ id: 'pr-42', state: 'open' as const, sourceBranch: 'afk/backlog-42', targetBranch: 'main' })),
       merge,
       get: vi.fn(),
     };

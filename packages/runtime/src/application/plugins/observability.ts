@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createRunObserver, evidenceStoreSelectionSchema, type ObservabilityProviderSelection, type RunObserverOptions } from '../../infrastructure/observability/run-observer-factory.js';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import type { EvidenceStoreProvider } from '../../plugin-sdk/capabilities.js';
@@ -98,4 +98,10 @@ export function createPluginRunObserver(plugins?: PluginRuntime, root = process.
       if (outcomeFailed) throw new Error('experience_outcome_degraded');
     } : undefined,
   });
+}
+
+/** Scheduler and admission streams contain effect boundaries without an execution run aggregate. */
+export function createOrchestrationObserver(plugins?: PluginRuntime) {
+  const { root } = new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR });
+  return createPluginRunObserver(plugins, join(root, 'orchestration'));
 }

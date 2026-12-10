@@ -52,7 +52,7 @@ before touching `apps/desktop/`.
   integration line on a human's behalf. Merging slices into a PRD baseline
   branch (`prd/<n>`) remains human-controlled by default, and may only be
   automated by the AFK Runtime within an explicitly authorized PRD scope once
-  implemented per [ADR-0040](docs/adr/0040-prd-authorization-and-baseline-auto-merge.md).
+  implemented per [ADR-0045](docs/adr/0045-prd-authorization-and-baseline-auto-merge.md).
 - **A PRD accumulates on its own baseline branch.** A slice of a PRD is written
   on `prd/<prd issue number>` and merges into it; the baseline branch merges
   into the repository's integration line once the whole PRD is done. A slice

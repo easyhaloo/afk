@@ -201,12 +201,26 @@ export async function retryBacklog(
   provider: QABacklogProvider,
   id: string,
   reason: string,
+  publishedChange?: { id: string; fallbackTargetBranch: string },
 ): Promise<BacklogItem> {
   const summary = requiredReason(reason);
   const item = await provider.get(id);
-  if (item.state === 'rework' && item.executionMode === 'afk') return item;
-  if (item.state !== 'blocked' || item.executionMode !== 'hitl') {
-    throw new Error(`invalid lifecycle transition: retry requires blocked + hitl for backlog ${id}`);
+  if (publishedChange) {
+    const change = item.changeRequest;
+    if (change?.id !== publishedChange.id || change.state !== 'open' || change.draft !== true
+      || change.sourceBranch !== `${item.branchName}-qa`
+      || change.targetBranch !== await resolveExpectedTargetBranch(provider, item, publishedChange.fallbackTargetBranch)) {
+      throw new Error(`retry with --published-change requires the matching open draft QA change for backlog ${id}`);
+    }
+    if (item.state === 'rework' && item.executionMode === 'afk') return item;
+    if (item.state !== 'merge_ready' || item.executionMode !== 'hitl') {
+      throw new Error(`retry with --published-change requires merge_ready + hitl for backlog ${id}`);
+    }
+  } else {
+    if (item.state === 'rework' && item.executionMode === 'afk') return item;
+    if (item.state !== 'blocked' || item.executionMode !== 'hitl') {
+      throw new Error(`invalid lifecycle transition: retry requires blocked + hitl for backlog ${id}`);
+    }
   }
   // A retry answers the previous operator request, so it closes first: the
   // provider keeps at most one open operator rework record, and an attempt
@@ -305,9 +319,8 @@ export async function confirmBacklogMerge(
   }
   const change = await changes.findForBacklog(item, { preferredTargetBranch: expectedTargetBranch });
   if (!change) throw new Error(`backlog ${id} must have an associated change`);
-  const verificationBranch = `${item.branchName}-qa`;
-  if (change.sourceBranch !== verificationBranch && change.sourceBranch !== item.branchName) {
-    throw new Error(`associated change ${change.id} must use source branch ${verificationBranch} or ${item.branchName}`);
+  if (change.sourceBranch !== item.branchName) {
+    throw new Error(`associated change ${change.id} must use source branch ${item.branchName}`);
   }
   if (change.targetBranch !== expectedTargetBranch) {
     throw new Error(`associated change ${change.id} must target ${expectedTargetBranch}${await describeChangeCandidates(changes, item)}`);
@@ -367,8 +380,7 @@ export async function reconcileMergedBacklog(
   if (!change) {
     return { reconciled: false, reason: `backlog ${id} has no associated change`, item };
   }
-  const verificationBranch = `${item.branchName}-qa`;
-  if (change.sourceBranch !== verificationBranch && change.sourceBranch !== item.branchName) {
+  if (change.sourceBranch !== item.branchName) {
     return { reconciled: false, reason: `associated change ${change.id} uses source branch ${change.sourceBranch}`, item };
   }
   if (change.targetBranch !== expectedTargetBranch) {

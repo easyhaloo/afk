@@ -57,10 +57,8 @@ it.skipIf(!entry)('routes implementation and QA through leased command-backend w
       for (const path of paths) expect(rows.filter(row => row.path === path).map(row => row.operation))
         .toEqual(['prepare', 'checkout', 'snapshot', 'publish', 'snapshot', 'cleanup']);
       expect(await git('-C', bare, 'rev-parse', 'main')).toBe(seed);
-      for (const ref of [branch, `${branch}-qa`]) {
-        expect(await git('-C', bare, 'show', `${ref}:shared.txt`)).toBe(`applied ${name}`);
-        publications.push({ name, ref, commit: await git('-C', bare, 'rev-parse', ref), base: seed });
-      }
+      expect(await git('-C', bare, 'show', `${branch}:shared.txt`)).toBe(`applied ${name}`);
+      publications.push({ name, ref: branch, commit: await git('-C', bare, 'rev-parse', branch), base: seed });
       await expect(lstat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
     }
     expect(claims.size).toBe(repositories.length);

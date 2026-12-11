@@ -221,6 +221,22 @@ export class GitLabClient implements TrackerProvider {
     return issues.some(candidate => Number(candidate.project_id) === Number(project.id) && Number(candidate.iid) === issue.issueNumber);
   }
 
+  /** Read an explicitly selected change from the issue's native related MR list. */
+  async getIssueRelatedMR(issueNumber: number, changeUrl: string): Promise<TrackedMR | null> {
+    const url = new URL(changeUrl);
+    const path = /^\/([\w.-]+(?:\/[\w.-]+)+)\/-\/merge_requests\/([1-9]\d*)$/.exec(url.pathname);
+    const id = Number(path?.[2]);
+    if (url.protocol !== 'https:' || url.host !== this.providerHost || url.href !== changeUrl
+      || url.username || url.password || url.search || url.hash || !path || !Number.isSafeInteger(id)) {
+      throw new Error('expected a canonical HTTPS merge request URL on the issue’s GitLab host');
+    }
+    const related = await this.client.Issues.relatedMergeRequests(this.projectId, issueNumber);
+    if (!related.some(change => change.iid === id && change.web_url === changeUrl)) return null;
+    const change = await this.forProject(`${this.providerHost}/${path[1]}`).getMR(id);
+    if (change.url !== changeUrl || change.id !== id) throw new Error('related merge request identity mismatch on provider readback');
+    return change;
+  }
+
   async updateMR(id: number, updates: { description?: string }): Promise<void> {
     await this.client.MergeRequests.edit(this.projectId, id, { description: updates.description });
   }

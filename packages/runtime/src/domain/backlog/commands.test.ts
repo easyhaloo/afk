@@ -535,6 +535,28 @@ describe('backlog commands', () => {
     expect(changes.merge).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [null, 'main', false, /no associated change/],
+    ['open', 'main', false, /merge gate is still open/],
+    ['merged', 'other', false, /not main/],
+    ['merged', 'main', true, /is merged/],
+  ] as const)('reconciles an explicit native relation in state %s targeting %s', async (state, targetBranch, reconciled, reason) => {
+    const item = backlogItem({ state: 'blocked', executionMode: 'hitl' });
+    const provider = lifecycleProvider(item);
+    const changes = { findForBacklog: vi.fn(), merge: vi.fn(), get: vi.fn() };
+    const id = 'https://gitlab.example.test/team/other/-/merge_requests/9';
+    const readLinkedChange = vi.fn().mockResolvedValue(state && { id, state, targetBranch, sourceBranch: 'patch' });
+
+    const outcome = await reconcileMergedBacklog(provider, changes, item.id, 'main', readLinkedChange);
+    expect(outcome.reconciled).toBe(reconciled);
+    expect(outcome.reason).toMatch(reason);
+    expect(readLinkedChange).toHaveBeenCalledWith(item);
+    expect(changes.findForBacklog).not.toHaveBeenCalled();
+    expect(changes.merge).not.toHaveBeenCalled();
+    if (reconciled) expect(provider.transition).toHaveBeenCalledWith(item.id, 'done', { changeId: id });
+    else expect(provider.transition).not.toHaveBeenCalled();
+  });
+
   it('leaves a completed backlog whose label already says done alone', async () => {
     const item = backlogItem({ state: 'done', labeledState: 'done', executionMode: 'hitl' });
     const provider = lifecycleProvider(item);

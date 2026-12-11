@@ -65,6 +65,7 @@ const AC_ID_PATTERN = /\bAC-\d{3}\b/g;
 const PLACEHOLDER_WORD_PATTERN = /\b(?:TBD|TODO|Unknown|Proposed)\b|待确认|未确认|待定/gi;
 const ANGLE_PLACEHOLDER_PATTERN = /<\S(?:[^>\n]*\S)?>/g;
 const AUTHORIZATION_COMMENT_PATTERN = /<!--\s*afk:prd-authorization\b([\s\S]*?)-->/gi;
+const LIFECYCLE_COMMENT_PATTERN = /<!--\s*afk:prd-lifecycle\s+[\s\S]*?-->/gi;
 const ALLOWED_SLICE_EVIDENCE_TYPES = new Set(['test', 'curl', 'log', 'manual', 'none']);
 const COMMAND_EVIDENCE_TYPES = new Set(['test', 'curl', 'log']);
 
@@ -95,7 +96,7 @@ function nextFenceState(line: string, current: FenceState | null): { state: Fenc
   return { state: current, toggled: false };
 }
 
-function stripFencedCodeBlocks(text: string): string {
+export function stripFencedCodeBlocks(text: string): string {
   const normalized = text.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const kept: string[] = [];
@@ -142,7 +143,7 @@ function stripAuthorizationSectionLines(lines: string[]): string[] {
   return kept;
 }
 
-function transformOutsideCodeBlocks(text: string, transform: (chunk: string) => string): string {
+export function transformOutsideCodeBlocks(text: string, transform: (chunk: string) => string): string {
   const normalized = text.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const result: string[] = [];
@@ -182,12 +183,15 @@ function transformOutsideCodeBlocks(text: string, transform: (chunk: string) => 
 
 /**
  * Remove structured PRD authorization blocks (`<!-- afk:prd-authorization ... -->`
- * and `## Authorization` sections) outside fenced code blocks and normalize
+ * and `## Authorization` sections) and PRD lifecycle metadata comments
+ * (`<!-- afk:prd-lifecycle ... -->`) outside fenced code blocks and normalize
  * CRLF and redundant blank lines.
  */
 export function stripPrdAuthorizationBlock(description: string): string {
   const withoutComments = transformOutsideCodeBlocks(description, chunk =>
-    chunk.replace(AUTHORIZATION_COMMENT_PATTERN, ''),
+    chunk
+      .replace(AUTHORIZATION_COMMENT_PATTERN, '')
+      .replace(LIFECYCLE_COMMENT_PATTERN, ''),
   );
   const withoutSection = stripAuthorizationSectionLines(withoutComments.split('\n')).join('\n');
   return withoutSection.replace(/\n{3,}/g, '\n\n').trim();
@@ -350,6 +354,20 @@ function stripHtmlCommentsAndMarkdownLinksForAngleCheck(text: string): string {
     .replace(/<br\s*\/?>/gi, '');
 }
 
+/**
+ * Extract sorted, unique FR-### and AC-### identifiers declared in a PRD body,
+ * excluding authorization/lifecycle markers and fenced code blocks.
+ */
+export function extractPrdRequirementIds(description: string): { frIds: string[]; acIds: string[] } {
+  const withoutAuth = stripPrdAuthorizationBlock(description);
+  const outsideCode = stripFencedCodeBlocks(withoutAuth);
+
+  return {
+    frIds: sortedUnique(outsideCode.match(FR_ID_PATTERN) ?? []),
+    acIds: sortedUnique(outsideCode.match(AC_ID_PATTERN) ?? []),
+  };
+}
+
 function analyzePrdRequirements(description: string): {
   prdFrIds: string[];
   prdAcIds: string[];
@@ -358,9 +376,7 @@ function analyzePrdRequirements(description: string): {
 } {
   const withoutAuth = stripPrdAuthorizationBlock(description);
   const outsideCode = stripFencedCodeBlocks(withoutAuth);
-
-  const prdFrIds = sortedUnique(outsideCode.match(FR_ID_PATTERN) ?? []);
-  const prdAcIds = sortedUnique(outsideCode.match(AC_ID_PATTERN) ?? []);
+  const { frIds: prdFrIds, acIds: prdAcIds } = extractPrdRequirementIds(description);
 
   const definitionCounts = new Map<string, number>();
   const recordDefinition = (id: string) => {
@@ -441,7 +457,7 @@ function analyzePrdRequirements(description: string): {
   };
 }
 
-function extractSliceTraceIds(description: string | undefined): { frIds: string[]; acIds: string[] } {
+export function extractSliceTraceIds(description: string | undefined): { frIds: string[]; acIds: string[] } {
   const outsideCode = stripFencedCodeBlocks(description ?? '');
   const lines = outsideCode.split('\n');
   const traceChunks: string[] = [];
@@ -988,12 +1004,13 @@ function evaluateSliceDor(
   };
 }
 
-function evaluateE2eDeclaration(
+export function evaluateE2eDeclaration(
   description: string,
   e2eConfig?: PrdE2eDeclaration,
 ): {
   check: PrdEntryCheckItem;
   e2eDeclarationStatus: 'valid' | 'deferred' | 'invalid';
+  e2eMode?: 'local' | 'staging';
 } {
   const { modes } = parseBodyE2eMode(description);
   const distinctBodyModes = [...new Set(modes)];
@@ -1047,6 +1064,7 @@ function evaluateE2eDeclaration(
   if (effectiveMode === 'local' && e2eConfig?.localConfigured === false) {
     return {
       e2eDeclarationStatus: 'invalid',
+      e2eMode: effectiveMode,
       check: {
         check: 'e2e_declaration',
         status: 'failed',
@@ -1058,6 +1076,7 @@ function evaluateE2eDeclaration(
   if (effectiveMode === 'staging' && e2eConfig?.stagingConfigured === false) {
     return {
       e2eDeclarationStatus: 'invalid',
+      e2eMode: effectiveMode,
       check: {
         check: 'e2e_declaration',
         status: 'failed',
@@ -1068,6 +1087,7 @@ function evaluateE2eDeclaration(
 
   return {
     e2eDeclarationStatus: 'valid',
+    e2eMode: effectiveMode,
     check: {
       check: 'e2e_declaration',
       status: 'passed',

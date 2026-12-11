@@ -135,6 +135,72 @@ describe('stripPrdAuthorizationBlock and computePrdBodyDigest', () => {
     expect(stripPrdAuthorizationBlock(withCodeSample)).toContain('## Authorization');
     expect(computePrdBodyDigest(authorizeBody(withCodeSample))).toBe(computePrdBodyDigest(withCodeSample));
   });
+
+  it('preserves computePrdBodyDigest when <!-- afk:prd-lifecycle ... --> blocks are added or updated', () => {
+    const cleanDigest = computePrdBodyDigest(basePrdBody);
+    const authorized = authorizeBody(basePrdBody, { requirementIds: ['FR-001', 'FR-002'] });
+    const lifecycleV1 = JSON.stringify({
+      version: 1,
+      prdId: 'github:acme/prd#10',
+      state: 'executing',
+      e2eMode: 'local',
+      e2eReworkCycle: 0,
+      maxE2eReworkCycles: 3,
+      envRetryCount: 0,
+      maxEnvRetries: 2,
+      integrationRequests: [],
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    });
+    const lifecycleV2 = JSON.stringify({
+      version: 1,
+      prdId: 'github:acme/prd#10',
+      state: 'blocked',
+      e2eMode: 'staging',
+      e2eReworkCycle: 2,
+      maxE2eReworkCycles: 3,
+      envRetryCount: 1,
+      maxEnvRetries: 2,
+      waitReason: 'Waiting on staging lease',
+      lastError: 'FR-999 TBD E2E Mode: staging',
+      integrationRequests: [
+        {
+          projectKey: 'acme/api',
+          changeId: '42',
+          sourceBranch: 'prd/10',
+          targetBranch: 'main',
+          state: 'open',
+        },
+      ],
+      updatedAt: '2026-12-10T11:00:00.000Z',
+    });
+
+    const withLifecycle = `${authorized}\n<!-- afk:prd-lifecycle ${lifecycleV1} -->\n`;
+    const withUpdatedLifecycle = `${authorized}\n\n<!-- afk:prd-lifecycle\n${lifecycleV2}\n-->\n`;
+
+    expect(stripPrdAuthorizationBlock(withLifecycle)).toBe(basePrdBody);
+    expect(stripPrdAuthorizationBlock(withUpdatedLifecycle)).toBe(basePrdBody);
+    expect(computePrdBodyDigest(withLifecycle)).toBe(cleanDigest);
+    expect(computePrdBodyDigest(withUpdatedLifecycle)).toBe(cleanDigest);
+
+    const withFencedLifecycle = `${basePrdBody}\n\n\`\`\`markdown\n<!-- afk:prd-lifecycle ${lifecycleV1} -->\n\`\`\``;
+    expect(stripPrdAuthorizationBlock(withFencedLifecycle)).toContain('<!-- afk:prd-lifecycle');
+    expect(
+      computePrdBodyDigest(`${authorizeBody(withFencedLifecycle)}\n<!-- afk:prd-lifecycle ${lifecycleV2} -->\n`),
+    ).toBe(computePrdBodyDigest(withFencedLifecycle));
+
+    const prd = makeWorkItem('github:acme/prd#10', {
+      kind: 'prd',
+      description: withUpdatedLifecycle,
+    });
+    const slice = validSlice('github:acme/api#11', prd.id, { frs: ['FR-001', 'FR-002'], acs: ['AC-001', 'AC-002'] });
+    const report = evaluatePrdEntryContract({
+      prd,
+      slices: [slice],
+      e2eConfig: { mode: 'local', localConfigured: true },
+    });
+    expect(report.passed).toBe(true);
+    expect(report.checks.find(c => c.check === 'authorization')?.status).toBe('passed');
+  });
 });
 
 describe('evaluatePrdEntryContract', () => {

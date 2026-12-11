@@ -84,6 +84,23 @@ export type {
 } from './prd-authorization.js';
 export { evaluateBaselineAutoMerge } from './prd-auto-merge.js';
 export type { BaselineAutoMergeDecision, BaselineAutoMergeInput } from './prd-auto-merge.js';
+export {
+  buildBaselineConflictSliceDraft,
+  DEFAULT_MAX_ENV_RETRIES,
+  DEFAULT_MAX_E2E_REWORK_CYCLES,
+  evaluateE2eReworkBudget,
+  evaluatePrdConvergence,
+  parsePrdLifecycleRecord,
+  PRD_LIFECYCLE_STATES,
+  upsertPrdLifecycleBlock,
+} from './prd-lifecycle.js';
+export type {
+  PrdConvergenceEvaluation,
+  PrdCoverageEntry,
+  PrdIntegrationRequestRecord,
+  PrdLifecycleRecord,
+  PrdLifecycleState,
+} from './prd-lifecycle.js';
 import { evaluateRunnability, type Runnability } from './runnability.js';
 import type { BacklogClaim } from './claim.js';
 import { nextReworkAttempt, reworkRecordId, type NewReworkRecord, type ReworkRecord, type ReworkResolution } from './rework-record.js';

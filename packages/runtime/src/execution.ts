@@ -28,6 +28,42 @@ export { scheduleWorkItems, scheduleWaitReason, describeScheduleWaitReason, inve
   type ScheduleStatus, type ScheduleWaitContext, type ScheduleWaitReason, type ScheduleWaitingItem, type ScheduleInventory, type ScheduleScopeReport } from './application/runners/scheduler.js';
 export { checkPrdEntryContract, type PrdCheckOptions, type PrdCheckDependencies } from './application/workflows/prd-check.js';
 export {
+  convergePrdBaseline,
+  getPrdStatus,
+  publishPrdIntegrationRequests,
+  reconcilePrdDelivery,
+  type PrdApplyDescriptionPort,
+  type PrdBaselineConflictSliceInput,
+  type PrdBaselineSyncInput,
+  type PrdBaselineSyncPort,
+  type PrdBaselineSyncResult,
+  type PrdConvergeBaselineOptions,
+  type PrdConvergeBaselineResult,
+  type PrdConvergeDependencies,
+  type PrdCreateReworkSlicePort,
+  type PrdEnsureIntegrationChangeRequestInput,
+  type PrdEnsureIntegrationChangeRequestPort,
+  type PrdGetChangeRequestStatePort,
+  type PrdPublishIntegrationRequestsOptions,
+  type PrdPublishIntegrationRequestsResult,
+  type PrdReconcileDeliveryOptions,
+  type PrdReconcileDeliveryResult,
+  type PrdStatusOptions,
+  type PrdStatusReport,
+  type PrdStatusSliceCounts,
+  type PrdTransitionBacklogPort,
+} from './application/workflows/prd-converge.js';
+export {
+  PRD_LIFECYCLE_STATES,
+  parsePrdLifecycleRecord,
+  evaluatePrdConvergence,
+  type PrdLifecycleState,
+  type PrdLifecycleRecord,
+  type PrdIntegrationRequestRecord,
+  type PrdCoverageEntry,
+  type PrdConvergenceEvaluation,
+} from './domain/backlog/prd-lifecycle.js';
+export {
   evaluatePrdEntryContract,
   computePrdBodyDigest,
   stripPrdAuthorizationBlock,

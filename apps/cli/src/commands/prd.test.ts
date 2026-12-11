@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
@@ -8,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getPrdStatus: vi.fn(),
   publishPrdIntegrationRequests: vi.fn(),
   reconcilePrdDelivery: vi.fn(),
+  runPrdLocalE2e: vi.fn(),
   detail: vi.fn(),
   warning: vi.fn(),
   success: vi.fn(),
@@ -21,6 +25,7 @@ vi.mock('@afk/runtime/execution', async importOriginal => ({
   getPrdStatus: mocks.getPrdStatus,
   publishPrdIntegrationRequests: mocks.publishPrdIntegrationRequests,
   reconcilePrdDelivery: mocks.reconcilePrdDelivery,
+  runPrdLocalE2e: mocks.runPrdLocalE2e,
 }));
 
 vi.mock('../output.js', () => ({
@@ -595,6 +600,282 @@ describe('prd CLI', () => {
 
       mocks.convergePrdBaseline.mockRejectedValueOnce(new Error('baseline branch missing'));
       await expect(invoke(['converge', '--id', 'github:acme/prd#1'])).rejects.toThrow('baseline branch missing');
+    });
+  });
+
+  describe('verify subcommand', () => {
+    function passingVerifyResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        passed: true,
+        state: 'awaiting_merge',
+        e2eReworkCycle: 0,
+        checks: [
+          { command: ['pnpm', 'test:e2e'], passed: true, exitCode: 0, output: 'ok' },
+          { command: ['curl', '-fsS', 'http://127.0.0.1:3000/health'], passed: true, exitCode: 0 },
+        ],
+        reworkSliceIds: [],
+        cleanedUp: true,
+        reportSummary: 'All 2 local E2E verification commands passed',
+      };
+    }
+
+    function failingVerifyResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        passed: false,
+        state: 'executing',
+        failureClass: 'work' as const,
+        e2eReworkCycle: 1,
+        checks: [
+          { command: ['pnpm', 'test:e2e'], passed: false, exitCode: 1, error: 'Assertion failed in checkout spec' },
+        ],
+        reworkSliceIds: ['github:acme/api#99'],
+        cleanedUp: true,
+        reportSummary: 'Local E2E failed; created rework slice github:acme/api#99',
+      };
+    }
+
+    it('runs local E2E with shell-split --start and --verify flags and prints summary on pass', async () => {
+      mocks.runPrdLocalE2e.mockResolvedValueOnce(passingVerifyResult());
+
+      await invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--mode', 'local',
+        '--start', 'pnpm --filter "@afk/api" dev --port 3000',
+        '--health-url', 'http://127.0.0.1:3000/health',
+        '--health-timeout-ms', '5000',
+        '--verify', 'pnpm test:e2e', 'curl -fsS http://127.0.0.1:3000/health',
+        '--isolate',
+        '--worktree', '/tmp/prd-wt',
+      ]);
+
+      expect(mocks.runPrdLocalE2e).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        config: {
+          isolate: true,
+          startCommand: ['pnpm', '--filter', '@afk/api', 'dev', '--port', '3000'],
+          healthUrl: 'http://127.0.0.1:3000/health',
+          healthTimeoutMs: 5000,
+          verificationCommands: [
+            ['pnpm', 'test:e2e'],
+            ['curl', '-fsS', 'http://127.0.0.1:3000/health'],
+          ],
+        },
+        worktreePath: '/tmp/prd-wt',
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD local E2E passed for github:acme/prd#1 (awaiting_merge)');
+      expect(mocks.warning).not.toHaveBeenCalled();
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('E2E rework cycle: 0');
+      expect(details).toContain('Cleaned up: yes');
+      expect(details).toContain('Summary: All 2 local E2E verification commands passed');
+      expect(details).toContain('[PASS] pnpm test:e2e (exit 0)');
+      expect(details).toContain('[PASS] curl -fsS http://127.0.0.1:3000/health (exit 0)');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('sets exitCode = 1 and prints failure details when local E2E fails', async () => {
+      mocks.runPrdLocalE2e.mockResolvedValueOnce(failingVerifyResult());
+
+      await invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', '["node","server.js"]',
+        '--verify', '["pnpm","test:e2e"]',
+      ]);
+
+      expect(mocks.runPrdLocalE2e).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        config: {
+          startCommand: ['node', 'server.js'],
+          verificationCommands: [['pnpm', 'test:e2e']],
+        },
+      });
+      expect(mocks.success).not.toHaveBeenCalled();
+      const warnings = mocks.warning.mock.calls.map(call => String(call[0]));
+      expect(warnings).toContain('PRD local E2E failed for github:acme/prd#1 (executing)');
+      expect(warnings).toContain('Failure class: work');
+      expect(warnings).toContain('[FAIL] pnpm test:e2e (exit 1)');
+      expect(warnings).toContain('  Assertion failed in checkout spec');
+      expect(warnings).toContain('Rework slices: github:acme/api#99');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('loads PrdLocalE2eConfig from --config JSON file and allows CLI overrides', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'afk-prd-verify-'));
+      const configPath = join(dir, 'e2e.json');
+      try {
+        writeFileSync(
+          configPath,
+          JSON.stringify({
+            isolate: true,
+            startCommand: ['pnpm', 'start'],
+            healthUrl: 'http://127.0.0.1:4000/healthz',
+            healthTimeoutMs: 10000,
+            verificationCommands: [['pnpm', 'e2e:smoke']],
+            env: [{ key: 'NODE_ENV', value: 'test' }],
+          }),
+          'utf8',
+        );
+
+        mocks.runPrdLocalE2e.mockResolvedValueOnce(passingVerifyResult());
+        await invoke(['verify', '--id', 'github:acme/prd#1', '--config', configPath]);
+
+        expect(mocks.runPrdLocalE2e).toHaveBeenNthCalledWith(1, {
+          prdId: 'github:acme/prd#1',
+          config: {
+            isolate: true,
+            startCommand: ['pnpm', 'start'],
+            healthUrl: 'http://127.0.0.1:4000/healthz',
+            healthTimeoutMs: 10000,
+            verificationCommands: [['pnpm', 'e2e:smoke']],
+            env: [{ key: 'NODE_ENV', value: 'test' }],
+          },
+        });
+
+        mocks.runPrdLocalE2e.mockResolvedValueOnce(passingVerifyResult());
+        await invoke([
+          'verify',
+          '--id', 'github:acme/prd#1',
+          '--config', configPath,
+          '--health-timeout-ms', '15000',
+          '--verify', 'pnpm e2e:full',
+        ]);
+
+        expect(mocks.runPrdLocalE2e).toHaveBeenNthCalledWith(2, {
+          prdId: 'github:acme/prd#1',
+          config: {
+            isolate: true,
+            startCommand: ['pnpm', 'start'],
+            healthUrl: 'http://127.0.0.1:4000/healthz',
+            healthTimeoutMs: 15000,
+            verificationCommands: [['pnpm', 'e2e:full']],
+            env: [{ key: 'NODE_ENV', value: 'test' }],
+          },
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('emits JSON result when --json is passed and preserves exitCode on failure', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const passing = passingVerifyResult();
+      mocks.runPrdLocalE2e.mockResolvedValueOnce(passing);
+
+      await invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', 'pnpm dev',
+        '--verify', 'pnpm test:e2e',
+        '--json',
+      ]);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(passing);
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode ?? 0).toBe(0);
+
+      const failing = failingVerifyResult();
+      mocks.runPrdLocalE2e.mockResolvedValueOnce(failing);
+
+      await invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', 'pnpm dev',
+        '--verify', 'pnpm test:e2e',
+        '--json',
+      ]);
+
+      expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toEqual(failing);
+      expect(mocks.warning).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('rejects unsupported --mode values without invoking runPrdLocalE2e', async () => {
+      await expect(invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--mode', 'staging',
+        '--start', 'pnpm dev',
+        '--verify', 'pnpm test:e2e',
+      ])).rejects.toThrow("Unsupported E2E mode 'staging'");
+
+      expect(mocks.runPrdLocalE2e).not.toHaveBeenCalled();
+    });
+
+    it('validates required --id, non-empty commands, and numeric timeout before invoking runPrdLocalE2e', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'verify'])).rejects.toThrow();
+
+      await expect(invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--verify', 'pnpm test:e2e',
+      ])).rejects.toThrow('startCommand');
+
+      await expect(invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', 'pnpm dev',
+      ])).rejects.toThrow('verification command');
+
+      await expect(invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', 'pnpm dev',
+        '--verify', 'pnpm test:e2e',
+        '--health-timeout-ms', 'not-a-number',
+      ])).rejects.toThrow('--health-timeout-ms');
+
+      await expect(invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', 'node -e "unterminated',
+        '--verify', 'pnpm test:e2e',
+      ])).rejects.toThrow('Unterminated double quote');
+
+      expect(mocks.runPrdLocalE2e).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid --config JSON files and propagates runtime errors', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'afk-prd-verify-invalid-'));
+      const badJsonPath = join(dir, 'bad.json');
+      const emptyCommandsPath = join(dir, 'empty.json');
+      try {
+        writeFileSync(badJsonPath, '{not-json', 'utf8');
+        writeFileSync(emptyCommandsPath, JSON.stringify({ startCommand: [], verificationCommands: [] }), 'utf8');
+
+        await expect(invoke([
+          'verify',
+          '--id', 'github:acme/prd#1',
+          '--config', badJsonPath,
+        ])).rejects.toThrow('Invalid JSON');
+
+        await expect(invoke([
+          'verify',
+          '--id', 'github:acme/prd#1',
+          '--config', emptyCommandsPath,
+        ])).rejects.toThrow('non-empty array of strings');
+
+        expect(mocks.runPrdLocalE2e).not.toHaveBeenCalled();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+
+      mocks.runPrdLocalE2e.mockRejectedValueOnce(new Error('worktree missing'));
+      await expect(invoke([
+        'verify',
+        '--id', 'github:acme/prd#1',
+        '--start', 'pnpm dev',
+        '--verify', 'pnpm test:e2e',
+      ])).rejects.toThrow('worktree missing');
     });
   });
 });

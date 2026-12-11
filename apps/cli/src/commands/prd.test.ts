@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   publishPrdIntegrationRequests: vi.fn(),
   reconcilePrdDelivery: vi.fn(),
   runPrdLocalE2e: vi.fn(),
+  runPrdStagingE2e: vi.fn(),
   detail: vi.fn(),
   warning: vi.fn(),
   success: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@afk/runtime/execution', async importOriginal => ({
   publishPrdIntegrationRequests: mocks.publishPrdIntegrationRequests,
   reconcilePrdDelivery: mocks.reconcilePrdDelivery,
   runPrdLocalE2e: mocks.runPrdLocalE2e,
+  runPrdStagingE2e: mocks.runPrdStagingE2e,
 }));
 
 vi.mock('../output.js', () => ({
@@ -795,16 +797,17 @@ describe('prd CLI', () => {
       expect(process.exitCode).toBe(1);
     });
 
-    it('rejects unsupported --mode values without invoking runPrdLocalE2e', async () => {
+    it('rejects unsupported --mode values without invoking runPrdLocalE2e or runPrdStagingE2e', async () => {
       await expect(invoke([
         'verify',
         '--id', 'github:acme/prd#1',
-        '--mode', 'staging',
+        '--mode', 'prod',
         '--start', 'pnpm dev',
         '--verify', 'pnpm test:e2e',
-      ])).rejects.toThrow("Unsupported E2E mode 'staging'");
+      ])).rejects.toThrow("Unsupported E2E mode 'prod'");
 
       expect(mocks.runPrdLocalE2e).not.toHaveBeenCalled();
+      expect(mocks.runPrdStagingE2e).not.toHaveBeenCalled();
     });
 
     it('validates required --id, non-empty commands, and numeric timeout before invoking runPrdLocalE2e', async () => {
@@ -876,6 +879,342 @@ describe('prd CLI', () => {
         '--start', 'pnpm dev',
         '--verify', 'pnpm test:e2e',
       ])).rejects.toThrow('worktree missing');
+    });
+
+    describe('--mode staging', () => {
+      function validStagingConfig() {
+        return {
+          environmentName: 'staging',
+          shared: true,
+          maxOccupancyMs: 900_000,
+          baseUrl: 'https://staging.acme.test',
+          recipes: [
+            {
+              project: 'acme/api',
+              mode: 'build-then-deploy' as const,
+              build: {
+                provider: 'ci-pipeline',
+                job: 'build-api',
+                artifactFile: 'build-artifacts.json',
+              },
+              deployment: {
+                provider: 'k8s',
+                environment: 'staging',
+                cluster: 'stg-cluster',
+                namespace: 'acme-staging',
+                workload: 'deployment/api',
+              },
+            },
+            {
+              project: 'acme/web',
+              mode: 'pipeline-deploy' as const,
+              deployment: {
+                provider: 'ci-pipeline',
+                environment: 'staging',
+                pipelineVars: [{ key: 'TARGET_ENV', value: 'staging' }],
+              },
+            },
+          ],
+          verificationCommands: [['pnpm', 'test:e2e:staging'], ['curl', '-fsS', 'https://staging.acme.test/health']],
+        };
+      }
+
+      function withStagingConfigFile<T>(config: unknown, fn: (configPath: string) => Promise<T>): Promise<T> {
+        const dir = mkdtempSync(join(tmpdir(), 'afk-prd-staging-verify-'));
+        const configPath = join(dir, 'staging-e2e.json');
+        writeFileSync(configPath, typeof config === 'string' ? config : JSON.stringify(config), 'utf8');
+        return fn(configPath).finally(() => {
+          rmSync(dir, { recursive: true, force: true });
+        });
+      }
+
+      it('runs staging E2E with --config and --sha and prints summary when passed', async () => {
+        const config = validStagingConfig();
+        const passedResult = {
+          prdId: 'github:acme/prd#1',
+          status: 'passed' as const,
+          state: 'awaiting_merge',
+          e2eReworkCycle: 0,
+          envRetryCount: 0,
+          deployedProjects: ['acme/api', 'acme/web'],
+          restoredIntegrationBaseline: true,
+          interferenceDetected: false,
+          reworkSliceIds: [],
+          reportSummary: 'All 2 staging E2E checks passed and baseline restored',
+        };
+        mocks.runPrdStagingE2e.mockResolvedValueOnce(passedResult);
+
+        await withStagingConfigFile(config, async configPath => {
+          await invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+            '--sha', 'deadbeef1234',
+          ]);
+        });
+
+        expect(mocks.runPrdStagingE2e).toHaveBeenCalledWith({
+          prdId: 'github:acme/prd#1',
+          config,
+          sha: 'deadbeef1234',
+        });
+        expect(mocks.runPrdLocalE2e).not.toHaveBeenCalled();
+        expect(mocks.success).toHaveBeenCalledWith('PRD staging E2E passed for github:acme/prd#1 (awaiting_merge)');
+        expect(mocks.warning).not.toHaveBeenCalled();
+
+        const details = mocks.detail.mock.calls.map(call => String(call[0]));
+        expect(details).toContain('E2E rework cycle: 0; env retries: 0');
+        expect(details).toContain('Deployed projects: acme/api, acme/web');
+        expect(details).toContain('Restored integration baseline: yes');
+        expect(details).toContain('Interference detected: no');
+        expect(details).toContain('Summary: All 2 staging E2E checks passed and baseline restored');
+        expect(process.exitCode ?? 0).toBe(0);
+      });
+
+      it('prints [QUEUED] and leaves exitCode at 0 when staging E2E is queued', async () => {
+        const config = validStagingConfig();
+        const queuedResult = {
+          prdId: 'github:acme/prd#1',
+          status: 'queued' as const,
+          state: 'awaiting_staging',
+          e2eReworkCycle: 0,
+          envRetryCount: 0,
+          deployedProjects: [],
+          restoredIntegrationBaseline: false,
+          interferenceDetected: false,
+          reworkSliceIds: [],
+          waitReason: 'staging held by PRD #31; 1 ahead in queue',
+          reportSummary: 'Queued for shared staging environment',
+        };
+        mocks.runPrdStagingE2e.mockResolvedValueOnce(queuedResult);
+
+        await withStagingConfigFile(config, async configPath => {
+          await invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+          ]);
+        });
+
+        expect(mocks.runPrdStagingE2e).toHaveBeenCalledWith({
+          prdId: 'github:acme/prd#1',
+          config,
+        });
+        expect(mocks.success).not.toHaveBeenCalled();
+        const warnings = mocks.warning.mock.calls.map(call => String(call[0]));
+        expect(warnings).toContain('[QUEUED] PRD staging E2E queued for github:acme/prd#1 (awaiting_staging)');
+        const details = mocks.detail.mock.calls.map(call => String(call[0]));
+        expect(details).toContain('Wait reason: staging held by PRD #31; 1 ahead in queue');
+        expect(process.exitCode ?? 0).toBe(0);
+      });
+
+      it.each([
+        {
+          label: 'rework',
+          result: {
+            prdId: 'github:acme/prd#1',
+            status: 'rework' as const,
+            state: 'executing',
+            failureClass: 'work' as const,
+            e2eReworkCycle: 1,
+            envRetryCount: 0,
+            deployedProjects: ['acme/api'],
+            restoredIntegrationBaseline: true,
+            interferenceDetected: false,
+            reworkSliceIds: ['github:acme/api#99'],
+            reportSummary: 'Staging E2E failed; created rework slice github:acme/api#99',
+          },
+        },
+        {
+          label: 'requeued',
+          result: {
+            prdId: 'github:acme/prd#1',
+            status: 'requeued' as const,
+            state: 'awaiting_staging',
+            failureClass: 'environment' as const,
+            e2eReworkCycle: 0,
+            envRetryCount: 1,
+            deployedProjects: ['acme/api'],
+            restoredIntegrationBaseline: true,
+            interferenceDetected: true,
+            reworkSliceIds: [],
+            waitReason: 'Interference detected; requeued in awaiting_staging',
+            reportSummary: 'External deployment interference detected during staging E2E',
+          },
+        },
+        {
+          label: 'blocked',
+          result: {
+            prdId: 'github:acme/prd#1',
+            status: 'blocked' as const,
+            state: 'blocked',
+            failureClass: 'environment' as const,
+            e2eReworkCycle: 0,
+            envRetryCount: 2,
+            deployedProjects: ['acme/api'],
+            restoredIntegrationBaseline: false,
+            interferenceDetected: false,
+            reworkSliceIds: [],
+            reportSummary: 'Staging restoration failed; environment locked for operator inspection',
+          },
+        },
+      ])('sets exitCode = 1 when staging E2E status is $label', async ({ result }) => {
+        const config = validStagingConfig();
+        mocks.runPrdStagingE2e.mockResolvedValueOnce(result);
+
+        await withStagingConfigFile(config, async configPath => {
+          await invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+          ]);
+        });
+
+        expect(mocks.success).not.toHaveBeenCalled();
+        const warnings = mocks.warning.mock.calls.map(call => String(call[0]));
+        expect(warnings).toContain(`PRD staging E2E ${result.status} for github:acme/prd#1 (${result.state})`);
+        expect(warnings).toContain(`Failure class: ${result.failureClass}`);
+        if (result.interferenceDetected) {
+          expect(warnings).toContain('Interference detected: yes');
+        }
+        if (result.reworkSliceIds.length) {
+          expect(warnings).toContain(`Rework slices: ${result.reworkSliceIds.join(', ')}`);
+        }
+        expect(process.exitCode).toBe(1);
+      });
+
+      it('emits JSON output for staging E2E and preserves exitCode semantics', async () => {
+        const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+        const config = validStagingConfig();
+        const queued = {
+          prdId: 'github:acme/prd#1',
+          status: 'queued' as const,
+          state: 'awaiting_staging',
+          e2eReworkCycle: 0,
+          envRetryCount: 0,
+          deployedProjects: [],
+          restoredIntegrationBaseline: false,
+          interferenceDetected: false,
+          reworkSliceIds: [],
+          waitReason: 'staging held by operator:alice',
+          reportSummary: 'Queued behind manual lease',
+        };
+        const blocked = {
+          prdId: 'github:acme/prd#1',
+          status: 'blocked' as const,
+          state: 'blocked',
+          failureClass: 'environment' as const,
+          e2eReworkCycle: 0,
+          envRetryCount: 2,
+          deployedProjects: ['acme/api'],
+          restoredIntegrationBaseline: false,
+          interferenceDetected: false,
+          reworkSliceIds: [],
+          reportSummary: 'Max environment retries exceeded',
+        };
+
+        await withStagingConfigFile(config, async configPath => {
+          mocks.runPrdStagingE2e.mockResolvedValueOnce(queued);
+          await invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+            '--json',
+          ]);
+
+          expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(queued);
+          expect(mocks.warning).not.toHaveBeenCalled();
+          expect(mocks.detail).not.toHaveBeenCalled();
+          expect(process.exitCode ?? 0).toBe(0);
+
+          mocks.runPrdStagingE2e.mockResolvedValueOnce(blocked);
+          await invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+            '--json',
+          ]);
+
+          expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toEqual(blocked);
+          expect(process.exitCode).toBe(1);
+        });
+      });
+
+      it('requires --config and validates StagingEnvironmentConfig fields before calling runPrdStagingE2e', async () => {
+        await expect(invoke([
+          'verify',
+          '--id', 'github:acme/prd#1',
+          '--mode', 'staging',
+        ])).rejects.toThrow('--config');
+
+        await withStagingConfigFile({
+          environmentName: 'staging',
+          shared: true,
+          recipes: [{ project: 'acme/api', mode: 'pipeline-deploy', deployment: { provider: 'k8s', environment: 'staging' } }],
+          verificationCommands: [['pnpm', 'test:e2e']],
+        }, async configPath => {
+          await expect(invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+            '--sha', '   ',
+          ])).rejects.toThrow('--sha');
+        });
+
+        await withStagingConfigFile({ recipes: [], verificationCommands: [] }, async configPath => {
+          await expect(invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+          ])).rejects.toThrow('environmentName');
+        });
+
+        await withStagingConfigFile({
+          environmentName: 'staging',
+          shared: true,
+          recipes: [],
+          verificationCommands: [['pnpm', 'test:e2e']],
+        }, async configPath => {
+          await expect(invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+          ])).rejects.toThrow('recipes');
+        });
+
+        await withStagingConfigFile({
+          environmentName: 'staging',
+          shared: true,
+          recipes: [{ project: 'acme/api', mode: 'pipeline-deploy', deployment: { provider: 'k8s', environment: 'staging' } }],
+          verificationCommands: [],
+        }, async configPath => {
+          await expect(invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+          ])).rejects.toThrow('verificationCommands');
+        });
+
+        await withStagingConfigFile('{bad-json', async configPath => {
+          await expect(invoke([
+            'verify',
+            '--id', 'github:acme/prd#1',
+            '--mode', 'staging',
+            '--config', configPath,
+          ])).rejects.toThrow('Invalid JSON');
+        });
+
+        expect(mocks.runPrdStagingE2e).not.toHaveBeenCalled();
+      });
     });
   });
 });

@@ -8,7 +8,9 @@ import {
   publishPrdIntegrationRequests,
   reconcilePrdDelivery,
   runPrdLocalE2e,
+  runPrdStagingE2e,
   type PrdLocalE2eConfig,
+  type StagingEnvironmentConfig,
 } from '@afk/runtime/execution';
 import type { CommandRegistrationContext } from '../command-registry.js';
 import { detail, handleCommandError, success, warning } from '../output.js';
@@ -20,6 +22,7 @@ type PrdConvergeBaselineResult = Awaited<ReturnType<typeof convergePrdBaseline>>
 type PrdPublishRequestsResult = Awaited<ReturnType<typeof publishPrdIntegrationRequests>>;
 type PrdReconcileDeliveryResult = Awaited<ReturnType<typeof reconcilePrdDelivery>>;
 type PrdLocalE2eResult = Awaited<ReturnType<typeof runPrdLocalE2e>>;
+type PrdStagingE2eResult = Awaited<ReturnType<typeof runPrdStagingE2e>>;
 type CheckStatus = PrdEntryCheckReport['checks'][number]['status'];
 
 interface RawLocalE2eConfig {
@@ -35,6 +38,7 @@ interface VerifyCommandOptions {
   id: string;
   mode: string;
   config?: string;
+  sha?: string;
   start?: string;
   healthUrl?: string;
   healthTimeoutMs?: number;
@@ -308,40 +312,58 @@ function parseCommandSpec(raw: string, sourceLabel: string): string[] {
   return tokens;
 }
 
-function parseEnvEntries(rawEnv: unknown): Array<{ key: string; value: string }> {
-  if (!Array.isArray(rawEnv)) {
-    throw new Error('E2E config env must be an array of { key, value } entries');
+function parseKeyValueEntries(rawEntries: unknown, label: string): Array<{ key: string; value: string }> {
+  if (!Array.isArray(rawEntries)) {
+    throw new Error(`${label} must be an array of { key, value } entries`);
   }
 
-  return rawEnv.map((entry, index) => {
+  return rawEntries.map((entry, index) => {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-      throw new Error(`E2E config env[${index}] must be an object`);
+      throw new Error(`${label}[${index}] must be an object`);
     }
     const candidate = entry as { key?: unknown; value?: unknown };
     if (typeof candidate.key !== 'string' || candidate.key.trim().length === 0) {
-      throw new Error(`E2E config env[${index}].key must be a non-empty string`);
+      throw new Error(`${label}[${index}].key must be a non-empty string`);
     }
     if (typeof candidate.value !== 'string') {
-      throw new Error(`E2E config env[${index}].value must be a string`);
+      throw new Error(`${label}[${index}].value must be a string`);
     }
     return { key: candidate.key, value: candidate.value };
   });
 }
 
-async function readLocalE2eConfigFile(configPath: string): Promise<Partial<PrdLocalE2eConfig>> {
+function requireNonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`${label} must be a non-empty string`);
+  }
+  return value.trim();
+}
+
+function requirePositiveNumber(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${label} must be a positive number`);
+  }
+  return value;
+}
+
+async function readJsonObjectFile(configPath: string, label: string): Promise<Record<string, unknown>> {
   const content = await readFile(configPath, 'utf8');
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch {
-    throw new Error(`Invalid JSON in E2E config file '${configPath}'`);
+    throw new Error(`Invalid JSON in ${label} '${configPath}'`);
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`E2E config file '${configPath}' must contain a JSON object`);
+    throw new Error(`${label} '${configPath}' must contain a JSON object`);
   }
 
-  const raw = parsed as RawLocalE2eConfig;
+  return parsed as Record<string, unknown>;
+}
+
+async function readLocalE2eConfigFile(configPath: string): Promise<Partial<PrdLocalE2eConfig>> {
+  const raw = await readJsonObjectFile(configPath, 'E2E config file') as RawLocalE2eConfig;
   const config: Partial<PrdLocalE2eConfig> = {};
 
   if (raw.isolate !== undefined) {
@@ -356,17 +378,11 @@ async function readLocalE2eConfigFile(configPath: string): Promise<Partial<PrdLo
   }
 
   if (raw.healthUrl !== undefined) {
-    if (typeof raw.healthUrl !== 'string' || raw.healthUrl.trim().length === 0) {
-      throw new Error('E2E config healthUrl must be a non-empty string');
-    }
-    config.healthUrl = raw.healthUrl.trim();
+    config.healthUrl = requireNonEmptyString(raw.healthUrl, 'E2E config healthUrl');
   }
 
   if (raw.healthTimeoutMs !== undefined) {
-    if (typeof raw.healthTimeoutMs !== 'number' || !Number.isFinite(raw.healthTimeoutMs) || raw.healthTimeoutMs <= 0) {
-      throw new Error('E2E config healthTimeoutMs must be a positive number');
-    }
-    config.healthTimeoutMs = raw.healthTimeoutMs;
+    config.healthTimeoutMs = requirePositiveNumber(raw.healthTimeoutMs, 'E2E config healthTimeoutMs');
   }
 
   if (raw.verificationCommands !== undefined) {
@@ -379,10 +395,110 @@ async function readLocalE2eConfigFile(configPath: string): Promise<Partial<PrdLo
   }
 
   if (raw.env !== undefined) {
-    config.env = parseEnvEntries(raw.env);
+    config.env = parseKeyValueEntries(raw.env, 'E2E config env');
   }
 
   return config;
+}
+
+function parseStagingRecipe(rawRecipe: unknown, index: number): StagingEnvironmentConfig['recipes'][number] {
+  if (typeof rawRecipe !== 'object' || rawRecipe === null || Array.isArray(rawRecipe)) {
+    throw new Error(`Staging E2E config recipes[${index}] must be an object`);
+  }
+  const recipe = rawRecipe as Record<string, unknown>;
+  const project = requireNonEmptyString(recipe.project, `Staging E2E config recipes[${index}].project`);
+  if (recipe.mode !== 'pipeline-deploy' && recipe.mode !== 'build-then-deploy') {
+    throw new Error(`Staging E2E config recipes[${index}].mode must be 'pipeline-deploy' or 'build-then-deploy'`);
+  }
+
+  let build: StagingEnvironmentConfig['recipes'][number]['build'];
+  if (recipe.build !== undefined) {
+    if (typeof recipe.build !== 'object' || recipe.build === null || Array.isArray(recipe.build)) {
+      throw new Error(`Staging E2E config recipes[${index}].build must be an object`);
+    }
+    const rawBuild = recipe.build as Record<string, unknown>;
+    build = {
+      provider: requireNonEmptyString(rawBuild.provider, `Staging E2E config recipes[${index}].build.provider`),
+      ...(rawBuild.job !== undefined
+        ? { job: requireNonEmptyString(rawBuild.job, `Staging E2E config recipes[${index}].build.job`) }
+        : {}),
+      ...(rawBuild.artifactFile !== undefined
+        ? { artifactFile: requireNonEmptyString(rawBuild.artifactFile, `Staging E2E config recipes[${index}].build.artifactFile`) }
+        : {}),
+    };
+  }
+
+  if (typeof recipe.deployment !== 'object' || recipe.deployment === null || Array.isArray(recipe.deployment)) {
+    throw new Error(`Staging E2E config recipes[${index}].deployment must be an object`);
+  }
+  const rawDeployment = recipe.deployment as Record<string, unknown>;
+  const deployment: StagingEnvironmentConfig['recipes'][number]['deployment'] = {
+    provider: requireNonEmptyString(rawDeployment.provider, `Staging E2E config recipes[${index}].deployment.provider`),
+    environment: requireNonEmptyString(rawDeployment.environment, `Staging E2E config recipes[${index}].deployment.environment`),
+    ...(rawDeployment.cluster !== undefined
+      ? { cluster: requireNonEmptyString(rawDeployment.cluster, `Staging E2E config recipes[${index}].deployment.cluster`) }
+      : {}),
+    ...(rawDeployment.namespace !== undefined
+      ? { namespace: requireNonEmptyString(rawDeployment.namespace, `Staging E2E config recipes[${index}].deployment.namespace`) }
+      : {}),
+    ...(rawDeployment.workload !== undefined
+      ? { workload: requireNonEmptyString(rawDeployment.workload, `Staging E2E config recipes[${index}].deployment.workload`) }
+      : {}),
+    ...(rawDeployment.pipelineVars !== undefined
+      ? {
+          pipelineVars: parseKeyValueEntries(
+            rawDeployment.pipelineVars,
+            `Staging E2E config recipes[${index}].deployment.pipelineVars`,
+          ),
+        }
+      : {}),
+  };
+
+  return {
+    project,
+    mode: recipe.mode,
+    ...(build !== undefined ? { build } : {}),
+    deployment,
+  };
+}
+
+async function readStagingE2eConfigFile(configPath: string): Promise<StagingEnvironmentConfig> {
+  const raw = await readJsonObjectFile(configPath, 'staging E2E config file');
+  const environmentName = requireNonEmptyString(raw.environmentName, 'Staging E2E config environmentName');
+
+  if (raw.shared !== undefined && typeof raw.shared !== 'boolean') {
+    throw new Error('Staging E2E config shared must be a boolean');
+  }
+  const shared = raw.shared ?? true;
+
+  const maxOccupancyMs = raw.maxOccupancyMs !== undefined
+    ? requirePositiveNumber(raw.maxOccupancyMs, 'Staging E2E config maxOccupancyMs')
+    : undefined;
+
+  const baseUrl = raw.baseUrl !== undefined
+    ? requireNonEmptyString(raw.baseUrl, 'Staging E2E config baseUrl')
+    : undefined;
+
+  if (!Array.isArray(raw.recipes) || raw.recipes.length === 0) {
+    throw new Error('Staging E2E config recipes must be a non-empty array');
+  }
+  const recipes = raw.recipes.map((entry, index) => parseStagingRecipe(entry, index));
+
+  if (!Array.isArray(raw.verificationCommands) || raw.verificationCommands.length === 0) {
+    throw new Error('Staging E2E config verificationCommands must be a non-empty array of commands');
+  }
+  const verificationCommands = raw.verificationCommands.map((entry, index) =>
+    validateCommandTokens(entry, `Staging E2E config verificationCommands[${index}]`),
+  );
+
+  return {
+    environmentName,
+    shared,
+    ...(maxOccupancyMs !== undefined ? { maxOccupancyMs } : {}),
+    recipes,
+    verificationCommands,
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
+  };
 }
 
 async function resolveLocalE2eConfig(options: VerifyCommandOptions): Promise<PrdLocalE2eConfig> {
@@ -455,6 +571,39 @@ function renderVerifyResult(result: PrdLocalE2eResult): void {
     if (check.error) warning(`  ${check.error}`);
   }
 
+  if (result.reworkSliceIds.length) {
+    warning(`Rework slices: ${result.reworkSliceIds.join(', ')}`);
+  }
+}
+
+function renderStagingVerifyResult(result: PrdStagingE2eResult): void {
+  if (result.status === 'passed') {
+    success(`PRD staging E2E passed for ${result.prdId} (${result.state})`);
+  } else if (result.status === 'queued') {
+    warning(`[QUEUED] PRD staging E2E queued for ${result.prdId} (${result.state})`);
+  } else {
+    warning(`PRD staging E2E ${result.status} for ${result.prdId} (${result.state})`);
+  }
+
+  if (result.waitReason) {
+    detail(`Wait reason: ${result.waitReason}`);
+  }
+  if (result.failureClass) {
+    warning(`Failure class: ${result.failureClass}`);
+  }
+  detail(`E2E rework cycle: ${result.e2eReworkCycle}; env retries: ${result.envRetryCount}`);
+  if (result.deployedProjects.length) {
+    detail(`Deployed projects: ${result.deployedProjects.join(', ')}`);
+  }
+  detail(`Restored integration baseline: ${result.restoredIntegrationBaseline ? 'yes' : 'no'}`);
+  if (result.interferenceDetected) {
+    warning('Interference detected: yes');
+  } else {
+    detail('Interference detected: no');
+  }
+  if (result.reportSummary) {
+    detail(`Summary: ${result.reportSummary}`);
+  }
   if (result.reworkSliceIds.length) {
     warning(`Rework slices: ${result.reworkSliceIds.join(', ')}`);
   }
@@ -563,8 +712,9 @@ export function registerPrdCommands(program: Command, _composition: CommandRegis
   prd.command('verify')
     .description('Run PRD-level E2E verification before publishing integration MRs')
     .requiredOption('--id <prd>', 'Canonical PRD work item ID')
-    .option('--mode <mode>', 'E2E verification mode (local)', 'local')
-    .option('--config <path>', 'Path to JSON file containing PrdLocalE2eConfig')
+    .option('--mode <mode>', 'E2E verification mode (local | staging)', 'local')
+    .option('--config <path>', 'Path to JSON file containing PrdLocalE2eConfig or StagingEnvironmentConfig')
+    .option('--sha <sha>', 'Commit SHA to build and deploy in staging mode')
     .option('--start <command>', 'Local service start command (split by shell words or JSON array)')
     .option('--health-url <url>', 'Health check URL for the local service')
     .option('--health-timeout-ms <ms>', 'Health check timeout in milliseconds', Number)
@@ -574,8 +724,33 @@ export function registerPrdCommands(program: Command, _composition: CommandRegis
     .option('--json', 'Emit JSON result')
     .action(async (options: VerifyCommandOptions) => {
       try {
-        if (options.mode !== 'local') {
-          throw new Error(`Unsupported E2E mode '${options.mode}'. Only 'local' is currently supported.`);
+        if (options.mode !== 'local' && options.mode !== 'staging') {
+          throw new Error(`Unsupported E2E mode '${options.mode}'. Supported modes: local, staging.`);
+        }
+
+        if (options.mode === 'staging') {
+          const configPath = options.config?.trim();
+          if (!configPath) {
+            throw new Error('Staging E2E requires --config <path> pointing to a StagingEnvironmentConfig JSON file');
+          }
+          const sha = options.sha?.trim();
+          if (options.sha !== undefined && !sha) {
+            throw new Error('--sha must be a non-empty commit SHA');
+          }
+
+          const config = await readStagingE2eConfigFile(configPath);
+          const result = await runPrdStagingE2e({
+            prdId: options.id,
+            config,
+            ...(sha !== undefined ? { sha } : {}),
+          });
+
+          if (options.json) console.log(JSON.stringify(result, null, 2));
+          else renderStagingVerifyResult(result);
+          if (result.status !== 'passed' && result.status !== 'queued') {
+            process.exitCode = 1;
+          }
+          return;
         }
 
         const worktreePath = options.worktree?.trim();

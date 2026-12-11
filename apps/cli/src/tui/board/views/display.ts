@@ -9,6 +9,7 @@ export function getStatusIcon(status: string): string {
     case 'in_progress': return '▶';
     case 'verification': return '◌';
     case 'merge_ready': return '⇥';
+    case 'integrated': return '◈';
     case 'rework': return '↺';
     case 'blocked': return '!';
     case 'done': return '✓';
@@ -34,6 +35,7 @@ export function getStatusColor(status: string): string {
     case 'rework': return 'yellow';
     case 'verification': return 'magenta';
     case 'merge_ready': return 'blue';
+    case 'integrated': return 'cyan';
     case 'done': return 'green';
     case 'ready': return 'cyan';
     case 'project': return 'gray';

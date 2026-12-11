@@ -8,7 +8,7 @@ import type { BacklogState } from '../../domain/backlog/index.js';
  * The AFK lifecycle states a mapping may name, in the order the error
  * messages list them.
  */
-const AFK_STATES = ['ready', 'rework', 'in_progress', 'verification', 'merge_ready', 'done', 'blocked'] as const;
+const AFK_STATES = ['ready', 'rework', 'in_progress', 'verification', 'merge_ready', 'integrated', 'done', 'blocked'] as const;
 
 /** One configured mapping: a project+type's AFK states → native status names. */
 export interface GeelibStateMappingEntry {

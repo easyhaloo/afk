@@ -11,6 +11,8 @@
  * and the desktop client answer "can this run, and if not, why" the same way.
  */
 
+import type { BacklogState } from './index.js';
+
 /** Why a work item is not runnable right now. */
 export type RunnabilityReason =
   /** The item is a container (a PRD anchor), not executable work. */
@@ -69,8 +71,20 @@ export interface RunnabilitySubject {
   executionEligible?: boolean;
   /** Whether the item owns children. */
   hasChildren: boolean;
+  /** Optional organizational parent PRD identity for intra-PRD dependency resolution. */
+  parentId?: string;
   /** The dependencies and where they stand. */
-  dependencies: readonly { id: string; state?: string }[];
+  dependencies: ReadonlyArray<{ id: string; state?: BacklogState; parentId?: string }>;
+}
+
+function isDependencySatisfied(
+  subjectParentId: string | undefined,
+  dependency: { id: string; state?: BacklogState; parentId?: string },
+): boolean {
+  if (dependency.state === 'done') return true;
+  // ADR-0039: within the same PRD, a dependency integrated onto the shared
+  // baseline branch unblocks sibling slices without waiting for integration-line merge.
+  return Boolean(subjectParentId) && dependency.parentId === subjectParentId && dependency.state === 'integrated';
 }
 
 /**
@@ -95,6 +109,9 @@ export function evaluateRunnability(subject: RunnabilitySubject): Runnability {
   if (subject.state === 'merge_ready') {
     return { runnable: false, reason: 'awaiting_merge', blockedBy: [] };
   }
+  if (subject.state === 'integrated') {
+    return { runnable: false, reason: 'state_not_runnable', blockedBy: [] };
+  }
   if (!subject.state || !(RUNNABLE_STATES as readonly string[]).includes(subject.state)) {
     return { runnable: false, reason: 'state_not_runnable', blockedBy: [] };
   }
@@ -107,7 +124,9 @@ export function evaluateRunnability(subject: RunnabilitySubject): Runnability {
   if (subject.hasChildren) {
     return { runnable: false, reason: 'has_children', blockedBy: [] };
   }
-  const blockedBy = subject.dependencies.filter(dependency => dependency.state !== 'done').map(dependency => dependency.id);
+  const blockedBy = subject.dependencies
+    .filter(dependency => !isDependencySatisfied(subject.parentId, dependency))
+    .map(dependency => dependency.id);
   if (blockedBy.length > 0) {
     return { runnable: false, reason: 'dependency_not_done', blockedBy };
   }

@@ -8,6 +8,7 @@ export const BACKLOG_STATE_LABELS: Record<BacklogState, string> = {
   in_progress: "进行中",
   verification: "验证中",
   merge_ready: "待合并",
+  integrated: "Integrated",
   done: "已完成",
   blocked: "阻塞",
 };

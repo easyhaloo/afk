@@ -1,4 +1,4 @@
-export type BacklogState = 'ready' | 'rework' | 'in_progress' | 'verification' | 'merge_ready' | 'done' | 'blocked';
+export type BacklogState = 'ready' | 'rework' | 'in_progress' | 'verification' | 'merge_ready' | 'integrated' | 'done' | 'blocked';
 
 /**
  * The role of a backlog item.
@@ -69,6 +69,38 @@ import { applyPrdBaselineBranch } from './prd-baseline.js';
 export { applyExecutionBaseBranch, parseExecutionBaseBranch, renderBaseVersionSection };
 export { describeRunnability, evaluateRunnability, RUNNABLE_STATES } from './runnability.js';
 export type { Runnability, RunnabilityReason, RunnabilitySubject } from './runnability.js';
+export {
+  buildPrdAuthorizationRecord,
+  formatApprovalEvidenceComment,
+  parsePrdAuthorizationRecord,
+  revokePrdAuthorizationRecord,
+  upsertPrdAuthorizationBlock,
+} from './prd-authorization.js';
+export type {
+  BuildPrdAuthorizationInput,
+  FormatApprovalEvidenceInput,
+  PrdAuthorizationAuthorizedBy,
+  PrdAuthorizationRecord,
+} from './prd-authorization.js';
+export { evaluateBaselineAutoMerge } from './prd-auto-merge.js';
+export type { BaselineAutoMergeDecision, BaselineAutoMergeInput } from './prd-auto-merge.js';
+export {
+  buildBaselineConflictSliceDraft,
+  DEFAULT_MAX_ENV_RETRIES,
+  DEFAULT_MAX_E2E_REWORK_CYCLES,
+  evaluateE2eReworkBudget,
+  evaluatePrdConvergence,
+  parsePrdLifecycleRecord,
+  PRD_LIFECYCLE_STATES,
+  upsertPrdLifecycleBlock,
+} from './prd-lifecycle.js';
+export type {
+  PrdConvergenceEvaluation,
+  PrdCoverageEntry,
+  PrdIntegrationRequestRecord,
+  PrdLifecycleRecord,
+  PrdLifecycleState,
+} from './prd-lifecycle.js';
 import { evaluateRunnability, type Runnability } from './runnability.js';
 import type { BacklogClaim } from './claim.js';
 import { nextReworkAttempt, reworkRecordId, type NewReworkRecord, type ReworkRecord, type ReworkResolution } from './rework-record.js';
@@ -560,7 +592,11 @@ export class InMemoryBacklogProvider implements BacklogProvider {
       executionMode: item.executionMode,
       executionEligible: item.executionEligible,
       hasChildren,
-      dependencies: item.dependsOn.map(id => ({ id, state: this.items.get(id)?.state })),
+      parentId: item.parentId,
+      dependencies: item.dependsOn.map(id => {
+        const dependency = this.items.get(id);
+        return { id, state: dependency?.state, parentId: dependency?.parentId };
+      }),
     });
   }
 }

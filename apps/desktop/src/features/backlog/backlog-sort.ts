@@ -42,7 +42,8 @@ const STATE_ORDER: Record<BacklogState, number> = {
   verification: 3,
   merge_ready: 4,
   blocked: 5,
-  done: 6,
+  integrated: 6,
+  done: 7,
 };
 
 /**

@@ -311,6 +311,7 @@ export class GitHubClient implements TrackerProvider {
       ...(data.body ? { description: data.body } : {}),
       mergeable: data.mergeable ?? undefined,
       mergeState: githubMergeState(data.mergeable_state, data.mergeable),
+      ...(data.head?.sha ? { headSha: data.head.sha } : {}),
       url: data.html_url,
       projectId: this.projectId,
     };
@@ -335,6 +336,7 @@ export class GitHubClient implements TrackerProvider {
         state: prState,
         sourceBranch: pr.head.ref,
         targetBranch: pr.base.ref,
+        ...(pr.head?.sha ? { headSha: pr.head.sha } : {}),
         url: pr.html_url,
         projectId: this.projectId,
       };
@@ -377,6 +379,7 @@ export class GitHubClient implements TrackerProvider {
       pull_number: id,
       commit_message: options.mergeCommitMessage,
       merge_method: options.squash ? 'squash' : 'merge',
+      ...(options.expectedSha ? { sha: options.expectedSha } : {}),
     });
 
     // Delete source branch if requested

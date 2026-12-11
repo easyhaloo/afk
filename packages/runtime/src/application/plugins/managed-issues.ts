@@ -6,7 +6,7 @@ import type { IssueTrackerPort } from '../../plugin-sdk/issue-tracker.js';
 import { FilesystemClaimLock } from '../../domain/backlog/claim.js';
 
 const externalState = z.string().trim().min(1).max(256).refine(value => !/[\r\n]/.test(value)).optional();
-export const managedIssueStateMapSchema = z.object({ ready: externalState, rework: externalState, in_progress: externalState, verification: externalState, merge_ready: externalState, done: externalState, blocked: externalState }).strict();
+export const managedIssueStateMapSchema = z.object({ ready: externalState, rework: externalState, in_progress: externalState, verification: externalState, merge_ready: externalState, integrated: externalState.optional(), done: externalState, blocked: externalState }).strict();
 
 function sourceIdentity(provider: IssueTrackerPort, issueId: string): string {
   const endpoint = new URL(provider.baseUrl);

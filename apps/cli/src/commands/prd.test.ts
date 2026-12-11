@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
 const mocks = vi.hoisted(() => ({
+  authorizePrd: vi.fn(),
   checkPrdEntryContract: vi.fn(),
+  convergePrdBaseline: vi.fn(),
+  getPrdStatus: vi.fn(),
+  publishPrdIntegrationRequests: vi.fn(),
+  reconcilePrdDelivery: vi.fn(),
   detail: vi.fn(),
   warning: vi.fn(),
   success: vi.fn(),
@@ -10,7 +15,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@afk/runtime/execution', async importOriginal => ({
   ...(await importOriginal<typeof import('@afk/runtime/execution')>()),
+  authorizePrd: mocks.authorizePrd,
   checkPrdEntryContract: mocks.checkPrdEntryContract,
+  convergePrdBaseline: mocks.convergePrdBaseline,
+  getPrdStatus: mocks.getPrdStatus,
+  publishPrdIntegrationRequests: mocks.publishPrdIntegrationRequests,
+  reconcilePrdDelivery: mocks.reconcilePrdDelivery,
 }));
 
 vi.mock('../output.js', () => ({
@@ -155,5 +165,436 @@ describe('prd CLI', () => {
     const entry = COMMANDS.find(candidate => candidate.names.includes('prd'));
     expect(entry).toBeDefined();
     expect(await entry?.loader()).toBe(registerPrdCommands);
+  });
+
+  describe('authorize subcommand', () => {
+    function authorizedResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        status: 'authorized' as const,
+        prdBodyDigest: 'a'.repeat(64),
+        requirementIds: ['FR-001', 'AC-001'],
+        notificationSent: true,
+      };
+    }
+
+    function revokedResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        status: 'revoked' as const,
+        prdBodyDigest: 'a'.repeat(64),
+        requirementIds: ['FR-001', 'AC-001'],
+        notificationSent: false,
+      };
+    }
+
+    it('authorizes a PRD with approval evidence and prints human-readable summary', async () => {
+      mocks.authorizePrd.mockResolvedValueOnce(authorizedResult());
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--approval-evidence', '/tmp/approval.txt',
+        '--agent', 'claude',
+        '--session', 'sess-123',
+      ]);
+
+      expect(mocks.authorizePrd).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        approvalEvidencePath: '/tmp/approval.txt',
+        agent: 'claude',
+        sessionId: 'sess-123',
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD baseline auto-merge authorized for github:acme/prd#1');
+      expect(mocks.warning).not.toHaveBeenCalled();
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Status: authorized');
+      expect(details).toContain(`PRD body digest: ${'a'.repeat(64)}`);
+      expect(details).toContain('Requirement IDs: FR-001, AC-001');
+      expect(details).toContain('Notification sent: yes');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('revokes PRD authorization with --revoke and --reason without requiring --approval-evidence', async () => {
+      mocks.authorizePrd.mockResolvedValueOnce(revokedResult());
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--revoke',
+        '--reason', 'Scope changed',
+      ]);
+
+      expect(mocks.authorizePrd).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        revoke: true,
+        reason: 'Scope changed',
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD baseline auto-merge authorization revoked for github:acme/prd#1');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Status: revoked');
+      expect(details).toContain('Notification sent: no');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('emits JSON output for authorize and --revoke when --json is passed', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const authorized = authorizedResult();
+      mocks.authorizePrd.mockResolvedValueOnce(authorized);
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--approval-evidence', '/tmp/approval.txt',
+        '--json',
+      ]);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(authorized);
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+
+      const revoked = revokedResult();
+      mocks.authorizePrd.mockResolvedValueOnce(revoked);
+
+      await invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--revoke',
+        '--reason', 'Superseded',
+        '--json',
+      ]);
+
+      expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toEqual(revoked);
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('requires --approval-evidence when authorizing without --revoke', async () => {
+      await expect(invoke(['authorize', '--id', 'github:acme/prd#1'])).rejects.toThrow('--approval-evidence');
+      expect(mocks.authorizePrd).not.toHaveBeenCalled();
+    });
+
+    it('requires --id before calling authorizePrd', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'authorize', '--approval-evidence', '/tmp/approval.txt'])).rejects.toThrow();
+      expect(mocks.authorizePrd).not.toHaveBeenCalled();
+    });
+
+    it('routes unexpected authorizePrd errors through handleCommandError', async () => {
+      mocks.authorizePrd.mockRejectedValueOnce(new Error('approval evidence missing'));
+
+      await expect(invoke([
+        'authorize',
+        '--id', 'github:acme/prd#1',
+        '--approval-evidence', '/tmp/missing.txt',
+      ])).rejects.toThrow('approval evidence missing');
+    });
+  });
+
+  describe('status subcommand', () => {
+    function statusReport() {
+      return {
+        prdId: 'github:acme/prd#1',
+        state: 'awaiting_merge' as const,
+        baselineBranch: 'prd/1',
+        e2eMode: 'local' as const,
+        e2eReworkCycle: 1,
+        maxE2eReworkCycles: 3,
+        sliceCounts: {
+          total: 3,
+          integrated: 2,
+          done: 0,
+          blocked: 0,
+          active: 1,
+        },
+        coverageMatrix: [
+          {
+            requirementId: 'FR-001',
+            sliceIds: ['github:acme/api#2'],
+            completedSliceIds: ['github:acme/api#2'],
+            covered: true,
+            allIntegratedOrDone: true,
+          },
+          {
+            requirementId: 'FR-002',
+            sliceIds: [],
+            completedSliceIds: [],
+            covered: false,
+            allIntegratedOrDone: false,
+          },
+        ],
+        integrationRequests: [
+          {
+            projectKey: 'acme/api',
+            changeId: '42',
+            url: 'https://github.com/acme/api/pull/42',
+            sourceBranch: 'prd/1',
+            targetBranch: 'main',
+            state: 'open' as const,
+          },
+        ],
+        pendingSliceIds: ['github:acme/web#3'],
+      };
+    }
+
+    it('prints human-readable PRD status, slice counts, coverage summary, and integration MRs', async () => {
+      mocks.getPrdStatus.mockResolvedValueOnce(statusReport());
+
+      await invoke(['status', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.getPrdStatus).toHaveBeenCalledWith({ prdId: 'github:acme/prd#1' });
+      expect(mocks.success).toHaveBeenCalledWith('PRD github:acme/prd#1 status: awaiting_merge');
+      expect(mocks.warning).toHaveBeenCalledWith('Uncovered requirements: FR-002');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Baseline branch: prd/1');
+      expect(details).toContain('E2E mode: local; rework cycle: 1/3');
+      expect(details).toContain('Slices: total=3, integrated=2, done=0, active=1, blocked=0');
+      expect(details).toContain('Pending slices: github:acme/web#3');
+      expect(details).toContain('Coverage matrix: 1/2 covered, 1/2 integrated/done');
+      expect(details).toContain('Integration MRs (1):');
+      expect(details).toContain('  acme/api [open] 42: prd/1 -> main (https://github.com/acme/api/pull/42)');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('prints warning header, wait reason, and empty integration MRs when blocked', async () => {
+      mocks.getPrdStatus.mockResolvedValueOnce({
+        prdId: 'github:acme/prd#1',
+        state: 'blocked',
+        e2eReworkCycle: 3,
+        maxE2eReworkCycles: 3,
+        waitReason: 'maxE2eReworkCycles exhausted',
+        sliceCounts: {
+          total: 2,
+          integrated: 1,
+          done: 0,
+          blocked: 1,
+          active: 0,
+        },
+        coverageMatrix: [
+          {
+            requirementId: 'FR-001',
+            sliceIds: ['github:acme/api#2'],
+            completedSliceIds: ['github:acme/api#2'],
+            covered: true,
+            allIntegratedOrDone: true,
+          },
+        ],
+        integrationRequests: [],
+        pendingSliceIds: [],
+      });
+
+      await invoke(['status', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.warning).toHaveBeenCalledWith('PRD github:acme/prd#1 status: blocked');
+      expect(mocks.success).not.toHaveBeenCalled();
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('E2E mode: unspecified; rework cycle: 3/3');
+      expect(details).toContain('Wait reason: maxE2eReworkCycles exhausted');
+      expect(details).toContain('Coverage matrix: 1/1 covered, 1/1 integrated/done');
+      expect(details).toContain('Integration MRs: none');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('emits JSON status report when --json is passed', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const report = statusReport();
+      mocks.getPrdStatus.mockResolvedValueOnce(report);
+
+      await invoke(['status', '--id', 'github:acme/prd#1', '--json']);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(report);
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('requires --id before calling getPrdStatus and propagates errors', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'status'])).rejects.toThrow();
+      expect(mocks.getPrdStatus).not.toHaveBeenCalled();
+
+      mocks.getPrdStatus.mockRejectedValueOnce(new Error('PRD not found'));
+      await expect(invoke(['status', '--id', 'github:acme/prd#404'])).rejects.toThrow('PRD not found');
+    });
+  });
+
+  describe('converge subcommand', () => {
+    it('converges PRD baseline by default and forwards --integration-branch', async () => {
+      mocks.convergePrdBaseline.mockResolvedValueOnce({
+        prdId: 'github:acme/prd#1',
+        converged: true,
+        state: 'verifying_local',
+        baselineBranch: 'prd/1',
+        syncedProjects: ['acme/api', 'acme/web'],
+        conflictSliceIds: [],
+        evaluation: {
+          pendingSliceIds: [],
+          uncoveredFrIds: [],
+        },
+      });
+
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--integration-branch', 'develop']);
+
+      expect(mocks.convergePrdBaseline).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        integrationBranch: 'develop',
+      });
+      expect(mocks.publishPrdIntegrationRequests).not.toHaveBeenCalled();
+      expect(mocks.reconcilePrdDelivery).not.toHaveBeenCalled();
+      expect(mocks.success).toHaveBeenCalledWith('PRD baseline converged for github:acme/prd#1 (verifying_local)');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Baseline branch: prd/1');
+      expect(details).toContain('Synced projects: acme/api, acme/web');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('prints warnings and sets exitCode = 1 when baseline has not converged', async () => {
+      mocks.convergePrdBaseline.mockResolvedValueOnce({
+        prdId: 'github:acme/prd#1',
+        converged: false,
+        state: 'executing',
+        baselineBranch: 'prd/1',
+        syncedProjects: ['acme/api'],
+        conflictSliceIds: ['github:acme/web#9'],
+        evaluation: {
+          blockedReason: 'Baseline sync conflict detected',
+          pendingSliceIds: ['github:acme/web#3'],
+          uncoveredFrIds: ['FR-002'],
+        },
+      });
+
+      await invoke(['converge', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.convergePrdBaseline).toHaveBeenCalledWith({ prdId: 'github:acme/prd#1' });
+      const warnings = mocks.warning.mock.calls.map(call => String(call[0]));
+      expect(warnings).toContain('PRD baseline not converged for github:acme/prd#1 (executing)');
+      expect(warnings).toContain('Conflict slices: github:acme/web#9');
+      expect(warnings).toContain('Blocked reason: Baseline sync conflict detected');
+      expect(warnings).toContain('Uncovered FRs: FR-002');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Pending slices: github:acme/web#3');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('emits JSON and preserves exitCode = 1 when --json is passed on non-converged baseline', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const nonConverged = {
+        prdId: 'github:acme/prd#1',
+        converged: false,
+        state: 'executing',
+        baselineBranch: 'prd/1',
+        syncedProjects: [],
+        conflictSliceIds: [],
+        evaluation: {
+          pendingSliceIds: ['github:acme/api#2'],
+          uncoveredFrIds: [],
+        },
+      };
+      mocks.convergePrdBaseline.mockResolvedValueOnce(nonConverged);
+
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--json']);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(nonConverged);
+      expect(mocks.warning).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('publishes integration MRs when --publish is passed and supports --json', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const published = {
+        prdId: 'github:acme/prd#1',
+        state: 'awaiting_merge',
+        requests: [
+          {
+            projectKey: 'acme/api',
+            changeId: '101',
+            url: 'https://github.com/acme/api/pull/101',
+            state: 'open',
+          },
+        ],
+      };
+      mocks.publishPrdIntegrationRequests.mockResolvedValueOnce(published);
+
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--publish', '--integration-branch', 'main']);
+
+      expect(mocks.publishPrdIntegrationRequests).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        integrationBranch: 'main',
+      });
+      expect(mocks.convergePrdBaseline).not.toHaveBeenCalled();
+      expect(mocks.reconcilePrdDelivery).not.toHaveBeenCalled();
+      expect(mocks.success).toHaveBeenCalledWith('Published PRD integration requests for github:acme/prd#1 (awaiting_merge)');
+      expect(mocks.detail.mock.calls.map(call => String(call[0]))).toContain(
+        '  acme/api [open] 101 (https://github.com/acme/api/pull/101)',
+      );
+      expect(process.exitCode ?? 0).toBe(0);
+
+      mocks.publishPrdIntegrationRequests.mockResolvedValueOnce(published);
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--publish', '--json']);
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(published);
+    });
+
+    it('reconciles delivery when --reconcile is passed and supports --json', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const delivered = {
+        prdId: 'github:acme/prd#1',
+        delivered: true,
+        state: 'delivered',
+        transitionedSliceIds: ['github:acme/api#2', 'github:acme/web#3'],
+        pendingProjects: [],
+      };
+      mocks.reconcilePrdDelivery.mockResolvedValueOnce(delivered);
+
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--reconcile']);
+
+      expect(mocks.reconcilePrdDelivery).toHaveBeenCalledWith({ prdId: 'github:acme/prd#1' });
+      expect(mocks.convergePrdBaseline).not.toHaveBeenCalled();
+      expect(mocks.publishPrdIntegrationRequests).not.toHaveBeenCalled();
+      expect(mocks.success).toHaveBeenCalledWith('PRD github:acme/prd#1 delivered (delivered)');
+      expect(mocks.detail.mock.calls.map(call => String(call[0]))).toContain(
+        'Transitioned slices: github:acme/api#2, github:acme/web#3',
+      );
+      expect(process.exitCode ?? 0).toBe(0);
+
+      const pending = {
+        prdId: 'github:acme/prd#1',
+        delivered: false,
+        state: 'awaiting_merge',
+        transitionedSliceIds: [],
+        pendingProjects: ['acme/web'],
+      };
+      mocks.reconcilePrdDelivery.mockResolvedValueOnce(pending);
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--reconcile']);
+      expect(mocks.warning).toHaveBeenCalledWith('PRD github:acme/prd#1 delivery pending (awaiting_merge)');
+      expect(mocks.detail.mock.calls.map(call => String(call[0]))).toContain('Pending projects: acme/web');
+
+      mocks.reconcilePrdDelivery.mockResolvedValueOnce(delivered);
+      await invoke(['converge', '--id', 'github:acme/prd#1', '--reconcile', '--json']);
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(delivered);
+    });
+
+    it('requires --id before calling converge handlers and propagates errors', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'converge'])).rejects.toThrow();
+      expect(mocks.convergePrdBaseline).not.toHaveBeenCalled();
+
+      mocks.convergePrdBaseline.mockRejectedValueOnce(new Error('baseline branch missing'));
+      await expect(invoke(['converge', '--id', 'github:acme/prd#1'])).rejects.toThrow('baseline branch missing');
+    });
   });
 });

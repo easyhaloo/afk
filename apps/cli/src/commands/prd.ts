@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import {
   authorizePrd,
   checkPrdEntryContract,
+  closePrdDelivery,
   convergePrdBaseline,
   getPrdStatus,
   publishPrdIntegrationRequests,
@@ -21,6 +22,7 @@ type PrdStatusReport = Awaited<ReturnType<typeof getPrdStatus>>;
 type PrdConvergeBaselineResult = Awaited<ReturnType<typeof convergePrdBaseline>>;
 type PrdPublishRequestsResult = Awaited<ReturnType<typeof publishPrdIntegrationRequests>>;
 type PrdReconcileDeliveryResult = Awaited<ReturnType<typeof reconcilePrdDelivery>>;
+type PrdCloseDeliveryResult = Awaited<ReturnType<typeof closePrdDelivery>>;
 type PrdLocalE2eResult = Awaited<ReturnType<typeof runPrdLocalE2e>>;
 type PrdStagingE2eResult = Awaited<ReturnType<typeof runPrdStagingE2e>>;
 type CheckStatus = PrdEntryCheckReport['checks'][number]['status'];
@@ -194,6 +196,30 @@ function renderReconcileDeliveryResult(result: PrdReconcileDeliveryResult): void
   }
   if (result.pendingProjects.length) {
     detail(`Pending projects: ${result.pendingProjects.join(', ')}`);
+  }
+}
+
+function renderCloseDeliveryResult(result: PrdCloseDeliveryResult): void {
+  if (result.delivered) {
+    success(
+      result.closed
+        ? `PRD ${result.prdId} delivered and closed (${result.state})`
+        : `PRD ${result.prdId} delivered (${result.state})`,
+    );
+  } else {
+    warning(`PRD ${result.prdId} delivery pending (${result.state})`);
+  }
+
+  detail(`Closed: ${result.closed ? 'yes' : 'no'}`);
+  detail(`Retro triggered: ${result.retroTriggered ? 'yes' : 'no'}`);
+  if (result.transitionedSliceIds.length) {
+    detail(`Transitioned slices: ${result.transitionedSliceIds.join(', ')}`);
+  }
+  if (result.pendingProjects.length) {
+    detail(`Pending projects: ${result.pendingProjects.join(', ')}`);
+  }
+  if (result.retroSummary) {
+    detail(`Retro summary: ${result.retroSummary}`);
   }
 }
 
@@ -611,7 +637,7 @@ function renderStagingVerifyResult(result: PrdStagingE2eResult): void {
 
 export function registerPrdCommands(program: Command, _composition: CommandRegistrationContext = {}): void {
   const prd = program.command('prd')
-    .description('Manage, authorize, verify, and converge PRDs');
+    .description('Manage, authorize, verify, converge, and close PRDs');
 
   prd.command('check')
     .description('Verify a PRD entry contract before scheduling execution')
@@ -768,6 +794,25 @@ export function registerPrdCommands(program: Command, _composition: CommandRegis
         if (options.json) console.log(JSON.stringify(result, null, 2));
         else renderVerifyResult(result);
         if (!result.passed) process.exitCode = 1;
+      } catch (error) {
+        handleCommandError(error);
+      }
+    });
+
+  prd.command('close')
+    .description('Close a delivered PRD after integration MR merge and optionally trigger retro')
+    .requiredOption('--id <prd>', 'Canonical PRD work item ID')
+    .option('--retro', 'Trigger retrospective workflow/hook after delivery closure')
+    .option('--json', 'Emit JSON output')
+    .action(async options => {
+      try {
+        const result = await closePrdDelivery({
+          prdId: options.id,
+          triggerRetro: Boolean(options.retro),
+        });
+        if (options.json) console.log(JSON.stringify(result, null, 2));
+        else renderCloseDeliveryResult(result);
+        if (!result.delivered) process.exitCode = 1;
       } catch (error) {
         handleCommandError(error);
       }

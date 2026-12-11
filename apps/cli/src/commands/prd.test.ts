@@ -7,6 +7,7 @@ import { Command } from 'commander';
 const mocks = vi.hoisted(() => ({
   authorizePrd: vi.fn(),
   checkPrdEntryContract: vi.fn(),
+  closePrdDelivery: vi.fn(),
   convergePrdBaseline: vi.fn(),
   getPrdStatus: vi.fn(),
   publishPrdIntegrationRequests: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('@afk/runtime/execution', async importOriginal => ({
   ...(await importOriginal<typeof import('@afk/runtime/execution')>()),
   authorizePrd: mocks.authorizePrd,
   checkPrdEntryContract: mocks.checkPrdEntryContract,
+  closePrdDelivery: mocks.closePrdDelivery,
   convergePrdBaseline: mocks.convergePrdBaseline,
   getPrdStatus: mocks.getPrdStatus,
   publishPrdIntegrationRequests: mocks.publishPrdIntegrationRequests,
@@ -1215,6 +1217,123 @@ describe('prd CLI', () => {
 
         expect(mocks.runPrdStagingE2e).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('close subcommand', () => {
+    function deliveredClosedResult(overrides: Record<string, unknown> = {}) {
+      return {
+        prdId: 'github:acme/prd#1',
+        delivered: true,
+        closed: true,
+        retroTriggered: true,
+        state: 'delivered',
+        transitionedSliceIds: ['github:acme/api#2', 'github:acme/web#3'],
+        pendingProjects: [],
+        retroSummary: 'Retro triggered for 2 delivered slices',
+        ...overrides,
+      };
+    }
+
+    function pendingDeliveryResult() {
+      return {
+        prdId: 'github:acme/prd#1',
+        delivered: false,
+        closed: false,
+        retroTriggered: false,
+        state: 'awaiting_merge',
+        transitionedSliceIds: [],
+        pendingProjects: ['acme/api', 'acme/web'],
+      };
+    }
+
+    it('closes a delivered PRD with --retro and prints closure and retro summary', async () => {
+      mocks.closePrdDelivery.mockResolvedValueOnce(deliveredClosedResult());
+
+      await invoke(['close', '--id', 'github:acme/prd#1', '--retro']);
+
+      expect(mocks.closePrdDelivery).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        triggerRetro: true,
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD github:acme/prd#1 delivered and closed (delivered)');
+      expect(mocks.warning).not.toHaveBeenCalled();
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Closed: yes');
+      expect(details).toContain('Retro triggered: yes');
+      expect(details).toContain('Transitioned slices: github:acme/api#2, github:acme/web#3');
+      expect(details).toContain('Retro summary: Retro triggered for 2 delivered slices');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('defaults triggerRetro to false when --retro is omitted', async () => {
+      mocks.closePrdDelivery.mockResolvedValueOnce(
+        deliveredClosedResult({ retroTriggered: false, retroSummary: undefined }),
+      );
+
+      await invoke(['close', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.closePrdDelivery).toHaveBeenCalledWith({
+        prdId: 'github:acme/prd#1',
+        triggerRetro: false,
+      });
+      expect(mocks.success).toHaveBeenCalledWith('PRD github:acme/prd#1 delivered and closed (delivered)');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Closed: yes');
+      expect(details).toContain('Retro triggered: no');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('prints pending projects and sets exitCode = 1 when integration MRs remain open', async () => {
+      mocks.closePrdDelivery.mockResolvedValueOnce(pendingDeliveryResult());
+
+      await invoke(['close', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.warning).toHaveBeenCalledWith('PRD github:acme/prd#1 delivery pending (awaiting_merge)');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Closed: no');
+      expect(details).toContain('Retro triggered: no');
+      expect(details).toContain('Pending projects: acme/api, acme/web');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('emits JSON output when --json is passed and preserves exitCode semantics', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const closed = deliveredClosedResult();
+      mocks.closePrdDelivery.mockResolvedValueOnce(closed);
+
+      await invoke(['close', '--id', 'github:acme/prd#1', '--retro', '--json']);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(closed);
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode ?? 0).toBe(0);
+
+      const pending = pendingDeliveryResult();
+      mocks.closePrdDelivery.mockResolvedValueOnce(pending);
+
+      await invoke(['close', '--id', 'github:acme/prd#1', '--json']);
+
+      expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toEqual(pending);
+      expect(mocks.warning).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('requires --id before calling closePrdDelivery and propagates runtime errors', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'close'])).rejects.toThrow();
+      expect(mocks.closePrdDelivery).not.toHaveBeenCalled();
+
+      mocks.closePrdDelivery.mockRejectedValueOnce(new Error('PRD not found'));
+      await expect(invoke(['close', '--id', 'github:acme/prd#404'])).rejects.toThrow('PRD not found');
     });
   });
 });

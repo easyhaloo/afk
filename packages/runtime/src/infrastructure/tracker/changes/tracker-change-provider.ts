@@ -120,7 +120,17 @@ export class TrackerChangeProvider implements ChangeProvider {
 
   async get(id: string): Promise<ChangeRequest> {
     const mr = await this.tracker.getMR(Number(id));
-    return { id: String(mr.id), state: mr.state === 'opened' ? 'open' : mr.state, sourceBranch: mr.sourceBranch, targetBranch: mr.targetBranch, mergeable: mr.mergeable, mergeState: mr.mergeState, url: mr.url, ...(mr.description ? { description: mr.description } : {}) };
+    return {
+      id: String(mr.id),
+      state: mr.state === 'opened' ? 'open' : mr.state,
+      sourceBranch: mr.sourceBranch,
+      targetBranch: mr.targetBranch,
+      mergeable: mr.mergeable,
+      mergeState: mr.mergeState,
+      ...(mr.headSha ? { headSha: mr.headSha } : {}),
+      url: mr.url,
+      ...(mr.description ? { description: mr.description } : {}),
+    };
   }
 
   /**
@@ -160,6 +170,7 @@ export class TrackerChangeProvider implements ChangeProvider {
         state: candidate.state === 'opened' ? 'open' : candidate.state,
         sourceBranch: candidate.sourceBranch,
         targetBranch: candidate.targetBranch,
+        ...(candidate.headSha ? { headSha: candidate.headSha } : {}),
       };
     }
   }
@@ -224,6 +235,12 @@ export class TrackerChangeProvider implements ChangeProvider {
     return this.get(id);
   }
 
-  async merge(id: string): Promise<void> { await this.tracker.mergeMR(Number(id), { deleteSourceBranch: true, squash: true }); }
+  async merge(id: string, options?: { expectedSha?: string }): Promise<void> {
+    await this.tracker.mergeMR(Number(id), {
+      deleteSourceBranch: true,
+      squash: true,
+      ...(options?.expectedSha ? { expectedSha: options.expectedSha } : {}),
+    });
+  }
   async close(id: string, reason?: string): Promise<void> { await this.tracker.closeMR(Number(id), { comment: reason }); }
 }

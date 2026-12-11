@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { loadWorkItemExecution, replayRun } from '@afk/application';
 import { executeWorkItem, reconcileWorkItemMerge, type ExecuteWorkItemDependencies } from './execute-work-item.js';
 import { encodeWorkItemIdForPath, type BacklogItem } from '../../domain/backlog/index.js';
+import { buildPrdAuthorizationRecord, revokePrdAuthorizationRecord, upsertPrdAuthorizationBlock } from '../../domain/backlog/prd-authorization.js';
 import type { ChangeAssociationOptions } from '../../domain/backlog/change-association.js';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { getObservationSignal, RunObserver } from '../../observability/run-observer.js';
@@ -1224,5 +1225,269 @@ describe('executeWorkItem hybrid geelib assembly', () => {
 
     await expect(executeWorkItem({ workItemId: geelibItemId, executionId: 'hybrid-2', manifestPath: join(directory, 'manifest.json'), template: 'implement' }, deps))
       .rejects.toThrow(/git platform.*GitHub or GitLab/s);
+  });
+});
+
+describe('executeWorkItem baseline auto-merge (ADR-0045)', () => {
+  const prdId = 'github:acme/prd#10';
+  const basePrdBody = [
+    '# PRD: Baseline Auto-Merge',
+    '',
+    '- FR-001: Auto-merge authorized slice into PRD baseline',
+    '- AC-001: Verified SHA matches PR head before merging',
+  ].join('\n');
+
+  function authorizedPrdDescription(revoked = false): string {
+    const auth = buildPrdAuthorizationRecord({
+      prdId,
+      description: basePrdBody,
+      agent: 'claude-code',
+      sessionId: 'sess-1',
+      now: new Date('2026-12-10T10:00:00.000Z'),
+    });
+    const record = revoked ? revokePrdAuthorizationRecord(auth, 'operator revoked') : auth;
+    return upsertPrdAuthorizationBlock(basePrdBody, record);
+  }
+
+  async function autoMergeSetup(options: {
+    revoked?: boolean;
+    headSha?: string;
+    qaVerifiedSha?: string;
+    targetBranch?: string;
+    postMergeState?: 'open' | 'merged';
+    mergeError?: Error;
+  } = {}) {
+    const prdItem: BacklogItem = {
+      id: prdId,
+      workItemId: prdId as BacklogItem['workItemId'],
+      issueNumber: 10,
+      kind: 'prd',
+      title: 'PRD: Baseline Auto-Merge',
+      description: authorizedPrdDescription(options.revoked),
+      dependsOn: [],
+      executionMode: 'hitl',
+      tags: [],
+      branchName: 'afk/backlog-10',
+      providerRef: prdId,
+    };
+    const slice = await setup({ parentId: prdId });
+    const headSha = options.headSha ?? 'sha-verified-1';
+    const targetBranch = options.targetBranch ?? 'prd/10';
+    const changeUrl = 'https://github.com/acme/api/pull/5';
+
+    const merge = vi.fn(async () => {
+      if (options.mergeError) throw options.mergeError;
+    });
+    const getChange = vi.fn<[], Promise<ChangeRequest>>(async () => ({
+      id: '5',
+      url: changeUrl,
+      state: options.postMergeState ?? 'merged',
+      sourceBranch: 'afk/backlog-42',
+      targetBranch,
+      headSha,
+      mergeState: 'mergeable',
+    }));
+    const transition = vi.fn(async (_id: string, state: BacklogItem['state']) => {
+      slice.current.state = state;
+    });
+
+    slice.changes.findForBacklog.mockImplementation(async () => slice.current.state === 'merge_ready' || slice.current.state === 'integrated'
+      ? ({
+          id: '5',
+          url: changeUrl,
+          state: 'open',
+          sourceBranch: 'afk/backlog-42',
+          targetBranch,
+          headSha,
+          mergeState: 'mergeable',
+        } as ChangeRequest)
+      : null);
+    slice.changes.get = getChange;
+    (slice.changes as { merge?: typeof merge }).merge = merge;
+
+    const get = vi.fn(async (id: string) => {
+      if (id === '42' || id === workItemId) return slice.current;
+      if (id === prdId) return prdItem;
+      return { ...item, id, state: 'done' as const };
+    });
+    slice.deps.lookupWorkItem = vi.fn(async (id: string) => (
+      id === prdId
+        ? ({ ...prdItem, project: { platform: 'github', projectKey: 'acme/prd', name: 'prd' } } as any)
+        : ({ ...slice.current, id: workItemId, issueNumber: 42 } as any)
+    ));
+    slice.deps.createContext = vi.fn(async () => ({
+      providers: {
+        backlog: { get, isRunnable: slice.isRunnable, setExecutionMode: vi.fn(async () => undefined), transition } as any,
+        branches: {} as any,
+        changes: slice.changes as any,
+      },
+      request: {
+        backlogId: '42',
+        workspaceRoot: slice.directory,
+        repoRoot: slice.directory,
+        targetBranch,
+        agentRuntime: { kind: 'default' },
+      } as any,
+    }));
+
+    return { ...slice, prdItem, merge, getChange, transition, changeUrl };
+  }
+
+  it('auto-merges an authorized PRD slice with matching SHA into prd/<n> and transitions to integrated', async () => {
+    const { deps, merge, getChange, transition, current, changeUrl, directory } = await autoMergeSetup();
+    const plugins = new PluginRuntime();
+    deps.plugins = plugins;
+    const store = new JsonlEventStore({ root: join(directory, 'events') });
+    const observer = new RunObserver({ events: store });
+    deps.recordAudit = (context, data) => observer.record(context, data);
+
+    const result = await executeWorkItem({
+      ...input,
+      baselineAutoMerge: { qaVerifiedSha: 'sha-verified-1', checksPassed: true },
+    }, deps);
+
+    expect(result).toEqual({
+      executionId: 'attempt-1',
+      workItemId,
+      status: 'integrated',
+      changeUrl,
+    });
+    expect(merge).toHaveBeenCalledWith('5', { expectedSha: 'sha-verified-1' });
+    expect(getChange).toHaveBeenCalledWith('5');
+    expect(transition).toHaveBeenCalledWith(workItemId, 'integrated', {
+      changeId: '5',
+      reason: expect.stringContaining('prd/10'),
+    });
+    expect(current.state).toBe('integrated');
+
+    const events = [];
+    for await (const event of store.read('attempt-1')) events.push(event);
+    expect(events.map(event => event.data.kind)).toEqual([
+      'qa.started', 'qa.passed', 'change.published', 'change.merge_verified', 'decision.made', 'run.finished',
+    ]);
+    expect(events[3].data).toMatchObject({ kind: 'change.merge_verified', changeId: '5', targetBranch: 'prd/10', child: true });
+    expect(events[4].data).toMatchObject({ kind: 'decision.made', command: 'baseline.auto-merge', accepted: true });
+    expect(events[5].data).toMatchObject({ kind: 'run.finished', outcome: 'succeeded' });
+    await plugins.dispose();
+  });
+
+  it('falls back to merge_ready without calling merge when SHA mismatches or authorization is revoked', async () => {
+    const shaMismatch = await autoMergeSetup({ headSha: 'sha-new-commit', qaVerifiedSha: 'sha-verified-1' });
+    const pluginsMismatch = new PluginRuntime();
+    shaMismatch.deps.plugins = pluginsMismatch;
+
+    const mismatchResult = await executeWorkItem({
+      ...input,
+      baselineAutoMerge: { qaVerifiedSha: 'sha-verified-1', checksPassed: true },
+    }, shaMismatch.deps);
+
+    expect(mismatchResult.status).toBe('merge_ready');
+    expect(shaMismatch.merge).not.toHaveBeenCalled();
+    expect(shaMismatch.transition).not.toHaveBeenCalled();
+    expect((await pluginsMismatch.diagnostics()).some(d => d.severity === 'warning' && d.code === 'baseline.auto-merge.sha_mismatch')).toBe(true);
+    await pluginsMismatch.dispose();
+
+    const revoked = await autoMergeSetup({ revoked: true });
+    const pluginsRevoked = new PluginRuntime();
+    revoked.deps.plugins = pluginsRevoked;
+
+    const revokedResult = await executeWorkItem({
+      ...input,
+      executionId: 'attempt-revoked',
+      baselineAutoMerge: { qaVerifiedSha: 'sha-verified-1', checksPassed: true },
+    }, revoked.deps);
+
+    expect(revokedResult.status).toBe('merge_ready');
+    expect(revoked.merge).not.toHaveBeenCalled();
+    expect(revoked.transition).not.toHaveBeenCalled();
+    expect((await pluginsRevoked.diagnostics()).some(d => d.severity === 'warning' && d.code === 'baseline.auto-merge.authorization_revoked')).toBe(true);
+    await pluginsRevoked.dispose();
+  });
+
+  it('fails closed at merge_ready with warning diagnostic when conditional merge fails or readback is not merged', async () => {
+    const conflict = await autoMergeSetup({ mergeError: new Error('409 Head branch was modified') });
+    const pluginsConflict = new PluginRuntime();
+    conflict.deps.plugins = pluginsConflict;
+
+    const conflictResult = await executeWorkItem({
+      ...input,
+      baselineAutoMerge: { qaVerifiedSha: 'sha-verified-1' },
+    }, conflict.deps);
+
+    expect(conflictResult.status).toBe('merge_ready');
+    expect(conflict.merge).toHaveBeenCalledOnce();
+    expect(conflict.transition).not.toHaveBeenCalled();
+    expect((await pluginsConflict.diagnostics()).some(d => d.severity === 'warning' && d.code === 'baseline.auto-merge.failed')).toBe(true);
+    await pluginsConflict.dispose();
+
+    const unmerged = await autoMergeSetup({ postMergeState: 'open' });
+    const pluginsUnmerged = new PluginRuntime();
+    unmerged.deps.plugins = pluginsUnmerged;
+
+    const unmergedResult = await executeWorkItem({
+      ...input,
+      executionId: 'attempt-unmerged',
+      baselineAutoMerge: { qaVerifiedSha: 'sha-verified-1' },
+    }, unmerged.deps);
+
+    expect(unmergedResult.status).toBe('merge_ready');
+    expect(unmerged.merge).toHaveBeenCalledOnce();
+    expect(unmerged.getChange).toHaveBeenCalledWith('5');
+    expect(unmerged.transition).not.toHaveBeenCalled();
+    expect((await pluginsUnmerged.diagnostics()).some(d => d.severity === 'warning' && d.code === 'baseline.auto-merge.failed')).toBe(true);
+    await pluginsUnmerged.dispose();
+  });
+
+  it('reconciles a merged PRD slice without explicit executionId via event store lookup', async () => {
+    const slice = await autoMergeSetup({ revoked: true });
+    vi.stubEnv('AFK_EVENT_STORE_DIR', join(slice.directory, 'events'));
+    const store = new JsonlEventStore({ root: join(slice.directory, 'events') });
+    const observer = new RunObserver({ events: store });
+    slice.deps.recordAudit = (context, data) => observer.record(context, data);
+    slice.deps.loadExecution = runId => loadWorkItemExecution(runId, createExecutionQueryPorts(store));
+
+    const first = await executeWorkItem({
+      ...input,
+      baselineAutoMerge: { qaVerifiedSha: 'sha-verified-1' },
+    }, slice.deps);
+    expect(first.status).toBe('merge_ready');
+
+    const reconciled = await reconcileWorkItemMerge({ workItemId, changeId: '5' }, slice.deps);
+    expect(reconciled).toEqual({
+      executionId: 'attempt-1',
+      workItemId,
+      status: 'integrated',
+      changeUrl: slice.changeUrl,
+    });
+    expect(slice.transition).toHaveBeenCalledWith(workItemId, 'integrated', { changeId: '5' });
+  });
+
+  it('resolves PRD parent and QA commit SHA automatically via QARunner.onCommit without explicit baselineAutoMerge input', async () => {
+    const slice = await autoMergeSetup({ headSha: 'sha-from-qa-commit' });
+    slice.deps.createQA = undefined;
+    const processSpy = vi.spyOn(QARunner.prototype, 'process').mockImplementation(async function (this: QARunner) {
+      const onCommit = (this as unknown as { onCommit?: (sha: string, branch: string) => Promise<void> }).onCommit;
+      if (!onCommit) throw new Error('expected QARunner onCommit callback');
+      await onCommit('sha-from-qa-commit', 'afk/backlog-42');
+      slice.current.state = 'merge_ready';
+      return { success: true, mrUrl: slice.changeUrl };
+    });
+
+    try {
+      const result = await executeWorkItem(input, slice.deps);
+      expect(result).toEqual({
+        executionId: 'attempt-1',
+        workItemId,
+        status: 'integrated',
+        changeUrl: slice.changeUrl,
+      });
+      expect(slice.merge).toHaveBeenCalledWith('5', { expectedSha: 'sha-from-qa-commit' });
+      expect(slice.transition).toHaveBeenCalledWith(workItemId, 'integrated', {
+        changeId: '5',
+        reason: expect.stringContaining('prd/10'),
+      });
+    } finally {
+      processSpy.mockRestore();
+    }
   });
 });

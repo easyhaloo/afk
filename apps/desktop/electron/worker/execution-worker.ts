@@ -7,7 +7,7 @@ async function main() {
   const plugins = await createDefaultPluginRuntime({ warn: message => console.warn(message) });
   try {
     const result = await executeWorkItem(input, { plugins, agentProviderRegistry: plugins.getAgentProviderRegistry() });
-    process.exitCode = result.status === 'done' || result.status === 'merge_ready' ? 0 : 1;
+    process.exitCode = result.status === 'done' || result.status === 'merge_ready' || result.status === 'integrated' ? 0 : 1;
   } finally {
     await plugins.dispose();
   }

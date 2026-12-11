@@ -130,7 +130,7 @@ describe('CLI command registry and dispatcher', () => {
   });
 
   const core = ['backlog', 'run', 'reconcile', 'execute', 'qa'];
-  const advanced = ['host', 'plugin', 'experience', 'kanban', 'loop', 'schedule', 'observe', 'log', 'update'];
+  const advanced = ['host', 'plugin', 'experience', 'kanban', 'loop', 'schedule', 'prd', 'observe', 'log', 'update'];
   const internal = ['signal', 'tmux', 'debug', 'isolate', 'doctor', 'retro', 'graph', 'completion'];
   it.each([
     { flag: '--help', args: [], expected: core },

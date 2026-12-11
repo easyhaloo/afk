@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultPluginRuntime, type DefaultPluginRuntimeOptions } from './default-runtime.js';
 import { LifecycleDispatcher, type LifecycleContext } from '../workflows/lifecycle.js';
 import type { PluginRuntime } from './runtime.js';
-import { executeWorkItem } from '../workflows/execute-work-item.js';
+import { executeWorkItem, reconcileWorkItemMerge } from '../workflows/execute-work-item.js';
 import { GitPushTriggerProvider, IssueEventTriggerProvider } from '../../infrastructure/providers/triggers.js';
 import { startPluginListener, pluginTriggerQueue } from './listener.js';
 import { createPluginRunObserver } from './observability.js';
@@ -18,7 +18,7 @@ import { simpleGit } from 'simple-git';
 import { withObservationSignal } from '../../observability/run-observer.js';
 import type { EvidenceStoreProvider } from '../../plugin-sdk/capabilities.js';
 
-vi.mock('../workflows/execute-work-item.js', () => ({ executeWorkItem: vi.fn() }));
+vi.mock('../workflows/execute-work-item.js', () => ({ executeWorkItem: vi.fn(), reconcileWorkItemMerge: vi.fn() }));
 
 const directories: string[] = [];
 const runtimes: PluginRuntime[] = [];
@@ -513,8 +513,55 @@ describe('createDefaultPluginRuntime', () => {
     const input = { workItemId: 'github:acme/api#42', runOptions: { executionMode: 'batch' as const } };
     await expect(runtime.dispatchSystemAction('work-item.execute', input)).resolves.toMatchObject({ status: 'merge_ready' });
     expect(executeWorkItem).toHaveBeenCalledWith(input, { plugins: runtime, agentProviderRegistry: expect.anything() });
+    vi.mocked(executeWorkItem).mockResolvedValueOnce({ executionId: 'integrated-execution', workItemId: input.workItemId, status: 'integrated' });
+    await expect(runtime.dispatchSystemAction('work-item.execute', { input })).resolves.toMatchObject({ status: 'integrated' });
     vi.mocked(executeWorkItem).mockResolvedValueOnce({ executionId: 'failed-execution', workItemId: input.workItemId, status: 'blocked' });
     await expect(runtime.dispatchSystemAction('work-item.execute', { input })).rejects.toThrow('blocked');
+  });
+
+  it('registers change.reconcile system action, validates payload, and reconciles merge state', async () => {
+    const { runtime } = await fixture();
+    expect(runtime.listSystemActions()).toContain('change.reconcile');
+
+    vi.mocked(reconcileWorkItemMerge).mockResolvedValueOnce({
+      executionId: 'attempt-1',
+      workItemId: 'github:acme/api#42',
+      status: 'done',
+      changeUrl: 'https://github.com/acme/api/pull/5',
+    });
+    await expect(runtime.dispatchSystemAction('change.reconcile', {
+      workItemId: 'github:acme/api#42',
+      executionId: 'attempt-1',
+      changeId: '5',
+    })).resolves.toEqual({
+      reconciled: true,
+      status: 'done',
+      changeUrl: 'https://github.com/acme/api/pull/5',
+    });
+    expect(reconcileWorkItemMerge).toHaveBeenCalledWith(
+      { workItemId: 'github:acme/api#42', executionId: 'attempt-1', changeId: '5' },
+      { plugins: runtime, agentProviderRegistry: expect.anything() },
+    );
+
+    vi.mocked(reconcileWorkItemMerge).mockResolvedValueOnce({
+      executionId: 'attempt-2',
+      workItemId: 'github:acme/api#42',
+      status: 'merge_ready',
+      changeUrl: 'https://github.com/acme/api/pull/6',
+    });
+    await expect(runtime.dispatchSystemAction('change.reconcile', {
+      input: { workItemId: 'github:acme/api#42' },
+    })).resolves.toEqual({
+      reconciled: false,
+      status: 'merge_ready',
+      changeUrl: 'https://github.com/acme/api/pull/6',
+    });
+
+    vi.mocked(reconcileWorkItemMerge).mockClear();
+    await expect(runtime.dispatchSystemAction('change.reconcile', { workItemId: 'not-canonical' })).rejects.toThrow();
+    await expect(runtime.dispatchSystemAction('change.reconcile', { workItemId: 'github:acme/api#42', extra: true })).rejects.toThrow();
+    await expect(runtime.dispatchSystemAction('change.reconcile', {})).rejects.toThrow();
+    expect(reconcileWorkItemMerge).not.toHaveBeenCalled();
   });
   it.each(['external', 'symlink-escape'] as const)('binds the production verification workspace before calling its provider (%s)', async kind => {
     const { runtime, workspaceRoot, homeDir } = await fixture();

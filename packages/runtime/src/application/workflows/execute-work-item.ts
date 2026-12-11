@@ -16,7 +16,9 @@ import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { parseWorkItemId, encodeWorkItemIdForPath, type BacklogItem } from '../../domain/backlog/index.js';
 import type { TrackerProvider } from '../../domain/tracker/types.js';
 import { createExecutionPlan, parseExecutionPlan } from '../../domain/backlog/execution-plan.js';
-import { resolveParentPrdBaseline, resolvePrdExecutionPlan } from '../../domain/backlog/prd-baseline.js';
+import { prdBaselineForParent, resolveParentPrdBaseline, resolvePrdExecutionPlan } from '../../domain/backlog/prd-baseline.js';
+import { evaluateBaselineAutoMerge, type BaselineAutoMergeInput } from '../../domain/backlog/prd-auto-merge.js';
+import { createExecutionQueryPorts } from '../../observability/query-service.js';
 import { BACKLOG_METADATA } from '../../domain/backlog/initialization.js';
 import type { GlobalWorkItem } from '../../domain/work-item/types.js';
 import { AgentProviderRegistry, defaultAgentProviderRegistry, ensureBuiltinAgentProviders, prepareAgentRuntime } from '../../domain/agents/index.js';
@@ -41,19 +43,29 @@ import { createFailureDiagnostic } from './failure-diagnostic.js';
 import type { WorkflowTemplate } from '../../domain/templates/types.js';
 import { readProjectWorkflowSettings, selectWorkflowTemplate } from '../../domain/templates/loader.js';
 
+export interface BaselineAutoMergeOptions {
+  prd?: BaselineAutoMergeInput['prd'];
+  qaVerifiedSha?: string;
+  checksPassed?: boolean;
+  policyPassed?: boolean;
+  resolvedBaselineBranch?: string;
+}
+
 export interface ExecuteWorkItemInput {
   workItemId: string;
   purpose?: ObservationContext['purpose'];
   executionId?: string;
+  changeId?: string;
   manifestPath?: string;
   template?: string;
   templateProjectRoot?: string;
   project?: string;
   signal?: AbortSignal;
   runOptions?: Omit<WorkflowRunCliInput, 'backlogId'> & { backlogId?: string };
+  baselineAutoMerge?: BaselineAutoMergeOptions;
 }
 
-export type ExecuteWorkItemStatus = 'merge_ready' | 'done' | 'rework' | 'blocked' | 'not_claimed';
+export type ExecuteWorkItemStatus = 'merge_ready' | 'integrated' | 'done' | 'rework' | 'blocked' | 'not_claimed';
 export interface ExecuteWorkItemResult {
   executionId: string;
   workItemId: string;
@@ -401,6 +413,14 @@ async function createContext(manifest: ResolvedExecutionManifest | undefined, in
  * do is publish a change that calls an endpoint nobody has shipped. Execution
  * therefore proceeds, and publication stops here.
  */
+function isBacklogDependencySatisfied(
+  item: Pick<BacklogItem, 'parentId'>,
+  dependency: Pick<BacklogItem, 'state' | 'parentId'>,
+): boolean {
+  return dependency.state === 'done'
+    || (Boolean(item.parentId) && dependency.parentId === item.parentId && dependency.state === 'integrated');
+}
+
 async function unresolvedContractDependencies(
   item: BacklogItem,
   backlog: { get(id: string): Promise<BacklogItem> },
@@ -408,9 +428,56 @@ async function unresolvedContractDependencies(
   const unresolved: string[] = [];
   for (const id of item.contractDependencies ?? []) {
     const dependency = await backlog.get(id);
-    if (dependency.state !== 'done') unresolved.push(id);
+    if (!isBacklogDependencySatisfied(item, dependency)) unresolved.push(id);
   }
   return unresolved;
+}
+
+async function resolvePrdParentForSlice(
+  parentId: string | undefined,
+  providers: ProviderBundle,
+  dependencies: ExecuteWorkItemDependencies,
+): Promise<BaselineAutoMergeInput['prd'] | undefined> {
+  if (!parentId) return undefined;
+  try {
+    const parent = await providers.backlog.get(parentId);
+    if (parent.kind === 'prd') {
+      return {
+        id: parent.id,
+        kind: parent.kind,
+        description: parent.description,
+        issueNumber: parent.issueNumber,
+      };
+    }
+  } catch (error) {
+    logger.warn({ parentId, error }, 'failed to read parent backlog item via provider');
+  }
+  const lookup = dependencies.lookupWorkItem ?? lookupWorkItem;
+  try {
+    const parent = await lookup(parentId);
+    if (parent.id === parentId && parent.kind === 'prd') {
+      return {
+        id: parent.id,
+        kind: parent.kind,
+        description: parent.description,
+        issueNumber: parent.issueNumber,
+      };
+    }
+  } catch (error) {
+    logger.warn({ parentId, error }, 'failed to look up PRD parent work item');
+  }
+  return undefined;
+}
+
+function recordBaselineAutoMergeWarning(
+  plugins: PluginRuntime | undefined,
+  workItemId: string,
+  code: string,
+  message: string,
+  details?: { changeId?: string; reasonCode?: string; error?: unknown },
+): void {
+  logger.warn({ workItemId, ...details }, message);
+  plugins?.recordDiagnostic({ severity: 'warning', code, message });
 }
 
 function validateItem(item: BacklogItem, inventoryItem: GlobalWorkItem, manifest: ResolvedExecutionManifest, workItemId: string): void {
@@ -514,7 +581,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           }
           for (const dependencyId of item.dependsOn) {
             const dependency = await providers.backlog.get(dependencyId);
-            if (dependency.state !== 'done') throw new Error(`unmet dependency ${dependencyId}`);
+            if (!isBacklogDependencySatisfied(item, dependency)) throw new Error(`unmet dependency ${dependencyId}`);
           }
           if (!(await providers.backlog.isRunnable(item))) throw new Error(`work item ${workItemId} has unmet dependencies or is not runnable`);
           const changeLookup = {
@@ -569,6 +636,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             await audit({ kind: 'qa.passed' });
             qaPassedRecorded = true;
           };
+          let qaVerifiedSha: string | undefined;
           const management = asManagementProviders(providers);
           const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) => {
             const sandboxName = runRequest.sandboxProvider ?? 'local';
@@ -598,7 +666,10 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
                 await providers.changes.verifyIssueAssociation(change, workItemId);
                 await record('published', { changeId: change.id, changeUrl: change.url });
               },
-              onCommit: (commitSha, branch) => audit({ kind: 'commit.recorded', phase: 'qa', commitSha, branch }),
+              onCommit: (commitSha, branch) => {
+                qaVerifiedSha = commitSha;
+                return audit({ kind: 'commit.recorded', phase: 'qa', commitSha, branch });
+              },
               onExperienceTarget: context => audit({ kind: 'decision.made', command: 'experience.qa-target',
                 accepted: true, reason: JSON.stringify(context) }),
               onSession: audit,
@@ -646,12 +717,80 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           // A child waits exactly like a root does, so the shape of the
           // outcome no longer depends on where the item sits in the tree.
           const awaitingHumanMerge = change?.state === 'open' && finalItem?.state === 'merge_ready';
-          const status: ExecuteWorkItemStatus = qaResult.success && published && awaitingHumanMerge
+          let status: ExecuteWorkItemStatus = qaResult.success && published && awaitingHumanMerge
             ? 'merge_ready'
             : qaResult.rework ? 'rework' : 'blocked';
           if (status === 'merge_ready') {
             await audit({ kind: 'change.published', changeId: String(change!.id), url: change!.url! });
-            await audit({ kind: 'human_gate.opened', gateId: `merge:${change!.id}`, reason: 'awaiting human merge' });
+            const prdParent = input.baselineAutoMerge?.prd
+              ?? await resolvePrdParentForSlice(finalItem!.parentId, providers, dependencies);
+            if (input.baselineAutoMerge !== undefined || prdParent !== undefined) {
+              const decision = evaluateBaselineAutoMerge({
+                slice: {
+                  id: finalItem!.id,
+                  executionMode: finalItem!.executionMode,
+                  parentId: finalItem!.parentId,
+                },
+                prd: prdParent,
+                change: {
+                  id: String(change!.id),
+                  state: change!.state,
+                  targetBranch: change!.targetBranch ?? '',
+                  headSha: change!.headSha,
+                  mergeState: change!.mergeState,
+                },
+                qaVerifiedSha: input.baselineAutoMerge?.qaVerifiedSha ?? qaVerifiedSha,
+                qaPassed: true,
+                policyPassed: input.baselineAutoMerge?.policyPassed ?? true,
+                checksPassed: (input.baselineAutoMerge?.checksPassed ?? true) && change!.mergeable !== false,
+                resolvedBaselineBranch: input.baselineAutoMerge?.resolvedBaselineBranch,
+              });
+              if (!decision.allowed) {
+                recordBaselineAutoMergeWarning(
+                  dependencies.plugins,
+                  workItemId,
+                  `baseline.auto-merge.${decision.reasonCode}`,
+                  decision.reason,
+                  { changeId: String(change!.id), reasonCode: decision.reasonCode },
+                );
+                await audit({ kind: 'decision.made', command: 'baseline.auto-merge', accepted: false, reason: decision.reason });
+              } else {
+                try {
+                  await providers.changes.merge(change!.id, { expectedSha: decision.expectedSha });
+                  const confirmed = await providers.changes.get(change!.id);
+                  if (confirmed.state !== 'merged') {
+                    throw new Error(`change ${change!.id} state after conditional merge readback is '${confirmed.state}', expected 'merged'`);
+                  }
+                  await providers.backlog.transition(item.id, 'integrated', {
+                    changeId: change!.id,
+                    reason: decision.reason,
+                  });
+                  await audit({
+                    kind: 'change.merge_verified',
+                    changeId: String(change!.id),
+                    targetBranch: confirmed.targetBranch ?? decision.targetBranch ?? '',
+                    child: true,
+                  });
+                  await audit({ kind: 'decision.made', command: 'baseline.auto-merge', accepted: true, reason: decision.reason });
+                  await audit({ kind: 'run.finished', outcome: 'succeeded' });
+                  status = 'integrated';
+                } catch (error) {
+                  const reason = error instanceof Error ? error.message : String(error);
+                  recordBaselineAutoMergeWarning(
+                    dependencies.plugins,
+                    workItemId,
+                    'baseline.auto-merge.failed',
+                    `Baseline auto-merge failed for ${workItemId} (${change!.id}): ${reason}`,
+                    { changeId: String(change!.id), error },
+                  );
+                  await audit({ kind: 'decision.made', command: 'baseline.auto-merge', accepted: false, reason });
+                  status = 'merge_ready';
+                }
+              }
+            }
+            if (status === 'merge_ready') {
+              await audit({ kind: 'human_gate.opened', gateId: `merge:${change!.id}`, reason: 'awaiting human merge' });
+            }
           } else await audit({
             kind: 'run.finished',
             outcome: 'failed',
@@ -711,10 +850,36 @@ async function journalPublication(manifest: ResolvedExecutionManifest, execution
   return { requested, ...(publication ? { published: publication } : {}) };
 }
 
+async function resolveExecutionIdForReconciliation(
+  workItemId: string,
+  store: JsonlEventStore,
+  explicitExecutionId?: string,
+  changeId?: string,
+): Promise<string> {
+  if (explicitExecutionId !== undefined) {
+    if (!explicitExecutionId || !executionIdPattern.test(explicitExecutionId)) {
+      throw new Error('valid executionId is required');
+    }
+    return explicitExecutionId;
+  }
+  const summaries = await createExecutionQueryPorts(store).summaries.list();
+  const matching = summaries.filter(summary =>
+    summary.workItemId === workItemId
+    && (summary.status === 'awaiting_merge' || summary.status === 'publishing' || (summary.status === 'done' && summary.pr?.state === 'merged'))
+    && (changeId === undefined || summary.pr?.id === changeId),
+  );
+  matching.sort((left, right) => (left.updatedAt ?? left.startedAt ?? '').localeCompare(right.updatedAt ?? right.startedAt ?? ''));
+  const latest = matching.at(-1);
+  if (!latest || !executionIdPattern.test(latest.executionId)) {
+    throw new Error('valid executionId is required');
+  }
+  return latest.executionId;
+}
+
 export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, dependencies: ExecuteWorkItemDependencies = {}): Promise<ExecuteWorkItemResult> {
   const { id: workItemId, issueNumber } = parseWorkItemId(input.workItemId);
-  const executionId = input.executionId;
-  if (!executionId || !executionIdPattern.test(executionId)) throw new Error('valid executionId is required');
+  const store = new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR });
+  const executionId = await resolveExecutionIdForReconciliation(workItemId, store, input.executionId, input.changeId);
   const hasManifest = input.manifestPath || dependencies.readManifest || await lstat(executionManifestPath(workItemId)).then(() => true, error => {
     if (error.code !== 'ENOENT') throw error;
     return false;
@@ -725,7 +890,6 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
   await mkdir(executionDirectory, { recursive: true });
   const lock = await acquireLock(lockPath, workItemId, executionId, dependencies.lockProbe ?? defaultLockProbe);
   try {
-    const store = new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR });
     const execution = await (dependencies.loadExecution ?? (runId => loadWorkItemExecution(runId, {
       events: store, projection: { project: projectWorkItemExecution },
     })))(executionId);
@@ -739,10 +903,17 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     if (standaloneQa && !timeline.events.some(event => event.data.kind === 'run.finished' && event.data.outcome === 'succeeded')) {
       throw new Error('standalone QA did not finish successfully');
     }
-    if (summary.status === 'done' && summary.pr?.state === 'merged'
-      && timeline.events.some(event => event.data.kind === 'change.merge_verified'
-        && event.data.changeId === summary.pr?.id && event.data.child === false)) {
-      return { executionId, workItemId, status: 'done', changeUrl: summary.pr.url };
+    const existingMergeVerified = summary.status === 'done' && summary.pr?.state === 'merged'
+      ? timeline.events.find(event => event.data.kind === 'change.merge_verified'
+        && event.data.changeId === summary.pr?.id && typeof event.data.child === 'boolean')
+      : undefined;
+    if (existingMergeVerified && existingMergeVerified.data.kind === 'change.merge_verified') {
+      return {
+        executionId,
+        workItemId,
+        status: existingMergeVerified.data.child ? 'integrated' : 'done',
+        changeUrl: summary.pr!.url,
+      };
     }
     const journal = manifest && !standaloneQa && summary.status === 'publishing'
       ? await journalPublication(manifest, executionId, workItemId) : undefined;
@@ -760,20 +931,27 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
       : createContext(manifest, input, config, resolveAgentRegistry(dependencies), dependencies.plugins, dependencies.createChangesTracker));
     if (request.backlogId !== (manifest?.providerBacklogId ?? String(issueNumber))) throw new Error('resolved request backlog identity mismatch');
     const item = await providers.backlog.get(request.backlogId);
-    if (item.parentId || item.id !== workItemId
+    const prdParent = item.parentId
+      ? await resolvePrdParentForSlice(item.parentId, providers, dependencies)
+      : undefined;
+    const isPrdSlice = Boolean(item.parentId && prdParent?.kind === 'prd');
+    if ((item.parentId && !isPrdSlice) || item.id !== workItemId
       || (item.workItemId !== undefined && item.workItemId !== workItemId)
       || item.providerRef !== workItemId
-      || (item.state !== 'verification' && item.state !== 'merge_ready' && item.state !== 'done')
+      || (item.state !== 'verification' && item.state !== 'merge_ready' && item.state !== 'integrated' && item.state !== 'done')
       || (item.state === 'verification' && summary.status !== 'publishing')) {
       throw new Error('root backlog identity or merge state mismatch');
     }
     const targetBranch = standaloneQa
-      ? (request.executionPlan ?? parseExecutionPlan(item.description)
-        ?? repositoryExecutionDefaults(config, request.trackerProjectKey, request.repoRoot)).targetRef
-      : request.executionPlan?.targetRef ?? request.executionBaseBranch ?? request.targetBranch;
+      ? (request.executionPlan ?? parseExecutionPlan(item.description))?.targetRef
+        ?? (prdParent ? prdBaselineForParent(prdParent) : undefined)
+        ?? repositoryExecutionDefaults(config, request.trackerProjectKey, request.repoRoot).targetRef
+      : request.executionPlan?.targetRef ?? request.executionBaseBranch ?? request.targetBranch
+        ?? (prdParent ? prdBaselineForParent(prdParent) : undefined);
     const publication = summary.status === 'awaiting_merge' ? summary.pr : journal?.published;
     const change = publication ? await providers.changes.get(publication.id) : await providers.changes.findForBacklog(item);
     if (!change?.id || !change.url
+      || (input.changeId && change.id !== input.changeId)
       || (publication && (change.id !== publication.id || change.url !== publication.url))
       || (item.changeRequest && item.changeRequest.id !== change.id)
       || change.sourceBranch !== item.branchName
@@ -782,6 +960,7 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     }
     if (change.state !== 'open' && change.state !== 'merged') throw new Error('provider change request is closed without merge');
     if (item.state === 'done' && change.state !== 'merged') throw new Error('backlog is done without a merged provider change request');
+    if (item.state === 'integrated' && change.state !== 'merged') throw new Error('backlog is integrated without a merged provider change request');
     await providers.changes.verifyIssueAssociation(change, workItemId);
     const observer = dependencies.recordAudit ? undefined : createPluginRunObserver(dependencies.plugins);
     const recordAudit = dependencies.recordAudit ?? ((context: ObservationContext, data: RunEventData) => observer!.record(context, data));
@@ -793,9 +972,12 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     if (change.state === 'open' && item.executionMode !== 'hitl') await providers.backlog.setExecutionMode(item.id, 'hitl');
     if (summary.status === 'publishing') await recordAudit(context, { kind: 'change.published', changeId: change.id, url: change.url });
     if (change.state !== 'merged') return { executionId, workItemId, status: 'merge_ready', changeUrl: change.url };
-    if (item.state !== 'done') await providers.backlog.transition(item.id, 'done', { changeId: change.id });
-    await recordAudit(context, { kind: 'change.merge_verified', changeId: change.id, targetBranch: change.targetBranch, child: false });
-    return { executionId, workItemId, status: 'done', changeUrl: change.url };
+    const terminalState = isPrdSlice ? 'integrated' : 'done';
+    if (item.state !== terminalState && item.state !== 'done') {
+      await providers.backlog.transition(item.id, terminalState, { changeId: change.id });
+    }
+    await recordAudit(context, { kind: 'change.merge_verified', changeId: change.id, targetBranch: change.targetBranch, child: isPrdSlice });
+    return { executionId, workItemId, status: terminalState, changeUrl: change.url };
   } finally {
     await releaseLock(lock, lockPath);
   }

@@ -1,10 +1,82 @@
-export { executeWorkItem, reconcileWorkItemMerge, type ExecuteWorkItemInput, type ExecuteWorkItemResult } from './application/workflows/execute-work-item.js';
+export {
+  executeWorkItem,
+  reconcileWorkItemMerge,
+  type BaselineAutoMergeOptions,
+  type ExecuteWorkItemInput,
+  type ExecuteWorkItemResult,
+  type ExecuteWorkItemStatus,
+} from './application/workflows/execute-work-item.js';
+export {
+  authorizePrd,
+  type PrdAuthorizeDependencies,
+  type PrdAuthorizeOptions,
+  type PrdAuthorizeResult,
+} from './application/workflows/prd-authorize.js';
+export {
+  parsePrdAuthorizationRecord,
+  type PrdAuthorizationRecord,
+} from './domain/backlog/prd-authorization.js';
+export {
+  evaluateBaselineAutoMerge,
+  type BaselineAutoMergeDecision,
+  type BaselineAutoMergeInput,
+} from './domain/backlog/prd-auto-merge.js';
 export { readExecutionManifest } from './application/workflows/execution-manifest.js';
 export { resolveTemplateProjectRoot } from './application/project/context.js';
 export { resolveWorkflowRunRequest } from './application/workflows/run-request.js';
 export { parseExecutionPlan, createExecutionPlan, type ExecutionPlan } from './domain/backlog/execution-plan.js';
 export { scheduleWorkItems, scheduleWaitReason, describeScheduleWaitReason, inventoryBackoffMs, type ScheduleOptions, type ScheduleResult,
   type ScheduleStatus, type ScheduleWaitContext, type ScheduleWaitReason, type ScheduleWaitingItem, type ScheduleInventory, type ScheduleScopeReport } from './application/runners/scheduler.js';
+export { checkPrdEntryContract, type PrdCheckOptions, type PrdCheckDependencies } from './application/workflows/prd-check.js';
+export {
+  convergePrdBaseline,
+  getPrdStatus,
+  publishPrdIntegrationRequests,
+  reconcilePrdDelivery,
+  type PrdApplyDescriptionPort,
+  type PrdBaselineConflictSliceInput,
+  type PrdBaselineSyncInput,
+  type PrdBaselineSyncPort,
+  type PrdBaselineSyncResult,
+  type PrdConvergeBaselineOptions,
+  type PrdConvergeBaselineResult,
+  type PrdConvergeDependencies,
+  type PrdCreateReworkSlicePort,
+  type PrdEnsureIntegrationChangeRequestInput,
+  type PrdEnsureIntegrationChangeRequestPort,
+  type PrdGetChangeRequestStatePort,
+  type PrdPublishIntegrationRequestsOptions,
+  type PrdPublishIntegrationRequestsResult,
+  type PrdReconcileDeliveryOptions,
+  type PrdReconcileDeliveryResult,
+  type PrdStatusOptions,
+  type PrdStatusReport,
+  type PrdStatusSliceCounts,
+  type PrdTransitionBacklogPort,
+} from './application/workflows/prd-converge.js';
+export {
+  PRD_LIFECYCLE_STATES,
+  parsePrdLifecycleRecord,
+  evaluatePrdConvergence,
+  type PrdLifecycleState,
+  type PrdLifecycleRecord,
+  type PrdIntegrationRequestRecord,
+  type PrdCoverageEntry,
+  type PrdConvergenceEvaluation,
+} from './domain/backlog/prd-lifecycle.js';
+export {
+  evaluatePrdEntryContract,
+  computePrdBodyDigest,
+  stripPrdAuthorizationBlock,
+  formatPrdEntryContractFailure,
+  type PrdE2eDeclaration,
+  type PrdEntryCheckName,
+  type PrdEntryCheckStatus,
+  type PrdEntryCheckItem,
+  type PrdSliceDorViolation,
+  type PrdEntryCheckReport,
+  type EvaluatePrdEntryContractInput,
+} from './domain/backlog/prd-entry-contract.js';
 export { assessScheduleScope, computeScheduleScope, type ScheduleScope, type ScheduleScopeAssessment } from './domain/backlog/schedule-scope.js';
 export { inspectWorkspaceDisk, type WorkspaceDiskReport } from './application/workflows/workspace-disk.js';
 export { ExperienceStore, type ExperienceRecord, type ExperienceStatus, type RecordFailureInput, type ExperienceVerification, type ExperienceExchange, type ExperienceMetrics, type ExperienceAdoptionContext, type ExperienceAdoptionReceipt, type ExperienceAdoptionResult, type ExperienceOutcomeEvent, type ExperienceOutcomeReceipt } from './application/learning/experience-store.js';

@@ -4,6 +4,11 @@ import type { GlobalWorkItem } from '../../domain/work-item/types.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import { evaluateRunnability, type Runnability } from '../../domain/backlog/runnability.js';
 import { prdBaselineForParent } from '../../domain/backlog/prd-baseline.js';
+import {
+  evaluatePrdEntryContract,
+  formatPrdEntryContractFailure,
+  type PrdE2eDeclaration,
+} from '../../domain/backlog/prd-entry-contract.js';
 import { findDependencyCycle } from '../../domain/backlog/graph.js';
 import {
   assessScheduleScope,
@@ -30,6 +35,8 @@ export interface ScheduleOptions {
   pollIntervalMs?: number;
   watch?: boolean;
   dryRun?: boolean;
+  enforcePrdEntryContract?: boolean;
+  e2eConfig?: PrdE2eDeclaration;
   signal?: AbortSignal;
   onStatus?: (status: ScheduleStatus) => void;
 }
@@ -533,8 +540,20 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
         await reportUnavailable(`${reason}: ${failure.message}`, !failure.retryable);
         continue;
       }
-      result.baselineBranch = prdBaselineForParent(parentItem);
       const selected = scheduledDescendants(items, parent);
+      if (options.enforcePrdEntryContract && parentItem.kind === 'prd') {
+        const entryReport = evaluatePrdEntryContract({
+          prd: parentItem,
+          slices: selected.filter(item => item.kind !== 'prd'),
+          e2eConfig: options.e2eConfig,
+          knownIds: items.map(item => item.id),
+          knownItems: items,
+        });
+        if (!entryReport.canExecuteSlices) {
+          throw new Error(formatPrdEntryContractFailure(entryReport));
+        }
+      }
+      result.baselineBranch = prdBaselineForParent(parentItem);
       for (const item of selected) {
         if (terminal.has(item.id) && observed.has(item.id) && observed.get(item.id) !== item.state
           && (item.state === 'ready' || item.state === 'rework')) {

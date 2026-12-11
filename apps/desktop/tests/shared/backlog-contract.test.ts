@@ -21,7 +21,7 @@ import {
 describe("Backlog shared contract", () => {
   it("exports the canonical state and mode unions", () => {
     expect(BACKLOG_STATES).toEqual([
-      "ready", "rework", "in_progress", "verification", "merge_ready", "done", "blocked",
+      "ready", "rework", "in_progress", "verification", "merge_ready", "integrated", "done", "blocked",
     ]);
     // A PRD is a role, not a lifecycle position: it has its own vocabulary.
     expect(BACKLOG_KINDS).toEqual(["prd"]);

@@ -80,7 +80,7 @@ import {
   emitSuccess,
 } from '../output.js';
 
-const states: BacklogState[] = ['ready', 'rework', 'in_progress', 'verification', 'merge_ready', 'done', 'blocked'];
+const states: BacklogState[] = ['ready', 'rework', 'in_progress', 'verification', 'merge_ready', 'integrated', 'done', 'blocked'];
 const kinds: BacklogKind[] = ['prd'];
 const modes: BacklogExecutionMode[] = ['afk', 'hitl'];
 const inventoryPlatforms: GlobalTrackerPlatform[] = ['github', 'gitlab', 'geelib', 'all'];

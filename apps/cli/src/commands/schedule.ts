@@ -13,6 +13,7 @@ export function registerScheduleCommands(program: Command, composition: CommandR
     .option('--poll-interval <milliseconds>', 'Refresh interval between dispatch evaluations', Number)
     .option('--watch', 'Keep watching for merged dependencies and operator retries until stopped')
     .option('--dry-run', 'Preview dependency waves without claims, agents, or provider mutations')
+    .option('--skip-entry-check', 'Skip PRD entry contract validation before scheduling (legacy fallback)')
     .option('--json', 'Emit the final scheduling report as JSON')
     .action(async options => {
       const controller = new AbortController();
@@ -30,7 +31,8 @@ export function registerScheduleCommands(program: Command, composition: CommandR
         try {
           plugins = composition.pluginRuntime ?? await createDefaultPluginRuntime({ warn: message => warning(message) });
           const result = await scheduleWorkItems({ parent: options.parent, maxConcurrent: options.maxConcurrent,
-            loadLimit: options.loadLimit, pollIntervalMs: options.pollInterval, watch: options.watch, dryRun: options.dryRun, signal: controller.signal,
+            loadLimit: options.loadLimit, pollIntervalMs: options.pollInterval, watch: options.watch, dryRun: options.dryRun,
+            enforcePrdEntryContract: !options.skipEntryCheck, signal: controller.signal,
             onStatus: status => {
               if (!options.json && status.overloaded !== paused) {
                 if (status.overloaded) warning('System overloaded; pausing new executions');

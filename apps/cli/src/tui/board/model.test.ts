@@ -29,6 +29,7 @@ describe('BOARD_LANES', () => {
       'in_progress',
       'verification',
       'merge_ready',
+      'integrated',
       'rework',
       'blocked',
       'done',
@@ -37,18 +38,19 @@ describe('BOARD_LANES', () => {
 });
 
 describe('groupBacklogsByState', () => {
-  it('groups items into the seven canonical lanes', () => {
+  it('groups items into the eight canonical lanes', () => {
     const lanes = groupBacklogsByState([
       backlog('1', 'ready'),
       backlog('2', 'in_progress'),
       backlog('3', 'verification'),
       backlog('4', 'merge_ready'),
-      backlog('5', 'rework'),
-      backlog('6', 'blocked'),
-      backlog('7', 'done'),
+      backlog('5', 'integrated'),
+      backlog('6', 'rework'),
+      backlog('7', 'blocked'),
+      backlog('8', 'done'),
     ]);
 
-    expect(lanes.map(lane => lane.items.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    expect(lanes.map(lane => lane.items.length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
   });
 
   it('preserves input order inside a lane', () => {

@@ -23,6 +23,7 @@ export const BACKLOG_STATES = [
   "in_progress",
   "verification",
   "merge_ready",
+  "integrated",
   "done",
   "blocked",
 ] as const;

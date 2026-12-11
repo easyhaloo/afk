@@ -31,6 +31,7 @@ export const COMMANDS: CommandEntry[] = [
   { names: ['debug'], tier: 'internal', loader: () => import('./commands/debug.js').then(m => m.registerDebugCommands) },
   { names: ['isolate'], tier: 'internal', loader: () => import('./commands/isolate.js').then(m => m.registerIsolateCommands) },
   { names: ['backlog'], tier: 'core', loader: () => import('./commands/backlog.js').then(m => m.registerBacklogCommands) },
+  { names: ['prd'], tier: 'advanced', loader: () => import('./commands/prd.js').then(m => m.registerPrdCommands) },
   { names: ['run'], tier: 'core', loader: () => import('./commands/run.js').then(m => m.registerRunCommands) },
   { names: ['execute', 'reconcile'], tier: 'core', loader: () => import('./commands/execute.js').then(m => m.registerExecuteCommands) },
   { names: ['qa'], tier: 'core', loader: () => import('./commands/qa.js').then(m => m.registerQACommands) },

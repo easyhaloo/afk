@@ -85,6 +85,8 @@ export interface MergeMROptions {
   deleteSourceBranch?: boolean;
   squash?: boolean;
   mergeCommitMessage?: string;
+  /** Optional head commit SHA pinning to prevent merging stale/unverified commits. */
+  expectedSha?: string;
 }
 
 /**
@@ -169,7 +171,10 @@ export interface TrackedMR {
   description?: string;
   mergeable?: boolean;
   /** The precise merge verdict; 'conflict' only for a real conflict. */
-  mergeState?: ChangeMergeState;  pipeline?: { status: string };  // GitLab only
+  mergeState?: ChangeMergeState;
+  /** Current head commit SHA of the change request source branch when known. */
+  headSha?: string;
+  pipeline?: { status: string };  // GitLab only
 }
 
 import type { ACItem, AcceptanceCriteria } from './ac-types.js';

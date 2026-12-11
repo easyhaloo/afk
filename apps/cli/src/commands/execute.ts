@@ -24,8 +24,11 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
         if (result.status === 'merge_ready') {
           warning('Root PR still awaits human merge');
           process.exitCode = 1;
+        } else if (result.status === 'integrated') {
+          success('Work item integrated into PRD baseline');
+        } else {
+          success('Root PR merge verified; work item done');
         }
-        else success('Root PR merge verified; work item done');
         if (result.changeUrl) detail(`Change: ${result.changeUrl}`);
       } catch (error) {
         handleCommandError(error);
@@ -64,12 +67,17 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
               ...(options.executionMode ? { executionMode: options.executionMode } : {}),
             } } : {}),
           }, { plugins, agentProviderRegistry: plugins.getAgentProviderRegistry() });
-          if (result.status !== 'merge_ready' && result.status !== 'done') {
+          if (result.status !== 'merge_ready' && result.status !== 'integrated' && result.status !== 'done') {
             warning(`Work item execution stopped: ${result.status}`);
             process.exitCode = 1;
             return;
           }
-          success(`Work item ${result.status === 'merge_ready' ? 'awaits human merge' : 'merged'}`);
+          const statusMessage = result.status === 'merge_ready'
+            ? 'Work item awaits human merge'
+            : result.status === 'integrated'
+              ? 'Work item integrated into PRD baseline'
+              : 'Work item merged';
+          success(statusMessage);
           if (result.changeUrl) detail(`Change: ${result.changeUrl}`);
         } finally {
           if (plugins !== composition.pluginRuntime) await plugins?.dispose();

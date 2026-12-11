@@ -54,9 +54,25 @@ describe('schedule CLI', () => {
     mocks.scheduleWorkItems.mockResolvedValue({ parent: 'github:acme/prd#1', capacity: 4, executions: [], waiting: [], stopped: false });
     await invoke(['--parent', 'github:acme/prd#1', '--max-concurrent', '4', '--load-limit', '16', '--poll-interval', '30000', '--watch']);
     expect(mocks.scheduleWorkItems).toHaveBeenCalledWith(expect.objectContaining({
-      parent: 'github:acme/prd#1', maxConcurrent: 4, loadLimit: 16, pollIntervalMs: 30000, watch: true,
+      parent: 'github:acme/prd#1', maxConcurrent: 4, loadLimit: 16, pollIntervalMs: 30000, watch: true, enforcePrdEntryContract: true,
     }), { plugins: expect.objectContaining({ dispose: mocks.dispose }), agentProviderRegistry: mocks.registry });
     expect(mocks.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('enforces PRD entry contract by default and disables it with --skip-entry-check', async () => {
+    mocks.scheduleWorkItems.mockResolvedValue({ parent: 'github:acme/prd#1', capacity: 4, executions: [], waiting: [], stopped: false });
+
+    await invoke(['--parent', 'github:acme/prd#1']);
+    expect(mocks.scheduleWorkItems).toHaveBeenLastCalledWith(expect.objectContaining({
+      parent: 'github:acme/prd#1',
+      enforcePrdEntryContract: true,
+    }), expect.any(Object));
+
+    await invoke(['--parent', 'github:acme/prd#1', '--skip-entry-check']);
+    expect(mocks.scheduleWorkItems).toHaveBeenLastCalledWith(expect.objectContaining({
+      parent: 'github:acme/prd#1',
+      enforcePrdEntryContract: false,
+    }), expect.any(Object));
   });
 
   it('disposes plugins and removes signal listeners when dispatch fails', async () => {

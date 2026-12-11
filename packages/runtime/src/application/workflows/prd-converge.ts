@@ -169,6 +169,43 @@ export interface PrdReconcileDeliveryResult {
   pendingProjects: string[];
 }
 
+export interface PrdCloseDeliveryOptions {
+  prdId: string;
+  triggerRetro?: boolean;
+}
+
+export type PrdCloseIssuePort = (prdId: string, summary: string) => Promise<void>;
+
+export interface PrdRetroTriggerInput {
+  prdId: string;
+  transitionedSliceIds: string[];
+}
+
+export interface PrdRetroTriggerResult {
+  triggered: boolean;
+  summary?: string;
+}
+
+export type PrdTriggerRetroPort = (input: PrdRetroTriggerInput) => Promise<PrdRetroTriggerResult>;
+
+export interface PrdCloseDependencies extends PrdConvergeDependencies {
+  closePrdIssue?: PrdCloseIssuePort;
+  triggerRetro?: PrdTriggerRetroPort;
+}
+
+export interface PrdCloseDeliveryResult {
+  prdId: string;
+  delivered: boolean;
+  closed: boolean;
+  retroTriggered: boolean;
+  state: PrdLifecycleState;
+  transitionedSliceIds: string[];
+  pendingProjects: string[];
+  retroSummary?: string;
+}
+
+const DEFAULT_PRD_RETRO_SUMMARY = 'Run /retro to capture session learnings for delivered PRD';
+
 interface LoadedPrdContext {
   parsed: ParsedWorkItemId;
   prd: GlobalWorkItem;
@@ -1001,5 +1038,76 @@ export async function reconcilePrdDelivery(
     state: 'delivered',
     transitionedSliceIds,
     pendingProjects: [],
+  };
+}
+
+/**
+ * Close out PRD delivery once all published integration requests are merged:
+ * reconcile slice and PRD state to `delivered`, close the PRD issue when a
+ * closer or default tracker supports it, and optionally trigger a retrospective hook.
+ */
+export async function closePrdDelivery(
+  options: PrdCloseDeliveryOptions,
+  deps: PrdCloseDependencies = {},
+): Promise<PrdCloseDeliveryResult> {
+  const reconciled = await reconcilePrdDelivery({ prdId: options.prdId }, deps);
+  if (!reconciled.delivered) {
+    return {
+      prdId: reconciled.prdId,
+      delivered: false,
+      closed: false,
+      retroTriggered: false,
+      state: reconciled.state,
+      transitionedSliceIds: [],
+      pendingProjects: reconciled.pendingProjects,
+    };
+  }
+
+  const summary = reconciled.transitionedSliceIds.length > 0
+    ? `PRD ${reconciled.prdId} delivered; transitioned slices to done: ${reconciled.transitionedSliceIds.join(', ')}`
+    : `PRD ${reconciled.prdId} delivered; all integration requests merged`;
+
+  let closed = false;
+  if (deps.closePrdIssue) {
+    await deps.closePrdIssue(reconciled.prdId, summary);
+    closed = true;
+  } else if (!hasCustomExecutionHooks(deps)) {
+    const parsed = parseWorkItemId(reconciled.prdId);
+    const trackerCache = new Map<string, Promise<TrackerProvider>>();
+    try {
+      const tracker = await resolveTrackerForProject(parsed.projectKey, parsed.platform, trackerCache);
+      await tracker.updateIssue(parsed.issueNumber, { state: 'closed' });
+      await tracker.addComment(parsed.issueNumber, summary).catch(() => undefined);
+      closed = true;
+    } catch {
+      closed = false;
+    }
+  }
+
+  let retroTriggered = false;
+  let retroSummary: string | undefined;
+  if (options.triggerRetro) {
+    if (deps.triggerRetro) {
+      const retro = await deps.triggerRetro({
+        prdId: reconciled.prdId,
+        transitionedSliceIds: reconciled.transitionedSliceIds,
+      });
+      retroTriggered = retro.triggered;
+      retroSummary = retro.summary;
+    } else {
+      retroTriggered = false;
+      retroSummary = DEFAULT_PRD_RETRO_SUMMARY;
+    }
+  }
+
+  return {
+    prdId: reconciled.prdId,
+    delivered: true,
+    closed,
+    retroTriggered,
+    state: reconciled.state,
+    transitionedSliceIds: reconciled.transitionedSliceIds,
+    pendingProjects: reconciled.pendingProjects,
+    ...(retroSummary !== undefined ? { retroSummary } : {}),
   };
 }

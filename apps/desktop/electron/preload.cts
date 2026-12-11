@@ -40,6 +40,10 @@ const IPC_CHANNELS = {
   appearance: "afk:appearance",
   appearanceSave: "afk:appearance-save",
   workflowSave: "afk:workflow-save",
+  createTemplate: "afk:template-create",
+  updateTemplate: "afk:template-update",
+  deleteTemplate: "afk:template-delete",
+  duplicateTemplate: "afk:template-duplicate",
   graphStatus: "afk:graph-status",
   graphGenerate: "afk:graph-generate",
   tmuxPane: "afk:tmux-pane",
@@ -141,6 +145,10 @@ const api: DesktopApi = {
   snapshot: (workspace) => ipcRenderer.invoke(IPC_CHANNELS.snapshot, workspace),
   appearance: () => ipcRenderer.invoke(IPC_CHANNELS.appearance),
   saveAppearance: (appearance) => ipcRenderer.invoke(IPC_CHANNELS.appearanceSave, appearance),
+  createTemplate: (request) => ipcRenderer.invoke(IPC_CHANNELS.createTemplate, request),
+  updateTemplate: (request) => ipcRenderer.invoke(IPC_CHANNELS.updateTemplate, request),
+  deleteTemplate: (request) => ipcRenderer.invoke(IPC_CHANNELS.deleteTemplate, request),
+  duplicateTemplate: (request) => ipcRenderer.invoke(IPC_CHANNELS.duplicateTemplate, request),
   saveWorkflow: (workspace, workflow) => ipcRenderer.invoke(IPC_CHANNELS.workflowSave, workspace, workflow),
   graphStatus: (workspace, templateId) => ipcRenderer.invoke(IPC_CHANNELS.graphStatus, workspace, templateId),
   graphGenerate: (request) => ipcRenderer.invoke(IPC_CHANNELS.graphGenerate, request),
@@ -194,7 +202,9 @@ const api: DesktopApi = {
       : options === undefined
         ? ipcRenderer.invoke(IPC_CHANNELS.workItemsList)
         : ipcRenderer.invoke(IPC_CHANNELS.workItemsList, options),
-    start: (input) => ipcRenderer.invoke(IPC_CHANNELS.workItemsStart, input),
+    start: (input, workspace) => workspace === undefined
+      ? ipcRenderer.invoke(IPC_CHANNELS.workItemsStart, input)
+      : ipcRenderer.invoke(IPC_CHANNELS.workItemsStart, input, workspace),
     children: (workItemId) => ipcRenderer.invoke(IPC_CHANNELS.workItemsChildren, workItemId),
     executions: (options) => ipcRenderer.invoke(IPC_CHANNELS.workItemsExecutions, options),
     executionRunDetail: (runId, workItemId) => ipcRenderer.invoke(IPC_CHANNELS.workItemsExecutionRunDetail, runId, workItemId),

@@ -242,7 +242,7 @@ describe('GitBranchProvider', () => {
     const child: BacklogItem = { ...item(), id: '43', branchName: 'afk/backlog-43' };
     const handle = await provider.createVerificationWorktree(child, 'afk/backlog-42');
 
-    expect(handle.branchName).toBe('afk/backlog-43-qa');
+    expect(handle.branchName).toBe('afk/backlog-43');
     await expect(simpleGit(handle.worktreePath).raw(['show', 'HEAD:parent-result.txt'])).resolves.toContain('parent baseline');
   });
 
@@ -261,9 +261,21 @@ describe('GitBranchProvider', () => {
     const second = await provider.createVerificationWorktree(child, 'main');
 
     expect(second.worktreePath).toBe(first.worktreePath);
-    expect(second.branchName).toBe('afk/backlog-43-qa');
+    expect(second.branchName).toBe('afk/backlog-43');
     await expect(simpleGit(second.worktreePath).revparse(['--abbrev-ref', 'HEAD']))
-      .resolves.toContain('afk/backlog-43-qa');
+      .resolves.toContain('afk/backlog-43');
+  });
+
+  it('refuses to take the shared branch out of a manually created worktree', async () => {
+    const { repoPath } = await repository();
+    const provider = new GitBranchProvider(repoPath);
+    const backlog = item();
+    const manual = join(repoPath, 'manual');
+    await simpleGit(repoPath).raw(['worktree', 'add', '-b', backlog.branchName, manual, 'main']);
+    await writeFile(join(manual, 'unfinished.txt'), 'local changes');
+
+    await expect(provider.createVerificationWorktree(backlog, 'main')).rejects.toThrow(/already checked out|already used/);
+    await expect(readFile(join(manual, 'unfinished.txt'), 'utf8')).resolves.toBe('local changes');
   });
 
   it('keeps a preserved worktree usable as the evidence it was kept for', async () => {

@@ -1,9 +1,10 @@
-import { Command, Option } from 'commander';
+import { Command, Help, Option } from 'commander';
 import chalk from 'chalk';
 import { readFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import {
   createGlobalWorkItemCatalogs,
+  createGitLabTracker,
   createManagementProviders,
   resolveProviderAccountIdentities,
   type GlobalTrackerPlatform,
@@ -1193,9 +1194,13 @@ export async function runBacklogRetry(
   provider: QABacklogProvider,
   id: string,
   reason: string,
-  options: JsonMode = {},
+  options: JsonMode & { publishedChange?: string } = {},
 ): Promise<void> {
-  await runLifecycleAction('backlog.retry', options, () => retryBacklog(provider, id, reason), `Backlog ${id} queued for rework`);
+  const publishedChange = options.publishedChange === undefined ? undefined : {
+    id: options.publishedChange,
+    fallbackTargetBranch: getWorkflowConfig().targetBranch,
+  };
+  await runLifecycleAction('backlog.retry', options, () => retryBacklog(provider, id, reason, publishedChange), `Backlog ${id} queued for rework`);
 }
 
 /**
@@ -1390,16 +1395,15 @@ export async function runBacklogReconcileMerge(
   changes: BacklogChangeProvider,
   id: string,
   fallbackTargetBranch: string,
-  options: JsonMode & { targetBranch?: string } = {},
+  options: JsonMode & { targetBranch?: string; readLinkedChange?: Parameters<typeof reconcileMergedBacklog>[4] } = {},
 ): Promise<void> {
   try {
     // The branch the change has to have targeted: the one the body declares,
     // which is the branch the execution manifest was derived from — unless
     // the operator names one.
-    const item = await provider.get(id);
     const expectedTargetBranch = options.targetBranch
-      ?? await resolveExpectedTargetBranch(provider, item, fallbackTargetBranch);
-    const outcome = await reconcileMergedBacklog(provider, changes, id, expectedTargetBranch);
+      ?? await resolveExpectedTargetBranch(provider, await provider.get(id), fallbackTargetBranch);
+    const outcome = await reconcileMergedBacklog(provider, changes, id, expectedTargetBranch, options.readLinkedChange);
     if (options.json) {
       emitSuccess<BacklogMergeReconciliation>('backlog.reconcile-merge', outcome);
       return;
@@ -1648,9 +1652,10 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
     });
 
   backlog.command('retry')
-    .description('Return blocked operator-owned work to autonomous rework')
+    .description('Return blocked or explicitly selected published work to autonomous rework')
     .requiredOption('--id <id>', 'Backlog ID')
     .requiredOption('--reason <text>', 'Retry reason')
+    .option('--published-change <id>', 'Open draft QA change to rework from merge_ready + hitl')
     .option('--project <project>', 'Provider project/repository')
     .option('--platform <platform>', 'Override provider detection (github|gitlab|geelib)')
     .option('--json', 'Emit structured JSON envelope to stdout')
@@ -1693,11 +1698,32 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
     .option('--project <project>', 'Provider project/repository')
     .option('--platform <platform>', 'Override provider detection (github|gitlab|geelib)')
     .option('--target-branch <ref>', 'The branch the change has to have targeted (defaults to the branch the item declares)')
+    .option('--gitlab-mr <url>', 'Verify an explicit GitLab MR linked to the issue (requires --target-branch)')
     .option('--json', 'Emit structured JSON envelope to stdout')
     .action(async options => {
       try {
-        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id));
-        await runBacklogReconcileMerge(providers.backlog, providers.changes, options.id, getWorkflowConfig().targetBranch, options);
+        const target = await resolveBacklogTarget(options.project, options.platform, options.id);
+        const providers = await providersFor(target);
+        const changeUrl: string | undefined = options.gitlabMr;
+        let readLinkedChange: Parameters<typeof reconcileMergedBacklog>[4];
+        if (changeUrl !== undefined) {
+          if (target.platform !== 'gitlab' || !options.targetBranch?.trim()) {
+            throw new Error('--gitlab-mr requires a GitLab backlog and --target-branch');
+          }
+          readLinkedChange = async item => {
+            const issue = parseWorkItemId(item.id);
+            const project = parseCanonicalProject(`${issue.platform}:${issue.projectKey}`);
+            const tracker = await createGitLabTracker(project.projectId, process.cwd(), project.host ?? 'gitlab.com');
+            const mr = await tracker.getIssueRelatedMR(issue.issueNumber, changeUrl);
+            return mr && {
+              id: mr.url,
+              state: mr.state === 'opened' ? 'open' : mr.state,
+              sourceBranch: mr.sourceBranch,
+              targetBranch: mr.targetBranch,
+            };
+          };
+        }
+        await runBacklogReconcileMerge(providers.backlog, providers.changes, options.id, getWorkflowConfig().targetBranch, { ...options, readLinkedChange });
       } catch (error) {
         if (options.json) {
           emitFailure('backlog.reconcile-merge', classifyError(error), (error as Error).message);
@@ -1971,6 +1997,27 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
 
   configureBacklogJsonErrors(backlog.commands.find(command => command.name() === 'revise')!, 'backlog.revise', argv);
 
+  const helpGroups = {
+    'Query commands': ['inventory', 'list', 'show', 'children'],
+    'Change commands': ['init', 'adopt', 'create', 'apply-manifest', 'tag', 'mode', 'confirm-merge', 'reconcile-merge'],
+    'Relationship commands': ['associate', 'relation', 'role', 'base', 'baseline'],
+    'Rework commands': ['interrupt', 'retry', 'rework', 'revise'],
+  };
+  backlog.configureHelp({
+    formatHelp(command, helper) {
+      const groups = new Map(Object.keys(helpGroups).concat('Other commands').map(title => [title, [] as string[]]));
+      const width = helper.longestSubcommandTermLength(command, helper) + 2;
+      for (const subcommand of helper.visibleCommands(command)) {
+        const group = Object.entries(helpGroups).find(([, names]) => names.includes(subcommand.name()))?.[0];
+        const term = helper.subcommandTerm(subcommand).padEnd(width);
+        const line = helper.wrap(`${term}${helper.subcommandDescription(subcommand)}`, (helper.helpWidth ?? 80) - 2, width);
+        groups.get(group ?? 'Other commands')!.push(line.replace(/^/gm, '  '));
+      }
+      const standardHelp = Object.assign(new Help(), helper, { visibleCommands: () => [] });
+      return [Help.prototype.formatHelp(command, standardHelp), ...Array.from(groups, ([title, lines]) =>
+        lines.length ? `${title}:\n${lines.join('\n')}\n` : '').filter(Boolean)].join('\n');
+    },
+  });
   backlog.action(() => backlog.outputHelp());
 }
 

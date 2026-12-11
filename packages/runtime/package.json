@@ -156,6 +156,22 @@
       "types": "./dist/application/work-item/runnability.d.ts",
       "import": "./dist/application/work-item/runnability.js"
     },
+    "./domain/templates/builtin": {
+      "types": "./dist/domain/templates/builtin.d.ts",
+      "import": "./dist/domain/templates/builtin.js"
+    },
+    "./domain/templates/loader": {
+      "types": "./dist/domain/templates/loader.d.ts",
+      "import": "./dist/domain/templates/loader.js"
+    },
+    "./domain/templates/types": {
+      "types": "./dist/domain/templates/types.d.ts",
+      "import": "./dist/domain/templates/types.js"
+    },
+    "./domain/templates/compiler": {
+      "types": "./dist/domain/templates/compiler.d.ts",
+      "import": "./dist/domain/templates/compiler.js"
+    },
     "./infrastructure/config/manager": {
       "types": "./dist/infrastructure/config/manager.d.ts",
       "import": "./dist/infrastructure/config/manager.js"

@@ -21,6 +21,9 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 
 ## 执行入口
 
+顶层帮助默认展示核心命令。`afk --help --advanced` 展开进阶命令，
+`afk --help --all` 进一步展开内部层级命令。各层级命令均可直接调用。
+
 会话复盘及 Skill、workflow、CLI 沉淀由当前 Agent 调用 [`retro` Skill](plugins.zh.md#agent-学习工作流) 完成。以下列出 CLI 的执行入口。
 
 - `afk`：打开交互式 TUI。
@@ -61,6 +64,8 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 - `afk plugin serve-container --repository <path> --workspace-root <path> --sandbox <provider> --agent <providers...> --token-env <name> [--host <address>] [--port <number>] [--allow-remote]`：显式通过共享 registry 提供 remote-container sandbox/agent 操作；五个未加方括号的 flag 全部必需，workspace root 必须已存在并限定执行 worktree，Agent 使用显式白名单，环境 token 至少 32 bytes。默认 `127.0.0.1:8375`，非 loopback 绑定/客户端需 `--allow-remote`；SIGINT/SIGTERM 后关闭服务并 dispose Runtime。后端组合与信任边界见[能力插件架构](plugins.zh.md)。
 - `afk plugin list [--loaded] [--json]`：默认静态列出内置与已配置安装插件，包含禁用项、声明能力、配置形状、凭据依赖名称及外部工具；不导入入口、构造 Provider、解析 secret 或执行命令。配置合法不表示激活或健康。`--loaded` 保留激活后的 JSON 行结构（`id`、`capabilities`、`providers`）。
 - `afk plugin doctor [--plugin <id>] [--probe] [--loaded] [--json]`：默认返回静态配置/依赖诊断与未探测工具，JSON 为 `{ inventory, diagnostics, externalTools }`。`--probe` 仅执行内置白名单中的精确 command/location/version 参数，或对无版本参数的宿主工具显式查找；不认证、联网、安装或下载。必需工具缺失/过旧及已启用项配置/依赖错误返回失败；宿主平台不支持时返回 `unsupported`。未知或未探测不表示健康。backend 保持 `backend-required`，不回退宿主；自定义 executable 按实际绑定返回 `unsupported`/`custom-binding`，不探测默认程序。`--loaded` 保留激活后的 health/diagnostics 与 JSON `{ health, diagnostics }`，可能解析凭据，不能与 `--probe` 合用。SIGINT/SIGTERM 取消探测；保留超时、输出上限及 `cleanup: unconfirmed` 语义。见[能力插件架构](plugins.zh.md)。
+- `afk backlog retry --id <id> --reason <text> [--published-change <id>]` 可从 `blocked + hitl` 发起人工返工。指定当前开放且处于草稿状态的 QA 变更编号时，也可从 `merge_ready + hitl` 发起返工。变更必须指向当前条目的基线分支。QA 重新发布结果后方可将变更标记为待审。
+- `afk backlog reconcile-merge --id <id> [--target-branch <ref>] [--gitlab-mr <url>]`：对账已合入的变更。默认按工单分支查找。使用 `--gitlab-mr` 时必须显式指定目标分支，AFK 通过 GitLab 原生工单关联核对同一实例上的完整 HTTPS MR URL，支持跨仓。
 - `afk backlog baseline --id <prd>`：报告 PRD 积累切片的分支以及继承它的切片；`--branch <name>` 把分支写进 PRD 正文。
 - `afk backlog rework revise --id <backlog> --record <r2> --summary "<事实陈述>"`：把一条 open 返工记录修订成当前事实；记录保留自己的 id 与证据，只有陈述被替换，修订轨迹留在记录里。
 - `afk prd authorize --id <prd> [--approval-evidence <path>] [--revoke] [--reason <text>] [--agent <name>] [--session <id>] [--json]`：按 ADR-0039/ADR-0040 为已批准的 PRD 工作项记录或撤销 PRD 基线自动合并授权。授权时必须通过 `--approval-evidence <path>` 提供逐字批准证据文件，并将授权标记绑定到规范化 PRD 正文摘要（`prdBodyDigest`）和需求 ID（`requirementIds`）。传入 `--revoke`（可配合 `--reason <text>`）可撤销现有授权；`--agent` 与 `--session` 用于记录来源元数据，`--json` 输出结构化 JSON 结果（`prdId`、`status`、`prdBodyDigest`、`requirementIds`、`notificationSent`）。
@@ -90,6 +95,8 @@ AFK 执行已经存在、且由上游完成拆分的 Provider-backed 工作项�
 以上是当前默认目录的职责摘要；具体路径解析以当前源码为准。数据权威边界见[架构概览：核心职责与边界](overview.zh.md#核心职责与边界)。
 
 ## 受管执行生命周期
+
+桌面端以选中的工作区目录为起点。`afk run` 和 `afk execute` 以调用目录为起点。三者均优先使用所在的 Git 根目录。按名称依次查找 `<项目>/.afk/templates/`、`~/.afk/workflows/`、插件模板和内置模板。显式 YAML 路径直接选中对应文件。托管 checkout 用于执行，模板查找使用源项目目录。桌面端将默认模板选择按项目保存在 `~/.afk/workspaces/<key>/workflow-settings.json`。首次保存选择前沿用用户级默认值，显式清除选择后使用默认模板名 `issue-implementation`。在桌面端编辑用户模板会保存一份项目副本。
 
 `afk run` 的执行与学习路由均使用分类时已加载的精确模板快照，受管请求解析不会重新加载。
 学习模板的 `--backlog-id` 必须是规范工作项 ID，
@@ -316,7 +323,7 @@ AFK 跑一个 agent 需要两件事：**用哪个** agent，和**怎么**跑。�
 
 在运行期解析出来的运行时，会在 agent 启动前先做一次探测，这样模型不可达时给出的是探测自己的诊断，而不是来自错误端点的传输错误。探测要花一次真实的模型往返，所以每个 provider 每次运行只探一次。见 [ADR-0032](../adr/0032-provider-and-runtime-are-one-decision.md)。
 
-验证分支也是同样的绑定方式。QA 复核 agent 的 provider 与运行时是一起解析出来的：自己解析 provider 的复核 agent 会一并解析属于它的运行时；调用方已经探过的运行时直接复用 —— 复核 agent 不会对同一个运行时探测第二次。
+QA 复核 agent 的 provider 与运行时是一起解析出来的：自己解析 provider 的复核 agent 会一并解析属于它的运行时；调用方已经探过的运行时直接复用 —— 复核 agent 不会对同一个运行时探测第二次。
 
 Codex 原生恢复支持本地开发工作区内经 stdio 启动的批处理 app-server。快照保存原生线程、最后完成的 turn、工作树真实路径、模型 provider 和累计用量。发送新输入前，AFK 核对原生工作区、turn、审批策略和沙箱权限。exec、交互、analysis、容器和外部端点均拒绝显式恢复。turn 已派发但无法确认时，工作流停止，以免重复执行。
 
@@ -403,7 +410,7 @@ Scheduler 读取凭证可见的完整清单，拒绝依赖环，复用 provider 
 
 当身份、manifest、claim 或验证证据缺失或无效时，执行必须 fail closed。恢复和 reconcile 应基于已有工作项身份及记录状态；reconcile 不能代替创建新的执行 manifest。若 Agent 无响应或验证无法运行，系统应保留证据并暴露可恢复状态，而不是将任务误判为完成。
 
-验证分支是上一轮发布变更请求时用的那条分支。它还在时，验证会复用那个变更请求并刷新它的证据，而不是因为无法再建一条同名分支而失败——反正合入基线会把这条分支重写。实现分支刻意不同：已存在的分支可能存着没推送的工作，所以为它建工作树会被拒绝而不是复用。准备失败时会把共享锁还回去，下一轮才能触达真正的失败原因，而不是撞上「重复准备」。
+实现和 QA 都使用 `BacklogItem.branchName`。实现完成推送并退出，清理其执行资源后，Runner 才将条目推进到 `verification`。调度器在 `in_progress` 和 `verification` 都拒绝重新认领同一条目。QA 重新检出该分支，合入最新基线并记录验证提交。发布时校验检出的 `HEAD` 和实际发布的提交都与该提交一致。返工后重新验证时，若同一源分支与目标分支已有打开的变更请求，则刷新原请求的证据。见 [ADR-0040](../adr/0040-qa-shared-backlog-branch.md)。
 
 **工作树上的占用权属于取走它的那次尝试。** 那道防止两次并发尝试共用同一条可写分支的锁，在尝试结束时释放——无论这次尝试是删掉了工作树，还是把它当作失败证据留下。验证失败会保留工作树，这是关于文件的决定，不是关于占用权的决定：活得比尝试更久的占用权，会让同一进程里该条目之后的每一次验证都被以「重复准备」拒绝，而不是暴露真正失败的原因。接管残留工作树的过程是确定的——路径上无论站着什么（这条分支的登记、别的分支的登记、或上一轮留下的文件），都会在重新检出该分支之前被释放。某个路径是不是工作树，由仓库自己回答（`git worktree list --porcelain`），路径比较时把软链接解析掉，因为那才是 Git 记录下来的形态：本地化 Git 会用母语说「不是一个工作区」，而 AFK 不解析 Git 的句子。见 [ADR-0029](../adr/0029-worktree-claim-lifetime.md)。
 

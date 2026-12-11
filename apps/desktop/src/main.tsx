@@ -4,8 +4,8 @@ import { Overlay } from "./overlay.js";
 import { createRoot } from "react-dom/client";
 import {
   Activity, Archive, Bot, Boxes, Braces, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX,
-  ClipboardList, Clock3, Container, FolderOpen, GitBranch, LayoutList, Minus, Move, Plus, RefreshCw, ChevronLeft,
-  Send, Settings2, Sparkles, Terminal, TerminalSquare, TriangleAlert, Workflow, X,
+  ClipboardList, Clock3, Container, FolderOpen, GitBranch, LayoutList, Plus, RefreshCw, ChevronLeft,
+  Send, Settings2, Terminal, TerminalSquare, TriangleAlert, Workflow, X,
 } from "lucide-react";
 import "./tokens.css";
 import "./styles.css";
@@ -23,9 +23,6 @@ import codexIcon from "./assets/runtime-icons/codex-openai-official.png";
 import geminiIcon from "./assets/runtime-icons/gemini-cli-official.png";
 import openCodeIcon from "./assets/runtime-icons/opencode-official.svg";
 import { presentationSnapshot } from "./mock-data.js";
-import { normalizeWorkflowSteps, workflowConditionLabelWidth, workflowStepLayout, workflowStepTrack } from "./features/workflows/graph/normalize.js";
-import type { WorkflowCanvasTrack } from "./features/workflows/graph/normalize.js";
-import { CANVAS_NODE_HEIGHT, CANVAS_NODE_WIDTH, CANVAS_WORLD_HEIGHT, CANVAS_WORLD_WIDTH, clampCanvasPosition, fitCanvasViewport, hasCanvasNodeCollisions, insertCanvasNodeAfter, layoutCanvasNodes, zoomCanvasViewportAtPoint } from "./features/workflows/graph/canvas-layout.js";
 import { Empty } from "./components/EmptyState.js";
 import { ProviderIcon } from "./components/ProviderIcon.js";
 import { SelectMenu } from "./components/SelectMenu.js";
@@ -41,6 +38,8 @@ import { groupRuntimeEvents, parseRuntimeSource, runtimeEventTitle, runtimeState
 import { executionHistoryEvents } from "./features/run-center/execution-events.js";
 import { useExecutionHistory } from "./features/run-center/use-execution-history.js";
 import { RunTimelineSection } from "./features/run-center/RunTimelineView.js";
+import { Workflows, type WorkflowLeaveState } from "./features/workflows/Workflows.js";
+import { SshConfirmDialog } from "./features/ssh/SshConfirmDialog.js";
 import { WorkflowInstancesPage, type ExecutionSelection } from "./features/workflows/WorkflowInstancesPage.js";
 import type { ProviderProjectRef } from "../shared/backlog-contract.js";
 import type { DesktopUpdateStatus } from "../shared/ipc-contract.js";
@@ -136,7 +135,19 @@ function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [workItemTitles, setWorkItemTitles] = useState<Record<string, string>>({});
   const { executions: auditedExecutions, error: auditError, find: findExecution, cancelLookup, nextCursor: executionCursor, loadMore: loadMoreExecutions } = useExecutionHistory(view === "queue" || view === "board" || view === "workflowInstances");
-  const setView = (nextView: View) => { cancelLookup(); setCurrentView(nextView); };
+  const workflowLeave = useRef<WorkflowLeaveState>({ dirty: false, saving: false });
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
+  const [pendingWorkflowLeave, setPendingWorkflowLeave] = useState<(() => void) | null>(null);
+  const requestWorkflowLeave = (action: () => void) => {
+    if (workflowLeave.current.saving) return;
+    if (workflowLeave.current.dirty) setPendingWorkflowLeave(() => action);
+    else action();
+  };
+  const setView = (nextView: View) => {
+    const navigate = () => { cancelLookup(); setCurrentView(nextView); };
+    if (nextView === view) navigate();
+    else requestWorkflowLeave(navigate);
+  };
   const [selected, setSelected] = useState<RuntimeEvent | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,6 +183,7 @@ function App() {
         if (freshTimer.current) window.clearTimeout(freshTimer.current);
         freshTimer.current = window.setTimeout(() => setFreshIds(new Set()), 1400);
       }
+      if (next.workspace.root !== workspace) setFocusTemplateId(undefined);
       setWorkspace(next.workspace.root);
       setSelected((current) => current ? next.events.find((item) => item.id === current.id) ?? current : null);
       setReplayRun((current) => next.events.some((item) => item.source === current) ? current : next.events[0]?.source ?? "");
@@ -190,6 +202,29 @@ function App() {
     }
   };
 
+  const chooseWorkspace = () => requestWorkflowLeave(() => {
+    setSwitchingWorkspace(true);
+    void (async () => {
+      try {
+        const target = await window.afkDesktop.chooseWorkspace();
+        if (target && target !== workspace) await refresh(target);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setSwitchingWorkspace(false);
+      }
+    })();
+  });
+
+  useEffect(() => {
+    const preventUnload = (event: BeforeUnloadEvent) => {
+      if (!workflowLeave.current.dirty && !workflowLeave.current.saving) return;
+      event.preventDefault();
+      event.returnValue = false;
+    };
+    window.addEventListener("beforeunload", preventUnload);
+    return () => window.removeEventListener("beforeunload", preventUnload);
+  }, []);
   useEffect(() => () => { if (freshTimer.current) window.clearTimeout(freshTimer.current); }, []);
   useEffect(() => { void refresh(""); }, []);
   useEffect(() => {
@@ -368,7 +403,7 @@ function App() {
     if (nextView === "events" && selected) setReplayRun(selected.source);
     setSelected(null);
     if (nextView === "containers") setEnvironmentSelection(undefined);
-    if (nextView === "workflows") setFocusTemplateId(undefined);
+    if (nextView === "workflows" && view !== "workflows") setFocusTemplateId(undefined);
   };
   const openWorkflowInstance = (runId: string, workItemId: string) => {
     setWorkflowSelection({ runId, workItemId });
@@ -402,19 +437,12 @@ function App() {
     setAppearance(next);
     void window.afkDesktop.saveAppearance(next).then(setAppearance).catch(() => undefined);
   };
-  const saveWorkflowConfig = async (workflow: WorkflowConfigSummary) => {
-    await window.afkDesktop.saveWorkflow(workspace, workflow);
-    const { snapshot: refreshed } = presentationSnapshot(await window.afkDesktop.snapshot(workspace));
-    setSnapshot(refreshed);
-    setWorkspace(refreshed.workspace.root);
-    return refreshed.workflow;
-  };
 
   return (
     <main className="app-shell">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">A</span><strong>AFK <b>/</b> CONTROL</strong><small>LOCAL OPERATIONS</small></div>
-        <button type="button" className="workspace-switcher" aria-label="选择本地工作区" title={workspace || "选择本地工作区"} disabled={loading} onClick={() => { void (async () => { try { const target = await window.afkDesktop.chooseWorkspace(); if (target) await refresh(target); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } })(); }}><FolderOpen size={16} /><span>{workspace.split(/[\\/]/).filter(Boolean).at(-1) || "选择工作区"}</span></button>
+        <button type="button" className="workspace-switcher" aria-label="选择本地工作区" title={workspace || "选择本地工作区"} disabled={loading || switchingWorkspace || workflowLeave.current.saving} onClick={chooseWorkspace}><FolderOpen size={16} /><span>{workspace.split(/[\\/]/).filter(Boolean).at(-1) || "选择工作区"}</span></button>
         <nav className="primary-nav" aria-label="主导航">{navGroups.map((group) => <section className="nav-group" aria-label={group.label} key={group.label}><span className="nav-label">{group.title}</span><span className="nav-group-label">{group.label}</span>{group.items.map(([key, text, Icon]) => <button key={key} className={activeNav === key ? "nav-item active" : "nav-item"} aria-current={activeNav === key ? "page" : undefined} title={text} onClick={() => { if (key === "queue") setRunMode("queue"); activateView(key); }}><Icon size={16} aria-hidden="true" />{text}{key === "agents" && runtimes.length ? <em className="healthy-badge">{availableRuntimeCount}/{runtimeTotal}</em> : null}</button>)}</section>)}</nav>
         <div className="sidebar-bottom">
           <div className="sidebar-quick-find"><SelectMenu label="快速查找" value={activeNav} options={nav.map(([key, text]) => ({ value: key, label: text, description: navGroupTitles.get(key) }))} search={{ label: "搜索页面" }} onChange={activateView} /></div>
@@ -435,7 +463,11 @@ function App() {
         {/* Overlays portal here, beside .workspace rather than inside it — see src/overlay.tsx.
             display:contents keeps the host from generating a box. */}
         <div id="afk-overlay-root" style={{ display: "contents" }} />
-        <div className="workspace">
+        {pendingWorkflowLeave ? <SshConfirmDialog title="放弃未保存的更改？" description="离开后，此处的更改将丢失。" confirmLabel="放弃更改" confirmAriaLabel="放弃更改并离开" onCancel={() => setPendingWorkflowLeave(null)} onConfirm={() => {
+          setPendingWorkflowLeave(null);
+          pendingWorkflowLeave();
+        }} /> : null}
+        <div className="workspace" inert={switchingWorkspace}>
           {view === "queue" || view === "board" ? <div className="run-center-toolbar"><div className="stats"><div><b>{runStats.running}</b><span>运行中</span></div><div className="hot"><b>{runStats.waiting}</b><span>等待确认</span></div><div className="bad"><b>{runStats.failed}</b><span>失败</span></div><div className="ok"><b>{runStats.done}</b><span>今日完成</span></div></div><div className="resource-toolbar run-resource-toolbar"><SegmentedControl label="运行筛选" value={runFilter} options={[{ value: "all", label: "全部", count: events.length }, { value: "open", label: "进行中", count: runStats.running + runStats.waiting }, { value: "fail", label: "失败", count: runStats.failed }]} onChange={v => setRunFilter(v as typeof runFilter)} /><ResourceSearch label="搜索运行、工作项或事件" value={runQuery} onChange={setRunQuery} /></div></div> : null}
           {view === "queue" ? <Queue events={visibleRunEvents} selected={selected} freshIds={freshIds} onSelect={openEventDetails} /> : null}
           {view === "board" ? <Board groups={groups} selected={selected} freshIds={freshIds} onSelect={openEventDetails} /> : null}
@@ -443,9 +475,11 @@ function App() {
           {view === "repositories" ? <Repositories /> : null}
           {view === "containers" ? <Environments snapshot={snapshot} selection={environmentSelection} onWorkflow={runId => void openEnvironmentWorkflow(runId).catch(cause => setError(String(cause)))} onTerminal={(name, targetWorkspace, runId, resourceId) => runId ? void openExecutionTerminal(runId, resourceId) : void openSession(name, targetWorkspace)} /> : null}
           {view === "ssh" ? <SshHostsPage onSession={openSshSession} /> : null}
-          {view === "backlog" ? <WorkItemsPage focusWorkItemId={focusWorkItemId} agentRuntimes={snapshot?.agentRuntimes} defaultAgent={snapshot?.workflow.agentDefault} onAttach={(runId) => void openExecutionTerminal(runId)} onWorkflow={openWorkflowInstance} onCreate={() => setView("projectBacklog")} onReviewMerge={() => { setBacklogRefreshVersion(version => version + 1); setView("projectBacklog"); }} /> : null}
+          {view === "backlog" ? <WorkItemsPage workspace={workspace} focusWorkItemId={focusWorkItemId} agentRuntimes={snapshot?.agentRuntimes} defaultAgent={snapshot?.workflow.agentDefault} onAttach={(runId) => void openExecutionTerminal(runId)} onWorkflow={openWorkflowInstance} onCreate={() => setView("projectBacklog")} onReviewMerge={() => { setBacklogRefreshVersion(version => version + 1); setView("projectBacklog"); }} /> : null}
           {view === "projectBacklog" ? <BacklogPage workspace={workspace} refreshVersion={backlogRefreshVersion} defaultAgent={snapshot?.workflow.agentDefault ?? "claude-code"} defaultTemplate={snapshot?.workflow.templateName} templates={snapshot?.workflowTemplates ?? []} onOpenWorkItem={(workItemId) => { setFocusWorkItemId(workItemId); setView("backlog"); }} /> : null}
-          {view === "workflows" ? <Workflows key={`${workspace}:${focusTemplateId ?? ""}`} snapshot={snapshot} focusTemplateId={focusTemplateId} onSave={saveWorkflowConfig} /> : null}
+          {view === "workflows" ? <Workflows key={`${workspace}:${focusTemplateId ?? ""}`} snapshot={snapshot} focusTemplateId={focusTemplateId} leaveState={workflowLeave} onLeave={requestWorkflowLeave}
+            onTemplateSaved={(root, template) => setSnapshot(current => current?.workspace.root === root ? { ...current, workflowTemplates: [...current.workflowTemplates.filter(item => item.id !== template.id), template].sort((a, b) => a.id.localeCompare(b.id)) } : current)}
+            onSettingsSaved={(root, workflow) => setSnapshot(current => current?.workspace.root === root ? { ...current, workflow } : current)} /> : null}
           {view === "workflowInstances" ? <WorkflowInstancesPage executions={auditedExecutions} selection={workflowSelection} hasMore={!!executionCursor} onLoadMore={() => void loadMoreExecutions()} onSelect={selection => openWorkflowInstance(selection.runId, selection.workItemId)} onRun={selection => void openRun(selection).catch(cause => setError(String(cause)))} onWorkItem={workItemId => { setFocusWorkItemId(workItemId); setView("backlog"); }} onEnvironment={selection => { setEnvironmentSelection(selection); setView("containers"); }} onAttach={runId => void openExecutionTerminal(runId)} onDefinition={detail => void openDefinition(detail)} /> : null}
           {view === "events" ? <Replay events={events} selected={selected} freshIds={freshIds} activeRun={replayRun} onRunChange={setReplayRun} onSelect={openEventDetails} onClose={() => setSelected(null)} /> : null}
           {view === "settings" ? <Settings appearance={appearance} onChange={updateAppearance} updateStatus={updateStatus} onCheckUpdate={() => { void window.afkDesktop.update.check().then(setUpdateStatus).catch(error => setUpdateStatus({ state: "error", message: error instanceof Error ? error.message : String(error) })); }} onDownloadUpdate={() => { void window.afkDesktop.update.download().then(setUpdateStatus).catch(error => setUpdateStatus({ state: "error", message: error instanceof Error ? error.message : String(error) })); }} onInstallUpdate={() => { void window.afkDesktop.update.install(); }} /> : null}
@@ -567,282 +601,8 @@ function durationLabel(milliseconds: number) {
   return `${minutes} 分`;
 }
 
-function workflowStatusLabel(status: WorkflowRunSummary["status"]) {
-  const labels: Record<WorkflowRunSummary["status"], string> = { running: "运行中", completed: "已完成", blocked: "已阻塞", failed: "失败", aborted: "已中止", timed_out: "已超时", context_high: "上下文阈值" };
-  return labels[status];
-}
-
-function workflowNodeStateLabel(state: WorkflowCanvasNode["state"]) {
-  const labels: Record<WorkflowCanvasNode["state"], string> = { active: "运行中", ready: "就绪", muted: "待执行", complete: "已完成" };
-  return labels[state];
-}
-
-type WorkflowCanvasNodeId = "loop" | "source" | "prepare" | "execute" | "guardrails" | "verify";
-type WorkflowCanvasNode = { id: string; number: string; title: string; caption: string; state: "active" | "ready" | "muted" | "complete"; x: number; y: number; template?: CanvasTemplateNode["template"]; custom?: CanvasTemplateNode; step?: WorkflowTemplateStepSummary };
-type WorkflowNodePosition = { x: number; y: number };
-type WorkflowCanvasEdge = { from: WorkflowCanvasNode; to: WorkflowCanvasNode; when?: WorkflowTemplateStepSummary["when"] };
-const DEFAULT_WORKFLOW_NODE_POSITIONS: Record<WorkflowCanvasNodeId, WorkflowNodePosition> = {
-  loop: { x: 90, y: 190 }, source: { x: 315, y: 95 }, prepare: { x: 550, y: 260 }, execute: { x: 795, y: 100 }, guardrails: { x: 1030, y: 270 }, verify: { x: 1275, y: 120 },
-};
-
-function validateWorkflowDraft(workflow: WorkflowConfigSummary): string | null {
-  if (workflow.templateName === "afk-control-workflow" && !workflow.canvasNodes.length) return "自定义工作流至少需要一个步骤";
-  if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(workflow.tmuxSession)) return "tmux 会话只能包含字母、数字、点、下划线、连字符或冒号。";
-  for (const [label, value] of [["目标分支", workflow.targetBranch], ["基准分支", workflow.baseBranch]] as const) if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes("..") || value.endsWith("/")) return label + "不是有效 Git 分支名。";
-  const limits: Array<[string, number, number, number]> = [["工作流超时", workflow.hardTimeoutMs, 1_000, 86_400_000], ["完成等待", workflow.completionTimeoutMs, 1_000, 86_400_000], ["最大重试", workflow.maxRetries, 0, 20], ["单次执行 Token 阈值", workflow.contextThreshold, 1_000, 10_000_000], ["最大交接次数", workflow.maxHandoffs, 0, Number.MAX_SAFE_INTEGER]];
-  for (const [label, value, min, max] of limits) if (!Number.isInteger(value) || value < min || value > max) return label + "必须在 " + min.toLocaleString() + " 到 " + max.toLocaleString() + " 之间。";
-  if (workflow.codex.endpoint && workflow.codex.endpoint !== "stdio://" && !/^(https?|wss?):\/\//.test(workflow.codex.endpoint)) return "Codex App Server 地址必须使用 http(s)、ws(s) 或 stdio://。";
-  if (workflow.codex.authTokenEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(workflow.codex.authTokenEnv)) return "Token 环境变量名称必须以字母或下划线开头，且只能包含字母、数字和下划线。";
-  if (!Number.isInteger(workflow.codex.startupTimeoutMs) || workflow.codex.startupTimeoutMs < 1_000 || workflow.codex.startupTimeoutMs > 300_000) return "Codex 启动超时必须在 1,000 到 300,000 ms 之间。";
-  return null;
-}
-
-function workflowSourceLabel(source: WorkflowTemplateSummary["source"]) {
-  return source === "builtin" ? "AFK 内置" : source === "managed" ? "本项目 · 自定义" : "本项目";
-}
-
-function workflowSourceIcon(source: WorkflowTemplateSummary["source"]) {
-  if (source === "builtin") return <Workflow size={12} aria-hidden="true" />;
-  if (source === "managed") return <Sparkles size={12} aria-hidden="true" />;
-  return <FolderOpen size={12} aria-hidden="true" />;
-}
-
 export function workflowNodeDisplayLabel(template: CanvasTemplateNode["template"], label: string) {
   return template === "qa" && /^QA(?: \d+)?$/i.test(label) ? "审查 Agent" : label;
-}
-
-
-function workflowTrackLabel(track: WorkflowCanvasTrack) { return track === "agent" ? "Agent 步骤" : track === "system" ? "系统操作" : "条件分支"; }
-
-function Workflows({ snapshot, onSave, focusTemplateId }: { snapshot: Snapshot | null; focusTemplateId?: string; onSave: (workflow: WorkflowConfigSummary) => Promise<WorkflowConfigSummary> }) {
-  const focusedTemplate = snapshot?.workflowTemplates.find(template => template.id === focusTemplateId);
-  const [mode, setMode] = useState<"library" | "editor">(focusedTemplate ? "editor" : "library");
-  const [selected, setSelected] = useState<string>("start");
-  const [draft, setDraft] = useState<WorkflowConfigSummary | null>(focusedTemplate && snapshot ? { ...snapshot.workflow, templateName: focusedTemplate.id, canvasNodes: focusedTemplate.canvasNodes ?? [] } : null);
-  if (!snapshot) return <Empty />;
-  const { workflow, workflowRuns, loop, workflowTemplates: templates } = snapshot;
-  const model = draft ?? workflow;
-  const activeTemplate = templates.find(template => template.id === model.templateName) ?? (model.templateName === "afk-control-workflow" ? { id: "afk-control-workflow", name: "自定义工作流", description: "由 AFK Control 管理的项目级可执行模板。", source: "managed" as const, steps: [] } : undefined);
-  const openTemplate = (template: WorkflowTemplateSummary) => {
-    setDraft({ ...workflow, templateName: template.id, canvasNodes: template.canvasNodes ?? [] });
-    setSelected("start");
-    setMode("editor");
-  };
-  const createCustom = () => {
-    setDraft({ ...workflow, templateName: "afk-control-workflow", canvasNodes: [] });
-    setSelected("start");
-    setMode("editor");
-  };
-  if (mode === "library") return <>{focusTemplateId && !focusedTemplate ? <p role="status">当前任务目录已找不到定义 {focusTemplateId}；实例快照仍保留原始内容。</p> : null}<WorkflowLibrary templates={templates} activeTemplateName={model.templateName || workflow.templateName} workflowRuns={workflowRuns} onOpen={openTemplate} onCreate={createCustom} /></>;
-  return <WorkflowStudio agentProviders={snapshot.registeredAgentProviders ?? snapshot.agentRuntimes.map(runtime => runtime.id === "claude" ? "claude-code" : runtime.id)} workflow={workflow} model={model} activeTemplate={activeTemplate} loop={loop} workflowRuns={workflowRuns} onSave={onSave} onBack={() => { setDraft(null); setMode("library"); }} selected={selected} onSelected={setSelected} onDraft={setDraft} />;
-}
-
-function WorkflowLibrary({ templates, activeTemplateName, onOpen, onCreate, workflowRuns }: { templates: WorkflowTemplateSummary[]; activeTemplateName?: string; workflowRuns: WorkflowRunSummary[]; onOpen: (template: WorkflowTemplateSummary) => void; onCreate: () => void }) {
-  const sortedRuns = useMemo(() => [...workflowRuns].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()).slice(0, 5), [workflowRuns]);
-
-  const statusIcon = (status: WorkflowRunSummary["status"]) => {
-    if (status === "running") return <CircleDashed size={14} aria-hidden="true" />;
-    if (status === "completed") return <CircleCheck size={14} aria-hidden="true" />;
-    if (status === "failed") return <CircleX size={14} aria-hidden="true" />;
-    return <TriangleAlert size={14} aria-hidden="true" />;
-  };
-
-  return <section className="workflow-library" aria-label="工作流列表">
-    <header className="workflow-library-heading"><div><p>WORKFLOWS</p><h1>工作流</h1><span>选择一个模板，在画布中查看或配置其执行链路。</span></div><button className="workflow-create" onClick={onCreate} aria-label="新建工作流" title="新建工作流"><Plus size={16} aria-hidden="true" /></button></header>
-
-    <div className="workflow-library-grid">
-      {templates.map(template => {
-        const active = template.id === activeTemplateName;
-        return <button key={template.id} className={"workflow-library-card" + (active ? " active" : "")} onClick={() => onOpen(template)}>
-          <div className="workflow-library-card-header">
-            <span className="workflow-library-source" title={workflowSourceLabel(template.source)}>{workflowSourceIcon(template.source)}</span>
-            <b>{template.name}</b>
-            {active
-              ? <span className="workflow-library-card-status">当前模板</span>
-              : <span className="workflow-library-card-tag">{workflowSourceLabel(template.source)}</span>}
-          </div>
-          <p>{template.description}</p>
-          <span className="steps-label">{template.steps.length} 个步骤</span>
-        </button>;
-      })}
-    </div>
-
-    {sortedRuns.length > 0 && (
-      <div className="workflow-recent-runs">
-        <header><b>最近运行</b><span className="runs-note">按结束时间排序</span></header>
-        {sortedRuns.map(run => (
-          <div key={run.id} className="workflow-run-row">
-            <span className="workflow-run-row-icon">{statusIcon(run.status)}</span>
-            <span className="workflow-run-row-text">
-              <b>{run.goal}</b>
-              <small>{run.provider} · {new Date(run.startedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</small>
-            </span>
-            <span className="workflow-run-row-end">
-              <span className={`status-pill ${run.status}`}>{workflowStatusLabel(run.status)}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-    )}
-
-    {!templates.length ? <div className="workflow-library-empty"><b>尚未发现工作流模板</b><span>新建后会在项目 .afk/workflows 目录创建可执行模板。</span><button className="workflow-create" onClick={onCreate} aria-label="新建工作流" title="新建工作流"><Plus size={16} aria-hidden="true" /></button></div> : null}
-  </section>;
-}
-
-function WorkflowStudio({ agentProviders, workflow, model, activeTemplate, loop, workflowRuns, onSave, onBack, selected, onSelected, onDraft }: { agentProviders: string[]; workflow: WorkflowConfigSummary; model: WorkflowConfigSummary; activeTemplate?: WorkflowTemplateSummary; loop: LoopStatus; workflowRuns: WorkflowRunSummary[]; onSave: (workflow: WorkflowConfigSummary) => Promise<WorkflowConfigSummary>; onBack: () => void; selected: string; onSelected: (id: string) => void; onDraft: (draft: WorkflowConfigSummary | null | ((current: WorkflowConfigSummary | null) => WorkflowConfigSummary)) => void }) {
-  const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [draggingNode, setDraggingNode] = useState<string | null>(null);
-  const [panning, setPanning] = useState(false);
-  const [nodePositionOverrides, setNodePositionOverrides] = useState<Record<string, WorkflowNodePosition>>({});
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [traceToken, setTraceToken] = useState(0);
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const graphNodesRef = useRef<WorkflowNodePosition[]>([]);
-  const addMenuRef = useRef<HTMLDivElement | null>(null);
-  const panStart = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
-  const nodeDrag = useRef<{ id: string; x: number; y: number; left: number; top: number; custom?: boolean } | null>(null);
-  const dirty = JSON.stringify(model) !== JSON.stringify(workflow);
-  const laidOutCanvasNodes = model.canvasNodes.length && hasCanvasNodeCollisions(model.canvasNodes) ? layoutCanvasNodes(model.canvasNodes) : model.canvasNodes;
-  useEffect(() => {
-    if (!model.canvasNodes.length || !hasCanvasNodeCollisions(model.canvasNodes)) return;
-    onDraft(current => ({ ...(current ?? workflow), canvasNodes: layoutCanvasNodes((current ?? workflow).canvasNodes) }));
-  }, [model.canvasNodes, onDraft, workflow]);
-  useEffect(() => { setNodePositionOverrides({}); setAddMenuOpen(false); }, [activeTemplate?.id, model.templateName]);
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    const dismiss = (event: PointerEvent) => { if (event.target instanceof Node && addMenuRef.current && !addMenuRef.current.contains(event.target)) setAddMenuOpen(false); };
-    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setAddMenuOpen(false); };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", dismissOnEscape);
-    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", dismissOnEscape); };
-  }, [addMenuOpen]);
-  const selectNode = (id: string) => { onSelected(id); setInspectorOpen(true); setTraceToken(token => token + 1); };
-  const patch = (next: Partial<WorkflowConfigSummary>) => { onDraft(current => ({ ...(current ?? workflow), ...next })); setSaveError(null); };
-  const patchCodex = (next: Partial<WorkflowConfigSummary["codex"]>) => { onDraft(current => { const baseline = current ?? workflow; return { ...baseline, codex: { ...baseline.codex, ...next } }; }); setSaveError(null); };
-  const updateTemplate = (id: string, patchValue: Partial<CanvasTemplateNode>) => { onDraft(current => { const baseline = current ?? workflow; return { ...baseline, canvasNodes: baseline.canvasNodes.map(node => node.id === id ? { ...node, ...patchValue } : node) }; }); setSaveError(null); };
-  const removeTemplate = (id: string) => { onDraft(current => { const baseline = current ?? workflow; return { ...baseline, canvasNodes: baseline.canvasNodes.filter(node => node.id !== id) }; }); setSaveError(null); if (selected === id) selectNode("start"); };
-  const addTemplate = (template: CanvasTemplateNode["template"]) => {
-    const id = template + "-" + Date.now();
-    onDraft(current => { const baseline = current ?? workflow; const index = baseline.canvasNodes.filter(node => node.template === template).length + 1; const defaults = template === "qa" ? { description: "验证验收条件、测试结果与合并前质量。", prompt: "Verify the implemented backlog change against its acceptance criteria. Report concise PASS or FAIL evidence before completion." } : { description: "实现当前工作项，并留下简洁的执行与验证摘要。", prompt: "Implement the assigned backlog item in the current AFK worktree. Follow the repository conventions, run relevant checks, and leave a concise completion summary." }; const next: CanvasTemplateNode = { id, template, label: template === "agent" ? "Agent " + index : "审查 Agent", provider: baseline.agentDefault as CanvasTemplateNode["provider"], x: 0, y: 0, ...defaults }; const canvasNodes = insertCanvasNodeAfter(baseline.canvasNodes, selected, next); return { ...baseline, canvasNodes: layoutCanvasNodes(canvasNodes), templateName: "afk-control-workflow" }; });
-    setSaveError(null); selectNode(id);
-    setAddMenuOpen(false);
-  };
-  const builtinSteps = model.templateName === "afk-control-workflow" ? [] : activeTemplate?.steps ?? [];
-  const graphDiagnostics = normalizeWorkflowSteps(builtinSteps).diagnostics;
-  const builtinLayout = workflowStepLayout(builtinSteps);
-  const rootPositions = builtinSteps.filter(step => !step.dependsOn.length).map(step => builtinLayout.get(step.id)).filter((position): position is WorkflowNodePosition => Boolean(position));
-  const rootY = laidOutCanvasNodes[0]?.y ?? (rootPositions.length ? Math.round(rootPositions.reduce((total, position) => total + position.y, 0) / rootPositions.length) : Math.round((CANVAS_WORLD_HEIGHT - CANVAS_NODE_HEIGHT) / 2));
-  const withPositionOverride = (node: WorkflowCanvasNode): WorkflowCanvasNode => ({ ...node, ...nodePositionOverrides[node.id] });
-  const startNode: WorkflowCanvasNode = withPositionOverride({ id: "start", number: "00", title: "开始", caption: activeTemplate?.name || "选择模板", state: dirty ? "active" : "ready", x: 48, y: rootY });
-  const customNodes: WorkflowCanvasNode[] = laidOutCanvasNodes.map((node, index) => ({ id: node.id, number: node.template === "agent" ? "A" + (index + 1) : "Q" + (index + 1), title: workflowNodeDisplayLabel(node.template, node.label), caption: node.description, state: "ready", x: node.x, y: node.y, template: node.template, custom: node }));
-  const customLanes = model.canvasNodes.length ? [...new Map(laidOutCanvasNodes.map(node => [node.y, { y: node.y - 30, height: CANVAS_NODE_HEIGHT + 30, label: "阶段 " + String(Math.round((node.y - 74) / 154) + 1).padStart(2, "0") }])).values()] : [];
-  const builtinNodes: WorkflowCanvasNode[] = builtinSteps.map((step, index) => { const position = builtinLayout.get(step.id) ?? { x: 220, y: 202 }; const role = step.kind === "system" ? (step.action || "system") : step.role; const condition = step.when ? " · 仅当 " + step.when.step + "=" + step.when.equals : ""; return withPositionOverride({ id: "step-" + step.id, number: String(index + 1).padStart(2, "0"), title: step.id, caption: role + condition, state: "ready", ...position, step }); });
-  const trackGroups = new Map<string, WorkflowCanvasNode[]>();
-  builtinNodes.forEach(node => {
-    const key = node.x + ":" + workflowStepTrack(node.step);
-    trackGroups.set(key, [...(trackGroups.get(key) ?? []), node]);
-  });
-  const builtinTracks: Array<{ id: string; track: WorkflowCanvasTrack; label: string; x: number; y: number; width: number; height: number }> = [];
-  [...trackGroups.values()].sort((left, right) => left[0].x - right[0].x).forEach(group => {
-    const track = workflowStepTrack(group[0].step);
-    const minY = Math.min(...group.map(node => node.y));
-    const maxY = Math.max(...group.map(node => node.y));
-    const band = { id: group[0].id, track, label: workflowTrackLabel(track), x: group[0].x - 14, y: minY - 42, width: CANVAS_NODE_WIDTH + 28, height: maxY - minY + CANVAS_NODE_HEIGHT + 62 };
-    const previous = builtinTracks.find(item => item.track === track && item.y === band.y && item.height === band.height && Math.abs(item.x + item.width + 16 - band.x) < 1);
-    if (previous) previous.width = band.x + band.width - previous.x;
-    else builtinTracks.push(band);
-  });
-  const builtinPhases = [...new Set(builtinNodes.map(node => node.x))].sort((left, right) => left - right).map((x, index) => ({ x, label: "阶段 " + String(index + 1).padStart(2, "0") }));
-  const templateNodes = customNodes.length ? customNodes : builtinNodes;
-  const nodes = [startNode, ...templateNodes];
-  graphNodesRef.current = nodes;
-  const worldWidth = Math.max(CANVAS_WORLD_WIDTH, ...nodes.map(node => node.x + CANVAS_NODE_WIDTH + 22));
-  const worldHeight = Math.max(CANVAS_WORLD_HEIGHT, ...nodes.map(node => node.y + CANVAS_NODE_HEIGHT + 22));
-  const selectedNode = nodes.find(node => node.id === selected) ?? startNode;
-  const fitStage = () => {
-    const stage = stageRef.current;
-    if (stage) setViewport(fitCanvasViewport(graphNodesRef.current, stage.getBoundingClientRect()));
-  };
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage || !nodes.length) return;
-    const frame = window.requestAnimationFrame(fitStage);
-    const observer = new ResizeObserver(fitStage);
-    observer.observe(stage);
-    return () => { window.cancelAnimationFrame(frame); observer.disconnect(); };
-  }, [activeTemplate?.id, inspectorOpen, model.templateName, model.canvasNodes.length]);
-  const byId = (id: string) => nodes.find(node => node.id === id);
-  const edgeElbowX = (from: WorkflowCanvasNode, to: WorkflowCanvasNode) => {
-    const startX = from.x + CANVAS_NODE_WIDTH; const endX = to.x; const gap = endX - startX;
-    const clearance = Math.max(1, Math.min(34, Math.abs(gap) * .5));
-    return Math.round(endX - (gap >= 0 ? clearance : -clearance));
-  };
-  const edgePath = (from: WorkflowCanvasNode, to: WorkflowCanvasNode) => {
-    const startX = from.x + CANVAS_NODE_WIDTH; const startY = from.y + CANVAS_NODE_HEIGHT / 2; const endX = to.x; const endY = to.y + CANVAS_NODE_HEIGHT / 2;
-    if (Math.abs(startY - endY) < 6) return "M" + startX + " " + startY + " H " + endX;
-    const elbowX = edgeElbowX(from, to);
-    return "M" + startX + " " + startY + " H " + elbowX + " V " + endY + " H " + endX;
-  };
-  const edgeLabelPosition = (to: WorkflowCanvasNode) => ({ x: to.x - workflowConditionLabelWidth(to.step?.when) - 13, y: to.y + CANVAS_NODE_HEIGHT / 2 - 9 });
-  const templateEdges: WorkflowCanvasEdge[] = customNodes.length ? customNodes.map((node, index) => ({ from: index === 0 ? startNode : customNodes[index - 1], to: node })) : builtinNodes.flatMap(node => { const dependencies = node.step?.dependsOn ?? []; if (!dependencies.length) return [{ from: startNode, to: node }]; return dependencies.map((id): WorkflowCanvasEdge | null => { const from = byId("step-" + id); return from ? { from, to: node, when: node.step?.when } : null; }).filter((edge): edge is WorkflowCanvasEdge => edge !== null); });
-  const relatedNodeIds = new Set(templateEdges.flatMap(({ from, to }) => from.id === selected || to.id === selected ? [from.id, to.id] : []));
-  const save = async () => { const localError = validateWorkflowDraft(model); if (localError) { setSaveError(localError); return; } setSaving(true); setSaveError(null); try { const saved = await onSave(model); onDraft(saved); } catch (error) { setSaveError(error instanceof Error ? error.message : String(error)); } finally { setSaving(false); } };
-  const zoomAtStageCenter = (delta: number) => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const pointer = { x: rect.width / 2, y: rect.height / 2 };
-    setViewport(current => zoomCanvasViewportAtPoint(current, pointer, Math.round((current.scale + delta) * 100) / 100));
-  };
-  const zoomOut = () => zoomAtStageCenter(-.1);
-  const zoomIn = () => zoomAtStageCenter(.1);
-  const resetViewport = fitStage;
-  const autoLayout = () => {
-    if (model.canvasNodes.length) onDraft(current => { const baseline = current ?? workflow; return { ...baseline, canvasNodes: layoutCanvasNodes(baseline.canvasNodes) }; });
-    setNodePositionOverrides({});
-    window.requestAnimationFrame(fitStage);
-    setTraceToken(token => token + 1);
-    setSaveError(null);
-  };
-  return <section className="workflow-studio-page" aria-label="工作流画布编辑器">
-    {graphDiagnostics.length ? <div className="workflow-graph-warning" role="alert">工作流模板存在 {graphDiagnostics.length} 个结构问题，已隐藏无效连线。</div> : null}
-    {!inspectorOpen && saveError ? <p className="workflow-save-error" role="alert">{saveError}</p> : null}
-    <header className="workflow-studio-topbar"><button className="workflow-back" onClick={onBack} aria-label="返回工作流列表" title="返回工作流列表"><ChevronLeft size={16} /></button><div className="workflow-studio-title"><span>{activeTemplate ? workflowSourceLabel(activeTemplate.source) : "AFK 工作流"}</span><b>{activeTemplate?.name || "未选择模板"}</b><small>{activeTemplate?.description || "选择一个模板或新建自定义工作流。"}</small></div><div className="workflow-studio-actions">{dirty ? <span className="workflow-dirty"><span aria-hidden="true" />未保存</span> : null}<button className="workflow-save" disabled={!dirty || saving} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</button></div></header>
-    <div className={"workflow-studio-shell" + (inspectorOpen ? " has-inspector" : "")}>
-      <section className="workflow-studio-canvas" aria-label="工作流画布">
-        <header><div><b>执行画布</b><small>{templateNodes.length} 个步骤 · 依赖从左向右执行</small></div><div ref={addMenuRef} className="workflow-studio-toolbar"><button className="workflow-toolbar-button" onClick={() => setAddMenuOpen(open => !open)} aria-label="添加工作流步骤" aria-expanded={addMenuOpen} aria-haspopup="menu" title="添加工作流步骤"><Plus size={14} aria-hidden="true" /></button>{addMenuOpen ? <div className="workflow-add-menu" role="menu" aria-label="添加工作流步骤"><button className="workflow-add-option agent" role="menuitem" aria-label="添加 Agent 步骤" onClick={() => addTemplate("agent")}><span className="workflow-add-option-icon"><Bot size={15} aria-hidden="true" /></span><span className="workflow-add-option-copy"><b>Agent 步骤</b><small>执行实现、分析或自动化任务</small></span><ChevronRight size={14} aria-hidden="true" /></button><button className="workflow-add-option qa" role="menuitem" aria-label="添加审查 Agent" onClick={() => addTemplate("qa")}><span className="workflow-add-option-icon"><CircleCheck size={15} aria-hidden="true" /></span><span className="workflow-add-option-copy"><b>审查 Agent</b><small>验证验收条件与交付质量</small></span><ChevronRight size={14} aria-hidden="true" /></button></div> : null}<button className="workflow-toolbar-button" onClick={() => setInspectorOpen(open => !open)} aria-label={inspectorOpen ? "收起配置栏" : "展开配置栏"} title={inspectorOpen ? "收起配置栏" : "展开配置栏"}><Settings2 size={14} aria-hidden="true" /></button></div></header>
-        <div ref={stageRef} className={"workflow-editor-stage" + (draggingNode ? " is-dragging" : "") + (panning ? " is-panning" : "")} onWheel={event => { const target = event.target as Element; if (target.closest(".workflow-canvas-controls") || target.closest(".workflow-studio-inspector") || target.closest(".workflow-inspector-trigger")) return; const rect = stageRef.current?.getBoundingClientRect(); if (!rect) return; event.preventDefault(); const pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top }; setViewport(current => zoomCanvasViewportAtPoint(current, pointer, Math.round((current.scale - event.deltaY * .001) * 100) / 100)); }} onPointerDown={event => { const target = event.target as Element; if (!target.closest(".workflow-editor-node") && !target.closest(".workflow-canvas-controls") && !target.closest(".workflow-studio-inspector") && !target.closest(".workflow-inspector-trigger")) { panStart.current = { x: event.clientX, y: event.clientY, offsetX: viewport.x, offsetY: viewport.y }; setPanning(true); event.currentTarget.setPointerCapture(event.pointerId); } }} onPointerMove={event => { const dragging = nodeDrag.current; if (dragging) { const x = clampCanvasPosition(dragging.left + (event.clientX - dragging.x) / viewport.scale, 22, dragging.custom ? 1400 : worldWidth - CANVAS_NODE_WIDTH - 22); const y = clampCanvasPosition(dragging.top + (event.clientY - dragging.y) / viewport.scale, 22, dragging.custom ? 440 : worldHeight - CANVAS_NODE_HEIGHT - 22); if (dragging.custom) updateTemplate(dragging.id, { x: Math.round(x), y: Math.round(y) }); else setNodePositionOverrides(current => ({ ...current, [dragging.id]: { x, y } })); const rect = stageRef.current?.getBoundingClientRect(); if (rect) { const edge = 54; const panX = event.clientX < rect.left + edge ? Math.ceil((rect.left + edge - event.clientX) / 9) : event.clientX > rect.right - edge ? -Math.ceil((event.clientX - (rect.right - edge)) / 9) : 0; const panY = event.clientY < rect.top + edge ? Math.ceil((rect.top + edge - event.clientY) / 9) : event.clientY > rect.bottom - edge ? -Math.ceil((event.clientY - (rect.bottom - edge)) / 9) : 0; if (panX || panY) setViewport(current => ({ ...current, x: current.x + panX, y: current.y + panY })); } return; } const start = panStart.current; if (!start) return; setViewport(current => ({ ...current, x: start.offsetX + event.clientX - start.x, y: start.offsetY + event.clientY - start.y })); }} onPointerUp={() => { panStart.current = null; nodeDrag.current = null; setDraggingNode(null); setPanning(false); }} onPointerCancel={() => { panStart.current = null; nodeDrag.current = null; setDraggingNode(null); setPanning(false); }}>
-          <div className="workflow-editor-world" style={{ width: worldWidth, height: worldHeight, transform: "translate(" + viewport.x + "px, " + viewport.y + "px) scale(" + viewport.scale + ")" }}>{customLanes.length ? <div className="workflow-canvas-lanes" aria-hidden="true">{customLanes.map(lane => <div key={lane.y} className="workflow-canvas-lane" style={{ top: lane.y, height: lane.height }}><span>{lane.label}</span><small>EXECUTION PATH</small></div>)}</div> : null}{!customNodes.length && builtinNodes.length ? <><div className="workflow-canvas-phases" aria-hidden="true">{builtinPhases.map(phase => <span key={phase.x} style={{ left: phase.x }}>{phase.label}</span>)}</div><div className="workflow-canvas-tracks" aria-hidden="true">{builtinTracks.map(track => <div key={track.id} className={"workflow-canvas-track track-" + track.track} style={{ left: track.x, top: track.y, width: track.width, height: track.height }}><span>{track.label}</span></div>)}</div></> : null}<svg className="workflow-editor-edges" viewBox={"0 0 " + worldWidth + " " + worldHeight} style={{ width: worldWidth, height: worldHeight }} aria-hidden="true"><defs><marker id="workflow-arrow" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto"><path d="M0,0 L0,7 L6,3.5 z" /></marker></defs>{templateEdges.map(({ from, to, when }) => { const path = edgePath(from, to); const linked = selected === from.id || selected === to.id; const condition = when ? when.step + " = " + when.equals : null; const label = condition ? edgeLabelPosition(to) : null; const labelWidth = workflowConditionLabelWidth(when); return <g className={"workflow-edge" + (linked ? " linked" : "") + (condition ? " conditional" : "")} key={from.id + "-" + to.id + "-" + traceToken}><path className="workflow-edge-base" d={path} /><path className="workflow-edge-flow" d={path} />{condition && label ? <g className="workflow-edge-label" transform={"translate(" + label.x + " " + label.y + ")"}><rect x="-7" y="-8" width={labelWidth} height="16" rx="3" /><text x="0" y="3">{condition}</text></g> : null}</g>; })}</svg>{nodes.map(node => <button key={node.id} className={"workflow-editor-node " + node.state + (selected === node.id ? " selected" : "") + (relatedNodeIds.has(node.id) ? " related" : "") + (node.id === "start" ? " origin-node" : "") + (node.template ? " template-" + node.template : "") + (node.custom ? " custom-node" : "") + (node.step ? " track-" + workflowStepTrack(node.step) : "") + (node.step?.kind === "agent" ? " agent-node" : "") + (node.step?.kind === "system" ? " system-node" : "") + (draggingNode === node.id ? " dragging" : "")} style={{ left: node.x, top: node.y }} onPointerDown={event => { event.stopPropagation(); selectNode(node.id); nodeDrag.current = { id: node.id, x: event.clientX, y: event.clientY, left: node.x, top: node.y, custom: Boolean(node.custom) }; setDraggingNode(node.id); event.currentTarget.setPointerCapture(event.pointerId); }} onClick={() => selectNode(node.id)} aria-pressed={selected === node.id}><i>{node.number}</i><span className="workflow-editor-node-copy"><b>{node.title}</b><small>{node.caption}</small></span><span className={"workflow-node-status " + node.state}>{node.step?.kind === "system" ? "System" : node.step || node.custom ? "Agent" : "配置"}<span className="workflow-node-kind" aria-label={node.custom ? "自定义步骤" : node.step?.kind === "system" ? "系统步骤" : node.step ? "执行步骤" : "工作流起点"} /></span></button>)}</div>
-          <div className="workflow-canvas-controls"><button className="workflow-canvas-control" onClick={autoLayout} aria-label="自动整理画布" title="自动整理"><RefreshCw size={13} /></button><div className="workflow-canvas-zoom"><button className="workflow-canvas-control" onClick={zoomOut} aria-label="缩小"><Minus size={13} /></button><span className="workflow-canvas-zoom-label">{Math.round(viewport.scale * 100)}%</span><button className="workflow-canvas-control" onClick={zoomIn} aria-label="放大"><Plus size={13} /></button></div><button className="workflow-canvas-control" onClick={resetViewport} aria-label="重置画布"><Move size={14} /></button></div>
-        </div>
-      </section>
-      {inspectorOpen ? <WorkflowStudioInspector agentProviders={agentProviders} node={selectedNode} workflow={model} loop={loop} runs={workflowRuns} onPatch={patch} onCodexPatch={patchCodex} onTemplatePatch={updateTemplate} onDeleteTemplate={removeTemplate} dirty={dirty} saving={saving} error={saveError} onSave={save} onReset={() => { onDraft(workflow); setSaveError(null); }} onCollapse={() => setInspectorOpen(false)} /> : null}
-    </div>
-  </section>;
-}
-
-export function WorkflowStudioInspector({ agentProviders = [], node, workflow, loop, runs, onPatch, onCodexPatch, onTemplatePatch, onDeleteTemplate, dirty, saving, error, onSave, onReset, onCollapse }: { agentProviders?: string[]; node: WorkflowCanvasNode; workflow: WorkflowConfigSummary; loop: LoopStatus; runs: WorkflowRunSummary[]; onPatch: (patch: Partial<WorkflowConfigSummary>) => void; onCodexPatch: (patch: Partial<WorkflowConfigSummary["codex"]>) => void; onTemplatePatch: (id: string, patch: Partial<CanvasTemplateNode>) => void; onDeleteTemplate: (id: string) => void; dirty: boolean; saving: boolean; error: string | null; onSave: () => Promise<void>; onReset: () => void; onCollapse: () => void }) {
-  const field = (label: string, value: string | number, onChange: (next: string) => void, options?: string[]) => options ? <div className="workflow-field" key={label}><span>{label}</span>{options.length <= 3 ? <SegmentedControl label={label} value={String(value)} options={options.map(option => ({ value: option, label: option || "继承默认 Agent" }))} onChange={onChange} /> : <SelectMenu label={label} value={String(value)} search={{ label: `搜索${label}` }} options={options.map(option => ({ value: option, label: option || "继承默认 Agent" }))} onChange={onChange} />}</div> : <label className="workflow-field" key={label}><span>{label}</span><input value={String(value)} onChange={event => onChange(event.target.value)} /></label>;
-  const numberField = (label: string, value: number, onChange: (next: number) => void) => <label className="workflow-field" key={label}><span>{label}</span><input type="number" min="0" value={value} onChange={event => onChange(Number(event.target.value))} /></label>;
-  const textareaField = (label: string, value: string, onChange: (next: string) => void) => <label className="workflow-field workflow-textarea" key={label}><span>{label}</span><textarea value={value} onChange={event => onChange(event.target.value)} /></label>;
-  const readOnly = (label: string, value: string) => <div className="workflow-readonly" key={label}><span>{label}</span><b title={value}>{value}</b></div>;
-  const template = node.custom;
-  let content: Array<ReturnType<typeof field>>;
-  if (template) content = [field("节点名称", template.label, value => onTemplatePatch(template.id, { label: value })), field("执行 Agent", template.provider || "", value => onTemplatePatch(template.id, { provider: (value || undefined) as CanvasTemplateNode["provider"] }), ["", ...agentProviders]), textareaField("节点说明", template.description, value => onTemplatePatch(template.id, { description: value })), textareaField("执行指令", template.prompt, value => onTemplatePatch(template.id, { prompt: value })), numberField("横向位置", template.x, value => onTemplatePatch(template.id, { x: value })), numberField("纵向位置", template.y, value => onTemplatePatch(template.id, { y: value }))];
-  else if (node.step) content = [readOnly("步骤 ID", node.step.id), readOnly("角色", node.step.role), readOnly("类型", node.step.kind === "agent" ? "Agent" : "系统操作"), readOnly("执行者", node.step.provider || (node.step.kind === "agent" ? workflow.agentDefault : "AFK")), ...(node.step.action ? [readOnly("系统动作", node.step.action)] : []), ...(node.step.when ? [readOnly("执行条件", node.step.when.step + " = " + node.step.when.equals)] : []), <section className="workflow-config-section" aria-label="前置依赖" key="dependencies"><h3>前置依赖 <small>DEPENDS ON</small></h3><div className="workflow-dependency-list">{node.step.dependsOn.length ? node.step.dependsOn.map(dependency => <span className="workflow-dependency-chip" key={dependency}>{dependency}</span>) : <span>无前置步骤</span>}</div><p>{node.step.dependsOn.length > 1 ? "全部依赖完成后执行。" : node.step.dependsOn.length ? "依赖完成后执行。" : "工作流开始后执行此步骤。"}</p></section>];
-  else if (node.id === "start") content = [
-    <section className="workflow-config-section" aria-label="执行环境" key="environment"><h3>执行环境</h3>{field("默认 Agent", workflow.agentDefault, value => onPatch({ agentDefault: value }), agentProviders)}{field("tmux 会话", workflow.tmuxSession, value => onPatch({ tmuxSession: value }))}<div className="workflow-field-row">{field("目标分支", workflow.targetBranch, value => onPatch({ targetBranch: value }))}{field("基准分支", workflow.baseBranch, value => onPatch({ baseBranch: value }))}</div></section>,
-    <section className="workflow-config-section" aria-label="重试与超时" key="limits"><h3>重试与超时</h3>{numberField("最大重试", workflow.maxRetries, value => onPatch({ maxRetries: value }))}<label className="workflow-field"><span>工作流超时（分钟）</span><input type="number" min={1 / 60} max="1440" step="any" value={workflow.hardTimeoutMs / 60_000} onChange={event => onPatch({ hardTimeoutMs: Math.round(Number(event.target.value) * 60_000) })} /></label></section>,
-  ];
-  else if (node.id === "execute") content = [field("默认 Agent", workflow.agentDefault, value => onPatch({ agentDefault: value }), agentProviders), field("Codex 传输", workflow.codex.transport, value => onCodexPatch({ transport: value }), ["auto", "exec", "app-server"]), field("Codex 鉴权", workflow.codex.auth, value => onCodexPatch({ auth: value }), ["auto", "chatgpt", "api"]), field("模型提供方", workflow.codex.provider, value => onCodexPatch({ provider: value })), field("Profile", workflow.codex.profile || "", value => onCodexPatch({ profile: value || undefined })), field("App Server", workflow.codex.endpoint || "", value => onCodexPatch({ endpoint: value || undefined })), field("Token 环境变量", workflow.codex.authTokenEnv || "", value => onCodexPatch({ authTokenEnv: value || undefined })), numberField("Codex 启动超时（ms）", workflow.codex.startupTimeoutMs, value => onCodexPatch({ startupTimeoutMs: value }))];
-  else if (node.id === "guardrails") content = [numberField("工作流超时（ms）", workflow.hardTimeoutMs, value => onPatch({ hardTimeoutMs: value })), numberField("完成等待（ms）", workflow.completionTimeoutMs, value => onPatch({ completionTimeoutMs: value })), numberField("最大重试", workflow.maxRetries, value => onPatch({ maxRetries: value })), numberField("单次执行 Token 阈值", workflow.contextThreshold, value => onPatch({ contextThreshold: value })), numberField("最大交接次数", workflow.maxHandoffs, value => onPatch({ maxHandoffs: value }))];
-  else if (node.id === "loop") content = [readOnly("状态", loop.state === "running" ? "运行中" : "未运行"), readOnly("进程", loop.pid ? String(loop.pid) : "—"), readOnly("执行中", loop.execution.active ? loop.execution.ids.join(" · ") : "无活动任务")];
-  else if (node.id === "prepare") content = [readOnly("Sandbox", "local（AFK 默认）"), readOnly("执行模式", "interactive（AFK 默认）"), readOnly("目标分支", workflow.targetBranch), readOnly("基准分支", workflow.baseBranch)];
-  else content = [readOnly("完成总数", String(loop.totals.completed)), readOnly("失败总数", String(loop.totals.failed)), readOnly("执行中", String(loop.execution.active)), readOnly("最近结果", runs[0] ? workflowStatusLabel(runs[0].status) : "暂无")];
-  const editable = Boolean(template) || node.id === "start";
-  return <aside className="workflow-studio-inspector" aria-label={node.title + " 配置"}><header><span>{node.number}</span><div><small>{template ? "自定义可执行节点" : editable ? "工作流配置" : node.step ? "模板步骤" : "运行时状态"}</small><b>{node.title}</b></div><button className="workflow-inspector-collapse" onClick={onCollapse} aria-label="收起配置"><ChevronRight size={15} /></button></header><p>{node.caption}</p><div className="workflow-inspector-fields">{content}</div>{error ? <p className="workflow-save-error" role="alert">{error}</p> : null}{editable ? <footer>{template ? <button className="workflow-reset destructive" disabled={saving} onClick={() => onDeleteTemplate(template.id)}>移除节点</button> : <button className="workflow-reset" disabled={!dirty || saving} onClick={onReset}>还原</button>}<small>{template ? "节点信息会写入项目级 AFK 模板，并在下次工作流执行时生效。" : "保存会原子写入 .afk/config.yml；无关配置项会保留。"}</small></footer> : <footer><small>{node.step ? "这是 AFK 模板的只读步骤摘要。新增自定义 Agent 或审查 Agent 会创建项目级可编辑模板。" : "该节点代表 AFK 的运行时状态。请选择可编辑节点以修改配置。"}</small></footer>}</aside>;
 }
 
 function ConfigItem({ label, value }: { label: string; value: string }) {

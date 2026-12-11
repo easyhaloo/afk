@@ -47,9 +47,12 @@ before touching `apps/desktop/`.
   there, push it, and open a pull request against the integration line. The
   integration line's working tree stays clean — check `git status --porcelain`
   is empty before handing the work over.
-- **The merge is a person's decision.** AFK publishes the change request and
-  stops there. An agent never merges a pull request or a merge request on a
-  human's behalf.
+- **The merge is a person's decision.** Merging into a repository's integration
+  line is always a human decision — an agent never merges into the
+  integration line on a human's behalf. Merging slices into a PRD baseline
+  branch (`prd/<n>`) remains human-controlled by default, and may only be
+  automated by the AFK Runtime within an explicitly authorized PRD scope once
+  implemented per [ADR-0045](docs/adr/0045-prd-authorization-and-baseline-auto-merge.md).
 - **A PRD accumulates on its own baseline branch.** A slice of a PRD is written
   on `prd/<prd issue number>` and merges into it; the baseline branch merges
   into the repository's integration line once the whole PRD is done. A slice

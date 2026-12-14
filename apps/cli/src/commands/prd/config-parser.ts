@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import type { PrdLocalE2eConfig, StagingEnvironmentConfig } from '@afk/runtime/execution';
+import { extname } from 'node:path';
+import { loadPrdProjectConfig, type PrdLocalE2eConfig, type StagingEnvironmentConfig } from '@afk/runtime/execution';
 
 interface RawLocalE2eConfig {
   isolate?: unknown;
@@ -312,8 +313,34 @@ function parseStagingRecipe(rawRecipe: unknown, index: number): StagingEnvironme
   };
 }
 
-/** Load and validate a `StagingEnvironmentConfig` JSON file. */
+async function loadProjectSection(
+  configPath: string | undefined,
+  mode: 'local',
+): Promise<PrdLocalE2eConfig | undefined>;
+async function loadProjectSection(
+  configPath: string | undefined,
+  mode: 'staging',
+): Promise<StagingEnvironmentConfig | undefined>;
+async function loadProjectSection(configPath: string | undefined, mode: 'local' | 'staging') {
+  const project = await loadPrdProjectConfig(configPath
+    ? { configPath }
+    : { workspaceRoot: process.cwd() });
+  return mode === 'local' ? project?.local : project?.staging;
+}
+
+/** Load and validate a `StagingEnvironmentConfig` JSON or project config file. */
 export async function readStagingE2eConfigFile(configPath: string): Promise<StagingEnvironmentConfig> {
+  const isJson = extname(configPath).toLowerCase() === '.json';
+  try {
+    const projectConfig = await loadProjectSection(configPath, 'staging');
+    if (projectConfig) return projectConfig;
+    if (!isJson) {
+      throw new Error(`PRD config '${configPath}' does not define a staging E2E configuration`);
+    }
+  } catch (error) {
+    if (!isJson) throw error;
+  }
+
   const raw = await readJsonObjectFile(configPath, 'staging E2E config file');
   const environmentName = requireNonEmptyString(raw.environmentName, 'Staging E2E config environmentName');
 
@@ -352,11 +379,37 @@ export async function readStagingE2eConfigFile(configPath: string): Promise<Stag
   };
 }
 
-/** Merge `--config` file values with explicit CLI flag overrides for local E2E verification. */
+/** Load staging settings from an explicit file or an auto-discovered project config. */
+export async function resolveStagingE2eConfig(configPath?: string): Promise<StagingEnvironmentConfig> {
+  if (configPath) return readStagingE2eConfigFile(configPath);
+  const config = await loadProjectSection(undefined, 'staging');
+  if (!config) {
+    throw new Error('Staging E2E requires --config <path> or a staging section in .afk/prd.yml, .afk/prd.yaml, or .afk/prd.json');
+  }
+  return config;
+}
+
+/** Merge config-file or auto-discovered project values with explicit CLI flag overrides. */
 export async function resolveLocalE2eConfig(options: VerifyCommandOptions): Promise<PrdLocalE2eConfig> {
-  const fileConfig: Partial<PrdLocalE2eConfig> = options.config
-    ? await readLocalE2eConfigFile(options.config)
-    : {};
+  let fileConfig: Partial<PrdLocalE2eConfig>;
+  if (options.config) {
+    const isJson = extname(options.config).toLowerCase() === '.json';
+    try {
+      const projectConfig = await loadProjectSection(options.config, 'local');
+      if (projectConfig) {
+        fileConfig = projectConfig;
+      } else if (!isJson) {
+        throw new Error(`PRD config '${options.config}' does not define a local E2E configuration`);
+      } else {
+        fileConfig = await readLocalE2eConfigFile(options.config);
+      }
+    } catch (error) {
+      if (!isJson) throw error;
+      fileConfig = await readLocalE2eConfigFile(options.config);
+    }
+  } else {
+    fileConfig = (await loadProjectSection(undefined, 'local')) ?? {};
+  }
 
   const isolate: boolean | undefined = options.isolate !== undefined
     ? Boolean(options.isolate)

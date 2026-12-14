@@ -114,7 +114,7 @@ export function registerUpdateCommand(program: Command): void {
         return;
       }
       if (options.check) {
-        console.log(`AFK ${latest.version} is available (installed: ${installed}). Run ` + '`afk update`' + ' to install it.');
+        console.log(`AFK ${latest.version} is available (installed: ${installed}). Run ` + '`afk system update`' + ' to install it.');
         return;
       }
       await installVersion(latest.version);

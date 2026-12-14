@@ -71,7 +71,7 @@ export function registerDebugCommands(program: Command): void {
 
   function requireState(state: DebugState): void {
     if (!state.phase) {
-      handleCommandError(new Error('no debug session found. Run "afk debug reproduce <cmd>" first.'));
+      handleCommandError(new Error('no debug session found. Run "afk dev debug reproduce <cmd>" first.'));
     }
   }
 
@@ -88,7 +88,7 @@ export function registerDebugCommands(program: Command): void {
     .action(async (cmdParts: string[]) => {
       const cmd = cmdParts.join(' ');
       if (!cmd) {
-        console.error('Usage: afk debug reproduce <command>');
+        console.error('Usage: afk dev debug reproduce <command>');
         process.exit(1);
       }
 
@@ -203,7 +203,7 @@ export function registerDebugCommands(program: Command): void {
 
       success(`Fix proposed: ${fix}`);
       console.log('\nAfter applying the fix, run:');
-      console.log(`  afk debug verify "${state.original_command}"`);
+      console.log(`  afk dev debug verify "${state.original_command}"`);
     });
 
   // ── verify ────────────────────────────────────────────────────────────────
@@ -242,7 +242,7 @@ export function registerDebugCommands(program: Command): void {
         fail(`STILL FAILING — exit ${exitcode}`);
         console.log('Output:');
         console.log(output.slice(-30 * 80));
-        console.log('\n→ Loop back: afk debug hypothesize');
+        console.log('\n→ Loop back: afk dev debug hypothesize');
       }
     });
 
@@ -255,7 +255,7 @@ export function registerDebugCommands(program: Command): void {
       const state = await loadState();
 
       if (!state.phase) {
-        warning('No active debug session. Run "afk debug reproduce <cmd>" to start.');
+        warning('No active debug session. Run "afk dev debug reproduce <cmd>" to start.');
         return;
       }
 

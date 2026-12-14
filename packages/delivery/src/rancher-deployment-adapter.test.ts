@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DeploymentRecipe } from '../../domain/environment/deployment.js';
+import type { DeploymentRecipe } from './deployment.js';
 import { RancherDeploymentProvider } from './rancher-deployment-adapter.js';
 
 function jsonResponse(body: unknown, status = 200): Response {

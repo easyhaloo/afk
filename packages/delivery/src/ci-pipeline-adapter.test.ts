@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DeploymentRecipe } from '../../domain/environment/deployment.js';
+import type { DeploymentRecipe } from './deployment.js';
 import {
   CiPipelineBuildProvider,
   CiPipelineDeploymentProvider,
@@ -161,6 +161,43 @@ describe('CiPipelineBuildProvider', () => {
         },
       ],
     });
+  });
+
+  it('infers platform and self-hosted GitLab host from canonical project arguments', async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/pipeline')) {
+        return jsonResponse({ id: 501 }, 201);
+      }
+      if (url.endsWith('/pipelines/501')) {
+        return jsonResponse({ id: 501, status: 'running' });
+      }
+      if (url.endsWith('/dispatches')) {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const provider = new CiPipelineBuildProvider({ token: 'tok', fetchFn: fetchMock });
+    const { buildId: gitlabBuildId } = await provider.build({
+      project: 'gitlab:git.corp.example/group/service',
+      ref: 'main',
+      sha: 'abc123',
+    });
+    expect(requestedUrls[0]).toBe('https://git.corp.example/api/v4/projects/group%2Fservice/pipeline');
+
+    const freshProvider = new CiPipelineBuildProvider({ token: 'tok', fetchFn: fetchMock });
+    expect(await freshProvider.status(gitlabBuildId)).toEqual({ state: 'running' });
+    expect(requestedUrls[1]).toBe('https://git.corp.example/api/v4/projects/group%2Fservice/pipelines/501');
+
+    await provider.build({
+      project: 'github:acme/web',
+      ref: 'main',
+      sha: 'def456',
+    });
+    expect(requestedUrls[2]).toBe('https://api.github.com/repos/acme/web/actions/workflows/build.yml/dispatches');
   });
 
   it('classifies GitLab script failures as work and infra/HTTP errors as environment', async () => {

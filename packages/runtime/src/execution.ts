@@ -91,6 +91,17 @@ export {
   type PrdStagingE2eStatus,
 } from './application/workflows/prd-staging-e2e.js';
 export {
+  runPrdLifecycle,
+  type PrdRunDependencies,
+  type PrdRunNotificationMessage,
+  type PrdRunOptions,
+  type PrdRunOutcome,
+  type PrdRunPhase,
+  type PrdRunPhaseEvent,
+  type PrdRunResult,
+  type PrdRunStepRecord,
+} from './application/workflows/prd-run.js';
+export {
   detectEnvironmentInterference,
   parseBuildArtifactsFromFileContent,
   type BuildArtifact,
@@ -148,6 +159,11 @@ export {
   type PrdEntryCheckReport,
   type EvaluatePrdEntryContractInput,
 } from './domain/backlog/prd-entry-contract.js';
+export {
+  loadPrdProjectConfig,
+  parsePrdProjectConfig,
+  type PrdProjectConfig,
+} from './domain/backlog/prd-config.js';
 export { assessScheduleScope, computeScheduleScope, type ScheduleScope, type ScheduleScopeAssessment } from './domain/backlog/schedule-scope.js';
 export { inspectWorkspaceDisk, type WorkspaceDiskReport } from './application/workflows/workspace-disk.js';
 export { ExperienceStore, type ExperienceRecord, type ExperienceStatus, type RecordFailureInput, type ExperienceVerification, type ExperienceExchange, type ExperienceMetrics, type ExperienceAdoptionContext, type ExperienceAdoptionReceipt, type ExperienceAdoptionResult, type ExperienceOutcomeEvent, type ExperienceOutcomeReceipt } from './application/learning/experience-store.js';

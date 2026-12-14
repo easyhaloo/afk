@@ -343,17 +343,16 @@ jobs:
 
       - name: Test
         id: tests
-        run: pnpm test
-
-      - name: Collect source coverage (serial, after existing tests)
-        id: coverage
-        if: success() || (failure() && steps.tests.outcome == 'failure')
-        run: pnpm test:coverage
+        run: |
+          node --test scripts/learning-benefit-report.test.mjs scripts/coverage-report.test.mjs scripts/check-skill-commands.test.mjs
+          pnpm --filter @afk/delivery --filter @afk/learning test
+          node scripts/coverage-report.mjs --run
         env:
           COVERAGE_BASELINE: scripts/coverage-baseline.json
+          COVERAGE_MAX_WORKERS: '2'
 
       - name: Upload source coverage reports
-        if: always() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure')
+        if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: source-coverage

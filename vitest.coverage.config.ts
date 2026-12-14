@@ -16,6 +16,10 @@ const alias = packages.flatMap(name => {
   }));
 });
 
+const coverageMaxWorkers = process.env.COVERAGE_MAX_WORKERS
+  ? Number(process.env.COVERAGE_MAX_WORKERS)
+  : undefined;
+
 export default defineConfig({
   esbuild: { target: 'node22' },
   resolve: { alias },
@@ -27,9 +31,10 @@ export default defineConfig({
     exclude: ['**/node_modules/**', 'tests/pty/**'],
     testTimeout: 60000,
     pool: 'forks',
-    fileParallelism: false,
-    maxWorkers: 1,
-    minWorkers: 1,
+    fileParallelism: true,
+    ...(coverageMaxWorkers && Number.isFinite(coverageMaxWorkers) && coverageMaxWorkers > 0
+      ? { minWorkers: 1, maxWorkers: coverageMaxWorkers }
+      : {}),
     coverage: {
       provider: 'v8',
       all: true,
@@ -38,7 +43,7 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       clean: true,
       reportOnFailure: true,
-      processingConcurrency: 2,
+      processingConcurrency: 4,
       reporter: ['text-summary', 'json-summary', 'lcovonly', 'html'],
     },
   },

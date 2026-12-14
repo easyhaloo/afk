@@ -42,6 +42,10 @@ import {
   type EnvironmentLeaseAcquireResult,
   type EnvironmentLeaseHandle,
 } from '../../infrastructure/environment/environment-lease.js';
+import {
+  createDefaultBuildProviders,
+  createDefaultDeploymentProviders,
+} from '../../infrastructure/environment/provider-factory.js';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/inventory.js';
 import { createGlobalWorkItemCatalogs } from '../../infrastructure/provider/tracker-provider-factory.js';
@@ -510,11 +514,13 @@ async function resolveConfiguredProviders(
 }> {
   const buildProviders = new Map<string, BuildProviderPort>();
   const deploymentProviders = new Map<string, DeploymentProviderPort>();
+  const buildLookup = deps.buildProviders ?? createDefaultBuildProviders();
+  const deploymentLookup = deps.deploymentProviders ?? createDefaultDeploymentProviders();
 
   for (const recipe of recipes) {
     const deployName = recipe.deployment.provider.trim();
     if (!deploymentProviders.has(deployName)) {
-      const provider = await lookupProvider(deps.deploymentProviders, deployName);
+      const provider = await lookupProvider(deploymentLookup, deployName);
       if (!provider) {
         throw new Error(
           `PRD ${canonicalId} staging E2E missing deployment provider '${deployName}' for project '${recipe.project}'`,
@@ -526,7 +532,7 @@ async function resolveConfiguredProviders(
     if (recipe.mode === 'build-then-deploy') {
       const buildName = recipe.build!.provider.trim();
       if (!buildProviders.has(buildName)) {
-        const provider = await lookupProvider(deps.buildProviders, buildName);
+        const provider = await lookupProvider(buildLookup, buildName);
         if (!provider) {
           throw new Error(
             `PRD ${canonicalId} staging E2E missing build provider '${buildName}' for project '${recipe.project}'`,

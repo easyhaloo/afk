@@ -51,6 +51,7 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 
 | Skill | Trigger | 说明 |
 |---|---|---|
+| [afk-cli](../../skills/afk-cli/) | `/afk-cli` | 使用 AFK CLI v2 执行单任务、PRD 闭环、Backlog 管理、观测与诊断 |
 | [afk-hand-off](../../skills/afk-hand-off/) | `/afk-hand-off` | 记录进度、决策、阻塞与下一步 |
 | [session-time-analysis](../../skills/session-time-analysis/) | `/session-time-analysis` | 分析会话耗时分布与瓶颈 |
 

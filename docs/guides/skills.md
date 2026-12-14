@@ -47,6 +47,7 @@ These categories help users discover skills by goal. They do not define a mandat
 ### Orchestration & Session Continuity
 | Skill | Trigger | Description |
 |---|---|---|
+| [afk-cli](../../skills/afk-cli/) | `/afk-cli` | Operate AFK CLI v2 for issues, PRDs, backlog, observation, and diagnostics |
 | [afk-hand-off](../../skills/afk-hand-off/) | `/afk-hand-off` | Preserve progress, decisions, blockers, and next steps |
 | [session-time-analysis](../../skills/session-time-analysis/) | `/session-time-analysis` | Analyze session time distribution and bottlenecks |
 

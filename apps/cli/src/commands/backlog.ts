@@ -69,6 +69,7 @@ import { applyExecutionBaseBranch } from '@afk/runtime/domain/backlog/index';
 import { planDescriptionRevision, expectedManagedSections, type DescriptionRevisionPlan } from '@afk/runtime/domain/backlog/revision';
 import { parsePrdBaselineBranch, prdBaselineBranchName, prdIssueNumber } from '@afk/runtime/domain/backlog/prd-baseline';
 import { parseExecutionPlan } from '@afk/runtime/domain/backlog/execution-plan';
+import { triageBacklogHealth } from '@afk/runtime/execution';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
 import { logger } from '@afk/runtime/infrastructure/io/index';
 import { handleCommandError, success, warning, detail } from '../output.js';
@@ -180,6 +181,77 @@ function printItem(item: Awaited<ReturnType<typeof showBacklog>>): void {
 }
 
 export type JsonMode = { json?: boolean };
+
+type BacklogTriageReport = Awaited<ReturnType<typeof triageBacklogHealth>>;
+
+/** Options for the backlog health triage command. */
+export interface BacklogTriageOptions extends JsonMode {
+  /** Age threshold in days for stale blocked or in-progress items. */
+  staleDays?: number;
+  /** Optional canonical project key filter. */
+  project?: string;
+  /** Send notification when triage findings exist. */
+  notify?: boolean;
+}
+
+function renderBacklogTriageReport(report: BacklogTriageReport): void {
+  if (report.findingCount === 0) {
+    success(report.summary || `Backlog triage clean (${report.scannedItems} item(s) scanned)`);
+  } else {
+    warning(report.summary || `Backlog triage found ${report.findingCount} issue(s)`);
+  }
+  detail(
+    `Scanned: ${report.scannedItems}; findings: ${report.findingCount} `
+    + `(conflicting labels: ${report.conflictingLabelCount}, `
+    + `stale blocked: ${report.staleBlockedCount}, `
+    + `stale in-progress: ${report.staleInProgressCount})`,
+  );
+  detail(`Notification sent: ${report.notificationSent ? 'yes' : 'no'}`);
+  for (const finding of report.findings) {
+    const stateSuffix = finding.state ? ` [${finding.state}]` : '';
+    const ageSuffix = finding.ageDays !== undefined ? ` (${finding.ageDays}d)` : '';
+    warning(`${finding.workItemId}${stateSuffix}${ageSuffix} [${finding.category}] ${finding.title}`);
+    detail(`project: ${finding.projectKey}`);
+    detail(`details: ${finding.details}`);
+    detail(`action: ${finding.recommendedAction}`);
+  }
+}
+
+/**
+ * Inspect credential-accessible backlog items for conflicting labels and stale
+ * blocked/in-progress states, and optionally dispatch a triage notification.
+ */
+export async function runBacklogTriage(
+  options: BacklogTriageOptions = {},
+  triage: typeof triageBacklogHealth = triageBacklogHealth,
+): Promise<void> {
+  const kind = 'backlog.triage';
+  try {
+    if (options.staleDays !== undefined && (!Number.isFinite(options.staleDays) || options.staleDays <= 0)) {
+      throw new Error('--stale-days must be a positive number');
+    }
+    const project = options.project !== undefined ? options.project.trim() : undefined;
+    if (options.project !== undefined && !project) {
+      throw new Error('--project must be a non-empty string');
+    }
+    const report = await triage({
+      ...(options.staleDays !== undefined ? { staleDays: options.staleDays } : {}),
+      ...(project !== undefined ? { project } : {}),
+      ...(options.notify ? { notify: true } : {}),
+    });
+    if (options.json) {
+      emitSuccess<BacklogTriageReport>(kind, report);
+      return;
+    }
+    renderBacklogTriageReport(report);
+  } catch (error) {
+    if (options.json) {
+      emitFailure(kind, classifyError(error), (error as Error).message);
+      return;
+    }
+    throw error;
+  }
+}
 
 /**
  * Teach the local tracker index what an inventory found.
@@ -1970,6 +2042,26 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
     });
 
   configureBacklogJsonErrors(backlog.commands.find(command => command.name() === 'revise')!, 'backlog.revise', argv);
+
+  backlog.command('triage')
+    .description('Triage backlog health for conflicting labels and stale blocked/in-progress items')
+    .option('--stale-days <days>', 'Age threshold in days for stale blocked/in-progress items', Number)
+    .option('--project <project>', 'Filter triage to a canonical project')
+    .option('--notify', 'Send notification when triage findings exist')
+    .option('--json', 'Emit JSON report')
+    .action(async options => {
+      try {
+        await runBacklogTriage(options);
+      } catch (error) {
+        if (options.json) {
+          emitFailure('backlog.triage', classifyError(error), (error as Error).message);
+          return;
+        }
+        handleCommandError(error);
+      }
+    });
+
+  configureBacklogJsonErrors(backlog.commands.find(command => command.name() === 'triage')!, 'backlog.triage', argv);
 
   backlog.action(() => backlog.outputHelp());
 }

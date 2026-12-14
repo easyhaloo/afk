@@ -28,6 +28,7 @@ export { scheduleWorkItems, scheduleWaitReason, describeScheduleWaitReason, inve
   type ScheduleStatus, type ScheduleWaitContext, type ScheduleWaitReason, type ScheduleWaitingItem, type ScheduleInventory, type ScheduleScopeReport } from './application/runners/scheduler.js';
 export { checkPrdEntryContract, type PrdCheckOptions, type PrdCheckDependencies } from './application/workflows/prd-check.js';
 export {
+  closePrdDelivery,
   convergePrdBaseline,
   getPrdStatus,
   publishPrdIntegrationRequests,
@@ -37,6 +38,10 @@ export {
   type PrdBaselineSyncInput,
   type PrdBaselineSyncPort,
   type PrdBaselineSyncResult,
+  type PrdCloseDeliveryOptions,
+  type PrdCloseDeliveryResult,
+  type PrdCloseDependencies,
+  type PrdCloseIssuePort,
   type PrdConvergeBaselineOptions,
   type PrdConvergeBaselineResult,
   type PrdConvergeDependencies,
@@ -48,10 +53,13 @@ export {
   type PrdPublishIntegrationRequestsResult,
   type PrdReconcileDeliveryOptions,
   type PrdReconcileDeliveryResult,
+  type PrdRetroTriggerInput,
+  type PrdRetroTriggerResult,
   type PrdStatusOptions,
   type PrdStatusReport,
   type PrdStatusSliceCounts,
   type PrdTransitionBacklogPort,
+  type PrdTriggerRetroPort,
 } from './application/workflows/prd-converge.js';
 export {
   runPrdLocalE2e,
@@ -68,6 +76,52 @@ export {
   type PrdLocalE2eStartServiceInput,
   type PrdLocalE2eStartServicePort,
 } from './application/workflows/prd-local-e2e.js';
+export {
+  runPrdStagingE2e,
+  type PrdStagingE2eBuildProviderLookup,
+  type PrdStagingE2eCreateReworkSlicePort,
+  type PrdStagingE2eDependencies,
+  type PrdStagingE2eDeploymentProviderLookup,
+  type PrdStagingE2eLeaseManagerPort,
+  type PrdStagingE2eOptions,
+  type PrdStagingE2eResult,
+  type PrdStagingE2eReworkSliceInput,
+  type PrdStagingE2eRunVerificationInput,
+  type PrdStagingE2eRunVerificationPort,
+  type PrdStagingE2eStatus,
+} from './application/workflows/prd-staging-e2e.js';
+export {
+  detectEnvironmentInterference,
+  parseBuildArtifactsFromFileContent,
+  type BuildArtifact,
+  type BuildProviderPort,
+  type BuildStartInput,
+  type BuildStatusResult,
+  type DeploymentBuildConfig,
+  type DeploymentPipelineVar,
+  type DeploymentProviderPort,
+  type DeploymentRecipe,
+  type DeploymentRollbackInput,
+  type DeploymentRollbackResult,
+  type DeploymentSnapshotInput,
+  type DeploymentStartInput,
+  type DeploymentStatusResult,
+  type DeploymentTargetConfig,
+  type EnvironmentInterferenceDiff,
+  type EnvironmentInterferenceResult,
+  type EnvironmentVersionSnapshot,
+  type StagingEnvironmentConfig,
+} from './domain/environment/deployment.js';
+export {
+  EnvironmentLeaseManager,
+  type EnvironmentLeaseAcquireInput,
+  type EnvironmentLeaseAcquireResult,
+  type EnvironmentLeaseHandle,
+  type EnvironmentLeaseManagerOptions,
+  type EnvironmentLeaseReleaseInput,
+  type EnvironmentLeaseReleaseResult,
+  type EnvironmentLeaseStatus,
+} from './infrastructure/environment/environment-lease.js';
 export {
   PRD_LIFECYCLE_STATES,
   buildE2eReworkSliceDraft,
@@ -127,3 +181,20 @@ export { KnowledgeContextProvider, knowledgeConfigurationSchema, prepareConfigur
   reconcileConfiguredKnowledge, type KnowledgeConfiguration, type KnowledgeRuntimeOptions } from './application/learning/knowledge-runtime.js';
 export { reclaimWorkspaces, type ReclaimWorkspacesOptions, type WorkspaceReclamationReport } from './application/workflows/workspace-gc.js';
 export { loadReclamationConfig, type ReclamationConfig } from './infrastructure/config/manager.js';
+export {
+  DEFAULT_STALE_DAYS,
+  evaluateBacklogTriage,
+  type BacklogTriageAction,
+  type BacklogTriageCategory,
+  type BacklogTriageEvaluationOptions,
+  type BacklogTriageFinding,
+  type BacklogTriageInputItem,
+  type BacklogTriageReport,
+} from './domain/backlog/triage.js';
+export {
+  triageBacklogHealth,
+  type BacklogTriageDependencies,
+  type BacklogTriageNotificationMessage,
+  type BacklogTriageOptions,
+  type BacklogTriageRunResult,
+} from './application/workflows/backlog-triage.js';

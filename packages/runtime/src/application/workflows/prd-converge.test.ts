@@ -18,6 +18,7 @@ import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import type { GlobalWorkItem } from '../../domain/work-item/types.js';
 import * as executionExports from '../../execution.js';
 import {
+  closePrdDelivery,
   convergePrdBaseline,
   getPrdStatus,
   publishPrdIntegrationRequests,
@@ -805,8 +806,169 @@ describe('reconcilePrdDelivery', () => {
     expect(executionExports.convergePrdBaseline).toBe(convergePrdBaseline);
     expect(executionExports.publishPrdIntegrationRequests).toBe(publishPrdIntegrationRequests);
     expect(executionExports.reconcilePrdDelivery).toBe(reconcilePrdDelivery);
+    expect(executionExports.closePrdDelivery).toBe(closePrdDelivery);
     expect(executionExports.PRD_LIFECYCLE_STATES).toContain('delivered');
     expect(typeof executionExports.parsePrdLifecycleRecord).toBe('function');
     expect(typeof executionExports.evaluatePrdConvergence).toBe('function');
+  });
+});
+
+describe('closePrdDelivery', () => {
+  const requests: PrdIntegrationRequestRecord[] = [
+    {
+      projectKey: 'github:acme/api',
+      changeId: '301',
+      url: 'https://github.com/acme/api/pull/301',
+      sourceBranch: 'prd/27',
+      targetBranch: 'main',
+      state: 'open',
+    },
+    {
+      projectKey: 'github:acme/web',
+      changeId: '302',
+      url: 'https://github.com/acme/web/pull/302',
+      sourceBranch: 'prd/27',
+      targetBranch: 'main',
+      state: 'open',
+    },
+  ];
+
+  it('skips closing the PRD issue and triggering retro while integration requests are pending', async () => {
+    const lifecycle = makeLifecycleRecord({
+      state: 'awaiting_merge',
+      integrationRequests: requests,
+    });
+    const prd = makeAuthorizedPrd(upsertPrdLifecycleBlock(BASE_PRD_BODY, lifecycle));
+    const apiSlice = makeSlice('github:acme/api#28', prd.id, { frs: ['FR-001'] }, { state: 'integrated' });
+    const webSlice = makeSlice('github:acme/web#29', prd.id, { frs: ['FR-002'] }, { state: 'integrated' });
+
+    const closePrdIssue = vi.fn(async () => undefined);
+    const triggerRetro = vi.fn(async () => ({ triggered: true, summary: 'captured' }));
+    const transitionBacklog = vi.fn(async () => undefined);
+    const applyDescription = vi.fn(async () => undefined);
+
+    const result = await closePrdDelivery(
+      { prdId: PRD_ID, triggerRetro: true },
+      {
+        inventory: async () => ({ items: [prd, apiSlice, webSlice], diagnostics: [] }),
+        getChangeRequestState: async req => (req.projectKey === 'github:acme/api' ? 'merged' : 'open'),
+        transitionBacklog,
+        applyDescription,
+        closePrdIssue,
+        triggerRetro,
+      },
+    );
+
+    expect(result).toEqual({
+      prdId: PRD_ID,
+      delivered: false,
+      closed: false,
+      retroTriggered: false,
+      state: 'awaiting_merge',
+      transitionedSliceIds: [],
+      pendingProjects: ['github:acme/web'],
+    });
+    expect(closePrdIssue).not.toHaveBeenCalled();
+    expect(triggerRetro).not.toHaveBeenCalled();
+    expect(transitionBacklog).not.toHaveBeenCalled();
+  });
+
+  it('closes the PRD issue and triggers retro hook once all integration requests are merged', async () => {
+    const lifecycle = makeLifecycleRecord({
+      state: 'awaiting_merge',
+      integrationRequests: requests,
+    });
+    const prd = makeAuthorizedPrd(upsertPrdLifecycleBlock(BASE_PRD_BODY, lifecycle));
+    const apiSlice = makeSlice('github:acme/api#28', prd.id, { frs: ['FR-001'] }, { state: 'integrated' });
+    const webSlice = makeSlice('github:acme/web#29', prd.id, { frs: ['FR-002'] }, { state: 'integrated' });
+
+    const closePrdIssue = vi.fn(async () => undefined);
+    const triggerRetro = vi.fn(async () => ({
+      triggered: true,
+      summary: 'Retrospective distilled 2 lessons',
+    }));
+    const transitionBacklog = vi.fn(async () => undefined);
+    const applyDescription = vi.fn(async () => undefined);
+
+    const result = await closePrdDelivery(
+      { prdId: PRD_ID, triggerRetro: true },
+      {
+        inventory: async () => ({ items: [prd, apiSlice, webSlice], diagnostics: [] }),
+        getChangeRequestState: async () => 'merged',
+        transitionBacklog,
+        applyDescription,
+        closePrdIssue,
+        triggerRetro,
+        now: () => new Date('2026-12-10T16:00:00.000Z'),
+      },
+    );
+
+    expect(result).toEqual({
+      prdId: PRD_ID,
+      delivered: true,
+      closed: true,
+      retroTriggered: true,
+      state: 'delivered',
+      transitionedSliceIds: [apiSlice.id, webSlice.id],
+      pendingProjects: [],
+      retroSummary: 'Retrospective distilled 2 lessons',
+    });
+    expect(closePrdIssue).toHaveBeenCalledTimes(1);
+    expect(closePrdIssue).toHaveBeenCalledWith(PRD_ID, expect.stringContaining(apiSlice.id));
+    expect(triggerRetro).toHaveBeenCalledTimes(1);
+    expect(triggerRetro).toHaveBeenCalledWith({
+      prdId: PRD_ID,
+      transitionedSliceIds: [apiSlice.id, webSlice.id],
+    });
+  });
+
+  it('returns closed=false and default retro guidance when closePrdIssue and triggerRetro hooks are omitted', async () => {
+    const mergedRequests = requests.map(request => ({ ...request, state: 'merged' as const }));
+    const lifecycle = makeLifecycleRecord({
+      state: 'awaiting_merge',
+      integrationRequests: mergedRequests,
+    });
+    const prd = makeAuthorizedPrd(upsertPrdLifecycleBlock(BASE_PRD_BODY, lifecycle));
+    const apiSlice = makeSlice('github:acme/api#28', prd.id, { frs: ['FR-001'] }, { state: 'integrated' });
+
+    const result = await closePrdDelivery(
+      { prdId: PRD_ID, triggerRetro: true },
+      {
+        inventory: async () => ({ items: [prd, apiSlice], diagnostics: [] }),
+        transitionBacklog: vi.fn(async () => undefined),
+        applyDescription: vi.fn(async () => undefined),
+      },
+    );
+
+    expect(result).toEqual({
+      prdId: PRD_ID,
+      delivered: true,
+      closed: false,
+      retroTriggered: false,
+      state: 'delivered',
+      transitionedSliceIds: [apiSlice.id],
+      pendingProjects: [],
+      retroSummary: 'Run /retro to capture session learnings for delivered PRD',
+    });
+
+    const withoutRetro = await closePrdDelivery(
+      { prdId: PRD_ID },
+      {
+        inventory: async () => ({ items: [prd, apiSlice], diagnostics: [] }),
+        transitionBacklog: vi.fn(async () => undefined),
+        applyDescription: vi.fn(async () => undefined),
+      },
+    );
+
+    expect(withoutRetro).toEqual({
+      prdId: PRD_ID,
+      delivered: true,
+      closed: false,
+      retroTriggered: false,
+      state: 'delivered',
+      transitionedSliceIds: [apiSlice.id],
+      pendingProjects: [],
+    });
+    expect('retroSummary' in withoutRetro).toBe(false);
   });
 });

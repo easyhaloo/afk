@@ -2,7 +2,7 @@ import type { Command } from 'commander';
 import { runPrdLocalE2e, runPrdStagingE2e } from '@afk/runtime/execution';
 import { handleCommandError } from '../../output.js';
 import {
-  readStagingE2eConfigFile,
+  resolveStagingE2eConfig,
   resolveLocalE2eConfig,
   type VerifyCommandOptions,
 } from './config-parser.js';
@@ -14,13 +14,13 @@ export function registerPrdVerifyCommand(prd: Command): void {
     .description('Run PRD-level E2E verification before publishing integration MRs')
     .requiredOption('--id <prd>', 'Canonical PRD work item ID')
     .option('--mode <mode>', 'E2E verification mode (local | staging)', 'local')
-    .option('--config <path>', 'Path to JSON file containing PrdLocalE2eConfig or StagingEnvironmentConfig')
+    .option('--config <path>', 'Path to YAML or JSON PRD E2E config file')
     .option('--sha <sha>', 'Commit SHA to build and deploy in staging mode')
     .option('--start <command>', 'Local service start command (split by shell words or JSON array)')
     .option('--health-url <url>', 'Health check URL for the local service')
     .option('--health-timeout-ms <ms>', 'Health check timeout in milliseconds', Number)
     .option('--verify <command...>', 'E2E verification command(s) to run')
-    .option('--isolate', 'Start isolated dependencies via afk isolate before running E2E')
+    .option('--isolate', 'Start isolated dependencies via afk dev isolate before running E2E')
     .option('--worktree <path>', 'Worktree path to run local E2E in')
     .option('--json', 'Emit JSON result')
     .action(async (options: VerifyCommandOptions) => {
@@ -31,15 +31,15 @@ export function registerPrdVerifyCommand(prd: Command): void {
 
         if (options.mode === 'staging') {
           const configPath = options.config?.trim();
-          if (!configPath) {
-            throw new Error('Staging E2E requires --config <path> pointing to a StagingEnvironmentConfig JSON file');
+          if (options.config !== undefined && !configPath) {
+            throw new Error('--config must be a non-empty path');
           }
           const sha = options.sha?.trim();
           if (options.sha !== undefined && !sha) {
             throw new Error('--sha must be a non-empty commit SHA');
           }
 
-          const config = await readStagingE2eConfigFile(configPath);
+          const config = await resolveStagingE2eConfig(configPath);
           const result = await runPrdStagingE2e({
             prdId: options.id,
             config,

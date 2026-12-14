@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadPrdProjectConfig } from '@afk/runtime/execution';
@@ -765,6 +765,70 @@ describe('prd CLI', () => {
         });
       } finally {
         rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('loads a YAML project config from an explicit --config path', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'afk-prd-verify-yaml-explicit-'));
+      const configPath = join(root, '.afk', 'prd.yml');
+      try {
+        mkdirSync(join(root, '.afk'), { recursive: true });
+        writeFileSync(configPath, [
+          'e2eMode: local',
+          'local:',
+          '  isolate: true',
+          '  startCommand: [pnpm, dev]',
+          '  healthUrl: http://127.0.0.1:4100/health',
+          '  verificationCommands:',
+          '    - [pnpm, test:e2e]',
+        ].join('\n'), 'utf8');
+        mocks.runPrdLocalE2e.mockResolvedValueOnce(passingVerifyResult());
+
+        await invoke(['verify', '--id', 'github:acme/prd#1', '--config', configPath]);
+
+        expect(mocks.runPrdLocalE2e).toHaveBeenCalledWith({
+          prdId: 'github:acme/prd#1',
+          config: {
+            isolate: true,
+            startCommand: ['pnpm', 'dev'],
+            healthUrl: 'http://127.0.0.1:4100/health',
+            verificationCommands: [['pnpm', 'test:e2e']],
+          },
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('auto-discovers .afk/prd.yml when --config is omitted', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'afk-prd-verify-yaml-discovery-'));
+      try {
+        mkdirSync(join(root, '.afk'), { recursive: true });
+        writeFileSync(join(root, '.afk', 'prd.yml'), [
+          'e2eMode: local',
+          'local:',
+          '  startCommand: [pnpm, dev]',
+          '  verificationCommands:',
+          '    - [pnpm, test:e2e]',
+        ].join('\n'), 'utf8');
+        vi.spyOn(process, 'cwd').mockReturnValue(root);
+        mocks.runPrdLocalE2e.mockResolvedValueOnce(passingVerifyResult());
+
+        await invoke([
+          'verify',
+          '--id', 'github:acme/prd#1',
+          '--start', 'pnpm preview',
+        ]);
+
+        expect(mocks.runPrdLocalE2e).toHaveBeenCalledWith({
+          prdId: 'github:acme/prd#1',
+          config: {
+            startCommand: ['pnpm', 'preview'],
+            verificationCommands: [['pnpm', 'test:e2e']],
+          },
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
       }
     });
 

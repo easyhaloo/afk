@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getPrdStatus: vi.fn(),
   publishPrdIntegrationRequests: vi.fn(),
   reconcilePrdDelivery: vi.fn(),
+  runPrdLifecycle: vi.fn(),
   runPrdLocalE2e: vi.fn(),
   runPrdStagingE2e: vi.fn(),
   detail: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@afk/runtime/execution', async importOriginal => ({
   getPrdStatus: mocks.getPrdStatus,
   publishPrdIntegrationRequests: mocks.publishPrdIntegrationRequests,
   reconcilePrdDelivery: mocks.reconcilePrdDelivery,
+  runPrdLifecycle: mocks.runPrdLifecycle,
   runPrdLocalE2e: mocks.runPrdLocalE2e,
   runPrdStagingE2e: mocks.runPrdStagingE2e,
 }));
@@ -1334,6 +1336,275 @@ describe('prd CLI', () => {
 
       mocks.closePrdDelivery.mockRejectedValueOnce(new Error('PRD not found'));
       await expect(invoke(['close', '--id', 'github:acme/prd#404'])).rejects.toThrow('PRD not found');
+    });
+  });
+
+  describe('run subcommand', () => {
+    function awaitingMergeRunResult(overrides: Record<string, unknown> = {}) {
+      return {
+        prdId: 'github:acme/prd#1',
+        finalState: 'awaiting_merge',
+        delivered: false,
+        awaitingMerge: true,
+        blocked: false,
+        iterations: 1,
+        steps: [
+          { iteration: 1, phase: 'check', outcome: 'passed', detail: 'Entry contract verified' },
+          { iteration: 1, phase: 'converge', outcome: 'converged', detail: 'Baseline prd/1 converged' },
+          { iteration: 1, phase: 'publish', outcome: 'awaiting_merge', detail: 'Published 1 integration MR' },
+        ],
+        integrationRequests: [
+          {
+            projectKey: 'acme/api',
+            changeId: '101',
+            url: 'https://github.com/acme/api/pull/101',
+            state: 'open',
+          },
+        ],
+        transitionedSliceIds: [],
+        retroTriggered: false,
+        reason: 'Integration MRs opened; awaiting human merge',
+        ...overrides,
+      };
+    }
+
+    function deliveredRunResult(overrides: Record<string, unknown> = {}) {
+      return {
+        prdId: 'github:acme/prd#1',
+        finalState: 'delivered',
+        delivered: true,
+        awaitingMerge: false,
+        blocked: false,
+        iterations: 3,
+        steps: [
+          { iteration: 1, phase: 'schedule', outcome: 'dispatched', detail: 'Dispatched 2 slices' },
+          { iteration: 2, phase: 'verify', outcome: 'passed', detail: 'Local E2E passed' },
+          { iteration: 3, phase: 'close', outcome: 'delivered', detail: 'PRD closed after merge' },
+        ],
+        integrationRequests: [
+          {
+            projectKey: 'acme/api',
+            changeId: '101',
+            url: 'https://github.com/acme/api/pull/101',
+            state: 'merged',
+          },
+        ],
+        transitionedSliceIds: ['github:acme/api#2', 'github:acme/web#3'],
+        retroTriggered: true,
+        ...overrides,
+      };
+    }
+
+    function blockedRunResult(overrides: Record<string, unknown> = {}) {
+      return {
+        prdId: 'github:acme/prd#1',
+        finalState: 'blocked',
+        delivered: false,
+        awaitingMerge: false,
+        blocked: true,
+        iterations: 2,
+        steps: [
+          { iteration: 1, phase: 'check', outcome: 'failed', detail: 'Missing FR-002 slice' },
+        ],
+        integrationRequests: [],
+        transitionedSliceIds: [],
+        retroTriggered: false,
+        reason: 'Entry contract check failed',
+        ...overrides,
+      };
+    }
+
+    it('runs end-to-end orchestration to awaitingMerge, prints phase updates, and leaves exitCode at 0', async () => {
+      mocks.runPrdLifecycle.mockImplementationOnce(async (options: { onPhase?: (event: { iteration: number; phase: string; state: string; message: string }) => void }) => {
+        options.onPhase?.({ iteration: 1, phase: 'check', state: 'executing', message: 'Verifying PRD entry contract' });
+        options.onPhase?.({ iteration: 1, phase: 'publish', state: 'awaiting_merge', message: 'Opened integration MR' });
+        return awaitingMergeRunResult();
+      });
+
+      await invoke(['run', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.runPrdLifecycle).toHaveBeenCalledWith(expect.objectContaining({
+        prdId: 'github:acme/prd#1',
+        signal: expect.any(AbortSignal),
+        onPhase: expect.any(Function),
+      }));
+      expect(mocks.success).toHaveBeenCalledWith('PRD github:acme/prd#1 awaiting merge (awaiting_merge)');
+      expect(mocks.warning).not.toHaveBeenCalled();
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('[iter 1] check (executing): Verifying PRD entry contract');
+      expect(details).toContain('[iter 1] publish (awaiting_merge): Opened integration MR');
+      expect(details).toContain('Iterations: 1; steps: 3');
+      expect(details).toContain('Delivered: no; awaiting merge: yes; blocked: no');
+      expect(details).toContain('Reason: Integration MRs opened; awaiting human merge');
+      expect(details).toContain('Integration requests (1):');
+      expect(details).toContain('  acme/api [open] 101 (https://github.com/acme/api/pull/101)');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('forwards --watch, --retro, --config, and numeric orchestration flags through to delivered', async () => {
+      mocks.runPrdLifecycle.mockResolvedValueOnce(deliveredRunResult());
+
+      await invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--config', '.afk/prd.yml',
+        '--watch',
+        '--max-concurrent', '4',
+        '--poll-interval', '5000',
+        '--max-iterations', '12',
+        '--retro',
+      ]);
+
+      expect(mocks.runPrdLifecycle).toHaveBeenCalledWith(expect.objectContaining({
+        prdId: 'github:acme/prd#1',
+        configPath: '.afk/prd.yml',
+        watch: true,
+        maxConcurrent: 4,
+        pollIntervalMs: 5000,
+        maxIterations: 12,
+        triggerRetro: true,
+        signal: expect.any(AbortSignal),
+      }));
+      expect(mocks.success).toHaveBeenCalledWith('PRD github:acme/prd#1 delivered (delivered)');
+
+      const details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('Delivered: yes; awaiting merge: no; blocked: no');
+      expect(details).toContain('Retro triggered: yes');
+      expect(details).toContain('Transitioned slices: github:acme/api#2, github:acme/web#3');
+      expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('sets exitCode = 1 and prints warnings when PRD orchestration is blocked', async () => {
+      mocks.runPrdLifecycle.mockResolvedValueOnce(blockedRunResult());
+
+      await invoke(['run', '--id', 'github:acme/prd#1']);
+
+      expect(mocks.success).not.toHaveBeenCalled();
+      const warnings = mocks.warning.mock.calls.map(call => String(call[0]));
+      expect(warnings).toContain('PRD github:acme/prd#1 orchestration blocked (blocked)');
+      expect(warnings).toContain('Reason: Entry contract check failed');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('emits JSON output when --json is passed, suppresses phase logs, and preserves exitCode = 1 on blocked', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const awaiting = awaitingMergeRunResult();
+      mocks.runPrdLifecycle.mockImplementationOnce(async (options: { onPhase?: (event: { iteration: number; phase: string; state: string; message: string }) => void }) => {
+        options.onPhase?.({ iteration: 1, phase: 'check', state: 'executing', message: 'Should not render in --json mode' });
+        return awaiting;
+      });
+
+      await invoke(['run', '--id', 'github:acme/prd#1', '--json']);
+
+      expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toEqual(awaiting);
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(mocks.warning).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode ?? 0).toBe(0);
+
+      const blocked = blockedRunResult();
+      mocks.runPrdLifecycle.mockResolvedValueOnce(blocked);
+
+      await invoke(['run', '--id', 'github:acme/prd#1', '--json']);
+
+      expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toEqual(blocked);
+      expect(mocks.warning).not.toHaveBeenCalled();
+      expect(mocks.detail).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('validates required --id, non-empty --config, and numeric flags before calling runPrdLifecycle', async () => {
+      const program = new Command().name('afk').exitOverride();
+      registerPrdCommands(program);
+      program.configureOutput({ writeErr: () => {} });
+
+      await expect(program.parseAsync(['node', 'afk', 'prd', 'run'])).rejects.toThrow();
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--config', '   ',
+      ])).rejects.toThrow('--config');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--max-concurrent', 'not-a-number',
+      ])).rejects.toThrow('--max-concurrent');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--max-concurrent', '0',
+      ])).rejects.toThrow('--max-concurrent');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--max-concurrent', '1.5',
+      ])).rejects.toThrow('--max-concurrent');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--poll-interval', '-10',
+      ])).rejects.toThrow('--poll-interval');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--poll-interval', 'abc',
+      ])).rejects.toThrow('--poll-interval');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--max-iterations', '0',
+      ])).rejects.toThrow('--max-iterations');
+
+      await expect(invoke([
+        'run',
+        '--id', 'github:acme/prd#1',
+        '--max-iterations', '2.5',
+      ])).rejects.toThrow('--max-iterations');
+
+      expect(mocks.runPrdLifecycle).not.toHaveBeenCalled();
+    });
+
+    it('wires SIGINT/SIGTERM to AbortController signal and cleans up listeners', async () => {
+      const beforeCounts = [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')];
+      let capturedSignal: AbortSignal | undefined;
+
+      mocks.runPrdLifecycle.mockImplementationOnce(async (options: { signal?: AbortSignal }) => {
+        capturedSignal = options.signal;
+        expect(options.signal?.aborted).toBe(false);
+        process.emit('SIGINT', 'SIGINT');
+        expect(options.signal?.aborted).toBe(true);
+        return awaitingMergeRunResult({ awaitingMerge: false, finalState: 'executing', reason: 'Interrupted' });
+      });
+
+      await invoke(['run', '--id', 'github:acme/prd#1']);
+
+      expect(capturedSignal?.aborted).toBe(true);
+      expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(beforeCounts);
+
+      mocks.runPrdLifecycle.mockImplementationOnce(async (options: { signal?: AbortSignal }) => {
+        capturedSignal = options.signal;
+        expect(options.signal?.aborted).toBe(false);
+        process.emit('SIGTERM', 'SIGTERM');
+        expect(options.signal?.aborted).toBe(true);
+        return awaitingMergeRunResult({ awaitingMerge: false, finalState: 'executing', reason: 'Interrupted' });
+      });
+
+      await invoke(['run', '--id', 'github:acme/prd#1']);
+
+      expect(capturedSignal?.aborted).toBe(true);
+      expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(beforeCounts);
+
+      mocks.runPrdLifecycle.mockRejectedValueOnce(new Error('orchestrator failure'));
+      await expect(invoke(['run', '--id', 'github:acme/prd#1'])).rejects.toThrow('orchestrator failure');
+      expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(beforeCounts);
     });
   });
 });

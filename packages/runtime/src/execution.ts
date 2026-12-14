@@ -28,6 +28,7 @@ export { scheduleWorkItems, scheduleWaitReason, describeScheduleWaitReason, inve
   type ScheduleStatus, type ScheduleWaitContext, type ScheduleWaitReason, type ScheduleWaitingItem, type ScheduleInventory, type ScheduleScopeReport } from './application/runners/scheduler.js';
 export { checkPrdEntryContract, type PrdCheckOptions, type PrdCheckDependencies } from './application/workflows/prd-check.js';
 export {
+  closePrdDelivery,
   convergePrdBaseline,
   getPrdStatus,
   publishPrdIntegrationRequests,
@@ -37,6 +38,10 @@ export {
   type PrdBaselineSyncInput,
   type PrdBaselineSyncPort,
   type PrdBaselineSyncResult,
+  type PrdCloseDeliveryOptions,
+  type PrdCloseDeliveryResult,
+  type PrdCloseDependencies,
+  type PrdCloseIssuePort,
   type PrdConvergeBaselineOptions,
   type PrdConvergeBaselineResult,
   type PrdConvergeDependencies,
@@ -48,10 +53,13 @@ export {
   type PrdPublishIntegrationRequestsResult,
   type PrdReconcileDeliveryOptions,
   type PrdReconcileDeliveryResult,
+  type PrdRetroTriggerInput,
+  type PrdRetroTriggerResult,
   type PrdStatusOptions,
   type PrdStatusReport,
   type PrdStatusSliceCounts,
   type PrdTransitionBacklogPort,
+  type PrdTriggerRetroPort,
 } from './application/workflows/prd-converge.js';
 export {
   runPrdLocalE2e,
@@ -173,3 +181,20 @@ export { KnowledgeContextProvider, knowledgeConfigurationSchema, prepareConfigur
   reconcileConfiguredKnowledge, type KnowledgeConfiguration, type KnowledgeRuntimeOptions } from './application/learning/knowledge-runtime.js';
 export { reclaimWorkspaces, type ReclaimWorkspacesOptions, type WorkspaceReclamationReport } from './application/workflows/workspace-gc.js';
 export { loadReclamationConfig, type ReclamationConfig } from './infrastructure/config/manager.js';
+export {
+  DEFAULT_STALE_DAYS,
+  evaluateBacklogTriage,
+  type BacklogTriageAction,
+  type BacklogTriageCategory,
+  type BacklogTriageEvaluationOptions,
+  type BacklogTriageFinding,
+  type BacklogTriageInputItem,
+  type BacklogTriageReport,
+} from './domain/backlog/triage.js';
+export {
+  triageBacklogHealth,
+  type BacklogTriageDependencies,
+  type BacklogTriageNotificationMessage,
+  type BacklogTriageOptions,
+  type BacklogTriageRunResult,
+} from './application/workflows/backlog-triage.js';

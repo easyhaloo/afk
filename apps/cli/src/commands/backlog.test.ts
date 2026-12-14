@@ -3,6 +3,16 @@ import { Command } from 'commander';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+const runtimeMocks = vi.hoisted(() => ({
+  triageBacklogHealth: vi.fn(),
+}));
+
+vi.mock('@afk/runtime/execution', async importOriginal => ({
+  ...(await importOriginal<typeof import('@afk/runtime/execution')>()),
+  triageBacklogHealth: runtimeMocks.triageBacklogHealth,
+}));
+
 import {
   registerBacklogCommands,
   runBacklogAdopt,
@@ -25,6 +35,7 @@ import {
   runBacklogShow,
   runBacklogTagAdd,
   runBacklogTagRemove,
+  runBacklogTriage,
 } from './backlog.js';
 import { registerRunCommands } from './run.js';
 import { registerQACommands } from './qa.js';
@@ -50,7 +61,7 @@ describe('hard-cutover command surface', () => {
     const backlog = program.commands.find(command => command.name() === 'backlog');
     const commandNames = backlog?.commands.map(command => command.name()) ?? [];
     expect(commandNames).toEqual(expect.arrayContaining([
-      'init', 'adopt', 'inventory', 'list', 'show', 'children', 'create', 'interrupt', 'retry', 'confirm-merge', 'tag',
+      'init', 'adopt', 'inventory', 'list', 'show', 'children', 'create', 'interrupt', 'retry', 'confirm-merge', 'tag', 'triage',
     ]));
     expect(new Set(commandNames).size).toBe(commandNames.length);
     const tagNames = backlog?.commands.find(command => command.name() === 'tag')?.commands.map(command => command.name()) ?? [];
@@ -1537,5 +1548,206 @@ describe('runBacklogAssociate', () => {
 
     await expect(runBacklogAssociate({ project: 'group/api', directory: root }, { root }))
       .rejects.toThrow(/platform:project/);
+  });
+});
+
+describe('backlog triage command', () => {
+  async function invokeTriage(argv: string[]): Promise<void> {
+    const program = new Command().name('afk').exitOverride();
+    registerBacklogCommands(program, { argv: ['node', 'afk', 'backlog', 'triage', ...argv] });
+    await program.parseAsync(['node', 'afk', 'backlog', 'triage', ...argv]);
+  }
+
+  async function captureConsole(run: () => Promise<void>): Promise<string> {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(value => String(value)).join(' '));
+    });
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+    }
+    return lines.join('\n');
+  }
+
+  async function captureStdout(run: () => Promise<void>): Promise<Record<string, unknown>> {
+    const captured: string[] = [];
+    const original = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk: string | Uint8Array): boolean => {
+      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
+      return true;
+    };
+    try {
+      await run();
+    } finally {
+      process.stdout.write = original;
+    }
+    return JSON.parse(captured.join('')) as Record<string, unknown>;
+  }
+
+  it('registers triage options (--stale-days, --project, --notify, --json)', () => {
+    const program = commandTree(registerBacklogCommands);
+    const backlog = program.commands.find(command => command.name() === 'backlog')!;
+    const triage = backlog.commands.find(command => command.name() === 'triage')!;
+
+    expect(triage).toBeDefined();
+    expect(triage.options.map(option => option.long)).toEqual(expect.arrayContaining([
+      '--stale-days', '--project', '--notify', '--json',
+    ]));
+  });
+
+  it('prints a clean summary when no triage findings are reported', async () => {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    runtimeMocks.triageBacklogHealth.mockReset();
+    runtimeMocks.triageBacklogHealth.mockResolvedValueOnce({
+      scannedItems: 4,
+      findingCount: 0,
+      conflictingLabelCount: 0,
+      staleBlockedCount: 0,
+      staleInProgressCount: 0,
+      findings: [],
+      summary: 'Scanned 4 items; backlog is healthy',
+      notificationSent: false,
+    });
+
+    try {
+      const output = await captureConsole(() => invokeTriage([]));
+      expect(runtimeMocks.triageBacklogHealth).toHaveBeenCalledWith({});
+      expect(output).toContain('Scanned 4 items; backlog is healthy');
+      expect(output).toContain('Scanned: 4; findings: 0 (conflicting labels: 0, stale blocked: 0, stale in-progress: 0)');
+      expect(output).toContain('Notification sent: no');
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('forwards --stale-days, --project, --notify and prints findings', async () => {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    runtimeMocks.triageBacklogHealth.mockReset();
+    runtimeMocks.triageBacklogHealth.mockResolvedValueOnce({
+      scannedItems: 6,
+      findingCount: 2,
+      conflictingLabelCount: 1,
+      staleBlockedCount: 1,
+      staleInProgressCount: 0,
+      findings: [
+        {
+          workItemId: 'github:acme/api#12',
+          title: 'Fix webhook retries',
+          projectKey: 'acme/api',
+          category: 'conflicting_labels',
+          state: 'ready',
+          details: 'Multiple stage labels found: stage::ready-for-issues, stage::blocked',
+          recommendedAction: 'Remove conflicting stage labels',
+        },
+        {
+          workItemId: 'github:acme/api#19',
+          title: 'Migrate schema',
+          projectKey: 'acme/api',
+          category: 'stale_blocked',
+          state: 'blocked',
+          ageDays: 18,
+          details: 'Blocked for 18 days (> 14d threshold)',
+          recommendedAction: 'Review blocker or retry with afk backlog retry',
+        },
+      ],
+      summary: 'Found 2 backlog health findings across 6 items',
+      notificationSent: true,
+    });
+
+    try {
+      const output = await captureConsole(() => invokeTriage([
+        '--stale-days', '14',
+        '--project', 'github:acme/api',
+        '--notify',
+      ]));
+
+      expect(runtimeMocks.triageBacklogHealth).toHaveBeenCalledWith({
+        staleDays: 14,
+        project: 'github:acme/api',
+        notify: true,
+      });
+      expect(output).toContain('Found 2 backlog health findings across 6 items');
+      expect(output).toContain('Scanned: 6; findings: 2 (conflicting labels: 1, stale blocked: 1, stale in-progress: 0)');
+      expect(output).toContain('Notification sent: yes');
+      expect(output).toContain('github:acme/api#12 [ready] [conflicting_labels] Fix webhook retries');
+      expect(output).toContain('details: Multiple stage labels found: stage::ready-for-issues, stage::blocked');
+      expect(output).toContain('action: Remove conflicting stage labels');
+      expect(output).toContain('github:acme/api#19 [blocked] (18d) [stale_blocked] Migrate schema');
+      expect(output).toContain('action: Review blocker or retry with afk backlog retry');
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('emits structured JSON envelope when --json is passed', async () => {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    const report = {
+      scannedItems: 3,
+      findingCount: 1,
+      conflictingLabelCount: 0,
+      staleBlockedCount: 0,
+      staleInProgressCount: 1,
+      findings: [
+        {
+          workItemId: 'gitlab:group/web#44',
+          title: 'Stale UI task',
+          projectKey: 'group/web',
+          category: 'stale_in_progress',
+          state: 'in_progress',
+          ageDays: 9,
+          details: 'In progress for 9 days (> 7d threshold)',
+          recommendedAction: 'Inspect active claim or interrupt',
+        },
+      ],
+      summary: 'Found 1 stale in-progress item',
+      notificationSent: true,
+    };
+    runtimeMocks.triageBacklogHealth.mockReset();
+    runtimeMocks.triageBacklogHealth.mockResolvedValueOnce(report);
+
+    try {
+      const envelope = await captureStdout(() => invokeTriage(['--stale-days', '7', '--notify', '--json']));
+      expect(runtimeMocks.triageBacklogHealth).toHaveBeenCalledWith({
+        staleDays: 7,
+        notify: true,
+      });
+      expect(envelope).toEqual({
+        ok: true,
+        kind: 'backlog.triage',
+        data: report,
+      });
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('validates --stale-days and --project and reports JSON validation errors', async () => {
+    const previousExitCode = process.exitCode;
+    runtimeMocks.triageBacklogHealth.mockReset();
+    try {
+      await expect(runBacklogTriage({ staleDays: 0 })).rejects.toThrow('--stale-days must be a positive number');
+      await expect(runBacklogTriage({ staleDays: Number.NaN })).rejects.toThrow('--stale-days must be a positive number');
+      await expect(runBacklogTriage({ project: '   ' })).rejects.toThrow('--project must be a non-empty string');
+
+      process.exitCode = undefined;
+      const invalidDays = await captureStdout(() => invokeTriage(['--stale-days', 'abc', '--json']));
+      expect(invalidDays).toMatchObject({
+        ok: false,
+        kind: 'backlog.triage',
+        error: { code: 'validation', message: '--stale-days must be a positive number' },
+      });
+      expect(process.exitCode).toBe(1);
+      expect(runtimeMocks.triageBacklogHealth).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 });

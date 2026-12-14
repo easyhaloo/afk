@@ -4,6 +4,7 @@ import { parseWorkItemId } from '../work-item/identity.js';
 import type { GlobalWorkItem } from '../work-item/types.js';
 import { buildPrdAuthorizationRecord, parsePrdAuthorizationRecord, upsertPrdAuthorizationBlock } from './prd-authorization.js';
 import { computePrdBodyDigest, evaluatePrdEntryContract } from './prd-entry-contract.js';
+import { buildE2eReworkSliceDraft } from './prd-lifecycle.js';
 import {
   buildBaselineConflictSliceDraft,
   DEFAULT_MAX_ENV_RETRIES,
@@ -500,5 +501,102 @@ describe('buildBaselineConflictSliceDraft', () => {
     });
 
     expect(draft.description).toContain('(none listed)');
+  });
+});
+
+describe('buildE2eReworkSliceDraft', () => {
+  it('formats Context, E2E Failure Evidence, and valid 3-field Acceptance Criteria', () => {
+    const draft = buildE2eReworkSliceDraft({
+      prdId: 'github:acme/prd#10',
+      mode: 'local',
+      cycle: 1,
+      projectKey: 'github:acme/api',
+      failedChecks: [
+        {
+          name: 'pnpm test:e2e -- --grep checkout',
+          message: 'POST /orders returned 500\nexpected 201',
+          evidence: 'Error: ECONNREFUSED\n```bash\ncurl failed\n```',
+        },
+        {
+          name: 'smoke-web',
+          message: 'Receipt total missing',
+        },
+      ],
+    });
+
+    expect(draft.title).toContain('local');
+    expect(draft.title).toContain('github:acme/prd#10');
+    expect(draft.title).toContain('github:acme/api');
+    expect(draft.title).toContain('cycle 1');
+
+    expect(draft.description).toContain('## Context');
+    expect(draft.description).toContain('`github:acme/prd#10`');
+    expect(draft.description).toContain('`github:acme/api`');
+    expect(draft.description).toContain('`local`');
+    expect(draft.description).toContain('## E2E Failure Evidence');
+    expect(draft.description).toContain('POST /orders returned 500 expected 201');
+    expect(draft.description).toContain('Error: ECONNREFUSED');
+    expect(draft.description).toContain("'''bash");
+    expect(draft.description).toContain('## Acceptance Criteria');
+
+    const acLines = draft.description
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.startsWith('- [ ] '))
+      .map(line => line.slice('- [ ] '.length));
+    expect(acLines).toHaveLength(3);
+    for (const line of acLines) {
+      const parsed = parseThreeFieldAC(line);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.evidenceType).toBe('test');
+      expect(parsed?.checkCommand.trim().length).toBeGreaterThan(0);
+    }
+
+    // Verify generated rework slice satisfies slice DoR when traced to a PRD FR.
+    const auth = buildPrdAuthorizationRecord({
+      prdId: 'github:acme/prd#10',
+      description: basePrdBody,
+      now: new Date('2026-12-10T10:00:00.000Z'),
+    });
+    const prd = makeWorkItem('github:acme/prd#10', {
+      kind: 'prd',
+      description: upsertPrdAuthorizationBlock(basePrdBody, auth),
+    });
+    const reworkSlice = makeWorkItem('github:acme/api#26', {
+      parentId: prd.id,
+      state: 'ready',
+      title: draft.title,
+      description: `${draft.description}\n\n## Traceability\n- Requirements: FR-001, FR-002`,
+    });
+    const report = evaluatePrdEntryContract({ prd, slices: [reworkSlice] });
+    expect(report.passed).toBe(true);
+    expect(report.sliceDorViolations).toEqual([]);
+  });
+
+  it('handles staging mode, omitted projectKey, and empty failedChecks with valid fallback AC', () => {
+    const draft = buildE2eReworkSliceDraft({
+      prdId: 'github:acme/prd#42',
+      mode: 'staging',
+      cycle: 2,
+      failedChecks: [],
+    });
+
+    expect(draft.title).toContain('staging');
+    expect(draft.title).toContain('cycle 2');
+    expect(draft.description).toContain('## Context');
+    expect(draft.description).not.toContain('**Project:**');
+    expect(draft.description).toContain('## E2E Failure Evidence');
+    expect(draft.description).toContain('(no failed check details recorded)');
+    expect(draft.description).toContain('## Acceptance Criteria');
+
+    const acLines = draft.description
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.startsWith('- [ ] '))
+      .map(line => line.slice('- [ ] '.length));
+    expect(acLines).toHaveLength(1);
+    const parsed = parseThreeFieldAC(acLines[0]);
+    expect(parsed?.evidenceType).toBe('test');
+    expect(parsed?.checkCommand).toBe('pnpm test');
   });
 });

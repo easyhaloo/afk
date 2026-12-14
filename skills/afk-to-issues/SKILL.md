@@ -274,13 +274,13 @@ After explicit approval, preserve the approved manifest as an audit/recovery
 artifact and create the records through the AFK CLI; do not stop at emitting
 a manifest or ask the user to manually import/apply it.
 
-1. Read the installed CLI's `afk backlog apply-manifest --help` and confirm
+1. Read the installed CLI's `afk backlog sync manifest --help` and confirm
    the supported options before invoking it. Every item names the project it
    belongs to; never rely on the current working directory to choose a
    repository in a multi-repository plan.
 2. Validate the complete draft DAG locally before creating anything: every
    reference must resolve, the graph must be acyclic, and every project must
-   be canonical. Run `afk backlog apply-manifest <file> --dry-run` first and
+   be canonical. Run `afk backlog sync manifest <file> --dry-run` first and
    read the plan it prints.
 3. Apply the same manifest without `--dry-run`. The provider creates the
    records in the order the plan decided and writes the relationships between
@@ -299,11 +299,11 @@ a manifest or ask the user to manually import/apply it.
    `## Acceptance Criteria`), execution mode, tags, parent/dependency links,
    and returned URL. Validate the global graph against the approved plan.
 6. When decomposing under a PRD, run `afk prd check --id <prd>` after
-   `afk backlog apply-manifest` and read-back verification to confirm the PRD
+   `afk backlog sync manifest` and read-back verification to confirm the PRD
    entry contract (including PRD `role=prd`, complete `FR-###` coverage, and
    each slice's `## Traceability` and machine-checkable acceptance criteria /
    Definition of Ready) passes before handing off to
-   `afk schedule --parent <prd>`. If `afk prd check --id <prd>` fails, resolve
+   `afk run schedule --parent <prd>`. If `afk prd check --id <prd>` fails, resolve
    the missing contract items and re-run until it passes.
 7. Save a creation ledger containing plan identity, draft key, target project,
    canonical item ID, URL, creation result, and verification result (including
@@ -334,5 +334,5 @@ succeeded without provider confirmation and read-back verification.
   identities during topological creation.
 - Treat a partial multi-repository creation as partial until all records and
   relationships have been verified.
-- In PRD Mode, never hand off to `afk schedule --parent <prd>` before
+- In PRD Mode, never hand off to `afk run schedule --parent <prd>` before
   `afk prd check --id <prd>` passes.

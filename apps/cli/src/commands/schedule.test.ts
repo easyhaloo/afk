@@ -14,6 +14,7 @@ vi.mock('../output.js', () => ({
 }));
 
 import { registerScheduleCommands } from './schedule.js';
+import { registerRunCommands } from './run.js';
 
 async function invoke(argv: string[]) {
   const program = new Command().name('afk').exitOverride();
@@ -108,5 +109,17 @@ describe('schedule CLI', () => {
     expect(warnings).toContain('Cannot read acme/base (HTTP 503); it is inside this PRD\'s scope, so the work that depends on it is held back');
     const printed = mocks.detail.mock.calls.map(call => String(call[0]));
     expect(printed).toContain('Held back because a dependency could not be read: github:acme/web#3');
+  });
+
+  it('executes cleanly when mounted as afk run schedule', async () => {
+    mocks.scheduleWorkItems.mockResolvedValue({ parent: 'github:acme/prd#1', capacity: 4, executions: [], waiting: [], stopped: false });
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+    await program.parseAsync(['node', 'afk', 'run', 'schedule', '--parent', 'github:acme/prd#1', '--max-concurrent', '2']);
+    expect(mocks.scheduleWorkItems).toHaveBeenCalledWith(expect.objectContaining({
+      parent: 'github:acme/prd#1',
+      maxConcurrent: 2,
+    }), expect.any(Object));
+    expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 });

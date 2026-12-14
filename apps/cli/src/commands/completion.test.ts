@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { Command } from 'commander';
 import { registerCompletionCommands, registerCompletionProtocol } from './completion.js';
+import { registerSystemCommands } from './system.js';
 import { buildCompletionTree } from '../completion/tree.js';
 import { COMMANDS, INTERNAL_PROTOCOL_COMMANDS } from '../command-registry.js';
 
@@ -28,21 +29,27 @@ function run(args: string[]): { stdout: string; exitCode: number | undefined } {
 }
 
 describe('registerCompletionCommands', () => {
-  it('routes both public and hidden completion commands through the canonical CLI module', async () => {
-    const entry = COMMANDS.find(({ names }) => names.includes('completion'));
-    expect(entry?.names).toEqual(['completion']);
-    expect(await entry?.loader()).toBe(registerCompletionCommands);
+  it('routes completion through system in COMMANDS and __complete through INTERNAL_PROTOCOL_COMMANDS', async () => {
+    expect(COMMANDS.find(({ names }) => names.includes('completion'))).toBeUndefined();
+    const systemEntry = COMMANDS.find(({ names }) => names.includes('system'));
+    expect(systemEntry?.names).toEqual(['system']);
+    expect(await systemEntry?.loader()).toBe(registerSystemCommands);
     expect(await INTERNAL_PROTOCOL_COMMANDS.get('__complete')?.()).toBe(registerCompletionProtocol);
   });
 
   it('includes every public nested command needed by shell completion', () => {
     const program = buildCompletionTree();
-    const names = program.commands.map(command => command.name());
+    const names = program.commands.map(command => command.name()).sort();
 
-    expect(names).toEqual(expect.arrayContaining(['backlog', 'run', 'qa', 'loop', 'observe']));
+    expect(names).toEqual(['backlog', 'dev', 'learn', 'observe', 'prd', 'run', 'system']);
     const backlog = program.commands.find(command => command.name() === 'backlog');
-    expect(backlog?.commands.filter(command => command.name() === 'create')).toHaveLength(1);
-    expect(backlog?.commands.find(command => command.name() === 'tag')?.commands.map(command => command.name())).toEqual(['add', 'remove']);
+    expect(backlog?.commands.map(command => command.name()).sort()).toEqual([
+      'children', 'create', 'list', 'retry', 'set', 'show', 'sync', 'triage',
+    ]);
+    const run = program.commands.find(command => command.name() === 'run');
+    expect(run?.commands.map(command => command.name()).sort()).toEqual([
+      'item', 'loop', 'qa', 'reconcile', 'schedule',
+    ]);
   });
 
   it('completion zsh prints a #compdef afk script', () => {

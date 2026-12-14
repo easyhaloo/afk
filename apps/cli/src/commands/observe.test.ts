@@ -48,15 +48,18 @@ function captureCommand() {
 }
 
 describe('observe readable output and following', () => {
-  it.each(['observe', 'log'])('supports the short %s <runId> form with existing text, JSON and watch options', async command => {
+  it('supports the short observe <runId> form without registering top-level log or observe doctor', async () => {
     const { root } = await recordedRun([{ kind: 'run.finished', outcome: 'succeeded' }]);
     const text = captureCommand();
-    await text.program.parseAsync(['node', 'afk', command, 'trace-run', '--root', root, '--tail', '1', '--watch']);
+    expect(text.program.commands.map(c => c.name())).toEqual(['observe']);
+    expect(text.program.commands[0].commands.map(c => c.name())).not.toContain('doctor');
+
+    await text.program.parseAsync(['node', 'afk', 'observe', 'trace-run', '--root', root, '--tail', '1', '--watch']);
     expect(text.output.join('')).toContain('/worktrees/229');
     expect(text.output.join('')).toContain('Showing 1 of 4 events');
     expect(text.output.join('')).toContain('Observation complete: SUCCEEDED');
     const json = captureCommand();
-    await json.program.parseAsync(['node', 'afk', command, 'trace-run', '--root', root, '--json']);
+    await json.program.parseAsync(['node', 'afk', 'observe', 'trace-run', '--root', root, '--json']);
     expect(JSON.parse(json.output.join(''))).toMatchObject({ runId: 'trace-run', integrity: { valid: true }, state: { run: { status: 'succeeded' } } });
   });
 
@@ -213,9 +216,9 @@ describe('observe readable output and following', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('gives readable run lists, verification and doctor output and preserves their JSON shapes', async () => {
+  it('gives readable run lists and verification output and preserves their JSON shapes', async () => {
     const { root } = await recordedRun();
-    for (const command of ['runs', 'verify', 'doctor']) {
+    for (const command of ['runs', 'verify']) {
       const { program, output } = captureCommand();
       const args = ['node', 'afk', 'observe', command, ...(command === 'verify' ? ['trace-run'] : []), '--root', root];
       await program.parseAsync(args);
@@ -225,7 +228,6 @@ describe('observe readable output and following', () => {
       const value = JSON.parse(output.at(-1)!);
       if (command === 'runs') expect(value).toEqual(['trace-run']);
       if (command === 'verify') expect(value).toMatchObject({ valid: true, lastSequence: 3 });
-      if (command === 'doctor') expect(value).toEqual({ eventStoreRoot: root });
     }
   });
 });

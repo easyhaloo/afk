@@ -167,38 +167,48 @@ ln -s /path/to/afk/skills/* ~/.config/opencode/skills/
 
 ## CLI 命令
 
+CLI v2 提供 7 个规范顶层命令（无旧命令兼容别名）：
+- **核心命令（`afk --help`）**：`prd`、`run`、`backlog`、`observe`
+- **进阶命令（`afk --help --advanced`）**：`learn`、`system`
+- **内部命令（`afk --help --all`）**：`dev`
+
 ```bash
-# Backlog 管理
-afk backlog show --id <id>
+# Backlog 管理（8 个子命令：list、show、create、set、retry、triage、children、sync）
 afk backlog list --state ready --mode afk
+afk backlog show --id <id>
 afk backlog create "标题" --description-file ./description.md --tag feature
-afk backlog tag add --id <id> --tag bug
-afk backlog tag remove --id <id> --tag bug
+afk backlog set --id <id> --add-tag bug
+afk backlog set --id <id> --remove-tag bug
+afk backlog sync manifest ./manifest.yml --dry-run
 
-# 执行与自动化
+# 执行与 PRD 编排
 afk                                  # 交互式 TUI 面板
-afk kanban                           # 看板
-afk execute --work-item-id github:owner/repo#123 --execution-manifest <path>
-afk observe executions --work-item-id github:owner/repo#123 --json
-afk run --backlog-id <id>            # 仅执行实现阶段
-afk qa --backlog-id <id>             # 独立 QA
-afk loop start --daemon --backlog-id <id> --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk run --backlog-id <id>            # 工作流模板 / 实现阶段入口
+afk run --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk run item --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk run qa --backlog-id <id>         # 独立 QA
+afk run schedule --parent github:owner/repo#100
+afk run loop start --daemon --backlog-id <id> --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk prd run --id github:owner/repo#100
 
-# 基础设施与诊断
-afk tmux create-session --name <name> --dir <path>
-afk isolate up
-afk debug reproduce <cmd>
-afk signal goal-complete --summary "<summary>"
+# 观察、系统管理与内部工具
+afk observe executions --work-item-id github:owner/repo#123 --json
+afk system kanban                    # 看板
+afk system doctor --all
+afk dev tmux create-session --name <name> --dir <path>
+afk dev isolate up
+afk dev debug reproduce <cmd>
+afk dev signal goal-complete --summary "<summary>"
 ```
 
-完整命令参考：`afk --help`。
+完整命令参考：`afk --help`（核心命令）、`afk --help --advanced`（包含进阶命令）与 `afk --help --all`（包含内部命令）。
 
 ## 执行模型
 
-- **`afk run`** 执行实现阶段。成功后推送实现分支并将工作项推进到 `verification`；它本身不完成托管式 QA 和变更请求闭环。
-- **`afk execute`** 执行托管工作项生命周期：Manifest 与可执行性校验、实现、独立 QA、创建或校验变更请求，并进入 `merge_ready` 人工门禁。
-- **`afk loop`** 持续轮询且仅绑定一个 Manifest 工作项，每次尝试委托给 `executeWorkItem`。它不是面向全局队列的多工作项调度器。
-- **最终合并由人控制。** AFK 准备并验证 PR/MR；只有在人工完成合并且审计对账通过后，工作项才进入 `done`。
+- **`afk run --backlog-id <id>`** 执行工作流模板（默认对应实现阶段）。成功后推送实现分支并将工作项推进到 `verification`；它本身不完成托管式 QA 和变更请求闭环。
+- **`afk run --work-item-id <id>`**（或 **`afk run item --work-item-id <id>`**）执行托管工作项生命周期：Manifest 与可执行性校验、实现、独立 QA、创建或校验变更请求，并进入 `merge_ready` 人工门禁。
+- **`afk run loop`** 持续轮询且仅绑定一个 Manifest 工作项，每次尝试委托给 `executeWorkItem`。它不是面向全局队列的多工作项调度器；多切片依赖调度请使用 **`afk run schedule`**，端到端 PRD 生命周期编排请使用 **`afk prd run`**。
+- **最终合并由人控制。** AFK 准备并验证 PR/MR；只有在人工完成合并且审计对账通过后（`afk run reconcile`、`afk backlog sync reconcile` 或 `afk prd converge --reconcile`），工作项才进入 `done`。
 
 完整生命周期、状态、证据和验证边界请查看[全流程执行与 E2E 架构](docs/architecture/full-workflow-e2e-architecture.md)。
 

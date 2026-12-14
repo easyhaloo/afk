@@ -737,7 +737,7 @@ tests/api-workflow/
 3. **Slice & Infer Verification** — Follow `references/ddd-slicing.md` and `references/issue-template.md` to split into independently verifiable vertical slices (typically one repository per task) forming one acyclic global dependency DAG. Populate canonical `project` (`platform:projectKey`), draft-local `ref`, `parentId`, `baseBacklogId`, `dependsOn`, `executionMode` (`afk` | `hitl`), and business `tags` (never encode state or execution mode in tag names). In the issue `description`, infer repository-grounded, non-mutating acceptance checks (`- [ ] <ac_text> -- <evidence_type> -- <check_command>`, where `evidence_type` is `test | curl | log | manual | none`)
 4. **Self-Quality Gate** — Verify requirement coverage, grounded change scope, acyclic global DAG, cross-repository producer/consumer contract alignment, meaningful non-mutating acceptance checks (never using always-success placeholders like `echo` or mistaking exit 0 for product acceptance), and reuse of existing backlog items
 5. **HITL Approval Gate** — Present the Change Analysis summary, target repositories, task scopes/non-goals, source requirement IDs, cross-repo dependencies, rollout risks, verification methods, and open questions; wait for explicit approval
-6. **Create & Verify via AFK CLI** — Preserve the approved manifest for audit/recovery; inspect `afk backlog apply-manifest --help`, run `afk backlog apply-manifest <file> --dry-run` to validate references/DAG and preview the topological creation plan, then apply with `afk backlog apply-manifest <file> --idempotency-key <prefix>` so retries return existing records rather than duplicating them. Read back every created item via the CLI to verify target project, title/body, execution mode, tags, parent/dependency links, and URL, and save a creation ledger (resuming from verified entries on partial failure)
+6. **Create & Verify via AFK CLI** — Preserve the approved manifest for audit/recovery; inspect `afk backlog sync manifest --help`, run `afk backlog sync manifest <file> --dry-run` to validate references/DAG and preview the topological creation plan, then apply with `afk backlog sync manifest <file> --idempotency-key <prefix>` so retries return existing records rather than duplicating them. Read back every created item via the CLI to verify target project, title/body, execution mode, tags, parent/dependency links, and URL, and save a creation ledger (resuming from verified entries on partial failure)
 
 **Design Decisions:**
 
@@ -745,13 +745,13 @@ tests/api-workflow/
 - PRD Mode builds directly on structured, ID-traceable product requirements for precise slicing
 - Direct Mode provides a fast path when aligned context already exists without a formal PRD
 
-**Why create and verify directly via `afk backlog apply-manifest` instead of stopping at a raw manifest?**
+**Why create and verify directly via `afk backlog sync manifest` instead of stopping at a raw manifest?**
 - Stopping at an unapplied manifest for external import breaks topological resolution of cross-repository `ref` edges and leaves partial failures unrecoverable
 - Running `--dry-run` first validates the global DAG and canonical `project` keys locally; applying with `--idempotency-key <prefix>` writes records and relationships idempotently, and CLI read-back verification plus the creation ledger prevent duplicate items on retry
 
 **Collaboration with Other Skills:**
 - **Prerequisite** ← **afk-to-prd** output (PRD Mode)
-- **Output** → Verified Provider Backlog items → **afk-implement** / **afk-do**, or **`afk schedule --parent <canonical-id>`**
+- **Output** → Verified Provider Backlog items → **afk-implement** / **afk-do**, or **`afk run schedule --parent <canonical-id>`**
 
 ---
 

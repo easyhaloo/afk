@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import type { CommandRegistrationContext } from '../../command-registry.js';
+import { registerEnvCommands } from '../env.js';
 import { registerPrdAuthorizeCommand } from './authorize.js';
 import { registerPrdCheckCommand } from './check.js';
 import { registerPrdCloseCommand } from './close.js';
@@ -9,7 +10,7 @@ import { registerPrdStatusCommand } from './status.js';
 import { registerPrdVerifyCommand } from './verify.js';
 
 /** Register all `afk prd` lifecycle subcommands on the CLI root program. */
-export function registerPrdCommands(program: Command, _composition: CommandRegistrationContext = {}): void {
+export function registerPrdCommands(program: Command, composition: CommandRegistrationContext = {}): void {
   const prd = program.command('prd')
     .description('Manage, authorize, verify, converge, run, and close PRDs');
 
@@ -20,4 +21,5 @@ export function registerPrdCommands(program: Command, _composition: CommandRegis
   registerPrdVerifyCommand(prd);
   registerPrdCloseCommand(prd);
   registerPrdRunCommand(prd);
+  registerEnvCommands(prd, composition);
 }

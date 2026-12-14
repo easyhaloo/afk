@@ -121,7 +121,6 @@ export function registerObserveCommands(program: Command, composition: ObserveCo
   for (const command of [
     observe.command('execution <runId>', { isDefault: true }).description('Show one observed run and its verified timeline'),
     observe.command('timeline <runId>').description('Show ordered audit events for a run'),
-    program.command('log <runId>').description('Show one observed run and its verified timeline'),
   ]) {
     command
       .option('--root <path>', 'Event-store root')
@@ -157,14 +156,5 @@ export function registerObserveCommands(program: Command, composition: ObserveCo
     .action(async (runId, options) => {
       const explanation = await explainRun(runId, eventStore(options.root));
       emit({ runId, explanation }, options.json, explanation);
-    });
-
-  observe.command('doctor')
-    .description('Report the current Harness observation mode and event-store location')
-    .option('--root <path>', 'Event-store root')
-    .option('--json', 'Emit JSON')
-    .action(async options => {
-      const store = new JsonlEventStore({ root: options.root });
-      emit({ eventStoreRoot: store.root }, options.json, `Event store  ${store.root}`);
     });
 }

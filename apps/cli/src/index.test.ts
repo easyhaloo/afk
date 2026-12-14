@@ -32,9 +32,12 @@ const start = async (...args: string[]) => {
 };
 
 it.each([
-  ['plugin', 'configure'], ['plugin', 'install'], ['plugin', 'enable'], ['plugin', 'disable'], ['plugin', 'remove'],
-  ['observe', 'timeline'], ['completion'], ['--help'],
-  ['run', '--help'], ['execute', '--help'], ['reconcile', '--help'], ['qa', '-h'], ['loop', '--help'], ['schedule', '--help'], ['graph', '--help'],
+  ['system', 'plugin', 'configure'], ['system', 'plugin', 'install'], ['system', 'plugin', 'enable'],
+  ['system', 'plugin', 'disable'], ['system', 'plugin', 'remove'], ['system', 'completion'], ['system', 'doctor'],
+  ['observe', 'timeline'], ['prd', 'env', 'status'], ['learn', 'retro', 'show'], ['dev', 'signal', 'read'],
+  ['--help'], ['run', '--help'], ['run', 'item', '--help'], ['run', 'reconcile', '--help'],
+  ['run', 'qa', '-h'], ['run', 'loop', '--help'], ['run', 'schedule', '--help'],
+  ['dev', 'graph', '--help'], ['dev', 'graph', 'workflow', '-h'],
 ])('dispatches %s %s without activating unrelated providers', async (...args) => {
   await start(...args);
   await vi.waitFor(() => expect(mocks.dispatch).toHaveBeenCalledOnce());
@@ -43,12 +46,21 @@ it.each([
   expect(dispose).not.toHaveBeenCalled();
 });
 
-it.each(['run', 'execute', 'reconcile', 'qa', 'loop', 'schedule', 'graph'])('retains the shared execution runtime for %s and disposes it after dispatch', async command => {
+it.each([
+  ['run'],
+  ['run', 'item'],
+  ['run', 'reconcile'],
+  ['run', 'qa'],
+  ['run', 'loop'],
+  ['run', 'schedule'],
+  ['dev', 'graph'],
+  ['dev', 'graph', 'workflow', 'review'],
+])('retains the shared execution runtime for %j and disposes it after dispatch', async (...args) => {
   mocks.dispatch.mockImplementation(async (_command, _args, context) => {
     expect(context.pluginRuntime).toBe(runtime);
     expect(dispose).not.toHaveBeenCalled();
   });
-  await start(command);
+  await start(...args);
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
   expect(mocks.createRuntime).toHaveBeenCalledOnce();
   expect(console.error).not.toHaveBeenCalled();
@@ -61,7 +73,7 @@ it('shares a runtime only when requested and disposes it after command completio
     expect(second).toBe(runtime);
     expect(dispose).not.toHaveBeenCalled();
   });
-  await start('plugin', 'list');
+  await start('system', 'plugin', 'list');
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
   expect(mocks.createRuntime).toHaveBeenCalledOnce();
   expect(console.error).not.toHaveBeenCalled();
@@ -72,7 +84,7 @@ it('disposes an activated runtime when the dispatched command fails', async () =
     await context.createRuntime();
     throw new Error('fixture command failed');
   });
-  await start('plugin', 'invoke');
+  await start('system', 'plugin', 'invoke');
   await vi.waitFor(() => expect(process.exitCode).toBe(1));
   expect(dispose).toHaveBeenCalledOnce();
   expect(console.error).toHaveBeenCalledOnce();
@@ -82,7 +94,7 @@ it('disposes an activated runtime when the dispatched command fails', async () =
 it('reports runtime construction failure once without attempting disposal', async () => {
   mocks.createRuntime.mockRejectedValue(new Error('fixture activation failed'));
   mocks.dispatch.mockImplementation(async (_command, _args, context: { createRuntime: () => Promise<PluginRuntime> }) => context.createRuntime());
-  await start('host', 'ls');
+  await start('system', 'host', 'ls');
   await vi.waitFor(() => expect(process.exitCode).toBe(1));
   expect(mocks.dispatch).toHaveBeenCalledOnce();
   expect(mocks.createRuntime).toHaveBeenCalledOnce();
@@ -94,7 +106,7 @@ it('reports runtime construction failure once without attempting disposal', asyn
 it.each([new Error('PRIVATE_TRANSCRIPT credential=PRIVATE_TOKEN'), 'PRIVATE_TOKEN'])('sanitizes an owned runtime disposal rejection', async failure => {
   dispose.mockRejectedValue(failure);
   mocks.dispatch.mockImplementation(async (_command, _args, context: { createRuntime: () => Promise<PluginRuntime> }) => context.createRuntime());
-  await start('experience', 'validate');
+  await start('learn', 'experience', 'validate');
   await vi.waitFor(() => expect(process.exitCode).toBe(1));
   expect(dispose).toHaveBeenCalledOnce();
   expect(console.error).toHaveBeenCalledOnce();

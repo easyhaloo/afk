@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import type { WorkItemChildrenResult } from '@afk/runtime/application/work-item/children';
 import type { showBacklog } from '@afk/runtime/domain/backlog/commands';
-import type { BacklogItem } from '@afk/runtime/domain/backlog/index';
+import type { BacklogItem, ReworkRecord } from '@afk/runtime/domain/backlog/index';
 import { describeRunnability } from '@afk/runtime/domain/backlog/runnability';
 import type { DescriptionRevisionPlan } from '@afk/runtime/domain/backlog/revision';
 import type { GlobalWorkItem } from '@afk/runtime/domain/work-item/provider-types';
@@ -142,6 +142,41 @@ export function reportManagedBody(plan: DescriptionRevisionPlan): void {
 export function describeSections(plan: DescriptionRevisionPlan): string {
   if (!plan.sections.length) return 'none';
   return plan.sections.map(section => `${section.heading || '(preamble)'} ${section.status}`).join(', ');
+}
+
+/** Render the summary or dry-run preview of `afk backlog set`. */
+export function renderBacklogSetResult(result: {
+  id: string;
+  dryRun: boolean;
+  updated: string[];
+  item: BacklogItem;
+  descriptionPlan?: DescriptionRevisionPlan;
+  description?: string;
+  reason?: string;
+  rework?: ReworkRecord;
+}): void {
+  if (result.dryRun) {
+    success(`Dry run: backlog ${result.id} would update ${result.updated.join(', ')}`);
+    if (result.descriptionPlan) {
+      detail(`sections: ${describeSections(result.descriptionPlan)}`);
+      if (result.description !== undefined) {
+        process.stdout.write(`\n${result.description}\n`);
+      }
+    }
+    if (result.reason) detail(`reason: ${result.reason}`);
+    return;
+  }
+
+  success(`Updated backlog ${result.id} (${result.updated.join(', ')})`);
+  detail(`state: ${result.item.state ?? 'none'}  mode: ${result.item.executionMode}`);
+  if (result.item.kind) detail(`role: ${result.item.kind}`);
+  if (result.item.tags.length) detail(`tags: ${result.item.tags.join(', ')}`);
+  renderRelationDetails(result.item);
+  if (result.descriptionPlan) detail(`sections: ${describeSections(result.descriptionPlan)}`);
+  if (result.rework) {
+    detail(`rework ${result.rework.id}: ${result.rework.summary}`);
+  }
+  if (result.reason) detail(`reason: ${result.reason}`);
 }
 
 /** Render planned manifest records for a `--dry-run` invocation. */

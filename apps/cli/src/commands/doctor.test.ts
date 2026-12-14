@@ -1,7 +1,10 @@
 import { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspectWorkspaceDisk, reclaimWorkspaces } from '@afk/runtime/execution';
-import { registerDoctorCommands } from './doctor.js';
+import { PluginRuntime, readPluginConfiguration } from '@afk/runtime/plugin-sdk';
+import { registerDoctorCommands, type DoctorCommandComposition } from './doctor.js';
+import { registerSystemCommands } from './system.js';
+import { detail, handleCommandError } from '../output.js';
 
 vi.mock('@afk/runtime/execution', () => ({
   inspectWorkspaceDisk: vi.fn(),
@@ -12,9 +15,9 @@ vi.mock('../output.js', () => ({ detail: vi.fn(), warning: vi.fn(), handleComman
 
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); process.exitCode = 0; });
 
-function program() {
+function program(composition?: DoctorCommandComposition) {
   const command = new Command().exitOverride();
-  registerDoctorCommands(command);
+  registerDoctorCommands(command, composition);
   return command;
 }
 
@@ -74,5 +77,88 @@ describe('doctor commands', () => {
     await expect(command.parseAsync(['node', 'afk', 'doctor', '--cleanup'])).rejects.toThrow('argument missing');
     expect(inspectWorkspaceDisk).not.toHaveBeenCalled();
     expect(command.commands[0].helpInformation()).toContain('--cleanup <target>');
+  });
+
+  it('includes observe event-store diagnostics via --observe under system doctor', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const sys = new Command().name('afk').exitOverride();
+    registerSystemCommands(sys);
+
+    await sys.parseAsync(['node', 'afk', 'system', 'doctor', '--observe', '--root', '/tmp/afk-events', '--json']);
+    const parsed = JSON.parse(output.mock.calls[0][0]);
+    expect(parsed).toEqual({
+      workspace: report(),
+      observe: { eventStoreRoot: '/tmp/afk-events' },
+    });
+
+    const sysText = new Command().name('afk').exitOverride();
+    registerSystemCommands(sysText);
+    await sysText.parseAsync(['node', 'afk', 'system', 'doctor', '--observe', '--root', '/tmp/afk-events']);
+    expect(vi.mocked(detail).mock.calls.map(c => String(c[0]))).toContain('Event store: /tmp/afk-events');
+  });
+
+  it('runs passive plugin diagnostics via --plugin and --probe without activating runtime', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const execute = vi.fn(async () => ({ stdout: 'Docker version 28.0.1', stderr: '' }));
+    const createRuntime = vi.fn(async () => { throw new Error('Runtime activation forbidden'); });
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const command = program({
+      createRuntime,
+      readConfiguration: (): ReturnType<typeof readPluginConfiguration> => ({ plugins: [] }),
+      toolDiagnostics: { execute, executorLifecycle: 'trusted-cooperative' },
+    });
+    await command.parseAsync(['node', 'afk', 'doctor', '--plugin', 'sandbox.docker', '--probe', '--json']);
+
+    const parsed = JSON.parse(output.mock.calls[0][0]);
+    expect(parsed.workspace).toEqual(report());
+    expect(parsed.plugin.externalTools).toEqual([expect.objectContaining({ pluginId: 'sandbox.docker', status: 'available', version: '28.0.1' })]);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(createRuntime).not.toHaveBeenCalled();
+  });
+
+  it('runs loaded plugin diagnostics via --plugin --loaded and disposes owned runtime', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const runtime = new PluginRuntime();
+    await runtime.activate({
+      manifest: { id: 'context.loaded', version: '1.0.0', apiVersion: 1, provides: ['context.provider'], trusted: true },
+      activate() {},
+      health: async () => ({ status: 'degraded' as const }),
+    });
+    const disposeSpy = vi.spyOn(runtime, 'dispose');
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const command = program({ createRuntime: async () => runtime });
+    await command.parseAsync(['node', 'afk', 'doctor', '--plugin', '--loaded', '--json']);
+
+    const parsed = JSON.parse(output.mock.calls[0][0]);
+    expect(parsed.plugin.health).toEqual([expect.objectContaining({ status: 'degraded' })]);
+    expect(disposeSpy).toHaveBeenCalledOnce();
+  });
+
+  it('runs workspace, observe, and plugin diagnostics together with --all', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const command = program({
+      readConfiguration: (): ReturnType<typeof readPluginConfiguration> => ({ plugins: [] }),
+    });
+
+    await command.parseAsync(['node', 'afk', 'doctor', '--all', '--root', '/tmp/events-all', '--json']);
+    const parsed = JSON.parse(output.mock.calls[0][0]);
+    expect(parsed.workspace).toEqual(report());
+    expect(parsed.observe).toEqual({ eventStoreRoot: '/tmp/events-all' });
+    expect(parsed.plugin).toHaveProperty('inventory');
+    expect(parsed.plugin).toHaveProperty('externalTools');
+  });
+
+  it('rejects invalid flag combinations for --probe and --loaded', async () => {
+    const command = program();
+    await command.parseAsync(['node', 'afk', 'doctor', '--probe']);
+    expect(handleCommandError).toHaveBeenCalledWith(expect.objectContaining({ message: '--probe and --loaded require --plugin or --all' }));
+
+    vi.mocked(handleCommandError).mockClear();
+    await command.parseAsync(['node', 'afk', 'doctor', '--plugin', '--probe', '--loaded']);
+    expect(handleCommandError).toHaveBeenCalledWith(expect.objectContaining({ message: '--probe cannot be combined with --loaded' }));
   });
 });

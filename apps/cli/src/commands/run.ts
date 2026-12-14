@@ -3,10 +3,40 @@ import { success, warning, detail } from '../output.js';
 import { runWorkflowCli } from '@afk/runtime/application/workflows/run-cmd';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
+import type { ExecutionMode } from '@afk/runtime/domain/agents/types';
 import type { CommandRegistrationContext } from '../command-registry.js';
-import { addAgentRuntimeOptions, readAgentRuntimeOverrides } from './agent-runtime-options.js';
+import { addAgentRuntimeOptions, readAgentRuntimeOverrides, type AgentRuntimeCommandOptions } from './agent-runtime-options.js';
 import { addWorkItemBudgetOptions } from './work-item-budget-options.js';
 import { withExecutionSignals } from './execution-signals.js';
+import { registerExecuteCommands, runExecuteWorkItemCommand } from './execute.js';
+import { registerQACommands } from './qa.js';
+import { registerLoopCommands } from './loop.js';
+import { registerScheduleCommands } from './schedule.js';
+
+const SUPPORTED_PLATFORMS = ['github', 'gitlab', 'geelib'] as const;
+
+interface RunCommandOptions extends AgentRuntimeCommandOptions {
+  backlogId?: string;
+  workItemId?: string;
+  executionId?: string;
+  session?: string;
+  project?: string;
+  platform?: string;
+  targetBranch?: string;
+  baseBranch?: string;
+  executionManifest?: string;
+  maxRetries?: number;
+  hardTimeout?: number;
+  maxHandoffs?: number;
+  contextHigh?: number;
+  ext?: string[];
+  extParam?: string[];
+  sandbox?: string;
+  agent?: string;
+  executionMode?: string;
+  template?: string;
+  json?: boolean;
+}
 
 function positiveInt(value: string): number {
   const parsed = Number(value);
@@ -15,13 +45,35 @@ function positiveInt(value: string): number {
   }
   return parsed;
 }
+
+function parsePlatform(value: string): string {
+  if (!(SUPPORTED_PLATFORMS as readonly string[]).includes(value)) {
+    throw new InvalidArgumentError(`invalid platform: ${value}; expected ${SUPPORTED_PLATFORMS.join(', ')}`);
+  }
+  return value;
+}
+
+function qualifyId(id: string, platform?: string, project?: string): string {
+  if (id.includes(':') || !platform || !project || project.includes(':')) return id;
+  return `${platform}:${project}#${id}`;
+}
+
 export function registerRunCommands(program: Command, composition: CommandRegistrationContext = {}): void {
+  for (let node: Command | null = program; node; node = node.parent) {
+    node.enablePositionalOptions();
+  }
+
   const command = program
     .command('run')
-    .description('Execute a workflow')
-    .requiredOption('--backlog-id <id>', 'Backlog ID')
+    .description('Execute a workflow or manage execution subcommands')
+    .allowExcessArguments(false)
+    .passThroughOptions()
+    .option('--backlog-id <id>', 'Backlog ID')
+    .option('--work-item-id <id>', 'Canonical provider-qualified work item ID')
+    .option('--execution-id <id>', 'Attempt ID for work-item execution (default: generated UUID)')
     .option('--session <name>', 'Session name (default: afk-<work-item-id>; learning: generated unique name)')
     .option('--project <project>', 'Provider project/repository')
+    .option('--platform <platform>', 'Provider platform (github|gitlab|geelib)', parsePlatform)
     .option('--target-branch <branch>', 'Working branch (MR target comes from the work item execution refs)')
     .option('--base-branch <branch>', 'Base branch for the worktree')
     .option('--execution-manifest <path>', 'Execution manifest for a multi-repository workspace')
@@ -32,44 +84,83 @@ export function registerRunCommands(program: Command, composition: CommandRegist
     .option('--sandbox <provider>', 'Registered sandbox provider')
     .option('--agent <name>', 'Agent provider')
     .option('--execution-mode <mode>', 'Agent execution mode: interactive | batch')
-    .option('--template <name>', 'Workflow template name');
+    .option('--template <name>', 'Workflow template name')
+    .option('--json', 'Emit JSON result');
+
   addAgentRuntimeOptions(addWorkItemBudgetOptions(command))
-    .action(options => withExecutionSignals(async signal => {
-      let ownedRuntime: PluginRuntime | undefined;
-      try {
-        const plugins = composition.pluginRuntime ?? (ownedRuntime = await createDefaultPluginRuntime());
-        const cfg = getWorkflowConfig();
-        const agentRuntimeOverrides = readAgentRuntimeOverrides(options);
-        const result = await runWorkflowCli({
-          backlogId: options.backlogId,
-          signal,
-          session: options.session,
-          projectName: options.project,
-          targetBranch: options.targetBranch,
-          baseBranch: options.baseBranch,
-          executionManifestPath: options.executionManifest,
-          maxRetries: options.maxRetries ?? cfg.maxRetries,
-          hardTimeoutMs: options.hardTimeout ?? cfg.workflowHardTimeout,
-          maxHandoffs: options.maxHandoffs ?? cfg.maxHandoffs,
-          contextHighTokens: options.contextHigh ?? cfg.contextThreshold,
-          ext: options.ext,
-          extParams: options.extParam,
-          sandboxProvider: options.sandbox,
-          agentProvider: options.agent,
-          ...(agentRuntimeOverrides ? { agentRuntimeOverrides } : {}),
-          plugins,
-          executionMode: options.executionMode,
-          template: options.template,
-        });
-        if (!result.success) {
-          warning('Workflow did not complete successfully');
-          process.exitCode = 1;
-          return;
-        }
-        success('Workflow completed');
-        if (result.url) detail(`Change: ${result.url}`);
-      } finally {
-        await ownedRuntime?.dispose();
+    .action(async (options: RunCommandOptions) => {
+      if (options.backlogId && options.workItemId) {
+        throw new Error('Specify either --backlog-id or --work-item-id, not both');
       }
-    }));
+      if (!options.backlogId && !options.workItemId) {
+        throw new Error('Specify either --backlog-id <id> or --work-item-id <id>');
+      }
+
+      if (options.workItemId) {
+        await runExecuteWorkItemCommand({
+          workItemId: qualifyId(options.workItemId, options.platform, options.project),
+          executionManifest: options.executionManifest,
+          template: options.template,
+          project: options.project,
+          executionId: options.executionId,
+          agent: options.agent,
+          sandbox: options.sandbox,
+          executionMode: options.executionMode,
+          contextHigh: options.contextHigh,
+          maxHandoffs: options.maxHandoffs,
+          json: options.json,
+        }, composition);
+        return;
+      }
+
+      const backlogId = qualifyId(options.backlogId!, options.platform, options.project);
+      await withExecutionSignals(async signal => {
+        let ownedRuntime: PluginRuntime | undefined;
+        try {
+          const plugins = composition.pluginRuntime ?? (ownedRuntime = await createDefaultPluginRuntime());
+          const cfg = getWorkflowConfig();
+          const agentRuntimeOverrides = readAgentRuntimeOverrides(options);
+          const result = await runWorkflowCli({
+            backlogId,
+            signal,
+            session: options.session,
+            projectName: options.project,
+            targetBranch: options.targetBranch,
+            baseBranch: options.baseBranch,
+            executionManifestPath: options.executionManifest,
+            maxRetries: options.maxRetries ?? cfg.maxRetries,
+            hardTimeoutMs: options.hardTimeout ?? cfg.workflowHardTimeout,
+            maxHandoffs: options.maxHandoffs ?? cfg.maxHandoffs,
+            contextHighTokens: options.contextHigh ?? cfg.contextThreshold,
+            ext: options.ext,
+            extParams: options.extParam,
+            sandboxProvider: options.sandbox,
+            agentProvider: options.agent,
+            ...(agentRuntimeOverrides ? { agentRuntimeOverrides } : {}),
+            plugins,
+            executionMode: options.executionMode as ExecutionMode | undefined,
+            template: options.template,
+          });
+          if (options.json) {
+            console.log(JSON.stringify(result, null, 2));
+            if (!result.success) process.exitCode = 1;
+            return;
+          }
+          if (!result.success) {
+            warning('Workflow did not complete successfully');
+            process.exitCode = 1;
+            return;
+          }
+          success('Workflow completed');
+          if (result.url) detail(`Change: ${result.url}`);
+        } finally {
+          await ownedRuntime?.dispose();
+        }
+      });
+    });
+
+  registerExecuteCommands(command, composition);
+  registerQACommands(command, composition);
+  registerLoopCommands(command, composition);
+  registerScheduleCommands(command, composition);
 }

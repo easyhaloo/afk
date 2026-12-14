@@ -170,18 +170,33 @@ Run `opencode plugin list` to confirm the plugin loaded, then invoke a skill
 
 ## CLI Commands
 
-```bash
-# Backlog management
-afk backlog show --id <id>
-afk backlog list --state ready --mode afk
-afk backlog create "Title" --description-file ./description.md --tag feature
-afk backlog tag add --id <id> --tag bug
-afk backlog tag remove --id <id> --tag bug
+CLI v2 exposes 7 canonical top-level commands with no legacy aliases:
+- **Core (`afk --help`)**: `prd`, `run`, `backlog`, `observe`
+- **Advanced (`afk --help --advanced`)**: `learn`, `system`
+- **Internal (`afk --help --all`)**: `dev`
 
-# Execution
-afk run --backlog-id <id>            # Implementation-stage entry
-afk execute --work-item-id github:owner/repo#123 --execution-manifest <path>
-afk qa --backlog-id <id>              # Standalone QA
+```bash
+# Backlog management (8 subcommands: list, show, create, set, retry, triage, children, sync)
+afk backlog list --state ready --mode afk
+afk backlog show --id <id>
+afk backlog create "Title" --description-file ./description.md --tag feature
+afk backlog set --id <id> --add-tag bug
+afk backlog set --id <id> --remove-tag bug
+afk backlog sync manifest ./manifest.yml --dry-run
+
+# Execution & PRD orchestration
+afk run --backlog-id <id>            # Workflow/template execution entry
+afk run --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk run item --work-item-id github:owner/repo#123 --execution-manifest <path>
+afk run qa --backlog-id <id>         # Standalone QA
+afk run schedule --parent github:owner/repo#100
+afk prd run --id github:owner/repo#100
+
+# Observation, diagnostics & internal helpers
+afk observe executions --work-item-id github:owner/repo#123 --json
+afk system kanban
+afk system doctor --all
+afk dev signal goal-complete --summary "<summary>"
 ```
 
 Use `afk --help` for core commands, `afk --help --advanced` to include advanced
@@ -190,10 +205,10 @@ arguments to open the interactive TUI.
 
 ## Execution Model
 
-- **`afk run`** runs the implementation stage. On success it publishes the implementation branch and moves the work item to `verification`; it does not by itself complete the managed QA-and-change-request lifecycle.
-- **`afk execute`** runs the managed work-item lifecycle: manifest and eligibility checks, implementation, independent QA, change-request creation or verification, and the `merge_ready` human gate.
-- **`afk loop`** continuously polls exactly one manifest-bound work item and delegates each attempt to `executeWorkItem`. It is not a global multi-item queue scheduler.
-- **Final merge is human-controlled.** AFK prepares and verifies the change request; the work item reaches `done` only after the merge is performed and reconciled.
+- **`afk run --backlog-id <id>`** runs a workflow template (by default the implementation stage). On success it publishes the implementation branch and moves the work item to `verification`; it does not by itself complete the managed QA-and-change-request lifecycle.
+- **`afk run --work-item-id <id>`** (or **`afk run item --work-item-id <id>`**) runs the managed work-item lifecycle: manifest and eligibility checks, implementation, independent QA, change-request creation or verification, and the `merge_ready` human gate.
+- **`afk run loop`** continuously polls exactly one manifest-bound work item and delegates each attempt to `executeWorkItem`. It is not a global multi-item queue scheduler; use **`afk run schedule`** for multi-item PRD dependency scheduling and **`afk prd run`** for end-to-end PRD lifecycle orchestration.
+- **Final merge is human-controlled.** AFK prepares and verifies the change request; the work item reaches `done` only after the merge is performed and reconciled (`afk run reconcile`, `afk backlog sync reconcile`, or `afk prd converge --reconcile`).
 
 See [Full Workflow & E2E Architecture](docs/architecture/full-workflow-e2e-architecture.md) for the lifecycle, states, evidence, and verification boundaries.
 

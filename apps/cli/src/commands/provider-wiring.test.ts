@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { registerBacklogCommands } from './backlog.js';
-import { registerQACommands } from './qa.js';
+import { registerRunCommands } from './run.js';
 import { createManagementProviders } from '@afk/runtime/infrastructure/provider/tracker-provider-factory';
 import { assembleProviders } from '@afk/runtime/infrastructure/provider/assembly';
 import { QARunner } from '@afk/runtime/application/runners/qa-runner';
@@ -52,7 +52,7 @@ describe('canonical command provider wiring', () => {
     const initialize = vi.fn().mockResolvedValue(undefined);
     vi.mocked(createManagementProviders).mockResolvedValue({ backlog: { initialize } } as never);
 
-    await runCommand(registerBacklogCommands, 'backlog', 'init', '--project', 'group/repo', '--platform', platform);
+    await runCommand(registerBacklogCommands, 'backlog', 'sync', 'init', '--project', 'group/repo', '--platform', platform);
 
     expect(createManagementProviders).toHaveBeenCalledWith('group/repo', process.cwd(), platform, undefined);
     expect(initialize).toHaveBeenCalledOnce();
@@ -65,7 +65,7 @@ describe('canonical command provider wiring', () => {
     vi.mocked(assembleProviders).mockResolvedValue({ management: providers } as never);
     vi.mocked(QARunner).mockImplementation(() => ({ process: processItem }) as never);
 
-    await runCommand(registerQACommands, 'qa', '--backlog-id', 'github:group/repo#42', '--mode', 'interactive');
+    await runCommand(registerRunCommands, 'run', 'qa', '--backlog-id', 'github:group/repo#42', '--mode', 'interactive');
 
     const workspaceRoot = executionWorkspacePath('github:group/repo#42');
     expect(assembleProviders).toHaveBeenCalledWith(expect.objectContaining({ workItemId: 'github:group/repo#42',

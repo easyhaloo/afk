@@ -1,19 +1,11 @@
 import type { Command } from 'commander';
-import { createGitLabTracker } from '@afk/runtime/infrastructure/provider/tracker-provider-factory';
 import {
-  confirmBacklogMerge,
   interruptBacklog,
-  reconcileMergedBacklog,
-  resolveExpectedTargetBranch,
   retryBacklog,
-  type BacklogChangeProvider,
-  type BacklogMergeReconciliation,
 } from '@afk/runtime/domain/backlog/commands';
 import type { QABacklogProvider } from '@afk/runtime/domain/backlog/index';
-import { parseCanonicalProject, parseWorkItemId } from '@afk/runtime/domain/work-item/identity';
 import { triageBacklogHealth } from '@afk/runtime/execution';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
-import { success, warning } from '../../output.js';
 import { renderBacklogTriageReport } from './render.js';
 import {
   configureBacklogJsonErrors,
@@ -28,6 +20,14 @@ import {
 } from './shared.js';
 
 type BacklogTriageReport = Awaited<ReturnType<typeof triageBacklogHealth>>;
+
+/** Options for `backlog retry`. */
+export interface BacklogRetryOptions extends JsonMode {
+  /** Stop active execution and hand the backlog item to an operator. */
+  interrupt?: boolean;
+  /** Open draft QA change to rework from merge_ready + hitl. */
+  publishedChange?: string;
+}
 
 /** Options for the backlog health triage command. */
 export interface BacklogTriageOptions extends JsonMode {
@@ -69,146 +69,57 @@ export async function runBacklogTriage(
   });
 }
 
-/** Stop active execution and hand the backlog item to an operator. */
-export async function runBacklogInterrupt(
-  provider: QABacklogProvider,
-  id: string,
-  reason: string,
-  options: JsonMode = {},
-): Promise<void> {
-  await runLifecycleAction('backlog.interrupt', options, () => interruptBacklog(provider, id, reason), `Backlog ${id} interrupted`);
-}
-
-/** Return blocked or explicitly selected published work to autonomous rework. */
+/**
+ * Return blocked or published work to autonomous rework, or interrupt active
+ * execution and hand the backlog item to an operator when `--interrupt` is set.
+ */
 export async function runBacklogRetry(
   provider: QABacklogProvider,
   id: string,
   reason: string,
-  options: JsonMode & { publishedChange?: string } = {},
+  options: BacklogRetryOptions = {},
 ): Promise<void> {
+  if (options.interrupt) {
+    await runLifecycleAction(
+      'backlog.retry',
+      options,
+      async () => {
+        if (options.publishedChange !== undefined) {
+          throw new Error('invalid option combination: cannot combine --interrupt with --published-change');
+        }
+        return interruptBacklog(provider, id, reason);
+      },
+      `Backlog ${id} interrupted`,
+    );
+    return;
+  }
+
   const publishedChange = options.publishedChange === undefined ? undefined : {
     id: options.publishedChange,
     fallbackTargetBranch: getWorkflowConfig().targetBranch,
   };
-  await runLifecycleAction('backlog.retry', options, () => retryBacklog(provider, id, reason, publishedChange), `Backlog ${id} queued for rework`);
+  await runLifecycleAction(
+    'backlog.retry',
+    options,
+    () => retryBacklog(provider, id, reason, publishedChange),
+    `Backlog ${id} queued for rework`,
+  );
 }
 
-/** Merge an approved backlog change and mark the item done. */
-export async function runBacklogConfirmMerge(
-  provider: QABacklogProvider,
-  changes: BacklogChangeProvider,
-  id: string,
-  fallbackTargetBranch: string,
-  options: JsonMode & { targetBranch?: string } = {},
-): Promise<void> {
-  // The branch the change has to have targeted: the one the body declares,
-  // which is the branch the execution manifest was derived from — unless
-  // the operator names one.
-  const item = await provider.get(id);
-  const expectedTargetBranch = options.targetBranch
-    ?? await resolveExpectedTargetBranch(provider, item, fallbackTargetBranch);
-  await runLifecycleAction('backlog.confirm-merge', options, () => confirmBacklogMerge(provider, changes, id, expectedTargetBranch), `Backlog ${id} merged and completed`);
-}
-
-/** Complete a backlog item whose change is already merged on the provider. */
-export async function runBacklogReconcileMerge(
-  provider: QABacklogProvider,
-  changes: BacklogChangeProvider,
-  id: string,
-  fallbackTargetBranch: string,
-  options: JsonMode & { targetBranch?: string; readLinkedChange?: Parameters<typeof reconcileMergedBacklog>[4] } = {},
-): Promise<void> {
-  await runWithJsonErrors('backlog.reconcile-merge', options, async () => {
-    // The branch the change has to have targeted: the one the body declares,
-    // which is the branch the execution manifest was derived from — unless
-    // the operator names one.
-    const expectedTargetBranch = options.targetBranch
-      ?? await resolveExpectedTargetBranch(provider, await provider.get(id), fallbackTargetBranch);
-    const outcome = await reconcileMergedBacklog(provider, changes, id, expectedTargetBranch, options.readLinkedChange);
-    if (options.json) {
-      emitSuccess<BacklogMergeReconciliation>('backlog.reconcile-merge', outcome);
-      return;
-    }
-    if (outcome.reconciled) success(`Backlog ${id} completed: ${outcome.reason}`);
-    else warning(`Backlog ${id} unchanged: ${outcome.reason}`);
-  });
-}
-
-/** Register lifecycle transition and health triage subcommands on `backlog`. */
+/** Register `retry` and `triage` subcommands on `backlog`. */
 export function registerLifecycleCommands(backlog: Command, argv: readonly string[]): void {
-  const interrupt = withProviderJsonOptions(
-    backlog.command('interrupt')
-      .description('Stop active execution and hand the backlog to an operator')
-      .requiredOption('--id <id>', 'Backlog ID')
-      .requiredOption('--reason <text>', 'Interruption reason'),
-  )
-    .action(async options => {
-      await executeBacklogCommand('backlog.interrupt', options, async () => {
-        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id));
-        await runBacklogInterrupt(providers.backlog, options.id, options.reason, options);
-      });
-    });
-
   const retry = withProviderJsonOptions(
     backlog.command('retry')
-      .description('Return blocked or explicitly selected published work to autonomous rework')
+      .description('Return blocked/published work to rework, or stop active execution with --interrupt')
       .requiredOption('--id <id>', 'Backlog ID')
-      .requiredOption('--reason <text>', 'Retry reason')
+      .requiredOption('--reason <text>', 'Retry or interruption reason')
+      .option('--interrupt', 'Stop active execution and hand the backlog item to an operator')
       .option('--published-change <id>', 'Open draft QA change to rework from merge_ready + hitl'),
   )
     .action(async options => {
       await executeBacklogCommand('backlog.retry', options, async () => {
         const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id));
         await runBacklogRetry(providers.backlog, options.id, options.reason, options);
-      });
-    });
-
-  const confirmMerge = backlog.command('confirm-merge')
-    .description('Merge an approved backlog change and mark it done')
-    .requiredOption('--id <id>', 'Backlog ID')
-    .option('--project <project>', 'Provider project/repository')
-    .option('--platform <platform>', 'Override provider detection (github|gitlab|geelib)')
-    .option('--target-branch <ref>', 'The branch the change has to have targeted (defaults to the branch the item declares)')
-    .option('--json', 'Emit structured JSON envelope to stdout')
-    .action(async options => {
-      await executeBacklogCommand('backlog.confirm-merge', options, async () => {
-        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id));
-        await runBacklogConfirmMerge(providers.backlog, providers.changes, options.id, getWorkflowConfig().targetBranch, options);
-      });
-    });
-
-  backlog.command('reconcile-merge')
-    .description('Complete a backlog whose change is already merged on the provider')
-    .requiredOption('--id <id>', 'Backlog ID')
-    .option('--project <project>', 'Provider project/repository')
-    .option('--platform <platform>', 'Override provider detection (github|gitlab|geelib)')
-    .option('--target-branch <ref>', 'The branch the change has to have targeted (defaults to the branch the item declares)')
-    .option('--gitlab-mr <url>', 'Verify an explicit GitLab MR linked to the issue (requires --target-branch)')
-    .option('--json', 'Emit structured JSON envelope to stdout')
-    .action(async options => {
-      await executeBacklogCommand('backlog.reconcile-merge', options, async () => {
-        const target = await resolveBacklogTarget(options.project, options.platform, options.id);
-        const providers = await providersFor(target);
-        const changeUrl: string | undefined = options.gitlabMr;
-        let readLinkedChange: Parameters<typeof reconcileMergedBacklog>[4];
-        if (changeUrl !== undefined) {
-          if (target.platform !== 'gitlab' || !options.targetBranch?.trim()) {
-            throw new Error('--gitlab-mr requires a GitLab backlog and --target-branch');
-          }
-          readLinkedChange = async item => {
-            const issue = parseWorkItemId(item.id);
-            const project = parseCanonicalProject(`${issue.platform}:${issue.projectKey}`);
-            const tracker = await createGitLabTracker(project.projectId, process.cwd(), project.host ?? 'gitlab.com');
-            const mr = await tracker.getIssueRelatedMR(issue.issueNumber, changeUrl);
-            return mr && {
-              id: mr.url,
-              state: mr.state === 'opened' ? 'open' : mr.state,
-              sourceBranch: mr.sourceBranch,
-              targetBranch: mr.targetBranch,
-            };
-          };
-        }
-        await runBacklogReconcileMerge(providers.backlog, providers.changes, options.id, getWorkflowConfig().targetBranch, { ...options, readLinkedChange });
       });
     });
 
@@ -224,8 +135,6 @@ export function registerLifecycleCommands(backlog: Command, argv: readonly strin
       });
     });
 
-  configureBacklogJsonErrors(interrupt, 'backlog.interrupt', argv);
   configureBacklogJsonErrors(retry, 'backlog.retry', argv);
-  configureBacklogJsonErrors(confirmMerge, 'backlog.confirm-merge', argv);
   configureBacklogJsonErrors(triage, 'backlog.triage', argv);
 }

@@ -256,13 +256,13 @@ After explicit approval, preserve the approved manifest as an audit/recovery
 artifact and create the records through the AFK CLI; do not stop at emitting
 a manifest or ask the user to manually import/apply it.
 
-1. Read the installed CLI's `afk backlog apply-manifest --help` and confirm
+1. Read the installed CLI's `afk backlog sync manifest --help` and confirm
    the supported options before invoking it. Every item names the project it
    belongs to; never rely on the current working directory to choose a
    repository in a multi-repository plan.
 2. Validate the complete draft DAG locally before creating anything: every
    reference must resolve, the graph must be acyclic, and every project must
-   be canonical. Run `afk backlog apply-manifest <file> --dry-run` first and
+   be canonical. Run `afk backlog sync manifest <file> --dry-run` first and
    read the plan it prints.
 3. Apply the same manifest without `--dry-run`. The provider creates the
    records in the order the plan decided and writes the relationships between

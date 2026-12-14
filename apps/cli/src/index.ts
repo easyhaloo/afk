@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     createRuntime: () => runtimePromise ??= createCliPluginRuntime(),
   };
   try {
-    const pluginRuntime = ['run', 'execute', 'reconcile', 'qa', 'loop', 'schedule', 'graph'].includes(cmd)
+    const pluginRuntime = (cmd === 'run' || (cmd === 'dev' && extraArgs[0] === 'graph'))
       && !extraArgs.some(argument => argument === '--help' || argument === '-h')
       ? await composition.createRuntime() : undefined;
     await dispatchCommand(cmd, extraArgs, { ...composition, pluginRuntime });

@@ -408,6 +408,21 @@ export function evaluateE2eReworkBudget(record: PrdLifecycleRecord): {
   };
 }
 
+export interface PrdLocalE2eConfig {
+  isolate?: boolean;
+  startCommand: string[];
+  healthUrl?: string;
+  healthTimeoutMs?: number;
+  verificationCommands: string[][];
+  env?: Array<{ key: string; value: string }>;
+}
+
+export interface PrdE2eFailedCheck {
+  name: string;
+  message: string;
+  evidence?: string;
+}
+
 /**
  * Build a structured backlog slice draft for resolving attributable merge
  * conflicts encountered while syncing the integration branch into a PRD
@@ -440,5 +455,90 @@ export function buildBaselineConflictSliceDraft(input: {
     `- [ ] Confirm \`${input.integrationBranch}\` is merged into \`${input.baselineBranch}\` cleanly -- log -- git merge-base --is-ancestor ${input.integrationBranch} HEAD`,
   ].join('\n');
 
+  return { title, description };
+}
+
+function sanitizeDraftInlineText(value: string): string {
+  return value
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+--\s+/g, ' - ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function truncateDraftText(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
+}
+
+function sanitizeDraftEvidence(evidence: string): string {
+  return truncateDraftText(evidence.replace(/\r\n?/g, '\n').trim(), 4000).replace(/```/g, "'''");
+}
+
+/**
+ * Build a structured E2E rework slice draft when PRD-level verification fails
+ * within the rework budget, including context, failure evidence, and valid
+ * 3-field machine-checkable acceptance criteria.
+ */
+export function buildE2eReworkSliceDraft(input: {
+  prdId: string;
+  mode: 'local' | 'staging';
+  cycle: number;
+  failedChecks: PrdE2eFailedCheck[];
+  projectKey?: string;
+}): { title: string; description: string } {
+  const projectKey = input.projectKey?.trim();
+  const projectSuffix = projectKey ? ` in ${projectKey}` : '';
+  const title = `Resolve ${input.mode} E2E failure for ${input.prdId}${projectSuffix} (cycle ${input.cycle})`;
+
+  const contextLines = [
+    '## Context',
+    `- **PRD:** \`${input.prdId}\``,
+    ...(projectKey ? [`- **Project:** \`${projectKey}\``] : []),
+    `- **E2E Mode:** \`${input.mode}\``,
+    `- **Rework Cycle:** ${input.cycle}`,
+  ];
+
+  const evidenceLines = ['## E2E Failure Evidence'];
+  if (input.failedChecks.length === 0) {
+    evidenceLines.push('- (no failed check details recorded)');
+  } else {
+    for (const check of input.failedChecks) {
+      const name = sanitizeDraftInlineText(check.name) || 'unnamed check';
+      const message = sanitizeDraftInlineText(check.message) || 'Verification check failed';
+      evidenceLines.push(`- **${name}:** ${message}`);
+      const trimmedEvidence = check.evidence?.trim();
+      if (trimmedEvidence) {
+        evidenceLines.push('  ```text');
+        for (const line of sanitizeDraftEvidence(trimmedEvidence).split('\n')) {
+          evidenceLines.push(`  ${line}`);
+        }
+        evidenceLines.push('  ```');
+      }
+    }
+  }
+
+  const acLines = ['## Acceptance Criteria'];
+  if (input.failedChecks.length === 0) {
+    acLines.push(
+      `- [ ] Fix ${input.mode} E2E failure for ${input.prdId} (cycle ${input.cycle}) -- test -- pnpm test`,
+    );
+  } else {
+    for (const check of input.failedChecks) {
+      const name = truncateDraftText(sanitizeDraftInlineText(check.name) || 'unnamed check', 80);
+      const message = truncateDraftText(
+        sanitizeDraftInlineText(check.message) || 'Verification check failed',
+        120,
+      );
+      acLines.push(
+        `- [ ] Fix ${input.mode} E2E failure for ${name}: ${message} -- test -- pnpm test`,
+      );
+    }
+    acLines.push(
+      `- [ ] Re-verify ${input.mode} E2E suite passes for ${input.prdId} (cycle ${input.cycle}) -- test -- pnpm test`,
+    );
+  }
+
+  const description = [...contextLines, '', ...evidenceLines, '', ...acLines].join('\n');
   return { title, description };
 }

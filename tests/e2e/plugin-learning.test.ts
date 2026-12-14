@@ -24,7 +24,7 @@ it('records a failed simulated agent, verifies evidence through the CLI, and sup
   const env = { HOME: home, USERPROFILE: home, PATH: [bin, '/usr/bin', '/bin'].join(delimiter), MATRIX_PERSIST_AUDIT: '1',
     MATRIX_RUNTIME: runtime, AFK_EVENT_STORE_DIR: join(root, 'events'), AFK_LOG_DIR: join(root, 'logs'), NO_COLOR: '1' };
   const command = (...args: string[]) => execute(process.execPath, [resolve(process.env.AFK_E2E_CLI_ENTRY ?? 'apps/cli/dist/index.js'), ...args], { cwd: root, env, timeout: 15_000 });
-  const cli = (...args: string[]) => command('experience', ...args);
+  const cli = (...args: string[]) => command('learn', 'experience', ...args);
   let sequence = 0;
   const run = async (mode: 'failure' | 'success') => {
     const runId = `learning-engine-${sequence++}`;
@@ -81,13 +81,13 @@ it('records a failed simulated agent, verifies evidence through the CLI, and sup
     recurrence: false, benefit: 'unknown',
   });
   expect(await outcomes(second.runId)).toEqual([successfulSelection(second.runId)]);
-  await command('plugin', 'disable', 'context.experience');
+  await command('system', 'plugin', 'disable', 'context.experience');
   const disabled = await run('success');
   expect(disabled.result.result.success).toBe(true);
   expect(disabled.result.effect.prompt || disabled.result.effect.argv.join(' ')).not.toContain('.afk/experience-context.md');
   await expect(fs.readFile(join(disabled.workspace, '.afk', 'experience-context.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await outcomes(disabled.runId)).toEqual([]);
-  await command('plugin', 'enable', 'context.experience');
+  await command('system', 'plugin', 'enable', 'context.experience');
   const enabled = await run('success');
   expect(enabled.result.result.success).toBe(true);
   expect(enabled.result.effect.prompt || enabled.result.effect.argv.join(' ')).toContain('.afk/experience-context.md');
@@ -115,13 +115,13 @@ it('records a failed simulated agent, verifies evidence through the CLI, and sup
   const metrics = JSON.parse((await cli('metrics', '--scope', candidate.scope, '--json')).stdout);
   expect(repeated).toContainEqual(expect.objectContaining({ trigger: 'workflow_crash', occurrences: 2 }));
   expect(metrics).toMatchObject({ adoptions: 0, recurrences: 2 });
-  await command('plugin', 'disable', 'context.experience');
+  await command('system', 'plugin', 'disable', 'context.experience');
   expect(await outcomes(recurring.runId)).toEqual(receipts);
   const historyDisabled = await run('success');
   expect(historyDisabled.result.result.success).toBe(true);
   await expect(fs.readFile(join(historyDisabled.workspace, '.afk', 'experience-context.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await outcomes(recurring.runId)).toEqual(receipts);
-  await command('plugin', 'enable', 'context.experience');
+  await command('system', 'plugin', 'enable', 'context.experience');
   await verify('qa-after-recurrence');
   const beforeRevoke = await run('success');
   expect(beforeRevoke.result.result.success).toBe(true);
@@ -206,14 +206,14 @@ it('binds synthetic active and QA-audited adoption receipts through the compiled
   `], { cwd: root, env, timeout: 15_000 });
   const record = JSON.parse(setup.stdout) as { id: string; unconstrainedId: string; scope: string };
   const cliEntry = resolve(process.env.AFK_E2E_CLI_ENTRY ?? 'apps/cli/dist/index.js');
-  await execute(process.execPath, [cliEntry, 'experience', 'verify', record.unconstrainedId, '--scope', record.scope,
+  await execute(process.execPath, [cliEntry, 'learn', 'experience', 'verify', record.unconstrainedId, '--scope', record.scope,
     '--run-id', 'proof', '--action', 'Validate input before writing', '--evidence', 'run:proof#input-regression'],
   { cwd: root, env, timeout: 15_000 });
-  const acknowledge = (runId: string, id = record.id) => execute(process.execPath, [cliEntry, 'experience', 'adopt', id,
+  const acknowledge = (runId: string, id = record.id) => execute(process.execPath, [cliEntry, 'learn', 'experience', 'adopt', id,
     '--scope', record.scope, '--run-id', runId, '--work-item-id', `${record.scope}#99`, '--root', env.AFK_EVENT_STORE_DIR],
   { cwd: root, env, timeout: 15_000 });
   const metrics = async () => JSON.parse((await execute(process.execPath,
-    [cliEntry, 'experience', 'metrics', '--scope', record.scope, '--json'],
+    [cliEntry, 'learn', 'experience', 'metrics', '--scope', record.scope, '--json'],
     { cwd: root, env, timeout: 15_000 })).stdout);
   for (const runId of ['active', 'active-target', 'agent-claim', 'wrong-commit', 'wrong-environment', 'dirty-target']) {
     await expect(acknowledge(runId)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('applicability') });

@@ -1,18 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
-const mocks = vi.hoisted(() => ({
-  runWorkflowCli: vi.fn(async (_options: { signal: AbortSignal }) => ({ success: true })),
-  executeWorkItem: vi.fn(async () => ({ executionId: 'exec-1', workItemId: 'github:acme/api#42', status: 'merge_ready' })),
-  reconcileWorkItemMerge: vi.fn(async () => ({ status: 'done' })),
-  scheduleWorkItems: vi.fn(async () => ({ capacity: 1, executions: [], waiting: [], waves: [] })),
-  resolveTemplateProjectRoot: vi.fn(async () => '/source/project'),
-  agentRegistry: {},
-  getAgentProviderRegistry: vi.fn(() => mocks.agentRegistry),
-  resolveAgentProviderName: vi.fn(() => { throw new Error('Agent resolved before routing'); }),
-  resolveAgentRuntimeOptions: vi.fn(() => { throw new Error('Agent runtime resolved before routing'); }),
-  dispose: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  const agentRegistry = {};
+  return {
+    runWorkflowCli: vi.fn(async (_options: { signal: AbortSignal }) => ({ success: true })),
+    executeWorkItem: vi.fn(async () => ({ executionId: 'exec-1', workItemId: 'github:acme/api#42', status: 'merge_ready' })),
+    reconcileWorkItemMerge: vi.fn(async () => ({ status: 'done' })),
+    scheduleWorkItems: vi.fn(async () => ({ capacity: 1, executions: [], waiting: [], waves: [] })),
+    resolveTemplateProjectRoot: vi.fn(async () => '/source/project'),
+    agentRegistry,
+    getAgentProviderRegistry: vi.fn(() => agentRegistry),
+    resolveAgentProviderName: vi.fn(() => { throw new Error('Agent resolved before routing'); }),
+    resolveAgentRuntimeOptions: vi.fn(() => { throw new Error('Agent runtime resolved before routing'); }),
+    dispose: vi.fn(),
+  };
+});
 vi.mock('@afk/runtime/plugin-sdk', () => ({ createDefaultPluginRuntime: async () => ({ getAgentProviderRegistry: mocks.getAgentProviderRegistry, dispose: mocks.dispose }) }));
 
 vi.mock('@afk/runtime/application/workflows/run-cmd', () => ({ runWorkflowCli: mocks.runWorkflowCli }));

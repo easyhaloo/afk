@@ -151,10 +151,10 @@ async function observeKnowledge(caseId: string, binary: string, runtime: string,
               assertions: assertions.map(assertion => ({ ...assertion, status: 'observed',
                 actual: assertion.node === 'process.stepCount' ? String(observed.steps.length) : assertion.node.split('.').slice(1).reduce((value, field) => value[field], observed) })) }) };
           } }); } });`);
-    await cli('plugin', 'install', extension);
+    await cli('system', 'plugin', 'install', extension);
     const readGrant = { scope, targetRef, evidenceDigest: pack.digest, paths: [source.path, authority, ...(authorityPaths ?? []).map(path => join(home, path))], revoked: false };
     const sourceReadGrantFile = entry.state === 'revoked' || authorityPaths ? await save('source-access.json', { version: 1, grants: [readGrant] }) : undefined;
-    await cli('plugin', 'configure', 'learning.distiller', '--builtin', '--file', await save('distiller.json', { enabled: true, dailyCalls: 0,
+    await cli('system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', await save('distiller.json', { enabled: true, dailyCalls: 0,
       ...(live && { executionContexts: [{ applicability: { environment: 'staging', version: '2.0' }, target: { project: scope, productVersions: { parcel: '2.0' } } }] }),
       knowledge: { wikiScript, grants: [grant], sourceReadGrantFile }, validation: { configurationFile } }));
     let candidateId: string;
@@ -216,11 +216,11 @@ async function observeKnowledge(caseId: string, binary: string, runtime: string,
         expect(ledger.getCandidate(candidateId)).toMatchObject({ state: 'candidate', version: 1 });
       } finally { ledger.close(); }
     }
-    const validation = await invoke('experience', 'validate', candidateId, '--scope', scope, '--expected-version', '1', '--checker', identity.checkerId);
+    const validation = await invoke('learn', 'experience', 'validate', candidateId, '--scope', scope, '--expected-version', '1', '--checker', identity.checkerId);
     expect(validation).toMatchObject({ status: 'validated', candidateId, receiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/), validatedVersion: 2 });
-    const prepared = await invoke('experience', 'knowledge', 'prepare', candidateId, '--scope', scope, '--expected-version', String(validation.validatedVersion));
+    const prepared = await invoke('learn', 'experience', 'knowledge', 'prepare', candidateId, '--scope', scope, '--expected-version', String(validation.validatedVersion));
     const pagePath = join(vault, pageName);
-    const publish = ['experience', 'knowledge', 'publish', prepared.key, '--scope', scope];
+    const publish = ['learn', 'experience', 'knowledge', 'publish', prepared.key, '--scope', scope];
     if (interruptAt) {
       const hook = join(home, 'interrupt-publication.mjs');
       await fs.writeFile(hook, `import { writeSync } from 'node:fs';
@@ -251,7 +251,7 @@ DatabaseSync.prototype.prepare = function (sql) {
       } finally { reader.close(); }
       const written = await fs.readFile(pagePath, 'utf8');
       const modified = (await fs.stat(pagePath)).mtimeMs;
-      expect(await invoke('experience', 'knowledge', 'reconcile', '--scope', scope)).toMatchObject({
+      expect(await invoke('learn', 'experience', 'knowledge', 'reconcile', '--scope', scope)).toMatchObject({
         blocked: [], results: [{ publication: { key: prepared.key, candidateId, phase: 'committed' } }],
       });
       expect(await fs.readFile(pagePath, 'utf8')).toBe(written);
@@ -267,7 +267,7 @@ DatabaseSync.prototype.prepare = function (sql) {
       applicability: { project: scope }, payload: isProcess ? handoff : { rule } } });
     const key = isProcess ? material.proposal.payload.entry : material.proposal.payload.subject;
     expect(publication.targetRef).toBe(`wiki:${key}`);
-    const gather = async (query: ContextQuery): Promise<ContextFragment[]> => invoke('plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather',
+    const gather = async (query: ContextQuery): Promise<ContextFragment[]> => invoke('system', 'plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather',
       '--input', await save('query.json', { ...query, applicability: { ...query.applicability, version: query.target?.productVersions?.parcel } }));
     const positive = recallCases.find(item => item.id === `${entry.kind}-01`)!;
     const deadline = Date.now() + 5_000;
@@ -310,7 +310,7 @@ DatabaseSync.prototype.prepare = function (sql) {
     if (entry.state === 'withdrawn' || liveWithdrawal) {
       await save('authority.json', isProcess ? { ...handoff, completion: '已停止交接' } :
         { ...JSON.parse(await fs.readFile(authority, 'utf8')), rule: '封签点之后，已停用原改址规则。' });
-      const reconciled = await invoke('experience', 'knowledge', 'reconcile', '--scope', scope);
+      const reconciled = await invoke('learn', 'experience', 'knowledge', 'reconcile', '--scope', scope);
       expect(reconciled).toMatchObject({ blocked: [], results: [{ publication: { key: publication.key },
         withdrawal: { key: publication.key, candidateVersion: publication.candidateVersion, evidenceDigest: pack.digest, status: 'withdrawn' } }] });
       withdrawal = reconciled.results[0].withdrawal;
@@ -323,7 +323,7 @@ DatabaseSync.prototype.prepare = function (sql) {
     }
     const actual = entry === positive ? control : await gather(entry.query);
     if (authorityPaths) {
-      const reconciled = await invoke('experience', 'knowledge', 'reconcile', '--scope', scope);
+      const reconciled = await invoke('learn', 'experience', 'knowledge', 'reconcile', '--scope', scope);
       expect(reconciled).toMatchObject({ blocked: [], results: [{ publication: { phase: 'committed', key: publication.key, candidateId } }] });
       expect(reconciled.results[0].withdrawal).toBeUndefined();
       expect(await fs.readFile(pagePath, 'utf8')).toBe(content);

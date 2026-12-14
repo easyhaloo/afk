@@ -17,7 +17,7 @@ it.skipIf(!entry)('runs the built-in test runner on the CLI host and requires a 
   if (installation.mode !== 'installed') throw new Error('An installed CLI is required');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'repository-verification-host-')));
   const execute = promisify(execFile);
-  const cli = async (...args: string[]) => (await execute(process.execPath, [installation.binary, 'plugin', ...args], {
+  const cli = async (...args: string[]) => (await execute(process.execPath, [installation.binary, ...args], {
     cwd: root, env: { HOME: root, USERPROFILE: root, PATH: process.env.PATH, NO_COLOR: '1' }, timeout: 15_000,
   })).stdout;
   try {
@@ -32,10 +32,10 @@ it.skipIf(!entry)('runs the built-in test runner on the CLI host and requires a 
       process.stdout.write(JSON.stringify({ host: require('node:os').hostname(), cwd: process.cwd() }));
     `);
     await writeFile(config, JSON.stringify({ command: [process.execPath, probe, starts] }));
-    await cli('configure', 'verification.test-runner', '--builtin', '--file', config);
+    await cli('system', 'plugin', 'configure', 'verification.test-runner', '--builtin', '--file', config);
     const verify = async (path: string) => {
       await writeFile(input, JSON.stringify({ target: path }));
-      return cli('invoke', 'verification.provider', 'test-runner', 'verify', '--input', input, '--json');
+      return cli('system', 'plugin', 'invoke', 'verification.provider', 'test-runner', 'verify', '--input', input, '--json');
     };
     const result = JSON.parse(await verify(target));
     expect(result.passed).toBe(true);
@@ -74,7 +74,7 @@ it.skipIf(!entry).each(policyCases)('enforces $provider before repository public
     };
     const configPath = join(root, 'policy.json');
     await writeFile(configPath, JSON.stringify(settings[provider as keyof typeof settings]));
-    await cli('plugin', 'configure', `policy.${provider}`, '--builtin', '--file', configPath);
+    await cli('system', 'plugin', 'configure', `policy.${provider}`, '--builtin', '--file', configPath);
     pushes.length = 0;
     server.requests.length = 0;
     const run = cli('run', '--template', 'issue-implementation', '--agent', 'claude-code', '--execution-mode', 'batch',

@@ -43,7 +43,7 @@ async function fixture(selection: 'explicit' | 'configured' = 'explicit') {
     AFK_EVENT_STORE_DIR: join(root, 'events'), AFK_LOG_DIR: join(root, 'logs'), AFK_WORKTREE_DIR: managed,
     NO_COLOR: '1', LANG: 'C', LC_ALL: 'C' };
   const command = (...args: string[]) => execute(process.execPath, [cliEntry, ...args], { cwd, env, timeout: 15_000 });
-  await command('plugin', 'configure', 'learning.distiller', '--builtin', '--file', configuration);
+  await command('system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', configuration);
   const auditModule = pathToFileURL(join(runtime, 'infrastructure/observability/jsonl-event-store.js')).href;
   const audit = async (): Promise<AuditedRun[]> => JSON.parse((await execute(process.execPath,
     ['--input-type=module', '--eval', `
@@ -71,7 +71,7 @@ async function fixture(selection: 'explicit' | 'configured' = 'explicit') {
 it.each(['success', 'repair'] as const)('routes compiled %s review through learning and fails safely when learning is disabled', async kind => {
   const test = await fixture();
   const options = ['--backlog-id', workItemId, '--run-id', 'private-source-run', '--checker', 'private-checker', '--kind', kind, '--json'];
-  await expect(test.command('experience', 'review', ...options)).rejects.toMatchObject({ code: 1, stdout: '',
+  await expect(test.command('learn', 'experience', 'review', ...options)).rejects.toMatchObject({ code: 1, stdout: '',
     stderr: expect.stringContaining('Learning review failed') });
   await test.assertNoManagedWorkspace();
   const runs = await test.audit();

@@ -118,15 +118,15 @@ describe('built CLI workflows', () => {
     for (const name of COMMANDS.flatMap(entry => entry.names).filter(name => name !== '__complete')) {
       expect((await cli([name, '--help'])).stdout).toContain('Usage:');
     }
-    for (const shell of ['bash', 'zsh', 'fish']) expect((await cli(['completion', shell])).stdout).toContain('afk');
+    for (const shell of ['bash', 'zsh', 'fish']) expect((await cli(['system', 'completion', shell])).stdout).toContain('afk');
     expect((await cli(['__complete', 'backlog', 'show'])).stdout).toBe('');
-    expect((await cli(['board'], 1)).stderr).toContain('no arguments');
+    expect((await cli(['board'], 1)).stderr.toLowerCase()).toContain('no arguments');
     expect((await cli(['tracker'], 1)).stderr.toLowerCase()).toContain('unknown command');
   });
 
   it('creates, lists, tags, interrupts, retries and confirms a root merge through the provider SDK', async () => {
     const { root, backlog, issues, changes, notes } = await fixture();
-    await backlog(['init']);
+    await backlog(['sync', 'init']);
     const description = join(root, 'description.md');
     await writeFile(description, 'Implement login\n\n- [ ] Login test passes\n');
     const created = await backlog(['create', 'Login workflow', '--description-file', description, '--tag', 'billing']);
@@ -135,15 +135,15 @@ describe('built CLI workflows', () => {
     expect(created.data.id).toMatch(/^gitlab:127\.0\.0\.1:\d+\/acme\/api#1$/);
     expect((await backlog(['list', '--state', 'ready', '--tag', 'billing'])).data).toHaveLength(1);
     expect((await backlog(['show', '--id', '1'])).data.description).toContain('Login test passes');
-    expect((await backlog(['tag', 'add', '--id', '1', '--tag', 'urgent'])).data.tags).toContain('urgent');
-    expect((await backlog(['tag', 'remove', '--id', '1', '--tag', 'urgent'])).data.tags).not.toContain('urgent');
+    expect((await backlog(['set', '--id', '1', '--add-tag', 'urgent'])).data.item.tags).toContain('urgent');
+    expect((await backlog(['set', '--id', '1', '--remove-tag', 'urgent'])).data.item.tags).not.toContain('urgent');
     issues[0].labels = ['stage::afk-in-progress', 'mode::afk', 'billing'];
-    expect((await backlog(['interrupt', '--id', '1', '--reason', 'operator stop'])).data).toMatchObject({ state: 'blocked', executionMode: 'hitl' });
+    expect((await backlog(['retry', '--id', '1', '--interrupt', '--reason', 'operator stop'])).data).toMatchObject({ state: 'blocked', executionMode: 'hitl' });
     expect((await backlog(['retry', '--id', '1', '--reason', 'fix requested'])).data).toMatchObject({ state: 'rework', executionMode: 'afk' });
     expect(notes.some(note => note.body.includes('fix requested'))).toBe(true);
     issues[0].labels = ['stage::merge-ready', 'mode::hitl', 'billing'];
     changes.push({ iid: 8, title: 'Login workflow', state: 'opened', source_branch: created.data.branchName, target_branch: 'main', detailed_merge_status: 'mergeable', web_url: 'https://gitlab.example/acme/api/-/merge_requests/8' });
-    expect((await backlog(['confirm-merge', '--id', '1'])).data.state).toBe('done');
+    expect((await backlog(['sync', 'merge', '--id', '1'])).data.state).toBe('done');
     expect(changes[0].state).toBe('merged');
     expect(issues[0].state).toBe('closed');
     expect((await backlog(['list', '--state', 'ready'])).data).toEqual([]);
@@ -163,16 +163,16 @@ describe('built CLI workflows', () => {
     const firstNumber = String(first.data.issueNumber);
     const secondNumber = String(second.data.issueNumber);
 
-    const added = await backlog(['relation', 'add', '--id', secondId, '--depends-on', firstId]);
-    expect(added.data.dependsOn).toEqual([firstId]);
+    const added = await backlog(['set', '--id', secondId, '--add-relation', `depends-on:${firstId}`]);
+    expect(added.data.item.dependsOn).toEqual([firstId]);
     expect(issues[1].labels).toContain(`depends-on::${firstNumber}`);
 
-    const withdrawn = await backlog(['relation', 'remove', '--id', secondId, '--depends-on', firstId]);
-    expect(withdrawn.data.dependsOn).toEqual([]);
+    const withdrawn = await backlog(['set', '--id', secondId, '--remove-relation', `depends-on:${firstId}`]);
+    expect(withdrawn.data.item.dependsOn).toEqual([]);
     expect(issues[1].labels).not.toContain(`depends-on::${firstNumber}`);
 
     // An edge that points at the item itself is refused, and nothing is written.
-    const refused = await backlog(['relation', 'add', '--id', secondId, '--depends-on', secondId], 1);
+    const refused = await backlog(['set', '--id', secondId, '--add-relation', `depends-on:${secondId}`], 1);
     expect(refused.error.message).toContain('itself');
     expect(issues[1].labels).not.toContain(`depends-on::${secondNumber}`);
   });
@@ -184,29 +184,29 @@ describe('built CLI workflows', () => {
     const created = await backlog(['create', 'Login workflow', '--description-file', description]);
     const id = String(created.data.issueNumber);
 
-    const anchored = await backlog(['role', '--id', id, '--kind', 'prd']);
-    expect(anchored.data.kind).toBe('prd');
-    expect(anchored.data.state).toBeUndefined();
-    expect(anchored.data.executionMode).toBe('hitl');
+    const anchored = await backlog(['set', '--id', id, '--role', 'prd']);
+    expect(anchored.data.item.kind).toBe('prd');
+    expect(anchored.data.item.state).toBeUndefined();
+    expect(anchored.data.item.executionMode).toBe('hitl');
     expect(issues[0].labels).toContain('kind::prd');
     expect(issues[0].labels).not.toContain('stage::ready-for-issues');
 
     // The role survives a second run: the edit is idempotent.
-    await backlog(['role', '--id', id, '--kind', 'prd']);
+    await backlog(['set', '--id', id, '--role', 'prd']);
     expect(issues[0].labels).toContain('kind::prd');
   });
 
   it('adopts an unmanaged issue and preserves machine-readable validation and provider errors', async () => {
     const { backlog, issues } = await fixture();
     issues.push({ iid: 1, title: 'Manual task', description: 'Acceptance criteria', labels: ['billing'], state: 'opened', web_url: 'https://gitlab.example/acme/api/-/issues/1', project_id: 7 });
-    expect((await backlog(['adopt', '--id', '1', '--project', 'acme/api', '--platform', 'gitlab'])).data).toMatchObject({ state: 'ready', executionMode: 'afk', tags: ['billing'] });
-    const inventory = (await backlog(['inventory', '--platform', 'gitlab'])).data;
+    expect((await backlog(['sync', 'adopt', '--id', '1', '--project', 'acme/api', '--platform', 'gitlab'])).data).toMatchObject({ state: 'ready', executionMode: 'afk', tags: ['billing'] });
+    const inventory = (await backlog(['list', '--global', '--platform', 'gitlab'])).data;
     expect(inventory.complete, JSON.stringify(inventory.diagnostics)).toBe(true);
     expect(inventory.items[0]).toMatchObject({ managed: true, executionEligible: true, issueNumber: 1 });
     expect(parseWorkItemInventoryResult(inventory).items[0].id).toBe(inventory.items[0].id);
     expect((await backlog(['show'], 1)).error.code).toBe('validation');
     expect((await backlog(['show', '--id', '999'], 1)).error.code).toBe('not_found');
-    expect((await backlog(['interrupt', '--id', '1', '--reason', 'invalid state'], 1)).error.message).toContain('cannot interrupt');
+    expect((await backlog(['retry', '--id', '1', '--interrupt', '--reason', 'invalid state'], 1)).error.message).toContain('cannot interrupt');
     expect((await backlog(['show', '--id', '1'])).data.state).toBe('ready');
   });
 
@@ -215,13 +215,13 @@ describe('built CLI workflows', () => {
     const workflows = join(root, '.afk', 'workflows');
     await mkdir(workflows, { recursive: true });
     await writeFile(join(workflows, 'review.yml'), 'name: review\nversion: 1\nsteps:\n  - id: implement\n    role: implementer\n    prompt: implement\n  - id: review\n    role: reviewer\n    prompt: review\n    dependsOn: [implement]\n');
-    const graph = JSON.parse((await cli(['graph', 'workflow', 'review', '--validate'])).stdout);
+    const graph = JSON.parse((await cli(['dev', 'graph', 'workflow', 'review', '--validate'])).stdout);
     expect(graph.nodes).toHaveLength(2);
     expect(graph.edges).toHaveLength(1);
     expect(JSON.parse(await readFile(graph.cache.graphPath, 'utf8')).nodes).toEqual(graph.nodes);
-    const again = JSON.parse((await cli(['graph', 'workflow', 'review', '--validate'])).stdout);
+    const again = JSON.parse((await cli(['dev', 'graph', 'workflow', 'review', '--validate'])).stdout);
     expect(again.cache.directory).toBe(graph.cache.directory);
-    expect((await cli(['graph', 'workflow', 'review', '--output', '../outside'], 1)).stderr).toContain('inside the workspace');
+    expect((await cli(['dev', 'graph', 'workflow', 'review', '--output', '../outside'], 1)).stderr).toContain('inside the workspace');
   });
 
   it('reads verified execution history, replays events and detects audit tampering', async () => {
@@ -247,9 +247,12 @@ describe('built CLI workflows', () => {
     expect((await observe('executions')).executions).toEqual([]);
   });
 
-  it.each(['execute', 'reconcile'])('%s rejects an absent manifest without changing provider state', async command => {
+  it.each([
+    ['run', ['run']],
+    ['reconcile', ['run', 'reconcile']],
+  ] as const)('%s rejects an absent manifest without changing provider state', async (_name, command) => {
     const { root, cli, issues } = await fixture();
-    const result = await cli([command, '--work-item-id', 'gitlab:gitlab.example/acme/api#1', '--execution-id', 'cli-run', '--execution-manifest', join(root, 'missing.json')], 1);
+    const result = await cli([...command, '--work-item-id', 'gitlab:gitlab.example/acme/api#1', '--execution-id', 'cli-run', '--execution-manifest', join(root, 'missing.json')], 1);
     expect(result.stderr).toContain('file does not exist');
     expect(issues).toEqual([]);
   });

@@ -69,7 +69,7 @@ for (const [entryCase, itemId] of consumerCases) it.skipIf(!fixturePath)(`answer
     trusted.target.project = scope;
     trusted.target.productVersions.parcel = version;
     await writeFile(configFile, JSON.stringify(config));
-    await execute(process.execPath, [binary, 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', configFile], { env, cwd: fixture });
+    await execute(process.execPath, [binary, 'system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', configFile], { env, cwd: fixture });
   }
   await verifyManagedFact({ binary, runtime, fixture, runDirectory, itemId, cliVersion: manifest.version, entryCase, receipt });
 }, 200_000);

@@ -248,9 +248,9 @@ export async function createLearningFixture(kind: 'fact' | 'lesson' = 'fact', sc
     const configure = async (id: string, configuration: unknown, builtin: boolean) => {
       const file = path.join(temporary, `configuration-${sequence++}.json`);
       writeFileSync(file, JSON.stringify(configuration), { mode: 0o600 });
-      await command("plugin", "configure", id, ...(builtin ? ["--builtin"] : []), "--file", file);
+      await command("system", "plugin", "configure", id, ...(builtin ? ["--builtin"] : []), "--file", file);
     };
-    await command("plugin", "install", fixture.extension);
+    await command("system", "plugin", "install", fixture.extension);
     const installed = readFileSync(path.join(home, ".afk", "plugins", fixture.pluginId, "install.json"), "utf8");
     if (!installed.includes(fixture.pluginId)) throw new Error("The real checker install receipt is missing.");
     await configure(fixture.pluginId, { authorityFile: fixture.authorityFile, callsFile: fixture.callsFile }, false);
@@ -271,10 +271,10 @@ export async function createLearningFixture(kind: 'fact' | 'lesson' = 'fact', sc
         } finally { database.close(); }
       `, [queueFile]),
       runWorkerFromCli: (mode: 'once' | 'watch' = 'once') => mode === 'watch'
-        ? command('experience', 'worker', 'watch', '--json')
-        : command('experience', 'worker', 'once', '--scope', fixture.scope, '--request', fixture.requestKey, '--json'),
+        ? command('learn', 'experience', 'worker', 'watch', '--json')
+        : command('learn', 'experience', 'worker', 'once', '--scope', fixture.scope, '--request', fixture.requestKey, '--json'),
       jobsFromCli: async () => {
-        const { stdout } = await command("experience", "jobs", "--scope", fixture.scope, "--json");
+        const { stdout } = await command("learn", "experience", "jobs", "--scope", fixture.scope, "--json");
         return JSON.parse(stdout) as { jobId: string; scope: string; status: string; reasonCode?: string;
           attempts: { callId: string; ownerPid: number; status: string; errorCode?: string }[] }[];
       },
@@ -313,7 +313,7 @@ export async function createLearningFixture(kind: 'fact' | 'lesson' = 'fact', sc
       submitCorrectionFromCli: async (correction: string) => {
         const file = path.join(temporary, "cli-correction.txt");
         writeFileSync(file, correction, { mode: 0o600 });
-        const { stdout } = await command("experience", "correct", fixture.candidateId, "--scope", fixture.scope,
+        const { stdout } = await command("learn", "experience", "correct", fixture.candidateId, "--scope", fixture.scope,
           "--expected-version", "1", "--file", file, "--json");
         return JSON.parse(stdout) as { jobId: string; scope: string; candidateId: string; candidateVersion: number };
       },

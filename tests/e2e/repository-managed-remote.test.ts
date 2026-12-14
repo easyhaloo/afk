@@ -77,7 +77,7 @@ it.skipIf(!entry).each(['mounted', 'handle-only'] as const)('runs a described wo
     await writeFile(configFile, JSON.stringify({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       ...(mode === 'mounted' && { managed: { workspaceRoot: managed, repositories: repositories.map(({ config }) => ({ name: config.name, leaseKey: config.leaseKey, remoteUrl: config.remoteUrl, gitDirectory: join(config.path, '.git') })) } }),
       lifecycle: { repositories: repositories.map(repo => ({ url: repo.name, ref: 'main' })), operations: ['prepare', 'checkout', 'publish', 'cleanup'] } }));
-    await cli('plugin', 'configure', 'repository.remote-workspace', '--builtin', '--file', configFile);
+    await cli('system', 'plugin', 'configure', 'repository.remote-workspace', '--builtin', '--file', configFile);
     tracker.requests.length = 0;
     const run = () => cli('run', '--template', 'issue-implementation', '--agent', 'claude-code', '--execution-mode', 'batch', '--backlog-id', workItemId,
       '--execution-manifest', manifest, '--hard-timeout', '35000');

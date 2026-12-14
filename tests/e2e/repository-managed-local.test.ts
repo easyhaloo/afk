@@ -37,7 +37,7 @@ it('publishes after managed implementation removes the CLI launch checkout', asy
     const launchCheckout = join(root, 'launch');
     await git('-C', repositories[0]!.config.path, 'worktree', 'add', '--detach', launchCheckout);
     const executionId = 'deleted-launch-checkout';
-    const result = await startCliAt(launchCheckout, 'execute', '--work-item-id', workItemId, '--execution-id', executionId,
+    const result = await startCliAt(launchCheckout, 'run', 'item', '--work-item-id', workItemId, '--execution-id', executionId,
       '--execution-manifest', manifest, '--template', 'issue-implementation', '--agent', 'claude-code', '--execution-mode', 'batch');
     expect(result.stdout).toContain('awaits human merge');
     await expect(lstat(launchCheckout)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -100,7 +100,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     const ledger = join(root, '.afk', 'workspaces', digest, 'budgets', `${encodeURIComponent(workItemId)}.json`);
     const budget = async () => JSON.parse(await readFile(ledger, 'utf8'));
     const state = async () => JSON.parse(await cli('backlog', 'show', '--id', workItemId, '--project', 'acme/api', '--platform', 'gitlab', '--json')).data;
-    const args = ['qa', '--backlog-id', workItemId, '--execution-manifest', manifest, '--mode', 'batch', '--agent', 'claude-code'];
+    const args = ['run', 'qa', '--backlog-id', workItemId, '--execution-manifest', manifest, '--mode', 'batch', '--agent', 'claude-code'];
     server.requests.length = 0;
     await expect(startCli(...args, '--context-high', '12', '--max-handoffs', '0')).rejects.toMatchObject({
       code: 1,
@@ -181,7 +181,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   }
 });
 `, { mode: 0o755 });
-    await expect(startCli('qa', '--backlog-id', workItemId, '--execution-manifest', manifest, '--agent', 'codex',
+    await expect(startCli('run', 'qa', '--backlog-id', workItemId, '--execution-manifest', manifest, '--agent', 'codex',
       '--context-high', '12', '--max-handoffs', '0')).rejects.toMatchObject({
       code: 1, stdout: expect.stringContaining('work item handoff limit reached'),
     });

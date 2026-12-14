@@ -49,8 +49,8 @@ async function setup(kind: string) {
   await writeFile(config, JSON.stringify({ enabled: true, dailyCalls: 0,
     validation: { configurationFile: fixture.configurationFile },
     ...(kind === 'repair' || kind === 'success' ? { knowledge: { wikiScript, grants: [fixture.authorizationFile] } } : {}) }));
-  await cli('plugin', 'configure', 'learning.distiller', '--builtin', '--file', config);
-  const review = () => cli('experience', 'review', '--kind', kind, '--run-id', sourceInput.runId,
+  await cli('system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', config);
+  const review = () => cli('learn', 'experience', 'review', '--kind', kind, '--run-id', sourceInput.runId,
     '--backlog-id', workItemId, '--checker', 'lesson-checker', '--json');
   return { fixture, cli, review, bin };
 }
@@ -82,7 +82,7 @@ it('blocks a learning review before processing evidence when a required hook fai
   await installFailingHook(root, cli, 'required');
   await expect(review()).rejects.toMatchObject({ code: 1 });
   await checkRequiredHookFailure(root, cli, workItemId, events.root);
-  expect(JSON.parse((await cli('experience', 'jobs', '--scope', scope, '--json')).stdout)).toEqual([]);
+  expect(JSON.parse((await cli('learn', 'experience', 'jobs', '--scope', scope, '--json')).stdout)).toEqual([]);
   expect(await Promise.all(sourceRuns.map(run => readFile(events.pathFor(run))))).toEqual(sourceAudits);
 });
 
@@ -93,7 +93,7 @@ it.each([
   const { fixture: { events, scope, workItemId, sourceInput }, cli, review: runReview } = await setup(kind);
   const sources = await events.listRuns();
   const originals = await Promise.all(sources.map(run => readFile(events.pathFor(run))));
-  const query = async (resource: string) => JSON.parse((await cli('experience', resource, '--scope', scope, '--json')).stdout);
+  const query = async (resource: string) => JSON.parse((await cli('learn', 'experience', resource, '--scope', scope, '--json')).stdout);
   expect(await query('jobs')).toEqual([]);
   await expect(runReview()).rejects.toMatchObject({
     code: 1, stdout: '', stderr: expect.stringContaining('Learning review failed'),
@@ -171,7 +171,7 @@ it.each([
 ] as const)('loads the built-in %s graph through the CLI', async (template, steps) => {
   const cwd = await mkdtemp(join(tmpdir(), 'w07-graph-'));
   try {
-    const result = await execute(process.execPath, [entry, 'graph', 'workflow', template, '--validate'],
+    const result = await execute(process.execPath, [entry, 'dev', 'graph', 'workflow', template, '--validate'],
       { cwd, env: { HOME: cwd, USERPROFILE: cwd, PATH: cwd }, timeout: 15_000 });
     expect(JSON.parse(result.stdout).nodes.map((node: { stepId: string }) => node.stepId)).toEqual(steps);
   } finally { await rm(cwd, { recursive: true, force: true }); }

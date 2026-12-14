@@ -34,10 +34,10 @@ it.each([
       await writeFile(agent, `#!/bin/sh\nprintf '%s\\n' "$$" > "$HOME/agent.pid"\nexec sleep 50\n`);
       const common = ['--agent', 'claude-code', '--execution-manifest', manifest];
       const attempt = command === 'execute'
-        ? startCli(command, ...common, '--work-item-id', workItemId, '--template', 'issue-implementation', '--execution-mode', 'batch')
+        ? startCli('run', 'item', ...common, '--work-item-id', workItemId, '--template', 'issue-implementation', '--execution-mode', 'batch')
         : command === 'qa'
-          ? startCli(command, ...common, '--backlog-id', workItemId, '--mode', 'batch')
-          : startCli(command, ...common, '--backlog-id', workItemId, '--template', 'issue-implementation', '--execution-mode', 'batch', '--hard-timeout', '35000');
+          ? startCli('run', 'qa', ...common, '--backlog-id', workItemId, '--mode', 'batch')
+          : startCli('run', ...common, '--backlog-id', workItemId, '--template', 'issue-implementation', '--execution-mode', 'batch', '--hard-timeout', '35000');
       const settled = attempt.then(() => ({ code: 0 }), error => ({ code: error.code, signal: error.signal, stderr: error.stderr }));
       let pid = 0;
       try {
@@ -52,7 +52,7 @@ it.each([
           if (!pid) await delay(20);
         }
         expect(pid, pid ? undefined : JSON.stringify(await settled)).toBeGreaterThan(1);
-        const backlog = (command: string, ...args: string[]) => cli('backlog', command, '--id', '1', '--project', 'acme/api', '--platform', 'gitlab', ...args, '--json');
+        const backlog = (command: string, ...args: string[]) => cli('backlog', command === 'interrupt' ? 'retry' : command, '--id', '1', '--project', 'acme/api', '--platform', 'gitlab', ...(command === 'interrupt' ? ['--interrupt'] : []), ...args, '--json');
         if (trigger === 'interrupt') await backlog('interrupt', '--reason', 'Fixture operator interrupted the work item');
         else expect(attempt.child.kill(trigger)).toBe(true);
         const result = await settled;

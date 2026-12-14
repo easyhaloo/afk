@@ -20,7 +20,7 @@ for (const owner of ['Desktop', 'CLI'] as const) {
 async function claimScenario(owner: 'Desktop' | 'CLI', info: TestInfo) {
   await withRepositoryFixture(false, true, async ({ root, checkout, host, workItemId, env, requests, labels }) => {
     const cli = (...args: string[]) => execute(process.execPath, [entry, ...args], { cwd: root, env, timeout: 25_000 });
-    const run = (id: string) => cli('execute', '--work-item-id', workItemId, '--execution-id', id, '--execution-mode', 'batch');
+    const run = (id: string) => cli('run', 'item', '--work-item-id', workItemId, '--execution-id', id, '--execution-mode', 'batch');
     const text = (name: string) => readFile(join(root, name), 'utf8');
     const tool = join(root, 'bin/claude');
     await rename(tool, `${tool}-success`);

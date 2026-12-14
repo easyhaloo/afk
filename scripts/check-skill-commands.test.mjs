@@ -57,7 +57,7 @@ test('extractCommandTree resolves nested v2 subcommands and validates valid vs r
     return [...(node?.subcommands.keys() ?? [])].sort();
   };
 
-  assert.deepEqual(subNames('prd'), ['authorize', 'check', 'close', 'converge', 'env', 'run', 'status', 'verify']);
+  assert.deepEqual(subNames('prd'), ['authorize', 'check', 'close', 'converge', 'env', 'init', 'run', 'status', 'verify']);
   assert.deepEqual(subNames('prd', 'env'), ['lease', 'release', 'status']);
   assert.deepEqual(subNames('run'), ['item', 'loop', 'qa', 'reconcile', 'schedule']);
   assert.deepEqual(subNames('run', 'loop'), ['start', 'status', 'stop']);
@@ -106,7 +106,6 @@ test('extractCommandTree resolves nested v2 subcommands and validates valid vs r
     '- `afk backlog inventory`',
     '- `afk backlog sync unknown-sync`',
     '- `afk prd env unknown-env`',
-    '- `afk run unknown-run`',
     '- `afk run loop unknown-loop`',
     '- `afk dev debug unknown-debug`',
     '- `afk learn experience worker unknown-worker`',
@@ -126,7 +125,6 @@ test('extractCommandTree resolves nested v2 subcommands and validates valid vs r
       'backlog inventory',
       'backlog sync unknown-sync',
       'prd env unknown-env',
-      'run unknown-run',
       'run loop unknown-loop',
       'dev debug unknown-debug',
       'learn experience worker unknown-worker',

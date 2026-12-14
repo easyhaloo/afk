@@ -49,7 +49,7 @@ def qualify(args, root, stack):
 
     def configure(plugin, data):
         (root / 'config.json').write_text(json.dumps(data))
-        run(*cli, 'plugin', 'configure', plugin, '--builtin', '--file', 'config.json')
+        run(*cli, 'system', 'plugin', 'configure', plugin, '--builtin', '--file', 'config.json')
 
     service = root / 'cgi/mounted'
     service.parent.mkdir()

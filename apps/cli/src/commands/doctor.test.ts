@@ -1,19 +1,40 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Command } from 'commander';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspectWorkspaceDisk, reclaimWorkspaces } from '@afk/runtime/execution';
 import { PluginRuntime, readPluginConfiguration } from '@afk/runtime/plugin-sdk';
 import { registerDoctorCommands, type DoctorCommandComposition } from './doctor.js';
 import { registerSystemCommands } from './system.js';
-import { detail, handleCommandError } from '../output.js';
+import { detail, handleCommandError, warning } from '../output.js';
 
-vi.mock('@afk/runtime/execution', () => ({
-  inspectWorkspaceDisk: vi.fn(),
-  reclaimWorkspaces: vi.fn(),
-  loadReclamationConfig: () => ({ workspaceReclaimGrace: 24 * 60 * 60 * 1000 }),
-}));
+vi.mock('@afk/runtime/execution', async importOriginal => {
+  const actual = await importOriginal<typeof import('@afk/runtime/execution')>();
+  return {
+    ...actual,
+    inspectWorkspaceDisk: vi.fn(),
+    reclaimWorkspaces: vi.fn(),
+    loadReclamationConfig: () => ({ workspaceReclaimGrace: 24 * 60 * 60 * 1000 }),
+  };
+});
 vi.mock('../output.js', () => ({ detail: vi.fn(), warning: vi.fn(), handleCommandError: vi.fn() }));
 
-afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); process.exitCode = 0; });
+const tempDirs: string[] = [];
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'afk-doctor-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  process.exitCode = 0;
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 function program(composition?: DoctorCommandComposition) {
   const command = new Command().exitOverride();
@@ -137,10 +158,12 @@ describe('doctor commands', () => {
     expect(disposeSpy).toHaveBeenCalledOnce();
   });
 
-  it('runs workspace, observe, and plugin diagnostics together with --all', async () => {
+  it('runs workspace, observe, plugin, and prd diagnostics together with --all', async () => {
     vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const cwd = makeTempDir();
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     const command = program({
+      cwd,
       readConfiguration: (): ReturnType<typeof readPluginConfiguration> => ({ plugins: [] }),
     });
 
@@ -150,6 +173,105 @@ describe('doctor commands', () => {
     expect(parsed.observe).toEqual({ eventStoreRoot: '/tmp/events-all' });
     expect(parsed.plugin).toHaveProperty('inventory');
     expect(parsed.plugin).toHaveProperty('externalTools');
+    expect(parsed.prd).toEqual({
+      found: false,
+      path: join(cwd, '.afk', 'prd.yml'),
+      valid: false,
+      warnings: ['No .afk/prd.yml found. Run "afk prd init" to generate one.'],
+    });
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it('reports missing .afk/prd.yml as an actionable failure under --prd', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const cwd = makeTempDir();
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await program({ cwd }).parseAsync(['node', 'afk', 'doctor', '--prd', '--json']);
+    const parsed = JSON.parse(output.mock.calls[0][0]);
+    expect(parsed.prd).toEqual({
+      found: false,
+      path: join(cwd, '.afk', 'prd.yml'),
+      valid: false,
+      warnings: ['No .afk/prd.yml found. Run "afk prd init" to generate one.'],
+    });
+    expect(process.exitCode).toBe(1);
+
+    process.exitCode = 0;
+    await program({ cwd }).parseAsync(['node', 'afk', 'doctor', '--prd']);
+    expect(vi.mocked(warning).mock.calls.map(c => String(c[0]))).toContain(
+      'No .afk/prd.yml found. Run "afk prd init" to generate one.',
+    );
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('validates existing .afk/prd.yml and .afk/prd.json under --prd', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const cwd = makeTempDir();
+    mkdirSync(join(cwd, '.afk'), { recursive: true });
+    writeFileSync(
+      join(cwd, '.afk', 'prd.yml'),
+      'e2eMode: local\nlocal:\n  startCommand: ["pnpm", "dev"]\n  verificationCommands:\n    - ["pnpm", "test:e2e"]\n',
+      'utf8',
+    );
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await program({ cwd }).parseAsync(['node', 'afk', 'doctor', '--prd', '--json']);
+    const parsedYml = JSON.parse(output.mock.calls[0][0]);
+    expect(parsedYml.prd).toEqual({
+      found: true,
+      path: join(cwd, '.afk', 'prd.yml'),
+      valid: true,
+      e2eMode: 'local',
+    });
+    expect(process.exitCode ?? 0).toBe(0);
+
+    await program({ cwd }).parseAsync(['node', 'afk', 'doctor', '--prd']);
+    expect(vi.mocked(detail).mock.calls.map(c => String(c[0]))).toContain(
+      `PRD config: valid (${join(cwd, '.afk', 'prd.yml')}) — e2eMode: local`,
+    );
+
+    const jsonCwd = makeTempDir();
+    mkdirSync(join(jsonCwd, '.afk'), { recursive: true });
+    writeFileSync(
+      join(jsonCwd, '.afk', 'prd.json'),
+      JSON.stringify({ e2eMode: 'local', local: { startCommand: ['pnpm', 'dev'], verificationCommands: [['pnpm', 'test']] } }),
+      'utf8',
+    );
+    await program({ cwd: jsonCwd }).parseAsync(['node', 'afk', 'doctor', '--prd', '--json']);
+    const parsedJson = JSON.parse(output.mock.calls[1][0]);
+    expect(parsedJson.prd).toEqual({
+      found: true,
+      path: join(jsonCwd, '.afk', 'prd.json'),
+      valid: true,
+      e2eMode: 'local',
+    });
+  });
+
+  it('reports invalid PRD config and supports explicit --prd-config under system doctor', async () => {
+    vi.mocked(inspectWorkspaceDisk).mockResolvedValue(report());
+    const cwd = makeTempDir();
+    const customPath = join(cwd, 'custom-prd.yml');
+    writeFileSync(customPath, 'e2eMode: invalid-mode\n', 'utf8');
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const sys = new Command().name('afk').exitOverride();
+    registerSystemCommands(sys, { cwd });
+    await sys.parseAsync(['node', 'afk', 'system', 'doctor', '--prd', '--prd-config', 'custom-prd.yml', '--json']);
+
+    const parsed = JSON.parse(output.mock.calls[0][0]);
+    expect(parsed.prd).toMatchObject({
+      found: true,
+      path: customPath,
+      valid: false,
+      error: expect.stringContaining('Failed to parse PRD config'),
+    });
+    expect(process.exitCode).toBe(1);
+
+    process.exitCode = 0;
+    await program({ cwd }).parseAsync(['node', 'afk', 'doctor', '--prd', '--prd-config', 'custom-prd.yml']);
+    expect(vi.mocked(warning).mock.calls.map(c => String(c[0])).some(line => line.includes(`PRD config invalid (${customPath})`))).toBe(true);
+    expect(process.exitCode).toBe(1);
   });
 
   it('rejects invalid flag combinations for --probe and --loaded', async () => {

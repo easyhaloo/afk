@@ -2,6 +2,7 @@ import { Command, InvalidArgumentError } from 'commander';
 import { success, warning, detail } from '../output.js';
 import { runWorkflowCli } from '@afk/runtime/application/workflows/run-cmd';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
+import { parseCanonicalProject, parseProjectArgument } from '@afk/runtime/domain/work-item/identity';
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import type { ExecutionMode } from '@afk/runtime/domain/agents/types';
 import type { CommandRegistrationContext } from '../command-registry.js';
@@ -54,8 +55,41 @@ function parsePlatform(value: string): string {
 }
 
 function qualifyId(id: string, platform?: string, project?: string): string {
-  if (id.includes(':') || !platform || !project || project.includes(':')) return id;
+  if (id.includes(':')) return id;
+  if (project) {
+    const canonical = parseProjectArgument(project);
+    if (canonical) {
+      if (platform && platform !== canonical.platform) {
+        throw new Error(`--platform '${platform}' conflicts with canonical --project '${project}'`);
+      }
+      return `${project}#${id}`;
+    }
+  }
+  if (!platform || !project) return id;
   return `${platform}:${project}#${id}`;
+}
+
+function normalizeProject(project?: string): string | undefined {
+  if (!project) return project;
+  return parseProjectArgument(project) ? parseCanonicalProject(project).projectKey : project;
+}
+
+function hasWorkflowOnlyOptions(
+  options: RunCommandOptions,
+  agentRuntimeOverrides: ReturnType<typeof readAgentRuntimeOverrides>,
+): boolean {
+  return Boolean(
+    options.template !== undefined
+    || options.executionManifest !== undefined
+    || options.session !== undefined
+    || options.targetBranch !== undefined
+    || options.baseBranch !== undefined
+    || options.maxRetries !== undefined
+    || options.hardTimeout !== undefined
+    || options.ext !== undefined
+    || options.extParam !== undefined
+    || agentRuntimeOverrides !== undefined,
+  );
 }
 
 export function registerRunCommands(program: Command, composition: CommandRegistrationContext = {}): void {
@@ -65,9 +99,10 @@ export function registerRunCommands(program: Command, composition: CommandRegist
 
   const command = program
     .command('run')
+    .argument('[id]', 'Work item or backlog ID (optional; replaces --work-item-id / --backlog-id)')
     .description('Execute a workflow or manage execution subcommands')
+    .enablePositionalOptions()
     .allowExcessArguments(false)
-    .passThroughOptions()
     .option('--backlog-id <id>', 'Backlog ID')
     .option('--work-item-id <id>', 'Canonical provider-qualified work item ID')
     .option('--execution-id <id>', 'Attempt ID for work-item execution (default: generated UUID)')
@@ -88,20 +123,31 @@ export function registerRunCommands(program: Command, composition: CommandRegist
     .option('--json', 'Emit JSON result');
 
   addAgentRuntimeOptions(addWorkItemBudgetOptions(command))
-    .action(async (options: RunCommandOptions) => {
+    .action(async (id: string | undefined, options: RunCommandOptions) => {
+      if (id !== undefined && (options.backlogId !== undefined || options.workItemId !== undefined)) {
+        throw new Error('Cannot combine positional [id] with --backlog-id or --work-item-id');
+      }
+      if (id !== undefined && id.trim() === '') {
+        throw new Error('Specify a non-empty issue [id], --backlog-id <id>, or --work-item-id <id>');
+      }
       if (options.backlogId && options.workItemId) {
         throw new Error('Specify either --backlog-id or --work-item-id, not both');
       }
-      if (!options.backlogId && !options.workItemId) {
-        throw new Error('Specify either --backlog-id <id> or --work-item-id <id>');
+      if (id === undefined && !options.backlogId && !options.workItemId) {
+        throw new Error('Specify an issue [id], --backlog-id <id>, or --work-item-id <id>');
       }
 
-      if (options.workItemId) {
+      const agentRuntimeOverrides = readAgentRuntimeOverrides(options);
+      const useWorkflowForPositional = hasWorkflowOnlyOptions(options, agentRuntimeOverrides);
+      const targetWorkItemId = options.workItemId ?? (id !== undefined && !useWorkflowForPositional ? id : undefined);
+      const project = normalizeProject(options.project);
+
+      if (targetWorkItemId !== undefined) {
         await runExecuteWorkItemCommand({
-          workItemId: qualifyId(options.workItemId, options.platform, options.project),
+          workItemId: qualifyId(targetWorkItemId, options.platform, options.project),
           executionManifest: options.executionManifest,
           template: options.template,
-          project: options.project,
+          project,
           executionId: options.executionId,
           agent: options.agent,
           sandbox: options.sandbox,
@@ -113,18 +159,17 @@ export function registerRunCommands(program: Command, composition: CommandRegist
         return;
       }
 
-      const backlogId = qualifyId(options.backlogId!, options.platform, options.project);
+      const backlogId = qualifyId((options.backlogId ?? id)!, options.platform, options.project);
       await withExecutionSignals(async signal => {
         let ownedRuntime: PluginRuntime | undefined;
         try {
           const plugins = composition.pluginRuntime ?? (ownedRuntime = await createDefaultPluginRuntime());
           const cfg = getWorkflowConfig();
-          const agentRuntimeOverrides = readAgentRuntimeOverrides(options);
           const result = await runWorkflowCli({
             backlogId,
             signal,
             session: options.session,
-            projectName: options.project,
+            projectName: project,
             targetBranch: options.targetBranch,
             baseBranch: options.baseBranch,
             executionManifestPath: options.executionManifest,

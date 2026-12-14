@@ -16,7 +16,7 @@ describe('buildCompletionTree', () => {
     const subNames = (name: string) =>
       program.commands.find(c => c.name() === name)?.commands.map(c => c.name()).sort();
 
-    expect(subNames('prd')).toEqual(['authorize', 'check', 'close', 'converge', 'env', 'run', 'status', 'verify']);
+    expect(subNames('prd')).toEqual(['authorize', 'check', 'close', 'converge', 'env', 'init', 'run', 'status', 'verify']);
     expect(subNames('run')).toEqual(['item', 'loop', 'qa', 'reconcile', 'schedule']);
     expect(subNames('observe')).toEqual(['execution', 'executions', 'explain', 'replay', 'runs', 'timeline', 'verify']);
     expect(subNames('learn')).toEqual(['experience', 'retro']);

@@ -34,7 +34,9 @@ const start = async (...args: string[]) => {
 it.each([
   ['system', 'plugin', 'configure'], ['system', 'plugin', 'install'], ['system', 'plugin', 'enable'],
   ['system', 'plugin', 'disable'], ['system', 'plugin', 'remove'], ['system', 'completion'], ['system', 'doctor'],
-  ['observe', 'timeline'], ['prd', 'env', 'status'], ['learn', 'retro', 'show'], ['dev', 'signal', 'read'],
+  ['observe', 'timeline'], ['prd', 'env', 'status'], ['prd', 'status', '--id', 'github:acme/api#1'],
+  ['prd', 'run', '--help'], ['prd', 'run', '-h'],
+  ['learn', 'retro', 'show'], ['dev', 'signal', 'read'],
   ['--help'], ['run', '--help'], ['run', 'item', '--help'], ['run', 'reconcile', '--help'],
   ['run', 'qa', '-h'], ['run', 'loop', '--help'], ['run', 'schedule', '--help'],
   ['dev', 'graph', '--help'], ['dev', 'graph', 'workflow', '-h'],
@@ -53,6 +55,7 @@ it.each([
   ['run', 'qa'],
   ['run', 'loop'],
   ['run', 'schedule'],
+  ['prd', 'run', '--id', 'github:acme/api#1'],
   ['dev', 'graph'],
   ['dev', 'graph', 'workflow', 'review'],
 ])('retains the shared execution runtime for %j and disposes it after dispatch', async (...args) => {

@@ -1,5 +1,6 @@
 import type { Command } from 'commander';
 import { runPrdLifecycle } from '@afk/runtime/execution';
+import type { CommandRegistrationContext } from '../../command-registry.js';
 import { handleCommandError } from '../../output.js';
 import {
   requireNonEmptyString,
@@ -20,7 +21,7 @@ interface RunPrdCommandOptions {
 }
 
 /** Register the `afk prd run` end-to-end orchestration subcommand. */
-export function registerPrdRunCommand(prd: Command): void {
+export function registerPrdRunCommand(prd: Command, context: CommandRegistrationContext = {}): void {
   prd.command('run')
     .description('Run end-to-end PRD lifecycle orchestration')
     .requiredOption('--id <prd>', 'Canonical PRD work item ID')
@@ -53,6 +54,7 @@ export function registerPrdRunCommand(prd: Command): void {
             ...(pollIntervalMs !== undefined ? { pollIntervalMs } : {}),
             ...(maxIterations !== undefined ? { maxIterations } : {}),
             ...(options.retro ? { triggerRetro: true } : {}),
+            ...(context.pluginRuntime !== undefined ? { pluginRuntime: context.pluginRuntime } : {}),
             signal: controller.signal,
             onPhase: (event: PrdRunPhaseEvent) => {
               if (!options.json) {

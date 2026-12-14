@@ -32,7 +32,7 @@ describe('CLI v2 command registry and dispatcher', () => {
       program.commands.find(command => command.name() === name)?.commands.map(command => command.name()) ?? [];
 
     expect(subNames('prd').sort()).toEqual([
-      'authorize', 'check', 'close', 'converge', 'env', 'run', 'status', 'verify',
+      'authorize', 'check', 'close', 'converge', 'env', 'init', 'run', 'status', 'verify',
     ]);
     expect(
       program.commands.find(c => c.name() === 'prd')?.commands.find(c => c.name() === 'env')?.commands.map(c => c.name()).sort(),

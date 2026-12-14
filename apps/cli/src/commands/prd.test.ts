@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { loadPrdProjectConfig } from '@afk/runtime/execution';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
@@ -42,11 +43,11 @@ vi.mock('../output.js', () => ({
 }));
 
 import { registerPrdCommands } from './prd.js';
-import { COMMANDS } from '../command-registry.js';
+import { COMMANDS, type CommandRegistrationContext } from '../command-registry.js';
 
-async function invoke(argv: string[]): Promise<void> {
+async function invoke(argv: string[], context?: CommandRegistrationContext): Promise<void> {
   const program = new Command().name('afk').exitOverride();
-  registerPrdCommands(program);
+  registerPrdCommands(program, context);
   await program.parseAsync(['node', 'afk', 'prd', ...argv]);
 }
 
@@ -1605,6 +1606,118 @@ describe('prd CLI', () => {
       mocks.runPrdLifecycle.mockRejectedValueOnce(new Error('orchestrator failure'));
       await expect(invoke(['run', '--id', 'github:acme/prd#1'])).rejects.toThrow('orchestrator failure');
       expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(beforeCounts);
+    });
+
+    it('forwards context.pluginRuntime from registerPrdCommands to runPrdLifecycle when provided', async () => {
+      const pluginRuntime = { listProviders: vi.fn(() => []) } as unknown as NonNullable<CommandRegistrationContext['pluginRuntime']>;
+      mocks.runPrdLifecycle.mockResolvedValueOnce(awaitingMergeRunResult());
+
+      await invoke(['run', '--id', 'github:acme/prd#1'], { pluginRuntime });
+
+      expect(mocks.runPrdLifecycle).toHaveBeenCalledWith(expect.objectContaining({
+        prdId: 'github:acme/prd#1',
+        pluginRuntime,
+      }));
+    });
+  });
+
+  describe('init subcommand', () => {
+    it('creates .afk/prd.yml from detected package.json scripts and parses cleanly', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'afk-prd-init-local-'));
+      try {
+        writeFileSync(
+          join(root, 'package.json'),
+          JSON.stringify({
+            name: 'demo-app',
+            scripts: {
+              dev: 'vite dev',
+              'test:e2e': 'playwright test',
+            },
+          }),
+          'utf8',
+        );
+        vi.spyOn(process, 'cwd').mockReturnValue(root);
+
+        await invoke(['init']);
+
+        const targetPath = join(root, '.afk', 'prd.yml');
+        expect(existsSync(targetPath)).toBe(true);
+        const loaded = await loadPrdProjectConfig({ workspaceRoot: root, configPath: targetPath });
+        expect(loaded).toEqual({
+          e2eMode: 'local',
+          local: {
+            startCommand: ['pnpm', 'dev'],
+            healthTimeoutMs: 30_000,
+            verificationCommands: [['pnpm', 'test:e2e']],
+          },
+        });
+        expect(mocks.success).toHaveBeenCalledWith(`Created PRD config at ${targetPath} (e2eMode: local)`);
+        const details = mocks.detail.mock.calls.map(call => String(call[0]));
+        expect(details).toContain('Start command: pnpm dev');
+        expect(details).toContain('Verification commands: pnpm test:e2e');
+        expect(process.exitCode ?? 0).toBe(0);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('supports --mode staging, --path, --force, and --json output', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'afk-prd-init-staging-'));
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'acme/web' }), 'utf8');
+        vi.spyOn(process, 'cwd').mockReturnValue(root);
+
+        await invoke(['init', '--mode', 'staging', '--path', 'config/prd-staging.yaml', '--json']);
+
+        const customPath = join(root, 'config', 'prd-staging.yaml');
+        expect(existsSync(customPath)).toBe(true);
+        const firstPayload = JSON.parse(String(logSpy.mock.calls[0][0])) as {
+          path: string;
+          e2eMode: string;
+          created: boolean;
+          config: { e2eMode: string; staging?: { environmentName: string } };
+        };
+        expect(firstPayload.path).toBe(customPath);
+        expect(firstPayload.e2eMode).toBe('staging');
+        expect(firstPayload.created).toBe(true);
+        expect(firstPayload.config.staging?.environmentName).toBe('staging');
+        expect(mocks.success).not.toHaveBeenCalled();
+
+        await expect(
+          invoke(['init', '--path', 'config/prd-staging.yaml']),
+        ).rejects.toThrow(/already exists.*--force/);
+
+        await invoke(['init', '--mode', 'local', '--path', 'config/prd-staging.yaml', '--force', '--json']);
+
+        const overwritePayload = JSON.parse(String(logSpy.mock.calls[1][0])) as {
+          path: string;
+          e2eMode: string;
+          created: boolean;
+          config: { e2eMode: string };
+        };
+        expect(overwritePayload.path).toBe(customPath);
+        expect(overwritePayload.e2eMode).toBe('local');
+        expect(overwritePayload.created).toBe(false);
+        expect(readFileSync(customPath, 'utf8')).toContain('e2eMode: local');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('rejects invalid --mode, empty --path, and non-YAML extensions before writing', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'afk-prd-init-invalid-'));
+      try {
+        vi.spyOn(process, 'cwd').mockReturnValue(root);
+
+        await expect(invoke(['init', '--mode', 'prod'])).rejects.toThrow("Unsupported E2E mode 'prod'");
+        await expect(invoke(['init', '--path', '   '])).rejects.toThrow('--path');
+        await expect(invoke(['init', '--path', '.afk/prd.json'])).rejects.toThrow(/Unsupported PRD config YAML extension/);
+        expect(existsSync(join(root, '.afk', 'prd.yml'))).toBe(false);
+        expect(existsSync(join(root, '.afk', 'prd.json'))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     });
   });
 });

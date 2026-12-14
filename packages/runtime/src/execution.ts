@@ -101,6 +101,7 @@ export {
   type PrdRunPhaseEvent,
   type PrdRunResult,
   type PrdRunStepRecord,
+  type PrdScheduleDependencies,
 } from './application/workflows/prd-run.js';
 export {
   detectEnvironmentInterference,
@@ -180,8 +181,12 @@ export {
   type EvaluatePrdEntryContractInput,
 } from './domain/backlog/prd-entry-contract.js';
 export {
+  detectDefaultPrdConfig,
+  inspectPrdConfig,
   loadPrdProjectConfig,
   parsePrdProjectConfig,
+  renderPrdConfigYaml,
+  type PrdConfigDiagnostic,
   type PrdProjectConfig,
 } from './domain/backlog/prd-config.js';
 export { assessScheduleScope, computeScheduleScope, type ScheduleScope, type ScheduleScopeAssessment } from './domain/backlog/schedule-scope.js';

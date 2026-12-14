@@ -15,6 +15,7 @@ describe('extractSpec', () => {
 
   it('captures unified options and subcommands on run', () => {
     const run = spec.commands.find(c => c.name === 'run')!;
+    expect(run.args).toEqual([{ name: 'id', required: false, variadic: false }]);
     expect(run.options.map(o => o.long)).toEqual(expect.arrayContaining([
       '--backlog-id', '--work-item-id', '--template', '--project', '--platform', '--json',
     ]));

@@ -1,8 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadPrdProjectConfig, parsePrdProjectConfig } from './prd-config.js';
+import {
+  detectDefaultPrdConfig,
+  inspectPrdConfig,
+  loadPrdProjectConfig,
+  parsePrdProjectConfig,
+  renderPrdConfigYaml,
+} from './prd-config.js';
 
 const tempDirs: string[] = [];
 
@@ -210,5 +216,205 @@ describe('loadPrdProjectConfig', () => {
     const invalidYml = join(root, 'invalid.yml');
     await writeFile(invalidYml, 'maxIterations: -5\n', 'utf8');
     await expect(loadPrdProjectConfig({ configPath: invalidYml })).rejects.toThrow(/Failed to parse PRD config/);
+  });
+});
+
+describe('detectDefaultPrdConfig & renderPrdConfigYaml', () => {
+  it('detects package.json scripts with priority order for local defaults and round-trips through YAML', async () => {
+    const root = await makeTempDir();
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({
+        name: 'checkout-web',
+        scripts: {
+          dev: 'vite dev',
+          start: 'node server.js',
+          'test:e2e': 'playwright test',
+          e2e: 'cypress run',
+          test: 'vitest run',
+        },
+      }),
+      'utf8',
+    );
+
+    const detected = detectDefaultPrdConfig(root);
+    expect(detected).toEqual({
+      e2eMode: 'local',
+      local: {
+        startCommand: ['pnpm', 'dev'],
+        healthTimeoutMs: 30_000,
+        verificationCommands: [['pnpm', 'test:e2e']],
+      },
+    });
+
+    const yaml = renderPrdConfigYaml(detected);
+    expect(parsePrdProjectConfig(yaml, 'yaml')).toEqual(detected);
+
+    await mkdir(join(root, '.afk'), { recursive: true });
+    await writeFile(join(root, '.afk', 'prd.yml'), yaml, 'utf8');
+    await expect(loadPrdProjectConfig({ workspaceRoot: root })).resolves.toEqual(detected);
+  });
+
+  it('falls back through e2e -> test -> default, start, and respects lockfile package manager', async () => {
+    const npmRoot = await makeTempDir();
+    await writeFile(join(npmRoot, 'package-lock.json'), '{}', 'utf8');
+    await writeFile(
+      join(npmRoot, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          start: 'node index.js',
+          e2e: 'playwright test',
+          test: 'jest',
+        },
+      }),
+      'utf8',
+    );
+    expect(detectDefaultPrdConfig(npmRoot)).toEqual({
+      e2eMode: 'local',
+      local: {
+        startCommand: ['npm', 'start'],
+        healthTimeoutMs: 30_000,
+        verificationCommands: [['npm', 'run', 'e2e']],
+      },
+    });
+
+    const testOnlyRoot = await makeTempDir();
+    await writeFile(
+      join(testOnlyRoot, 'package.json'),
+      JSON.stringify({ scripts: { test: 'vitest run' } }),
+      'utf8',
+    );
+    expect(detectDefaultPrdConfig(testOnlyRoot)).toEqual({
+      e2eMode: 'local',
+      local: {
+        startCommand: ['pnpm', 'start'],
+        healthTimeoutMs: 30_000,
+        verificationCommands: [['pnpm', 'test']],
+      },
+    });
+
+    const emptyRoot = await makeTempDir();
+    await writeFile(join(emptyRoot, 'package.json'), '{invalid json', 'utf8');
+    const fallback = detectDefaultPrdConfig(emptyRoot);
+    expect(fallback).toEqual({
+      e2eMode: 'local',
+      local: {
+        startCommand: ['pnpm', 'start'],
+        healthTimeoutMs: 30_000,
+        verificationCommands: [['pnpm', 'test']],
+      },
+    });
+    expect(parsePrdProjectConfig(renderPrdConfigYaml(fallback), 'yaml')).toEqual(fallback);
+  });
+
+  it('generates valid staging configuration when modeOverride is staging and round-trips cleanly', async () => {
+    const root = await makeTempDir();
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'acme/checkout', scripts: { 'test:e2e': 'playwright test' } }),
+      'utf8',
+    );
+
+    const staging = detectDefaultPrdConfig(root, 'staging');
+    expect(staging).toEqual({
+      e2eMode: 'staging',
+      staging: {
+        environmentName: 'staging',
+        shared: true,
+        maxOccupancyMs: 1_800_000,
+        recipes: [
+          {
+            project: 'acme/checkout',
+            mode: 'build-then-deploy',
+            build: { provider: 'ci-pipeline' },
+            deployment: {
+              provider: 'k8s',
+              environment: 'staging',
+              namespace: 'default',
+              workload: 'deployment/app',
+            },
+          },
+        ],
+        verificationCommands: [['pnpm', 'test:e2e']],
+      },
+    });
+
+    const yaml = renderPrdConfigYaml(staging);
+    const roundTripped = parsePrdProjectConfig(yaml, 'yaml');
+    expect(roundTripped).toEqual(staging);
+
+    const outPath = join(root, '.afk', 'prd.yml');
+    await mkdir(join(root, '.afk'), { recursive: true });
+    await writeFile(outPath, yaml, 'utf8');
+    const loaded = await loadPrdProjectConfig({ workspaceRoot: root });
+    expect(loaded).toEqual(staging);
+    expect(await readFile(outPath, 'utf8')).toBe(yaml);
+  });
+
+  it('rejects invalid configs in renderPrdConfigYaml and invalid modeOverride', async () => {
+    const root = await makeTempDir();
+    expect(() => detectDefaultPrdConfig(root, 'prod' as 'local')).toThrow(/Unsupported E2E mode/);
+    expect(() => renderPrdConfigYaml({ maxConcurrent: 0 })).toThrow(/Invalid PRD config/);
+  });
+});
+
+describe('inspectPrdConfig', () => {
+  it('reports missing default config with warning and valid rendered config without warnings', async () => {
+    const root = await makeTempDir();
+    const missing = inspectPrdConfig(root);
+    expect(missing).toEqual({
+      found: false,
+      path: join(root, '.afk', 'prd.yml'),
+      valid: false,
+      errors: [],
+      warnings: [expect.stringContaining('afk prd init')],
+    });
+
+    const config = detectDefaultPrdConfig(root);
+    const configPath = join(root, '.afk', 'prd.yml');
+    await mkdir(join(root, '.afk'), { recursive: true });
+    await writeFile(configPath, renderPrdConfigYaml(config), 'utf8');
+
+    expect(inspectPrdConfig(root)).toEqual({
+      found: true,
+      path: configPath,
+      valid: true,
+      e2eMode: 'local',
+      errors: [],
+      warnings: [],
+    });
+  });
+
+  it('surfaces warnings for incomplete sections and shadowed files, and errors for invalid files', async () => {
+    const root = await makeTempDir();
+    const afkDir = join(root, '.afk');
+    await mkdir(afkDir, { recursive: true });
+    await writeFile(join(afkDir, 'prd.yml'), 'e2eMode: local\n', 'utf8');
+    await writeFile(join(afkDir, 'prd.json'), JSON.stringify({ e2eMode: 'staging' }), 'utf8');
+
+    const warned = inspectPrdConfig(root);
+    expect(warned.found).toBe(true);
+    expect(warned.valid).toBe(true);
+    expect(warned.e2eMode).toBe('local');
+    expect(warned.errors).toEqual([]);
+    expect(warned.warnings).toHaveLength(2);
+    expect(warned.warnings[0]).toContain("'local' E2E configuration is missing");
+    expect(warned.warnings[1]).toContain('Multiple PRD config files found');
+
+    const explicitMissing = inspectPrdConfig(root, 'missing.yml');
+    expect(explicitMissing).toEqual({
+      found: false,
+      path: join(root, 'missing.yml'),
+      valid: false,
+      errors: [expect.stringContaining('PRD config file not found')],
+      warnings: [],
+    });
+
+    const invalidFile = join(root, 'bad.yml');
+    await writeFile(invalidFile, 'e2eMode: invalid\n', 'utf8');
+    const invalidDiag = inspectPrdConfig(root, invalidFile);
+    expect(invalidDiag.found).toBe(true);
+    expect(invalidDiag.valid).toBe(false);
+    expect(invalidDiag.errors[0]).toContain('Invalid PRD config');
   });
 });

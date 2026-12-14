@@ -304,6 +304,8 @@
   "dependencies": {
     "@afk/application": "workspace:*",
     "@afk/core": "workspace:*",
+    "@afk/delivery": "workspace:*",
+    "@afk/learning": "workspace:*",
     "@afk/workflow-graph": "workspace:*",
     "@gitbeaker/node": "^35.8.0",
     "@m234/nerd-fonts": "^0.5.1",

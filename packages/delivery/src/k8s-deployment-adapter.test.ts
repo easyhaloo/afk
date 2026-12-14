@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DeploymentRecipe } from '../../domain/environment/deployment.js';
+import type { DeploymentRecipe } from './deployment.js';
 import { K8sDeploymentProvider, type K8sExecResult } from './k8s-deployment-adapter.js';
 
 function makeRecipe(overrides: Partial<DeploymentRecipe['deployment']> = {}): DeploymentRecipe {

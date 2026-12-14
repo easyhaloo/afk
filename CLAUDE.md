@@ -25,6 +25,8 @@ apps/
 packages/
 ├── core/            # @afk/core: pure models, events, reducer, ports
 ├── application/     # @afk/application: shared use cases and queries
+├── delivery/        # @afk/delivery: build/deployment contracts and ci-pipeline/k8s/rancher adapters
+├── learning/        # @afk/learning: pure learning schemas, analysis prompts, ownership, and validation contracts
 ├── runtime/         # @afk/runtime: execution engine and Node adapters
 └── workflow-graph/  # @afk/workflow-graph: pure graph computation
 skills/              # Source of truth for all Claude Code skills

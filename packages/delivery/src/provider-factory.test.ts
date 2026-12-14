@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import * as executionExports from '../../execution.js';
+import * as deliveryExports from './index.js';
 import {
   CiPipelineBuildProvider,
   CiPipelineDeploymentProvider,
 } from './ci-pipeline-adapter.js';
+import {
+  detectEnvironmentInterference,
+  isImmutableBuildDigest,
+  parseBuildArtifactsFromFileContent,
+  validateBuildArtifact,
+} from './deployment.js';
 import { K8sDeploymentProvider } from './k8s-deployment-adapter.js';
 import {
   createDefaultBuildProviders,
@@ -71,12 +77,16 @@ describe('deployment provider factory', () => {
     expect(lookup('rancher')).toBeInstanceOf(RancherDeploymentProvider);
   });
 
-  it('re-exports adapters, factories, and option types from @afk/runtime/execution', () => {
-    expect(executionExports.CiPipelineBuildProvider).toBe(CiPipelineBuildProvider);
-    expect(executionExports.CiPipelineDeploymentProvider).toBe(CiPipelineDeploymentProvider);
-    expect(executionExports.K8sDeploymentProvider).toBe(K8sDeploymentProvider);
-    expect(executionExports.RancherDeploymentProvider).toBe(RancherDeploymentProvider);
-    expect(executionExports.createDefaultBuildProviders).toBe(createDefaultBuildProviders);
-    expect(executionExports.createDefaultDeploymentProviders).toBe(createDefaultDeploymentProviders);
+  it('re-exports adapters, factories, and deployment utilities from @afk/delivery', () => {
+    expect(deliveryExports.CiPipelineBuildProvider).toBe(CiPipelineBuildProvider);
+    expect(deliveryExports.CiPipelineDeploymentProvider).toBe(CiPipelineDeploymentProvider);
+    expect(deliveryExports.K8sDeploymentProvider).toBe(K8sDeploymentProvider);
+    expect(deliveryExports.RancherDeploymentProvider).toBe(RancherDeploymentProvider);
+    expect(deliveryExports.createDefaultBuildProviders).toBe(createDefaultBuildProviders);
+    expect(deliveryExports.createDefaultDeploymentProviders).toBe(createDefaultDeploymentProviders);
+    expect(deliveryExports.detectEnvironmentInterference).toBe(detectEnvironmentInterference);
+    expect(deliveryExports.isImmutableBuildDigest).toBe(isImmutableBuildDigest);
+    expect(deliveryExports.parseBuildArtifactsFromFileContent).toBe(parseBuildArtifactsFromFileContent);
+    expect(deliveryExports.validateBuildArtifact).toBe(validateBuildArtifact);
   });
 });

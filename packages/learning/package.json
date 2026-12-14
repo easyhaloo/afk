@@ -1,0 +1,68 @@
+{
+  "name": "@afk/learning",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./analysis": {
+      "types": "./dist/analysis.d.ts",
+      "import": "./dist/analysis.js"
+    },
+    "./execution-ownership": {
+      "types": "./dist/execution-ownership.d.ts",
+      "import": "./dist/execution-ownership.js"
+    },
+    "./proposal-catalog": {
+      "types": "./dist/proposal-catalog.d.ts",
+      "import": "./dist/proposal-catalog.js"
+    },
+    "./proposal-ownership": {
+      "types": "./dist/proposal-ownership.d.ts",
+      "import": "./dist/proposal-ownership.js"
+    },
+    "./proposal-tool-schema": {
+      "types": "./dist/proposal-tool-schema.d.ts",
+      "import": "./dist/proposal-tool-schema.js"
+    },
+    "./publication-lock": {
+      "types": "./dist/publication-lock.d.ts",
+      "import": "./dist/publication-lock.js"
+    },
+    "./requests": {
+      "types": "./dist/requests.d.ts",
+      "import": "./dist/requests.js"
+    },
+    "./source-read-grant": {
+      "types": "./dist/source-read-grant.d.ts",
+      "import": "./dist/source-read-grant.js"
+    },
+    "./validation-files": {
+      "types": "./dist/validation-files.d.ts",
+      "import": "./dist/validation-files.js"
+    },
+    "./validation-input": {
+      "types": "./dist/validation-input.d.ts",
+      "import": "./dist/validation-input.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "esbuild": "^0.21.5",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.0"
+  }
+}

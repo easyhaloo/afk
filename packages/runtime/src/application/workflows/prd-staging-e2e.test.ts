@@ -964,4 +964,116 @@ describe('runPrdStagingE2e', () => {
     expect(result.reportSummary).toContain('invalid or mutable digest');
     expect((await leaseManager.inspect('staging-shared')).leased).toBe(false);
   });
+
+  it("resolves default 'ci-pipeline' and 'k8s' providers without manual lookup injection while allowing deps mocks", async () => {
+    const leaseManager = await createLeaseManager();
+    const holder = await leaseManager.acquire({
+      environment: 'staging-default',
+      ownerId: 'github:acme/prd#19',
+      ttlMs: 60_000,
+      reason: 'prd-staging-e2e',
+    });
+    expect(holder.acquired).toBe(true);
+
+    const prd = makeAuthorizedPrd();
+    const apiSlice = makeSlice('github:acme/api#43', prd.id, { frs: ['FR-001', 'FR-002'] });
+    const defaultProviderConfig: StagingEnvironmentConfig = {
+      environmentName: 'staging-default',
+      shared: true,
+      recipes: [
+        {
+          project: 'acme/api',
+          mode: 'build-then-deploy',
+          build: {
+            provider: 'ci-pipeline',
+            job: 'build-api',
+            artifactFile: 'artifacts.json',
+          },
+          deployment: {
+            provider: 'k8s',
+            environment: 'staging-default',
+            cluster: 'stg-cluster',
+            namespace: 'acme-staging',
+            workload: 'deployment/api',
+          },
+        },
+      ],
+      verificationCommands: [['pnpm', 'test:e2e:smoke']],
+    };
+
+    // Without buildProviders or deploymentProviders in deps, default factories resolve
+    // 'ci-pipeline' and 'k8s' before acquiring the staging lease.
+    const queuedResult = await runPrdStagingE2e(
+      { prdId: PRD_ID, config: defaultProviderConfig },
+      {
+        inventory: async () => ({ items: [prd, apiSlice], diagnostics: [] }),
+        applyDescription: async () => undefined,
+        leaseManager,
+      },
+    );
+
+    expect(queuedResult.status).toBe('queued');
+    expect(queuedResult.state).toBe('awaiting_staging');
+    expect(queuedResult.waitReason).toBe("staging environment 'staging-default' occupied by github:acme/prd#19");
+
+    if (holder.acquired) await holder.handle.release();
+
+    // Explicit deps mocks still override default provider lookup cleanly.
+    const liveSnapshots = new Map<string, EnvironmentVersionSnapshot>([
+      [
+        'acme/api',
+        {
+          project: 'acme/api',
+          provider: 'k8s',
+          versionRef: 'main',
+          digest: 'sha256:00001111api',
+          capturedAt: '2026-12-11T07:00:00.000Z',
+        },
+      ],
+    ]);
+    const mockBuildProvider: BuildProviderPort = {
+      build: vi.fn(async () => ({ buildId: 'ci-build-1' })),
+      status: vi.fn(async (): Promise<BuildStatusResult> => ({
+        state: 'succeeded',
+        artifacts: [{ name: 'api', image: 'ghcr.io/acme/api:prd-42', digest: 'sha256:aaaa22223333' }],
+      })),
+    };
+    const mockDeploymentProvider: DeploymentProviderPort = {
+      snapshot: vi.fn(async ({ project }) => ({ ...liveSnapshots.get(project)! })),
+      deploy: vi.fn(async ({ project, sha, artifacts }) => {
+        liveSnapshots.set(project, {
+          project,
+          provider: 'k8s',
+          versionRef: sha,
+          ...(artifacts?.[0]?.digest !== undefined ? { digest: artifacts[0].digest } : {}),
+          capturedAt: '2026-12-11T08:05:00.000Z',
+        });
+        return { deploymentId: 'k8s-dep-1' };
+      }),
+      status: vi.fn(async (): Promise<DeploymentStatusResult> => ({ state: 'succeeded' })),
+      rollback: vi.fn(async ({ project, snapshot }) => {
+        liveSnapshots.set(project, { ...snapshot });
+        return { restored: true };
+      }),
+    };
+
+    const passedResult = await runPrdStagingE2e(
+      { prdId: PRD_ID, config: defaultProviderConfig, sha: 'sha-default-override' },
+      {
+        inventory: async () => ({ items: [prd, apiSlice], diagnostics: [] }),
+        applyDescription: async () => undefined,
+        leaseManager,
+        buildProviders: { 'ci-pipeline': mockBuildProvider },
+        deploymentProviders: { k8s: mockDeploymentProvider },
+        runVerification: vi.fn(async ({ command }) => ({ command, passed: true, exitCode: 0 })),
+        pollIntervalMs: 1,
+      },
+    );
+
+    expect(passedResult.status).toBe('passed');
+    expect(passedResult.state).toBe('awaiting_merge');
+    expect(mockBuildProvider.build).toHaveBeenCalledTimes(1);
+    expect(mockDeploymentProvider.deploy).toHaveBeenCalledTimes(1);
+    expect((await leaseManager.inspect('staging-default')).leased).toBe(false);
+  });
 });

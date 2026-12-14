@@ -5,7 +5,11 @@ import {
   type PrdE2eDeclaration,
   type PrdEntryCheckReport,
 } from '../../domain/backlog/prd-entry-contract.js';
-import type { PrdIntegrationRequestRecord, PrdLifecycleState } from '../../domain/backlog/prd-lifecycle.js';
+import type {
+  PrdCoverageEntry,
+  PrdIntegrationRequestRecord,
+  PrdLifecycleState,
+} from '../../domain/backlog/prd-lifecycle.js';
 import { logger } from '../../infrastructure/io/index.js';
 import { scheduleWorkItems, type ScheduleOptions, type ScheduleResult } from '../runners/scheduler.js';
 import { checkPrdEntryContract, type PrdCheckOptions } from './prd-check.js';
@@ -219,21 +223,51 @@ function formatEntryFailure(report: PrdEntryCheckReport): string {
   return `PRD entry contract failed for ${report.prdId}`;
 }
 
+function formatMergeCoverageSummary(coverageMatrix: readonly PrdCoverageEntry[]): string[] {
+  const totalCount = coverageMatrix.length;
+  if (totalCount === 0) {
+    return ['FR/AC coverage: 0/0 covered (no FR/AC requirements recorded)'];
+  }
+  const coveredCount = coverageMatrix.filter(entry => entry.covered).length;
+  const integratedCount = coverageMatrix.filter(entry => entry.allIntegratedOrDone).length;
+  const lines = [
+    `FR/AC coverage: ${coveredCount}/${totalCount} covered (${integratedCount}/${totalCount} integrated/done)`,
+  ];
+  const uncoveredIds = coverageMatrix
+    .filter(entry => !entry.covered)
+    .map(entry => entry.requirementId);
+  if (uncoveredIds.length > 0) {
+    lines.push(`Uncovered requirements: ${uncoveredIds.join(', ')}`);
+  }
+  return lines;
+}
+
 function buildMergeNotification(
   prdId: string,
   requests: readonly PrdIntegrationRequestRecord[],
+  status: Pick<PrdStatusReport, 'coverageMatrix' | 'e2eMode' | 'e2eReworkCycle' | 'maxE2eReworkCycles'>,
 ): PrdRunNotificationMessage {
   const title = `PRD ${prdId} ready for merge (${requests.length} integration request(s))`;
-  const lines =
+  const coverageLines = formatMergeCoverageSummary(status.coverageMatrix ?? []);
+  const verificationLines = status.e2eMode
+    ? [`E2E verification: ${status.e2eMode} (rework cycle ${status.e2eReworkCycle}/${status.maxE2eReworkCycles})`]
+    : [];
+  const requestLines =
     requests.length > 0
       ? requests.map(request => {
-          const ref = request.url ?? `#${request.changeId}`;
-          return `- ${request.projectKey}: ${request.sourceBranch} -> ${request.targetBranch} (${ref})`;
+          const mrLink = request.url ? ` — ${request.url}` : '';
+          return `- ${request.projectKey} [${request.state}] #${request.changeId}: ${request.sourceBranch} -> ${request.targetBranch}${mrLink}`;
         })
       : ['- No integration requests recorded.'];
   return {
     title,
-    body: [`Integration requests for ${prdId} are ready for review and merge:`, ...lines].join('\n'),
+    body: [
+      `Integration requests for ${prdId} are ready for review and merge:`,
+      ...coverageLines,
+      ...verificationLines,
+      `Integration MRs (${requests.length}):`,
+      ...requestLines,
+    ].join('\n'),
   };
 }
 
@@ -692,7 +726,7 @@ export async function runPrdLifecycle(
           );
           if (ports.notify) {
             try {
-              await ports.notify(buildMergeNotification(prdId, integrationRequests));
+              await ports.notify(buildMergeNotification(prdId, integrationRequests, status));
             } catch (error) {
               logger.warn({ error, prdId }, 'PRD awaiting_merge notification failed');
             }

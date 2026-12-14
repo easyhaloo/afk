@@ -134,6 +134,25 @@ export {
   type EnvironmentLeaseStatus,
 } from './infrastructure/environment/environment-lease.js';
 export {
+  CiPipelineBuildProvider,
+  CiPipelineDeploymentProvider,
+  type CiPipelineAdapterOptions,
+} from './infrastructure/environment/ci-pipeline-adapter.js';
+export {
+  K8sDeploymentProvider,
+  type K8sDeploymentAdapterOptions,
+  type K8sExecResult,
+} from './infrastructure/environment/k8s-deployment-adapter.js';
+export {
+  RancherDeploymentProvider,
+  type RancherDeploymentAdapterOptions,
+} from './infrastructure/environment/rancher-deployment-adapter.js';
+export {
+  createDefaultBuildProviders,
+  createDefaultDeploymentProviders,
+  type DefaultDeploymentProviderFactoryOptions,
+} from './infrastructure/environment/provider-factory.js';
+export {
   PRD_LIFECYCLE_STATES,
   buildE2eReworkSliceDraft,
   parsePrdLifecycleRecord,

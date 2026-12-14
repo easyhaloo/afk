@@ -121,6 +121,22 @@ describe('runPrdLifecycle', () => {
       makeStatus(state, {
         pendingSliceIds: [...pendingSliceIds],
         integrationRequests: [...integrationRequests],
+        coverageMatrix: [
+          {
+            requirementId: 'FR-001',
+            sliceIds: ['github:acme/api#28'],
+            completedSliceIds: integratedCount > 0 ? ['github:acme/api#28'] : [],
+            covered: true,
+            allIntegratedOrDone: integratedCount > 0,
+          },
+          {
+            requirementId: 'AC-001',
+            sliceIds: ['github:acme/api#28'],
+            completedSliceIds: integratedCount > 0 ? ['github:acme/api#28'] : [],
+            covered: true,
+            allIntegratedOrDone: integratedCount > 0,
+          },
+        ],
         sliceCounts: {
           total: 1,
           integrated: integratedCount,
@@ -266,6 +282,11 @@ describe('runPrdLifecycle', () => {
       expect.objectContaining({
         title: expect.stringContaining(PRD_ID),
         body: expect.stringContaining('https://github.com/acme/api/pull/99'),
+      }),
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.stringContaining('FR/AC coverage: 2/2 covered'),
       }),
     );
     expect(close).not.toHaveBeenCalled();
@@ -891,5 +912,80 @@ describe('runPrdLifecycle', () => {
     expect(capped.blocked).toBe(true);
     expect(capped.iterations).toBe(2);
     expect(capped.reason).toBe('PRD lifecycle did not finish within 2 iteration(s)');
+  });
+
+  it('includes FR/AC coverage summary and multi-repo MR URLs in awaiting_merge notify payload', async () => {
+    const notify = vi.fn(async () => undefined);
+    const publish = vi.fn(async () => ({
+      prdId: PRD_ID,
+      state: 'awaiting_merge' as const,
+      requests: [
+        {
+          projectKey: 'gitlab:acme/api',
+          changeId: '51',
+          url: 'https://gitlab.example.test/acme/api/-/merge_requests/51',
+          sourceBranch: 'prd/27',
+          targetBranch: 'main',
+          state: 'open' as const,
+        },
+        {
+          projectKey: 'gitlab:acme/web',
+          changeId: '52',
+          url: 'https://gitlab.example.test/acme/web/-/merge_requests/52',
+          sourceBranch: 'prd/27',
+          targetBranch: 'main',
+          state: 'open' as const,
+        },
+      ],
+    }));
+
+    const result = await runPrdLifecycle(
+      { prdId: PRD_ID, config: { e2eMode: 'staging', staging: STAGING_CONFIG } },
+      {
+        getStatus: async () =>
+          makeStatus('awaiting_merge', {
+            e2eMode: 'staging',
+            e2eReworkCycle: 1,
+            maxE2eReworkCycles: 3,
+            coverageMatrix: [
+              {
+                requirementId: 'FR-001',
+                sliceIds: ['gitlab:acme/api#28'],
+                completedSliceIds: ['gitlab:acme/api#28'],
+                covered: true,
+                allIntegratedOrDone: true,
+              },
+              {
+                requirementId: 'FR-002',
+                sliceIds: ['gitlab:acme/web#29'],
+                completedSliceIds: ['gitlab:acme/web#29'],
+                covered: true,
+                allIntegratedOrDone: true,
+              },
+              {
+                requirementId: 'AC-001',
+                sliceIds: [],
+                completedSliceIds: [],
+                covered: false,
+                allIntegratedOrDone: false,
+              },
+            ],
+          }),
+        publish,
+        notify,
+      },
+    );
+
+    expect(result.finalState).toBe('awaiting_merge');
+    expect(result.awaitingMerge).toBe(true);
+    expect(notify).toHaveBeenCalledTimes(1);
+    const payload = notify.mock.calls[0][0];
+    expect(payload.title).toContain(PRD_ID);
+    expect(payload.title).toContain('2 integration request(s)');
+    expect(payload.body).toContain('FR/AC coverage: 2/3 covered (2/3 integrated/done)');
+    expect(payload.body).toContain('Uncovered requirements: AC-001');
+    expect(payload.body).toContain('E2E verification: staging (rework cycle 1/3)');
+    expect(payload.body).toContain('https://gitlab.example.test/acme/api/-/merge_requests/51');
+    expect(payload.body).toContain('https://gitlab.example.test/acme/web/-/merge_requests/52');
   });
 });

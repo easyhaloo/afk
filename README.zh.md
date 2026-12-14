@@ -240,7 +240,6 @@ Skills 按使用目的进行逻辑分类，目录与触发命令保持原样。�
 
 | Skill | 用途 |
 |---|---|
-| [`/afk-scheduler`](skills/afk-scheduler/) | 按依赖关系调度多个工作项 |
 | [`/afk-hand-off`](skills/afk-hand-off/) | 记录进度、决策、阻塞与下一步 |
 | [`/session-time-analysis`](skills/session-time-analysis/) | 分析会话耗时分布与瓶颈 |
 

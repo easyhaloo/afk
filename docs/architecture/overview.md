@@ -95,7 +95,7 @@ ready / rework
 An item is runnable only when its state is `ready` or `rework`, its execution mode is `afk`, it has no children, and every `dependsOn` item is `done`. A parent is an organizational container, not an executable task. Child checks account for cross-repository relationships.
 
 - **`in_progress`**: the item has been claimed and execution is underway.
-- **`verification`**: implementation has entered independent verification.
+- **`verification`**: implementation has exited and released its execution resources. Independent QA takes over the same backlog branch.
 - **`merge_ready`**: the change is ready for human review and merge; it is not complete.
 - **`done`**: the change has been confirmed merged, either by an explicit merge action or reconciliation with a merge already performed on the provider.
 - **`blocked + hitl`**: the automated flow cannot safely continue and requires operator intervention.

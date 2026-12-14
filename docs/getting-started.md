@@ -174,6 +174,10 @@ local cache — provider state always comes from the provider.
 
 ## Basic Usage
 
+The core commands are `backlog`, `run`, `execute` (and its companion `reconcile`),
+and `qa`. Use `afk --help --advanced` to include advanced commands and
+`afk --help --all` to see every command tier.
+
 ### Backlog Operations
 
 ```bash

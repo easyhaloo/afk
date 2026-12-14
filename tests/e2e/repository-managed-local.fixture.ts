@@ -58,6 +58,9 @@ export async function startRepositoryServer(root: string, onPushRequest?: (reque
       if (request.method === 'POST' && path.endsWith('/merge_requests')) {
         change = { ...params, iid: 2, state: 'opened', web_url: `${projectUrl}/-/merge_requests/2`, detailed_merge_status: 'mergeable' };
       }
+      if (request.method === 'PUT' && path.endsWith('/merge_requests/2') && change) {
+        change.description = params.description;
+      }
       if (request.method === 'PUT' && path.endsWith('/issues/1')) {
         const remove = String(params.remove_labels ?? '').split(',');
         labels.splice(0, labels.length, ...labels.filter(label => !remove.includes(label)), ...String(params.add_labels ?? '').split(',').filter(Boolean));
@@ -74,7 +77,7 @@ export async function startRepositoryServer(root: string, onPushRequest?: (reque
     } catch (error) { response.writeHead(500); response.end(String(error)); }
   });
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-  return { host: `127.0.0.1:${(server.address() as AddressInfo).port}`, requests,
+  return { host: `127.0.0.1:${(server.address() as AddressInfo).port}`, requests, labels,
     close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
 }
 
@@ -136,7 +139,7 @@ IFS= read -r message
 prompt=$(printf '%s' "$message" | "${process.execPath}" -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).message.content')
 context=$(printf '%s\\n' "$prompt" | sed -n 's/.*written to \\([^ ]*\\) in this worktree.*/\\1/p')
 grep -Fxq 'Check shared.txt in both published branches.' "$context"
-if test "$(git branch --show-current)" = '${branch}-qa'; then
+if printf '%s\\n' "$prompt" | grep -Fq '在已合并最新基线的 QA 工作树中验证'; then
   echo qa >> "$HOME/context-readers"
   test "$(cat shared.txt)" = 'applied api'
   echo '${result('qa')}'
@@ -155,12 +158,17 @@ ${repositories.map(({ name, lock }) => `cp "$HOME/${lock.slice(root.length + 1)}
 for checkout in "$HOME"/managed/*; do
   test -f "$checkout/.git" || continue
   name=$(cat "$checkout/shared.txt")
+  name=\${name#applied }
   git -C "$checkout" rev-parse --show-toplevel > "$HOME/$name.path"
   git -C "$checkout" rev-parse HEAD > "$HOME/$name.head"
   git -C "$checkout" branch --show-current > "$HOME/$name.branch"
   git -C "$checkout" remote get-url --push origin > "$HOME/$name.origin"
   echo "applied $name" > "$checkout/shared.txt"
   if test -f "$HOME/$name.shared.txt"; then cp "$HOME/$name.shared.txt" "$checkout/shared.txt"; fi
+  if test -f "$HOME/rework-round"; then
+    cp "$HOME/rework-round" "$checkout/rework.txt"
+    git -C "$checkout" add rework.txt
+  fi
   git -C "$checkout" commit -qam "apply $name"
 done
 ${options.removeLaunchCheckoutOnCompletion ? 'git -C "$HOME/seed/api" worktree remove "$HOME/launch"' : ':'}

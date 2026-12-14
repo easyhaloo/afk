@@ -23,6 +23,7 @@ if (hideForTest === "1") app.whenReady().then(() => app.dock?.hide());
 dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
 dialog.showSaveDialog = async () => ({ canceled: true, filePath: undefined });
 dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+dialog.showMessageBoxSync = () => 1; // Allow test teardown to discard a remaining draft.
 
 const desktop = path.resolve(__dirname, "../../..");
 app.setAppPath(desktop);

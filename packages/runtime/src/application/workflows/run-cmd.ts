@@ -3,6 +3,7 @@
  * Learning templates run before managed execution resources are resolved.
  */
 import { randomUUID } from 'node:crypto';
+import { resolveTemplateProjectRoot } from '../project/context.js';
 import { getWorkflowConfig } from '../../infrastructure/config/manager.js';
 import type { SandboxProviderName } from '../../infrastructure/sandbox/types.js';
 import type { AgentProviderName, AgentRuntimeSelection, ExecutionMode } from '../../domain/agents/types.js';
@@ -11,7 +12,7 @@ import { executeWorkItem } from './execute-work-item.js';
 import type { BranchStrategyConfig } from '../../domain/branches/types.js';
 import { resolveWorkflowRunRequest } from './run-request.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
-import { TemplateLoader } from '../../domain/templates/loader.js';
+import { readProjectWorkflowSettings, selectWorkflowTemplate, TemplateLoader } from '../../domain/templates/loader.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import type { CodexRuntimeOverrides } from '../../domain/agents/codex-runtime.js';
 import { WorkflowRunner } from '../workflow-engine.js';
@@ -96,8 +97,10 @@ export function runOptimizationReviewWorkflow(opts: ReviewWorkflowOptions & { ki
 
 export async function runWorkflowCli(opts: RunWorkflowCliOpts): Promise<RunWorkflowCliResult> {
   const cfg = getWorkflowConfig();
-  const templateName = opts.template ?? cfg.template ?? 'issue-implementation';
-  const template = await new TemplateLoader({ getPluginTemplate: name => opts.plugins?.getTemplate(name) }).load(templateName);
+  const projectRoot = await resolveTemplateProjectRoot(process.cwd());
+  const { template: projectDefault } = await readProjectWorkflowSettings(opts.template === undefined ? projectRoot : undefined);
+  const templateName = selectWorkflowTemplate(opts.template, projectDefault, cfg.template) ?? 'issue-implementation';
+  const template = await new TemplateLoader({ projectRoot, getPluginTemplate: name => opts.plugins?.getTemplate(name) }).load(templateName);
   if (template.purpose === 'learning') return runLearningTemplate(opts, cfg, template);
   const agentProviderRegistry = opts.agentProviderRegistry ?? opts.plugins?.getAgentProviderRegistry();
   const request = await resolveWorkflowRunRequest(

@@ -1,3 +1,4 @@
+import type { Step, WorkflowTemplate } from "@afk/runtime/domain/templates/types";
 import type { AgentUsage, ExecutionQueryOptions, ExecutionRunDetail, ExecutionSummary } from "./execution-contract.js";
 import type { WorkItemAgentId } from "./backlog-contract.js";
 import type { ExecutionEnvironmentQueryResult } from "./execution-environment-contract.js";
@@ -49,13 +50,9 @@ export type CanvasTemplateNode = {
   y: number;
 };
 
-export type WorkflowTemplateStepSummary = {
-  id: string;
+export type WorkflowTemplateStepSummary = Step & {
   role: string;
   kind: "agent" | "system";
-  provider?: string;
-  action?: string;
-  when?: { step: string; equals: string };
   dependsOn: string[];
 };
 
@@ -63,10 +60,16 @@ export type WorkflowTemplateSummary = {
   id: string;
   name: string;
   description: string;
-  source: "builtin" | "project" | "managed";
+  source: "builtin" | "user" | "project" | "managed";
   steps: WorkflowTemplateStepSummary[];
+  definition: WorkflowTemplate;
   canvasNodes?: CanvasTemplateNode[];
 };
+
+export type CreateTemplateRequest = { workspace: string; definition: WorkflowTemplate };
+export type DeleteTemplateRequest = { workspace: string; templateId: string };
+export type UpdateTemplateRequest = CreateTemplateRequest & DeleteTemplateRequest;
+export type DuplicateTemplateRequest = DeleteTemplateRequest & { newTemplateId: string };
 
 export type WorkflowConfigSummary = {
   configPath: string;
@@ -84,6 +87,8 @@ export type WorkflowConfigSummary = {
   canvasNodes: CanvasTemplateNode[];
   templateName?: string;
 };
+
+export type WorkflowRunSettings = Omit<WorkflowConfigSummary, "canvasNodes">;
 
 export type WorkflowRunSummary = {
   id: string;
@@ -201,7 +206,11 @@ export type DesktopApi = {
   snapshot: (workspace: string) => Promise<Snapshot>;
   appearance: () => Promise<AppearancePreferences>;
   saveAppearance: (appearance: AppearancePreferences) => Promise<AppearancePreferences>;
-  saveWorkflow: (workspace: string, workflow: WorkflowConfigSummary) => Promise<WorkflowConfigSummary>;
+  createTemplate: (request: CreateTemplateRequest) => Promise<WorkflowTemplateSummary>;
+  updateTemplate: (request: UpdateTemplateRequest) => Promise<WorkflowTemplateSummary>;
+  deleteTemplate: (request: DeleteTemplateRequest) => Promise<void>;
+  duplicateTemplate: (request: DuplicateTemplateRequest) => Promise<WorkflowTemplateSummary>;
+  saveWorkflow: (workspace: string, workflow: WorkflowRunSettings | WorkflowConfigSummary) => Promise<WorkflowConfigSummary>;
   graphStatus: (workspace: string, templateId: string) => Promise<WorkflowGraphStatus>;
   graphGenerate: (request: WorkflowGraphGenerateRequest) => Promise<WorkflowGraphGenerateResult>;
   tmuxPane: (workspace: string, session: string) => Promise<string>;
@@ -241,7 +250,7 @@ export type DesktopApi = {
   workItems: {
     list: (options?: WorkItemInventoryOptions, forceRefresh?: boolean) => Promise<WorkItemInventoryResult>;
     children: (workItemId: string) => Promise<WorkItemChildrenResult>;
-    start: (input: WorkItemRunStartInput) => Promise<WorkItemRunStartResult>;
+    start: (input: WorkItemRunStartInput, workspace?: string) => Promise<WorkItemRunStartResult>;
     executions: (options?: ExecutionQueryOptions) => Promise<{ executions: ExecutionSummary[]; nextCursor?: string }>;
     executionRunDetail: (runId: string, workItemId: string) => Promise<ExecutionRunDetail>;
     resolveAttachTarget: (request: ExecutionAttachRequest) => Promise<ExecutionEnvironmentQueryResult>;
@@ -301,6 +310,10 @@ export const IPC_CHANNELS = {
   appearance: "afk:appearance",
   appearanceSave: "afk:appearance-save",
   workflowSave: "afk:workflow-save",
+  createTemplate: "afk:template-create",
+  updateTemplate: "afk:template-update",
+  deleteTemplate: "afk:template-delete",
+  duplicateTemplate: "afk:template-duplicate",
   graphStatus: "afk:graph-status",
   graphGenerate: "afk:graph-generate",
   tmuxPane: "afk:tmux-pane",

@@ -308,6 +308,7 @@ export class GitHubClient implements TrackerProvider {
       state,
       sourceBranch: data.head.ref,
       targetBranch: data.base.ref,
+      draft: data.draft,
       ...(data.body ? { description: data.body } : {}),
       mergeable: data.mergeable ?? undefined,
       mergeState: githubMergeState(data.mergeable_state, data.mergeable),

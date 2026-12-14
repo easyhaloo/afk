@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Command, Option } from 'commander';
-import { executeWorkItem, reconcileWorkItemMerge } from '@afk/runtime/execution';
+import { executeWorkItem, reconcileWorkItemMerge, resolveTemplateProjectRoot } from '@afk/runtime/execution';
 import { createDefaultPluginRuntime, type PluginRuntime } from '@afk/runtime/plugin-sdk';
 import { detail, handleCommandError, success, warning } from '../output.js';
 import type { CommandRegistrationContext } from '../command-registry.js';
@@ -56,6 +56,7 @@ export function registerExecuteCommands(program: Command, composition: CommandRe
             signal,
             manifestPath: options.executionManifest,
             template: options.template,
+            templateProjectRoot: await resolveTemplateProjectRoot(process.cwd()),
             project: options.project,
             executionId: options.executionId ?? randomUUID(),
             ...(options.agent || options.sandbox || options.executionMode || options.contextHigh !== undefined || options.maxHandoffs !== undefined ? { runOptions: {

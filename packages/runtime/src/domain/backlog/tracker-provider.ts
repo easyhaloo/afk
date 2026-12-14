@@ -286,7 +286,7 @@ export class TrackerBacklogProvider implements BacklogProvider {
     readback?: Map<number, TrackedMR>,
   ): Promise<BacklogItem> {
     if (!showsChangeRequest(labels)) return item;
-    const candidates = scopeChangeCandidates(changes, item.branchName).scope;
+    const candidates = scopeChangeCandidates(changes, item.branchName);
     if (candidates.length === 0) return item;
     // The state of a candidate is read back from the provider: a listing can
     // under-report a change that has landed, and an item must not show a
@@ -307,6 +307,7 @@ export class TrackerBacklogProvider implements BacklogProvider {
         state,
         sourceBranch: change.sourceBranch,
         targetBranch: change.targetBranch,
+        ...(typeof change.draft === 'boolean' ? { draft: change.draft } : {}),
         ...(change.url ? { url: change.url } : {}),
         ...(change.mergeState ? { mergeState: change.mergeState } : {}),
       },

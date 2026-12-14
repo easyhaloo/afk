@@ -40,7 +40,7 @@ export interface BaselineMergeResult {
 
 export interface BranchProvider {
   createBranch(item: BacklogItem, baseBranch: string): Promise<BranchHandle>;
-  /** Create an isolated, disposable verification worktree from the base branch. */
+  /** Check out the backlog branch for QA after implementation cleanup. */
   createVerificationWorktree(item: BacklogItem, baseBranch: string): Promise<BranchHandle>;
   preparePush?(branchName: string, worktreePath: string): Promise<string>;
   verificationRevision(worktreePath: string, branchName: string, ownedContextPaths?: readonly string[]): Promise<string>;

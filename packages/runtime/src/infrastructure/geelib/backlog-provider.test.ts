@@ -130,7 +130,7 @@ describe('GeelibBacklogProvider mapping', () => {
 
   it('carries the derived branch name the change association scopes by', async () => {
     // Hybrid mode: the item's branches and change requests live on the git
-    // platform, so the association scope (`<branch>`/`<branch>-qa`) must name
+    // platform, so the association scope (`<branch>`) must name
     // the branch AFK actually works on, exactly like the other projections.
     mockPlatform();
     const provider = new GeelibBacklogProvider(client());

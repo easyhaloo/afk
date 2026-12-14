@@ -1164,7 +1164,7 @@ the invalid-settings guard. `before-agent` evaluates policy and gathers context;
 the QA prompt references `.afk/plugin-context.md` and includes the reference in
 its prompt budget check. After a passing QA result, `after-agent` rechecks
 policy, publishes configured artifacts and sends notifications. A separate
-`before-publish` evaluation runs before pushing the verification branch and
+`before-publish` evaluation runs before QA pushes the backlog branch and
 before publishing or updating the change request. Cleanup removes gathered
 context. These integrations therefore cover both implementation and QA.
 

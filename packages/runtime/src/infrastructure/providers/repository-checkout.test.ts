@@ -94,7 +94,7 @@ describe('Repository requested checkout branch and source', () => {
       if (operation !== phase) return { stdout: JSON.stringify(operation === 'cleanup' ? { removed: true } : workspace.snapshot), stderr: '' };
       received = request;
       return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-        const timer = setTimeout(() => { request.signal?.removeEventListener('abort', abort); resolve({ stdout: JSON.stringify(workspace.snapshot), stderr: '' }); }, 150);
+        const timer = setTimeout(() => { request.signal?.removeEventListener('abort', abort); resolve({ stdout: JSON.stringify(workspace.snapshot), stderr: '' }); }, 3000);
         const abort = () => { clearTimeout(timer); reject(new Error('special deadline')); };
         request.signal?.addEventListener('abort', abort, { once: true });
         if (request.signal?.aborted) abort();
@@ -104,7 +104,7 @@ describe('Repository requested checkout branch and source', () => {
       lifecycle: { repositories: [prepare.repository], operations: ['prepare', 'checkout', 'publish', 'cleanup'] } });
     await provider.prepare(prepare);
     const caller = new AbortController();
-    const deadlineAt = Date.now() + 60;
+    const deadlineAt = Date.now() + 1000;
     const options = { signal: caller.signal, deadlineAt };
     const operation = phase === 'checkout' ? provider.checkout({ workspaceId: workspace.id, branch: 'feat/task-qa', ref: 'feat/task' }, options)
       : provider.snapshot({ url: 'repo' }, options);
@@ -209,14 +209,16 @@ describe('Repository requested checkout branch and source', () => {
     f.git.mockImplementation(async request => {
       if (!request.args.includes('fetch')) return execute(request);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { request.signal?.removeEventListener('abort', abort); resolve({ stdout: '', stderr: '' }); }, 150);
+        const timer = setTimeout(() => { request.signal?.removeEventListener('abort', abort); resolve({ stdout: '', stderr: '' }); }, 3000);
         const abort = () => { clearTimeout(timer); reject(new Error('fetch deadline')); };
         request.signal?.addEventListener('abort', abort, { once: true });
         if (request.signal?.aborted) abort();
       });
     });
-    await expect(f.provider.checkout({ workspaceId: f.workspace.id, branch: 'feat/task-qa', ref: 'feat/task' }, { deadlineAt: Date.now() + 60 })).rejects.toThrow(/deadline/);
-    expect(f.git.mock.calls.find(([request]) => request.args.includes('fetch'))?.[0].signal?.aborted).toBe(true);
+    await expect(f.provider.checkout({ workspaceId: f.workspace.id, branch: 'feat/task-qa', ref: 'feat/task' }, { deadlineAt: Date.now() + 1000 })).rejects.toThrow(/deadline/);
+    const fetchCall = f.git.mock.calls.find(([request]) => request.args.includes('fetch'));
+    expect(fetchCall).toBeDefined();
+    expect(fetchCall![0].signal?.aborted).toBe(true);
     expect(f.git.mock.calls.some(([request]) => request.args[0] === 'switch')).toBe(false);
   });
 

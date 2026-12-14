@@ -124,36 +124,10 @@ export function selectChangeAssociation(
   return rankChangeAssociations(candidates, options)[0] ?? null;
 }
 
-/**
- * The changes that belong to a backlog item, split by the branch they sit on.
- */
-export interface ChangeCandidateScope<T> {
-  /** The changes that carry the work of the item. */
-  scope: T[];
-  /** The changes on the other branch of the item. */
-  others: T[];
-}
-
-/**
- * The changes that carry the work of a backlog item.
- *
- * The verification branch is where the change of an item is published; the
- * branch of the item itself is the fallback for a change that was published
- * without one. The changes on the branch that was not taken are kept apart:
- * they are not the item's change, but they are the alternatives a person has
- * to know about.
- *
- * Both sides of the association scope the candidates here, so the one that
- * looks for the change that landed and the one that looks for the change
- * that is alive can never disagree about which changes belong to the item.
- */
+/** Scope both landed and open change lookups to the backlog branch. */
 export function scopeChangeCandidates<T extends { sourceBranch: string }>(
   candidates: readonly T[],
   branchName: string,
-): ChangeCandidateScope<T> {
-  const onVerification = candidates.filter(candidate => candidate.sourceBranch === `${branchName}-qa`);
-  const onItem = candidates.filter(candidate => candidate.sourceBranch === branchName);
-  return onVerification.length > 0
-    ? { scope: onVerification, others: onItem }
-    : { scope: onItem, others: [] };
+): T[] {
+  return candidates.filter(candidate => candidate.sourceBranch === branchName);
 }

@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
-const mocks = vi.hoisted(() => ({ executeWorkItem: vi.fn(), reconcileWorkItemMerge: vi.fn(), dispose: vi.fn(), registry: {} }));
+const mocks = vi.hoisted(() => ({
+  executeWorkItem: vi.fn(),
+  reconcileWorkItemMerge: vi.fn(),
+  resolveTemplateProjectRoot: vi.fn(async (_directory: string) => '/source/project'),
+  dispose: vi.fn(),
+  registry: {},
+}));
 const plugins = expect.objectContaining({ dispose: mocks.dispose });
 vi.mock('@afk/runtime/plugin-sdk', () => ({
   createDefaultPluginRuntime: vi.fn(async () => ({ getAgentProviderRegistry: () => mocks.registry, dispose: mocks.dispose })),
 }));
-vi.mock('@afk/runtime/execution', () => ({ executeWorkItem: mocks.executeWorkItem, reconcileWorkItemMerge: mocks.reconcileWorkItemMerge }));
+vi.mock('@afk/runtime/execution', () => ({
+  executeWorkItem: mocks.executeWorkItem, reconcileWorkItemMerge: mocks.reconcileWorkItemMerge,
+  resolveTemplateProjectRoot: mocks.resolveTemplateProjectRoot,
+}));
 vi.mock('../output.js', () => ({
   handleCommandError: (error: unknown) => { expect(mocks.dispose).toHaveBeenCalledOnce(); throw error; }, success: vi.fn(), warning: vi.fn(), detail: vi.fn(),
 }));
@@ -40,11 +49,12 @@ describe('execute CLI', () => {
       { plugins, agentProviderRegistry: mocks.registry });
   });
 
-  it('accepts the desktop argv without a backlog ID', async () => {
+  it('passes the invocation project root alongside a named template without a backlog ID', async () => {
     mocks.executeWorkItem.mockResolvedValue({ status: 'merge_ready', changeUrl: 'https://example.test/pr/1' });
     await invoke(argv);
+    expect(mocks.resolveTemplateProjectRoot).toHaveBeenCalledWith(process.cwd());
     expect(mocks.executeWorkItem).toHaveBeenCalledWith(expect.objectContaining({
-      workItemId: 'github:acme/api#42', manifestPath: '/tmp/item.json', template: 'custom',
+      workItemId: 'github:acme/api#42', manifestPath: '/tmp/item.json', template: 'custom', templateProjectRoot: '/source/project',
     }), { plugins, agentProviderRegistry: mocks.registry });
     expect(process.exitCode ?? 0).toBe(0);
   });

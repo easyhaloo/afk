@@ -133,6 +133,7 @@
     "vitest": "^1.6.1",
     "wait-on": "^8.0.1",
     "@afk/runtime": "workspace:*",
+    "@afk/workflow-graph": "workspace:*",
     "esbuild": "^0.21.5"
   }
 }

@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import { assertFrozenScratchHelper, buildFrozenContext, type CapturedFrozenInput, type CapturedFrozenScratchHelper } from './frozen-input.js';
 import { startFrozenPermissionWitness } from './frozen-permission-observer.js';
+import { assertPolicy, type FrozenIsolationPolicy } from './isolation-contract.js';
 import type { ContainerProvider, FrozenCommandOptions, FrozenContainerInspection, FrozenContainerOperations, FrozenScratchAssertion, FrozenScratchBaselineFailure, FrozenScratchEvidence, FrozenScratchRecoveryEvidence, FrozenScratchRecoveryRequest, FrozenScratchResource, FrozenScratchSnapshot } from './types.js';
 import { FROZEN_CONTROL_OBSERVATION_MS, FROZEN_EXECUTION_MAX_MS } from './types.js';
 
@@ -472,19 +473,26 @@ async function executeControlled(engine: FrozenContainerOperations, containerId:
   }
 }
 
-function assertPolicy(inspected: FrozenContainerInspection, operationId: string, containerId: string, imageId: string, argv: readonly string[]): void {
-  if (inspected.id !== containerId || inspected.operationId !== operationId || inspected.imageId !== imageId
-    || inspected.name !== `afk-frozen-${operationId}` || inspected.user !== '1000:1000' || !inspected.readOnlyRoot
-    || inspected.network !== 'none' || inspected.privileged || inspected.pidMode !== '' || inspected.ipcMode !== 'private'
-    || inspected.binds.length || inspected.mounts.some(mount => mount.type !== 'tmpfs' || mount.destination !== '/scratch')
-    || JSON.stringify(inspected.capDrop) !== '["ALL"]' || JSON.stringify(inspected.securityOptions) !== '["no-new-privileges"]'
-    || inspected.memory !== 268435456 || inspected.memorySwap !== 268435456 || inspected.nanoCpus !== 1_000_000_000 || inspected.pidsLimit !== 64
-    || inspected.workdir !== '/workspace' || JSON.stringify(inspected.entrypoint) !== '["/usr/bin/env"]'
-    || JSON.stringify(inspected.command) !== JSON.stringify(['-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch', ...argv])
-    || Object.keys(inspected.tmpfs).length !== 1 || inspected.tmpfs['/scratch'] !== 'rw,noexec,nosuid,nodev,size=16777216,mode=700,uid=1000,gid=1000') {
-    throw new Error('Frozen container policy or execution identity differs from requested isolation');
-  }
-}
+const DOCKER_FROZEN_ISOLATION_POLICY: Omit<FrozenIsolationPolicy, 'id' | 'operationId' | 'imageId' | 'name'> = {
+  user: '1000:1000',
+  readOnlyRoot: true,
+  network: 'none',
+  privileged: false,
+  pidMode: '',
+  ipcMode: 'private',
+  binds: [],
+  allowedMounts: [{ type: 'tmpfs', destination: '/scratch' }],
+  capDrop: ['ALL'],
+  securityOptions: ['no-new-privileges'],
+  memory: 268435456,
+  memorySwap: 268435456,
+  nanoCpus: 1_000_000_000,
+  pidsLimit: 64,
+  workdir: '/workspace',
+  entrypoint: ['/usr/bin/env'],
+  command: ['-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/scratch', 'TMPDIR=/scratch'],
+  tmpfs: { '/scratch': 'rw,noexec,nosuid,nodev,size=16777216,mode=700,uid=1000,gid=1000' },
+};
 
 async function registerFrozenStage<Binding>(options: FrozenExecutionOptions, started: number,
   phase: 'ownership' | 'container', register: ((binding: Binding) => void | Promise<void>) | undefined, binding: Binding): Promise<void> {
@@ -576,8 +584,17 @@ export async function executeFrozenContainer(provider: ContainerProvider, option
     const containerId = await engine.createFrozenContainer(operationId, imageId, argv, administration);
     allocationUnconfirmed = false;
     checkAbort();
+    const requestedIsolation: FrozenIsolationPolicy = {
+      ...DOCKER_FROZEN_ISOLATION_POLICY,
+      id: containerId,
+      operationId,
+      imageId,
+      name: ownership.containerName,
+      command: [...DOCKER_FROZEN_ISOLATION_POLICY.command, ...argv],
+    };
+    const assertInspection = (inspection: FrozenContainerInspection) => assertPolicy(requestedIsolation, inspection);
     const inspected = await engine.inspectFrozenContainer(containerId, administration);
-    assertPolicy(inspected, operationId, containerId, imageId, argv);
+    assertInspection(inspected);
     if (inspected.status !== 'created') throw new Error('Frozen container ran before policy verification');
     if (options.onContainer) {
       await registerFrozenStage(options, performance.now(), 'container', options.onContainer, Object.freeze({ operationId, containerId }));
@@ -586,12 +603,12 @@ export async function executeFrozenContainer(provider: ContainerProvider, option
     if (permission) witness = await startWitness({ ...permission, operationId, containerId, timeoutMs: options.timeoutMs + permissionWitnessOverheadMs, signal: options.signal });
     checkAbort();
     const controlled = options.control ? await executeControlled(engine, containerId, operationId, options, started,
-      inspection => assertPolicy(inspection, operationId, containerId, imageId, argv)) : undefined;
+      assertInspection) : undefined;
     const result = controlled?.result ?? await engine.startFrozenContainer(containerId, { timeoutMs: options.timeoutMs,
       maxOutputBytes: options.scratch ? 512 * 1024 : maxOutputBytes, signal: options.signal });
     checkAbort();
     const completed = controlled?.completed ?? await engine.inspectFrozenContainer(containerId, administration);
-    assertPolicy(completed, operationId, containerId, imageId, argv);
+    assertInspection(completed);
     if (completed.status !== 'exited' || completed.exitCode !== result.code) throw new Error('Frozen execution exit was not confirmed');
     let permissionDenial: FrozenPermissionDenialEvidence | undefined;
     if (permission && witness) {

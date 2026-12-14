@@ -74,7 +74,8 @@ test.describe("reskin evidence", () => {
     await setTheme(page, "浅色");
     await page.locator(".primary-nav button", { hasText: "工作流" }).click();
     await page.waitForTimeout(400);
-    await page.locator(".workflow-library-card").first().click();
+    await page.locator(".workflow-library-card").first().getByRole("button", { name: "预览" }).click();
+    await page.getByRole("button", { name: "查看依赖图" }).click();
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/工作流画布-light.png` });
   });

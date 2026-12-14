@@ -158,23 +158,6 @@ export async function isWorktreePath(git: SimpleGit, path: string): Promise<bool
 }
 
 /**
- * Remove the worktrees that have the branch checked out.
- *
- * Git refuses to check the same branch out twice, so a branch an earlier
- * attempt left behind has to be released before it can be used again. The
- * worktree is AFK's own scratch space for that branch, and the work in it is
- * reproduced by the attempt that follows.
- */
-export async function removeWorktreesHoldingBranch(git: SimpleGit, branch: string): Promise<void> {
-  for (const entry of await listWorktrees(git)) {
-    if (entry.branch === `refs/heads/${branch}`) {
-      await git.raw(['worktree', 'remove', entry.path, '--force']).catch(() => undefined);
-    }
-  }
-  await git.raw(['worktree', 'prune']).catch(() => undefined);
-}
-
-/**
  * Release the worktree registered at the path, whatever branch it holds.
  *
  * Git refuses to check a branch out into a path that already is a worktree,

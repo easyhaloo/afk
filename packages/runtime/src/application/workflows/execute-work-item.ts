@@ -26,6 +26,7 @@ import { getWorkflowConfig, repositoryExecutionDefaults, type WorkflowConfig } f
 import type { ObservationContext, RunEventData } from '@afk/core';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
+import { EffectAuditError } from '../../coordinator/run-coordinator.js';
 import { withObservationSignal } from '../../observability/run-observer.js';
 import { projectWorkItemExecution } from '../../observability/work-item-execution-projection.js';
 import { parseExecutionManifest, readExecutionManifest, type ResolvedExecutionManifest } from './execution-manifest.js';
@@ -40,6 +41,7 @@ import { createSandboxProvider } from '../../infrastructure/sandbox/index.js';
 import { recordExecutionExperience, recordSuccessfulExperience } from '../learning/runtime.js';
 import { createFailureDiagnostic } from './failure-diagnostic.js';
 import type { WorkflowTemplate } from '../../domain/templates/types.js';
+import { readProjectWorkflowSettings, selectWorkflowTemplate } from '../../domain/templates/loader.js';
 
 export interface BaselineAutoMergeOptions {
   prd?: BaselineAutoMergeInput['prd'];
@@ -56,6 +58,7 @@ export interface ExecuteWorkItemInput {
   changeId?: string;
   manifestPath?: string;
   template?: string;
+  templateProjectRoot?: string;
   project?: string;
   signal?: AbortSignal;
   runOptions?: Omit<WorkflowRunCliInput, 'backlogId'> & { backlogId?: string };
@@ -526,8 +529,12 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
   let qaObservationSignal: AbortSignal | undefined;
   const audit = async (data: RunEventData, options?: Parameters<NonNullable<LifecycleContext['observation']>['record']>[1]) => {
     const persist = () => options === undefined ? recordAudit(context, data) : recordAudit(context, data, options);
-    if (qaObservationSignal) await withObservationSignal(qaObservationSignal, persist);
-    else await persist();
+    try {
+      if (qaObservationSignal) await withObservationSignal(qaObservationSignal, persist);
+      else await persist();
+    } catch (error) {
+      throw new EffectAuditError(error);
+    }
     if (context.purpose === 'learning') return;
     if (data.kind === 'qa.failed') {
       try {
@@ -577,7 +584,11 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             if (!isBacklogDependencySatisfied(item, dependency)) throw new Error(`unmet dependency ${dependencyId}`);
           }
           if (!(await providers.backlog.isRunnable(item))) throw new Error(`work item ${workItemId} has unmet dependencies or is not runnable`);
-          const existing = await providers.changes.findForBacklog(item);
+          const changeLookup = {
+            intent: 'alive' as const,
+            preferredTargetBranch: declared?.targetRef ?? request.executionPlan?.targetRef ?? request.executionBaseBranch ?? request.targetBranch,
+          };
+          const existing = await providers.changes.findForBacklog(item, changeLookup);
           if (existing?.state === 'open') {
             // A previous attempt can leave a review request behind. A work item
             // that is being reworked is expected to have one: the verification
@@ -598,7 +609,14 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
                 agentRuntimeRequest: { mode: runRequest.executionMode, overrides: input.runOptions?.agentRuntimeOverrides },
               }),
             })))(providers, config, request);
-          const implementationResult = await implementation.run({ ...request, template: input.template ?? request.template, session: executionId,
+          // With an open review, the previous attempt has already published the working refs.
+          // Mounted providers need the existing ref explicitly to resume from its tip.
+          const repositories = existing?.state === 'open' && existing.sourceBranch === item.branchName
+            ? request.repositories?.map(repository => ({ ...repository, sourceBranch: repository.workingBranch }))
+            : request.repositories;
+          const projectSettings = await readProjectWorkflowSettings(input.template === undefined ? input.templateProjectRoot : undefined);
+          const template = selectWorkflowTemplate(input.template, projectSettings.template, request.template);
+          const implementationResult = await implementation.run({ ...request, repositories, template, templateProjectRoot: input.templateProjectRoot, session: executionId,
             purpose: input.purpose, signal: input.signal,
             executionMode: input.runOptions?.executionMode === undefined ? 'interactive' : request.executionMode,
             observationRunId: executionId, observationWorkItemId: workItemId, observationRunOwner: 'caller', auditRequired: true });
@@ -690,7 +708,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               );
             }
           }
-          const change = qaResult.success ? await providers.changes.findForBacklog(item) : null;
+          const change = qaResult.success ? await providers.changes.findForBacklog(item, changeLookup) : null;
           const finalItem = qaResult.success ? await providers.backlog.get(request.backlogId) : null;
           const published = change && change.id && change.url && change.url === qaResult.mrUrl
             && (change.state === 'open' || change.state === 'merged');
@@ -936,7 +954,7 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
       || (input.changeId && change.id !== input.changeId)
       || (publication && (change.id !== publication.id || change.url !== publication.url))
       || (item.changeRequest && item.changeRequest.id !== change.id)
-      || (change.sourceBranch !== item.branchName && change.sourceBranch !== `${item.branchName}-qa`)
+      || change.sourceBranch !== item.branchName
       || change.targetBranch !== targetBranch) {
       throw new Error('provider change request identity mismatch');
     }

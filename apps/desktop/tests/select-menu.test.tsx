@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { act, create } from "react-test-renderer";
 import { SelectMenu } from "../src/components/SelectMenu.js";
-import { WorkflowStudioInspector } from "../src/main.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -72,62 +71,4 @@ describe("SelectMenu", () => {
     expect(renderer.root.findByProps({ className: "select-menu-empty" }).children).toContain("没有匹配的 Issue 来源");
   });
 
-  it("uses the shared select menu for workflow inspector option fields", () => {
-    const onTemplatePatch = vi.fn();
-    const template: CanvasTemplateNode = {
-      id: "agent-1",
-      template: "agent",
-      label: "实现节点",
-      description: "执行实现",
-      prompt: "实现任务",
-      provider: "claude-code",
-      x: 100,
-      y: 100,
-    };
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(<WorkflowStudioInspector
-        agentProviders={["claude-code", "codex", "cursor", "pi", "opencode", "copilot"]}
-        node={{ id: "agent-1", number: "A1", title: "实现节点", caption: "执行实现", state: "ready", x: 100, y: 100, custom: template }}
-        workflow={{
-          configPath: "/tmp/config.yml",
-          source: "project",
-          agentDefault: "codex",
-          tmuxSession: "afk",
-          targetBranch: "main",
-          baseBranch: "main",
-          maxRetries: 1,
-          hardTimeoutMs: 1000,
-          completionTimeoutMs: 1000,
-          contextThreshold: 100,
-          maxHandoffs: 10,
-          codex: { transport: "auto", auth: "auto", provider: "openai", startupTimeoutMs: 1000 },
-          canvasNodes: [template],
-        }}
-        loop={{ state: "stopped", implement: { active: 0, ids: [] }, qa: { active: null, queue: [] }, totals: { completed: 0, failed: 0 } }}
-        runs={[]}
-        onPatch={vi.fn()}
-        onCodexPatch={vi.fn()}
-        onTemplatePatch={onTemplatePatch}
-        onDeleteTemplate={vi.fn()}
-        dirty={false}
-        saving={false}
-        error={null}
-        onSave={vi.fn(async () => undefined)}
-        onReset={vi.fn()}
-        onCollapse={vi.fn()}
-      />);
-    });
-
-    expect(renderer.root.findAllByProps({ className: "select-menu" })).toHaveLength(1);
-    expect(renderer.root.findAllByType("select")).toHaveLength(0);
-    act(() => {
-      renderer.root.findByProps({ className: "select-menu-trigger" }).props.onClick();
-    });
-    expect(renderer.root.findByProps({ role: "listbox", "aria-label": "执行 Agent" })).toBeTruthy();
-    act(() => {
-      renderer.root.findAllByProps({ role: "option" })[2].props.onClick();
-    });
-    expect(onTemplatePatch).toHaveBeenCalledWith("agent-1", { provider: "codex" });
-  });
 });

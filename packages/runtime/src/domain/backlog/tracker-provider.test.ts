@@ -297,7 +297,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'Backlog 42: Ready for merge',
       state: 'opened',
-      sourceBranch: 'afk/backlog-42-qa',
+      sourceBranch: 'afk/backlog-42',
       targetBranch: 'main',
       url: 'https://example/pull/9',
     }]);
@@ -307,7 +307,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'Backlog 42: Ready for merge',
       state: 'opened',
-      sourceBranch: 'afk/backlog-42-qa',
+      sourceBranch: 'afk/backlog-42',
       targetBranch: 'main',
       url: 'https://example/pull/9',
     }));
@@ -329,8 +329,8 @@ describe('TrackerBacklogProvider', () => {
     };
     const t = tracker(issue);
     t.listMRs = vi.fn(async () => [
-      { id: 48, platform: 'github', projectId: 'org/repo', title: 'probe', state: 'closed', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'master', url: 'https://example/pull/48' },
-      { id: 47, platform: 'github', projectId: 'org/repo', title: 'landed', state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27', url: 'https://example/pull/47' },
+      { id: 48, platform: 'github', projectId: 'org/repo', title: 'probe', state: 'closed', sourceBranch: 'afk/backlog-3', targetBranch: 'master', url: 'https://example/pull/48' },
+      { id: 47, platform: 'github', projectId: 'org/repo', title: 'landed', state: 'merged', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27', url: 'https://example/pull/47' },
     ]);
     t.getMR = vi.fn(async (id: number) => ({
       id,
@@ -338,7 +338,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'change',
       state: id === 47 ? 'merged' : 'closed',
-      sourceBranch: 'afk/backlog-3-qa',
+      sourceBranch: 'afk/backlog-3',
       targetBranch: id === 47 ? 'prd/27' : 'master',
       url: `https://example/pull/${id}`,
     }));
@@ -349,7 +349,7 @@ describe('TrackerBacklogProvider', () => {
       changeRequest: {
         id: '47',
         state: 'merged',
-        sourceBranch: 'afk/backlog-3-qa',
+        sourceBranch: 'afk/backlog-3',
         targetBranch: 'prd/27',
       },
     });
@@ -364,8 +364,8 @@ describe('TrackerBacklogProvider', () => {
     };
     const t = tracker(issue);
     t.listMRs = vi.fn(async () => [
-      { id: 48, platform: 'github', projectId: 'org/repo', title: 'probe', state: 'closed', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'master', url: 'https://example/pull/48' },
-      { id: 47, platform: 'github', projectId: 'org/repo', title: 'landed', state: 'closed', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27', url: 'https://example/pull/47' },
+      { id: 48, platform: 'github', projectId: 'org/repo', title: 'probe', state: 'closed', sourceBranch: 'afk/backlog-3', targetBranch: 'master', url: 'https://example/pull/48' },
+      { id: 47, platform: 'github', projectId: 'org/repo', title: 'landed', state: 'closed', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27', url: 'https://example/pull/47' },
     ]);
     t.getMR = vi.fn(async (id: number) => ({
       id,
@@ -373,7 +373,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'change',
       state: id === 47 ? 'merged' : 'closed',
-      sourceBranch: 'afk/backlog-3-qa',
+      sourceBranch: 'afk/backlog-3',
       targetBranch: id === 47 ? 'prd/27' : 'master',
       url: `https://example/pull/${id}`,
     }));
@@ -394,8 +394,8 @@ describe('TrackerBacklogProvider', () => {
     };
     const t = tracker(issue);
     t.listMRs = vi.fn(async () => [
-      { id: 47, platform: 'github', projectId: 'org/repo', title: 'earlier round', state: 'merged', sourceBranch: 'afk/backlog-9-qa', targetBranch: 'prd/27', url: 'https://example/pull/47' },
-      { id: 55, platform: 'github', projectId: 'org/repo', title: 'current round', state: 'opened', sourceBranch: 'afk/backlog-9-qa', targetBranch: 'prd/27', url: 'https://example/pull/55' },
+      { id: 47, platform: 'github', projectId: 'org/repo', title: 'earlier round', state: 'merged', sourceBranch: 'afk/backlog-9', targetBranch: 'prd/27', url: 'https://example/pull/47' },
+      { id: 55, platform: 'github', projectId: 'org/repo', title: 'current round', state: 'opened', sourceBranch: 'afk/backlog-9', targetBranch: 'prd/27', url: 'https://example/pull/55' },
     ]);
     t.getMR = vi.fn(async (id: number) => ({
       id,
@@ -403,7 +403,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'change',
       state: id === 55 ? 'opened' : 'merged',
-      sourceBranch: 'afk/backlog-9-qa',
+      sourceBranch: 'afk/backlog-9',
       targetBranch: 'prd/27',
       url: `https://example/pull/${id}`,
       mergeState: id === 55 ? 'conflict' : 'mergeable',
@@ -428,7 +428,7 @@ describe('TrackerBacklogProvider', () => {
     };
     const t = tracker(issue);
     t.listMRs = vi.fn(async () => [
-      { id: 55, platform: 'github', projectId: 'org/repo', title: 'change', state: 'opened', sourceBranch: 'afk/backlog-42-qa', targetBranch: 'prd/27', url: 'https://example/pull/55' },
+      { id: 55, platform: 'github', projectId: 'org/repo', title: 'change', state: 'opened', sourceBranch: 'afk/backlog-42', targetBranch: 'prd/27', url: 'https://example/pull/55' },
     ]);
     t.getMR = vi.fn(async (id: number) => ({
       id,
@@ -436,7 +436,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'change',
       state: 'opened',
-      sourceBranch: 'afk/backlog-42-qa',
+      sourceBranch: 'afk/backlog-42',
       targetBranch: 'prd/27',
       url: `https://example/pull/${id}`,
       mergeState: 'mergeable',
@@ -460,8 +460,8 @@ describe('TrackerBacklogProvider', () => {
     };
     const t = tracker(issue);
     t.listMRs = vi.fn(async () => [
-      { id: 48, platform: 'github', projectId: 'org/repo', title: 'probe', state: 'closed', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'master', url: 'https://example/pull/48' },
-      { id: 47, platform: 'github', projectId: 'org/repo', title: 'landed', state: 'merged', sourceBranch: 'afk/backlog-3-qa', targetBranch: 'prd/27', url: 'https://example/pull/47' },
+      { id: 48, platform: 'github', projectId: 'org/repo', title: 'probe', state: 'closed', sourceBranch: 'afk/backlog-3', targetBranch: 'master', url: 'https://example/pull/48' },
+      { id: 47, platform: 'github', projectId: 'org/repo', title: 'landed', state: 'merged', sourceBranch: 'afk/backlog-3', targetBranch: 'prd/27', url: 'https://example/pull/47' },
     ]);
     t.getMR = vi.fn(async (id: number) => ({
       id,
@@ -469,7 +469,7 @@ describe('TrackerBacklogProvider', () => {
       projectId: 'org/repo',
       title: 'change',
       state: id === 47 ? 'merged' : 'closed',
-      sourceBranch: 'afk/backlog-3-qa',
+      sourceBranch: 'afk/backlog-3',
       targetBranch: id === 47 ? 'prd/27' : 'master',
       url: `https://example/pull/${id}`,
     }));

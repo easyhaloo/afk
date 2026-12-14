@@ -1,3 +1,4 @@
+import type { WorkflowTemplateSummary } from "../shared/ipc-contract.js";
 export const DEMO_SNAPSHOT: Snapshot = {
   workspace: {
     root: "/Users/demo/Projects/afk-release-ops",
@@ -32,12 +33,15 @@ export const DEMO_SNAPSHOT: Snapshot = {
     canvasNodes: [],
     templateName: undefined,
   },
-  workflowTemplates: [
-    { id: "issue-implementation", name: "Issue 实现", description: "实现需求、验证 AC、发布变更并进入 QA。", source: "builtin", steps: [{ id: "implement", role: "implementer", kind: "agent", dependsOn: [] }, { id: "verify-ac", role: "verifier", kind: "agent", dependsOn: ["implement"] }, { id: "publish", role: "system", kind: "system", dependsOn: ["verify-ac"] }, { id: "queue-qa", role: "system", kind: "system", dependsOn: ["publish"] }] },
+  workflowTemplates: ([
+    { id: "issue-implementation", name: "Issue 实现", description: "实现需求、验证 AC、发布变更并进入 QA。", source: "builtin", steps: [{ id: "implement", role: "implementer", kind: "agent", dependsOn: [] }, { id: "verify-ac", role: "verifier", kind: "agent", dependsOn: ["implement"] }, { id: "publish", role: "system", kind: "system", action: "publish-change", dependsOn: ["verify-ac"] }, { id: "queue-qa", role: "system", kind: "system", action: "queue-qa", dependsOn: ["publish"] }] },
     { id: "pre-merge-qa-verification", name: "合并前 QA", description: "在 QA 工作树中验证验收条件与集成测试。", source: "builtin", steps: [{ id: "verify-ac", role: "verifier", kind: "agent", dependsOn: [] }] },
     { id: "simple-loop", name: "简单循环", description: "单一 Agent 持续执行，直到任务完成。", source: "builtin", steps: [{ id: "run", role: "agent", kind: "agent", dependsOn: [] }] },
     { id: "sequential-review", name: "顺序审查", description: "实现、审查，并在失败时修复。", source: "builtin", steps: [{ id: "implement", role: "implementer", kind: "agent", dependsOn: [] }, { id: "review", role: "reviewer", kind: "agent", dependsOn: ["implement"] }, { id: "fix", role: "implementer", kind: "agent", dependsOn: ["review"] }] },
-  ],
+  ] satisfies Array<Omit<WorkflowTemplateSummary, "definition">>).map(template => ({
+    ...template,
+    definition: { name: template.id, version: 1, description: template.description, steps: template.steps.map(step => step.kind === "agent" ? { ...step, prompt: `Demo prompt for ${step.id}` } : step) },
+  })),
   workflowRuns: [
     { id: "build-20260822", status: "completed", startedAt: "2026-08-22T09:18:37+08:00", goal: "分析桌面端打包日志并生成 macOS 发布清单", provider: "codex", transport: "app-server", auth: "chatgpt", modelProvider: "openai", worktreePath: "/Users/demo/Projects/afk-release-ops/.worktrees/build-20260822", sessionId: "afk-release", branch: "afk/build-20260822" },
     { id: "incident-20260822", status: "blocked", startedAt: "2026-08-22T09:33:51+08:00", goal: "确认 OpenCode 配置异常的处理方案", provider: "opencode", worktreePath: "/Users/demo/Projects/afk-release-ops/.worktrees/incident-20260822", error: "等待负责人确认处理方式" },

@@ -1,10 +1,20 @@
+import { resolveTemplateProjectRoot } from "@afk/runtime/execution";
+import { builtinTemplates } from "@afk/runtime/domain/templates/builtin";
+import { compileTemplate, isBuiltinSystemAction } from "@afk/runtime/domain/templates/compiler";
+import { projectTemplateDirectory, projectWorkflowSettingsPath, readProjectWorkflowSettings, selectWorkflowTemplate, TemplateLoader } from "@afk/runtime/domain/templates/loader";
+import { WorkflowTemplateSchema, type WorkflowTemplate } from "@afk/runtime/domain/templates/types";
+import { isDeepStrictEqual } from "node:util";
+import type { CanvasTemplateNode, CreateTemplateRequest, DeleteTemplateRequest, DuplicateTemplateRequest, UpdateTemplateRequest, WorkflowConfigSummary, WorkflowTemplateSummary } from "../../shared/ipc-contract.js";
+import { normalizeWorkflowSteps, summarizeWorkflowStep } from "../../shared/workflow-steps.js";
+import { createMutex } from "../lib/async-mutex.js";
+import { writeJsonFileAtomic, writeYamlFileAtomic } from "../lib/secure-store.js";
 import { DEFAULT_MAX_HANDOFFS } from "@afk/runtime/infrastructure/config/manager";
 import { workspaceDataDirectory, workspaceStateDirectory } from "@afk/runtime/infrastructure/workspace";
 /** AFK Control security: only the main process runs a fixed, non-user-configurable diagnostics whitelist. */
 import { existsSync, promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { dump as dumpYaml, load as loadYaml } from "js-yaml";
+import { load as loadYaml } from "js-yaml";
 import { exec, executable, firstLine } from "../adapters/process-executor.js";
 import { listAfkContainers, listAfkTmux } from "../adapters/resource-adapter.js";
 import { configNumber, configString, parseConfig, type ConfigObject } from "../workflow/config-parser.js";
@@ -19,28 +29,6 @@ type CliCapability = {
   command: string;
   description: string;
   available: boolean;
-};
-
-type CanvasTemplateNode = { id: string; template: "agent" | "qa"; label: string; description: string; prompt: string; provider?: string; x: number; y: number };
-
-type WorkflowTemplateStepSummary = { id: string; role: string; kind: "agent" | "system"; provider?: string; action?: string; when?: { step: string; equals: string }; dependsOn: string[] };
-type WorkflowTemplateSummary = { id: string; name: string; description: string; source: "builtin" | "project" | "managed"; steps: WorkflowTemplateStepSummary[]; canvasNodes?: CanvasTemplateNode[] };
-
-type WorkflowConfigSummary = {
-  configPath: string;
-  source: "project" | "cli-defaults";
-  agentDefault: string;
-  tmuxSession: string;
-  targetBranch: string;
-  baseBranch: string;
-  maxRetries: number;
-  hardTimeoutMs: number;
-  completionTimeoutMs: number;
-  contextThreshold: number;
-  maxHandoffs: number;
-  codex: { transport: string; auth: string; provider: string; profile?: string; endpoint?: string; authTokenEnv?: string; startupTimeoutMs: number };
-  canvasNodes: CanvasTemplateNode[];
-  templateName?: string;
 };
 
 type WorkflowRunSummary = {
@@ -85,10 +73,12 @@ function validSession(value: string) {
 
 
 
-async function readWorkflowConfig(root: string): Promise<WorkflowConfigSummary> {
+async function readWorkflowConfig(root: string, includeCanvas = true): Promise<WorkflowConfigSummary> {
   const configPath = path.join(workspaceStateDirectory(), "config.yml");
   const raw = await fs.readFile(configPath, "utf8").catch(() => "");
   const values = parseConfig(raw);
+  const settings = await readProjectWorkflowSettings(root);
+  const templateName = selectWorkflowTemplate(undefined, settings.template, configString(values, "template", "") || undefined);
   return {
     configPath,
     source: raw ? "project" : "cli-defaults",
@@ -110,47 +100,52 @@ async function readWorkflowConfig(root: string): Promise<WorkflowConfigSummary> 
       authTokenEnv: configString(values, "agents.codex.appServer.authTokenEnv", process.env.AFK_CODEX_APP_SERVER_AUTH_ENV || "") || undefined,
       startupTimeoutMs: configNumber(values, "agents.codex.appServer.startupTimeoutMs", Number(process.env.AFK_CODEX_APP_SERVER_STARTUP_TIMEOUT) || 30_000),
     },
-    templateName: configString(values, "template", "") || undefined,
-    canvasNodes: raw ? await readCanvasNodes(root, raw, configString(values, "template", "") || undefined) : [],
+    templateName,
+    canvasNodes: includeCanvas && templateName ? await readCanvasNodes(new TemplateLoader({ projectRoot: root }), raw, settings.canvasTemplate === templateName ? settings.canvasNodes : undefined, templateName) : [],
   };
 }
 
 
 
-const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplateSummary[] = [
-  { id: "issue-implementation", name: "Issue 实现", description: "实现需求、验证 AC、发布变更并进入 QA。", source: "builtin", steps: [{ id: "implement", role: "implementer", kind: "agent", dependsOn: [] }, { id: "verify-ac", role: "verifier", kind: "agent", dependsOn: ["implement"] }, { id: "publish", role: "system", kind: "system", action: "publish-change", dependsOn: ["verify-ac"] }, { id: "queue-qa", role: "system", kind: "system", action: "queue-qa", dependsOn: ["publish"] }] },
-  { id: "pre-merge-qa-verification", name: "合并前 QA", description: "在 QA 工作树中验证验收条件与集成测试。", source: "builtin", steps: [{ id: "verify-ac", role: "verifier", kind: "agent", dependsOn: [] }] },
-  { id: "simple-loop", name: "简单循环", description: "单一 Agent 持续执行，直到任务完成。", source: "builtin", steps: [{ id: "run", role: "agent", kind: "agent", dependsOn: [] }] },
-  { id: "sequential-review", name: "顺序审查", description: "实现、审查，并在失败时修复。", source: "builtin", steps: [{ id: "implement", role: "implementer", kind: "agent", dependsOn: [] }, { id: "review", role: "reviewer", kind: "agent", dependsOn: ["implement"] }, { id: "fix", role: "implementer", kind: "agent", when: { step: "review", equals: "failed" }, dependsOn: ["review"] }] },
-  { id: "parallel-planner", name: "并行规划", description: "多个规划 Agent 并行分析同一事项。", source: "builtin", steps: [{ id: "plan-frontend", role: "planner", kind: "agent", dependsOn: [] }, { id: "plan-backend", role: "planner", kind: "agent", dependsOn: [] }, { id: "plan-infra", role: "planner", kind: "agent", dependsOn: [] }] },
-  { id: "planner-with-review", name: "规划与审查", description: "并行规划后汇总审查，失败时安排修复。", source: "builtin", steps: [{ id: "plan-frontend", role: "planner", kind: "agent", dependsOn: [] }, { id: "plan-backend", role: "planner", kind: "agent", dependsOn: [] }, { id: "review", role: "reviewer", kind: "agent", dependsOn: ["plan-frontend", "plan-backend"] }, { id: "fix", role: "implementer", kind: "agent", dependsOn: ["review"] }] },
-];
+const BUILTIN_WORKFLOW_TEMPLATES = new Map(builtinTemplates().map(template => [template.name, template]));
+const builtinDisplay: Record<string, [string, string]> = {
+  "issue-implementation": ["Issue 实现", "实现需求、验证 AC、发布变更并进入 QA。"],
+  "pre-merge-qa-verification": ["合并前 QA", "在 QA 工作树中验证验收条件与集成测试。"],
+  "merge-conflict-resolution": ["合并冲突处理", "解决变更与基线之间的合并冲突。"],
+  "simple-loop": ["简单循环", "单一 Agent 持续执行，直到任务完成。"],
+  "sequential-review": ["顺序审查", "实现、审查，并在失败时修复。"],
+  "parallel-planner": ["并行规划", "多个规划 Agent 并行分析同一事项。"],
+  "planner-with-review": ["规划与审查", "并行规划后汇总审查，失败时安排修复。"],
+};
 
-function templateStepSummary(value: unknown): WorkflowTemplateStepSummary | null {
-  const step = asConfigObject(value);
-  const id = typeof step.id === "string" ? step.id : "";
-  if (!id) return null;
-  const when = asConfigObject(step.when);
-  return { id, role: typeof step.role === "string" ? step.role : "system", kind: step.kind === "system" ? "system" : "agent", provider: typeof step.provider === "string" ? step.provider : undefined, action: typeof step.action === "string" ? step.action : undefined, when: typeof when.step === "string" && typeof when.equals === "string" ? { step: when.step, equals: when.equals } : undefined, dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn.filter((item): item is string => typeof item === "string") : [] };
+function summarizeTemplate(id: string, definition: WorkflowTemplate, source: WorkflowTemplateSummary["source"]): WorkflowTemplateSummary {
+  const [name, description] = (source === "builtin" ? builtinDisplay[id] : undefined) ?? [
+    id === "afk-control-workflow" ? "自定义工作流" : id,
+    definition.description ?? "AFK 工作流模板",
+  ];
+  return { id, name, description, source, definition, steps: definition.steps.map(summarizeWorkflowStep) };
 }
 
 async function readWorkflowTemplates(root: string): Promise<WorkflowTemplateSummary[]> {
-  const directory = path.join(workspaceStateDirectory(), "workflows");
-  const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => [] as import("node:fs").Dirent[]);
-  const projectTemplates: WorkflowTemplateSummary[] = [];
-  const configRaw = await fs.readFile(path.join(workspaceStateDirectory(), "config.yml"), "utf8").catch(() => "");
-  for (const entry of entries.filter(item => item.isFile() && /\.ya?ml$/i.test(item.name)).sort((a, b) => a.name.localeCompare(b.name))) {
+  const loader = new TemplateLoader({ projectRoot: root });
+  const merged = new Map([...BUILTIN_WORKFLOW_TEMPLATES].map(([id, template]) => [id, summarizeTemplate(id, template, "builtin")]));
+  for (const id of await loader.listFileTemplateNames()) {
     try {
-      const document = asConfigObject(loadYaml(await fs.readFile(path.join(directory, entry.name), "utf8")));
-      const id = typeof document.name === "string" ? document.name : path.basename(entry.name).replace(/\.ya?ml$/i, "");
-      if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) continue;
-      const steps = Array.isArray(document.steps) ? document.steps.map(templateStepSummary).filter((item): item is WorkflowTemplateStepSummary => item !== null) : [];
-      if (!steps.length) continue;
-      projectTemplates.push({ id, name: id === "afk-control-workflow" ? "自定义工作流" : id, description: typeof document.description === "string" ? document.description : "项目级 AFK 工作流模板", source: id === "afk-control-workflow" ? "managed" : "project", steps, ...(id === "afk-control-workflow" ? { canvasNodes: await readCanvasNodes(root, configRaw, id) } : {}) });
-    } catch { /* A malformed project template stays outside the selectable list. */ }
+      const { template, source } = await loader.loadWithSource(id, { preservePromptPaths: true });
+      if (source !== "project" && source !== "user") continue;
+      const managed = id === "afk-control-workflow";
+      const summary = summarizeTemplate(id, template, managed && source === "project" ? "managed" : source);
+      if (managed) {
+        const settings = await readProjectWorkflowSettings(root);
+        const legacy = await fs.readFile(path.join(workspaceStateDirectory(), "config.yml"), "utf8").catch(() => "");
+        summary.canvasNodes = await readCanvasNodes(loader, legacy, settings.canvasTemplate === id ? settings.canvasNodes : undefined, id);
+      }
+      merged.set(id, summary);
+    } catch {
+      // A broken override is not runnable. Do not advertise a shadowed builtin.
+      merged.delete(id);
+    }
   }
-  const merged = new Map(BUILTIN_WORKFLOW_TEMPLATES.map(item => [item.id, item]));
-  projectTemplates.forEach(item => merged.set(item.id, item));
   return [...merged.values()];
 }
 
@@ -166,7 +161,7 @@ type WorkflowConfigPatch = {
   contextThreshold: number;
   maxHandoffs: number;
   codex: { transport: string; auth: string; provider: string; profile?: string; endpoint?: string; authTokenEnv?: string; startupTimeoutMs: number };
-  canvasNodes: CanvasTemplateNode[];
+  canvasNodes?: CanvasTemplateNode[];
   templateName?: string;
 };
 
@@ -243,7 +238,7 @@ function cleanWorkflowPatch(value: unknown, agentProviders: ReadonlySet<string>)
       authTokenEnv,
       startupTimeoutMs: positiveInteger(codex.startupTimeoutMs, "Codex 启动超时", 1_000, 300_000),
     },
-    canvasNodes: cleanCanvasNodes(patch.canvasNodes, agentProviders),
+    canvasNodes: patch.canvasNodes === undefined ? undefined : cleanCanvasNodes(patch.canvasNodes, agentProviders),
     templateName: templateNameField(patch.templateName),
   };
 }
@@ -283,15 +278,19 @@ function canvasLayoutNodes(raw: string): CanvasTemplateNode[] {
   } catch { return []; }
 }
 
-async function readCanvasNodes(root: string, raw: string, templateName: string | undefined): Promise<CanvasTemplateNode[]> {
-  const layout = canvasLayoutNodes(raw);
-  if (!templateName || !layout.length) return [];
-  const templatePath = path.join(workspaceStateDirectory(), "workflows", templateName + ".yml");
+async function readCanvasNodes(loader: TemplateLoader, legacy: string, nodes: unknown, templateName: string): Promise<CanvasTemplateNode[]> {
   try {
-    const document = asConfigObject(loadYaml(await fs.readFile(templatePath, "utf8")));
-    const steps = Array.isArray(document.steps) ? document.steps : [];
-    const actual = new Map(steps.map(step => { const entry = asConfigObject(step); return [entry.id, entry]; }));
-    return layout.filter(node => { const step = actual.get(node.id); if (!step) return false; const role = String(step.role || ""); return node.template === "qa" ? role === "reviewer" : role !== "reviewer"; });
+    const { template, source } = await loader.loadWithSource(templateName);
+    if (source !== "project" && source !== "user") return [];
+    const layout = nodes === undefined && source === "user" ? canvasLayoutNodes(legacy) : cleanCanvasNodes(nodes);
+    const actual = new Map(template.steps.map(step => [step.id, step]));
+    const canvas = layout.flatMap(node => {
+      const step = actual.get(node.id);
+      if (!step || step.kind === "system" || (node.template === "qa") !== (step.role === "reviewer")) return [];
+      return [{ ...node, prompt: typeof step.prompt === "string" ? step.prompt : node.prompt }];
+    });
+    const represented = WorkflowTemplateSchema.parse(managedTemplateDocument(template.name, canvas, template.defaultProvider ?? ""));
+    return isDeepStrictEqual(template, represented) ? canvas : [];
   } catch { return []; }
 }
 
@@ -310,13 +309,113 @@ function managedTemplateDocument(templateName: string, nodes: CanvasTemplateNode
   return { name: templateName, version: 1, description: "AFK Control managed workflow template", defaultProvider: provider, steps };
 }
 
-async function saveManagedTemplate(root: string, templateName: string, nodes: CanvasTemplateNode[], provider: string) {
-  const directory = path.join(workspaceStateDirectory(), "workflows");
-  const templatePath = path.join(directory, templateName + ".yml");
-  await fs.mkdir(directory, { recursive: true });
-  const temporaryPath = templatePath + ".tmp-" + process.pid + "-" + Date.now();
-  await fs.writeFile(temporaryPath, dumpYaml(managedTemplateDocument(templateName, nodes, provider), { noRefs: true, lineWidth: 100 }), "utf8");
-  await fs.rename(temporaryPath, templatePath);
+const templateMutations = createMutex<void>();
+type ListSystemActions = () => Promise<Iterable<string>>;
+
+function assertWritableTemplateId(id: string) {
+  if (BUILTIN_WORKFLOW_TEMPLATES.has(id)) throw new Error(`模板 ID ${id} 为 AFK 内置保留名称`);
+}
+
+async function lstatIfPresent(file: string) {
+  return fs.lstat(file).catch(error => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+}
+
+async function projectTemplatePath(root: string, id: string, createDirectory: boolean) {
+  const directory = projectTemplateDirectory(root);
+  for (const folder of [path.dirname(directory), directory]) {
+    if (createDirectory) await fs.mkdir(folder, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+    const stat = await lstatIfPresent(folder);
+    if (!stat) return { file: path.join(directory, `${id}.yml`), exists: false };
+    if (!stat.isDirectory()) throw new Error(`模板目录必须是项目内的实际目录：${folder}`);
+  }
+  const candidates = await Promise.all(["yml", "yaml"].map(async extension => {
+    const file = path.join(directory, `${id}.${extension}`);
+    const stat = await lstatIfPresent(file);
+    if (stat && !stat.isFile()) throw new Error(`项目模板必须是普通文件：${file}`);
+    return { file, exists: Boolean(stat) };
+  }));
+  if (candidates.every(candidate => candidate.exists)) throw new Error(`项目模板 ${id} 同时存在 .yml 和 .yaml 文件，请先处理重复文件`);
+  return candidates.find(candidate => candidate.exists) ?? candidates[0];
+}
+
+async function writeProjectTemplate(root: string, definition: unknown, mode: "create" | "update" | "legacy", listSystemActions?: ListSystemActions, updateId?: string) {
+  const template = WorkflowTemplateSchema.parse(definition);
+  const id = updateId ?? template.name;
+  if (!/^[a-z0-9-]+$/.test(id)) throw new Error("模板 ID 必须为 kebab-case");
+  assertWritableTemplateId(id);
+  assertWritableTemplateId(template.name);
+  const graph = normalizeWorkflowSteps(template.steps.map(summarizeWorkflowStep));
+  if (graph.diagnostics.length) throw new Error(graph.diagnostics[0].message);
+  const systemActions = template.steps.some(step => step.kind === "system" && !isBuiltinSystemAction(step.action))
+    ? await listSystemActions?.() : undefined;
+  compileTemplate(template, { systemActions });
+  const target = await projectTemplatePath(root, id, mode !== "update");
+  if (mode === "update" && target.exists) {
+    // Legacy templates may have an existing filename alias. Keep both identities on update.
+    const original = WorkflowTemplateSchema.safeParse(parseConfig(await fs.readFile(target.file, "utf8")));
+    if ((original.success ? original.data.name : id) !== template.name) throw new Error("更新模板时不能更改模板 ID");
+  } else if (id !== template.name) {
+    throw new Error("更新模板时不能更改模板 ID");
+  }
+  if (mode === "create" && target.exists) throw new Error(`项目模板 ${template.name} 已存在`);
+  if (mode === "update" && !target.exists) throw new Error(`项目模板 ${template.name} 不存在`);
+  if (mode === "legacy" && target.exists) {
+    const settings = await readProjectWorkflowSettings(root);
+    if (settings.canvasTemplate !== template.name || !(await readCanvasNodes(new TemplateLoader({ projectRoot: root }), "", settings.canvasNodes, template.name)).length) {
+      throw new Error(`模板 ${template.name} 需要通过模板编辑接口修改`);
+    }
+  }
+  await writeYamlFileAtomic(target.file, template);
+  return summarizeTemplate(id, template, id === "afk-control-workflow" ? "managed" : "project");
+}
+
+export async function saveProjectTemplate(projectRoot: string, definition: unknown): Promise<void> {
+  const root = await fs.realpath(projectRoot);
+  await templateMutations.run(() => writeProjectTemplate(root, definition, "legacy"));
+}
+
+async function templateProjectRoot(workspace: string) {
+  return fs.realpath(await resolveTemplateProjectRoot(resolveWorkspace(workspace)));
+}
+
+export async function createTemplate(request: CreateTemplateRequest, listSystemActions?: ListSystemActions) {
+  const root = await templateProjectRoot(request.workspace);
+  return templateMutations.run(() => writeProjectTemplate(root, request.definition, "create", listSystemActions));
+}
+
+export async function updateTemplate(request: UpdateTemplateRequest, listSystemActions?: ListSystemActions) {
+  const root = await templateProjectRoot(request.workspace);
+  return templateMutations.run(() => writeProjectTemplate(root, request.definition, "update", listSystemActions, request.templateId));
+}
+
+export async function deleteTemplate(request: DeleteTemplateRequest): Promise<void> {
+  const root = await templateProjectRoot(request.workspace);
+  await templateMutations.run(async () => {
+    assertWritableTemplateId(request.templateId);
+    const target = await projectTemplatePath(root, request.templateId, false);
+    if (!target.exists) throw new Error(`项目模板 ${request.templateId} 不存在`);
+    if ((await readWorkflowConfig(root)).templateName === request.templateId) {
+      throw new Error(`当前项目的运行设置仍在使用模板 ${request.templateId}，请先切换模板`);
+    }
+    await fs.unlink(target.file);
+  });
+}
+
+export async function duplicateTemplate(request: DuplicateTemplateRequest, listSystemActions?: ListSystemActions) {
+  const root = await templateProjectRoot(request.workspace);
+  return templateMutations.run(async () => {
+    assertWritableTemplateId(request.newTemplateId);
+    const builtin = BUILTIN_WORKFLOW_TEMPLATES.get(request.templateId);
+    const { template, baseDir } = builtin ? { template: builtin, baseDir: undefined }
+      : await new TemplateLoader({ projectRoot: root }).loadWithSource(request.templateId, { preservePromptPaths: true });
+    if (baseDir !== projectTemplateDirectory(root) && template.steps.some(step => typeof step.prompt === "object")) {
+      throw new Error("无法跨目录复制带提示词文件引用的模板，请先将提示词改为内联文本");
+    }
+    return writeProjectTemplate(root, { ...template, name: request.newTemplateId }, "create", listSystemActions);
+  });
 }
 
 function assignOptional(target: ConfigObject, key: string, value: string | undefined) {
@@ -325,9 +424,13 @@ function assignOptional(target: ConfigObject, key: string, value: string | undef
 }
 
 export async function saveWorkflowConfig(workspace: string, value: unknown): Promise<WorkflowConfigSummary> {
-  const root = resolveWorkspace(workspace);
-  const patch = cleanWorkflowPatch(value, new Set(await listRegisteredAgentProviders(root)));
-  if (patch.templateName === "afk-control-workflow" && !patch.canvasNodes.length) throw new Error("自定义工作流至少需要一个步骤");
+  const workspaceRoot = resolveWorkspace(workspace);
+  const root = await templateProjectRoot(workspaceRoot);
+  const patch = cleanWorkflowPatch(value, new Set(await listRegisteredAgentProviders(workspaceRoot)));
+  return templateMutations.run(() => writeWorkflowConfig(root, patch));
+}
+
+async function writeWorkflowConfig(root: string, patch: ReturnType<typeof cleanWorkflowPatch>): Promise<WorkflowConfigSummary> {
   const configPath = path.join(workspaceStateDirectory(), "config.yml");
   const existingRaw = await fs.readFile(configPath, "utf8").catch(() => "");
   let existing: ConfigObject = {};
@@ -359,24 +462,31 @@ export async function saveWorkflowConfig(workspace: string, value: unknown): Pro
   codex.appServer = appServer;
   agents.codex = codex;
   next.agents = agents;
-  if (patch.canvasNodes.length) {
-    const templateName = patch.templateName || "afk-control-workflow";
-    await saveManagedTemplate(root, templateName, patch.canvasNodes, patch.agentDefault);
-    next.template = templateName;
-  } else if (patch.templateName) {
-    next.template = patch.templateName;
-  } else {
-    delete next.template;
+  const settings = await readProjectWorkflowSettings(root);
+  const templateName = patch.templateName ?? (patch.canvasNodes?.length ? "afk-control-workflow" : null);
+  if (templateName && patch.canvasNodes?.length) {
+    await writeProjectTemplate(root, managedTemplateDocument(templateName, patch.canvasNodes, patch.agentDefault), "legacy");
+  } else if (templateName) {
+    const loader = new TemplateLoader({ projectRoot: root });
+    if (patch.canvasNodes && templateName === "afk-control-workflow" && (await readCanvasNodes(loader, existingRaw, settings.canvasTemplate === templateName ? settings.canvasNodes : undefined, templateName)).length) {
+      throw new Error("自定义工作流至少需要一个步骤");
+    }
+    const previousTemplate = selectWorkflowTemplate(undefined, settings.template, configString(existing, "template", "") || undefined);
+    if (templateName !== previousTemplate || (patch.canvasNodes && templateName === "afk-control-workflow")) {
+      try { await loader.load(templateName); }
+      catch (error) {
+        if (templateName === "afk-control-workflow") throw new Error("自定义工作流至少需要一个步骤");
+        throw error;
+      }
+    }
   }
-  const desktop = { ...asConfigObject(next.desktop) };
-  const canvas = { ...asConfigObject(desktop.canvas), nodes: patch.canvasNodes.length ? patch.canvasNodes : canvasLayoutNodes(existingRaw) };
-  desktop.canvas = canvas;
-  next.desktop = desktop;
-  await fs.mkdir(path.dirname(configPath), { recursive: true });
-  const temporaryPath = configPath + ".tmp-" + process.pid + "-" + Date.now();
-  await fs.writeFile(temporaryPath, dumpYaml(next, { noRefs: true, lineWidth: 100 }), "utf8");
-  await fs.rename(temporaryPath, configPath);
-  return readWorkflowConfig(root);
+  await writeYamlFileAtomic(configPath, next);
+  await writeJsonFileAtomic(projectWorkflowSettingsPath(root), {
+    template: templateName,
+    canvasTemplate: patch.canvasNodes?.length ? templateName : settings.canvasTemplate,
+    canvasNodes: patch.canvasNodes?.length ? patch.canvasNodes : settings.canvasNodes,
+  });
+  return readWorkflowConfig(root, patch.canvasNodes !== undefined);
 }
 
 function jsonRecord(value: string): Record<string, unknown> {
@@ -477,6 +587,7 @@ async function readLoopStatus(): Promise<LoopStatus> {
 
 export async function snapshot(workspace?: string) {
   const root = resolveWorkspace(workspace);
+  const templateRoot = await resolveTemplateProjectRoot(root);
   const resourceWorkspaces = await projectRunScopeService.workspaces(root);
   const [events, workItemRuns, containers, sessions, agentRuntimes, workflow, workflowRuns, loop, workflowTemplates, registeredAgentProviders] = await Promise.all([
     readEvents(root),
@@ -484,10 +595,10 @@ export async function snapshot(workspace?: string) {
     listAfkContainers(resourceWorkspaces),
     listAfkTmux(resourceWorkspaces),
     detectAgentRuntimes(),
-    readWorkflowConfig(root),
+    readWorkflowConfig(templateRoot),
     readWorkflowRuns(root),
     readLoopStatus(),
-    readWorkflowTemplates(root),
+    readWorkflowTemplates(templateRoot),
     listRegisteredAgentProviders(root),
   ]);
   const afkAvailable = true;

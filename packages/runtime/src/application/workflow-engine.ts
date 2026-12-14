@@ -49,6 +49,7 @@ import {
 } from './workflows/execution-protocol.js';
 import { BACKLOG_CONTEXT_PATH, buildGoalSegments, prepareManagedBacklogContext, writeBacklogContext } from './workflows/backlog-context.js';
 import { describePublishBoundary } from '../domain/branches/publish-boundary.js';
+import { strategyForConfig } from '../domain/branches/registry.js';
 import { measurePromptBudget } from '../domain/agents/prompt-budget.js';
 import { shouldReusePrimaryWorktree } from './workflows/worktree-selection.js';
 import type { PluginRuntime } from './plugins/runtime.js';
@@ -207,6 +208,8 @@ export interface RunnerOptions {
   agentProvider?: AgentProviderName;
   /** Provider-resolved branch strategy metadata. */
   branchStrategy?: BranchStrategyConfig;
+  /** Source project for template lookup, separate from the execution checkout. */
+  templateProjectRoot?: string;
   /** Workflow template name to run instead of the default two-phase flow. */
   template?: string;
   /** Execution mode: 'interactive' (tmux + signal file) or 'batch' (stream-json). Default: 'interactive'. */
@@ -272,7 +275,7 @@ export interface RunnerDependencies {
  * Two-phase design:
  *   Phase 1 (Implement): run implement step -> wait goal_complete
  *   Phase 2 (Verify):   run verify step -> wait goal_complete with QA payload
- *   autoWrapup:         push implementation branch, transition verification, cleanup worktree
+ *   autoWrapup:         push implementation branch and register worktree cleanup
  *
  * Each phase waits for completion or a session token threshold. On a
  * threshold, the coordinator saves progress and closes the old execution.
@@ -338,8 +341,6 @@ export class WorkflowRunner {
   private repoRoot: string = '';
   private workspaceRoot: string = '';
   private lifecycleCtx: LifecycleContext = { iid: 0, worktreePath: '', baseBranch: '', sessionName: '', params: {} };
-  /** Branch handles created per step in template execution. Cleaned up in teardownSession. */
-  private stepBranchHandles: BranchHandle[] = [];
   private stepSandboxes: Sandbox[] = [];
   private config: WorkflowConfig;
   private systemActionsRan = false;
@@ -525,7 +526,7 @@ export class WorkflowRunner {
         await withCancellation(() => undefined, operationOptions);
         const template = await withCancellation(() => this.template
           ? WorkflowTemplateSchema.parse(this.template)
-          : new TemplateLoader({ projectRoot: options.repoRoot ?? process.cwd(),
+          : new TemplateLoader({ projectRoot: options.templateProjectRoot,
             getPluginTemplate: name => this.plugins?.getTemplate(name) }).load(options.template ?? 'issue-implementation'), operationOptions);
         compileTemplate(template, { systemActions: this.plugins?.listSystemActions() });
         if (template.purpose === 'learning') {
@@ -548,6 +549,30 @@ export class WorkflowRunner {
         return await withLogContext(context, async () => {
           try {
             const result = await this.runObserved(options, context, controller, template, isCancellation);
+            if (result.success) {
+              try {
+                // The resource scope has closed. Finish the lifecycle hooks before
+                // making the shared branch available to QA.
+                await this.runLifecycleHooks(['cleanup'], this.lifecycleCtx, true);
+                controller.signal.throwIfAborted();
+                if (this.activeBacklog) {
+                  await this.providers.backlog.transition(this.activeBacklog.id, 'verification', undefined);
+                  this.implementationHandedOff = true;
+                }
+              } catch (error) {
+                if (error instanceof AuditPersistenceError || error instanceof ClaimInterruptedError) throw error;
+                const cancelled = isCancellation(error);
+                const reason = cancelled ? callerCancellationReason(error) : `workflow crashed: ${(error as Error).message}`;
+                if (!cancelled) await this.classifyFailure(createFailureDiagnostic({ code: 'workflow_crash', message: reason }));
+                await this.markBacklogBlocked(reason);
+                await this.finishRuntime('blocked', 'implementation stopped', reason);
+                if (!cancelled) await this.recordObservation({ kind: 'run.finished', outcome: 'failed', reason,
+                  reasonCode: this.failureChain[0]?.code });
+                throw error;
+              }
+              await this.finishRuntime('completed', 'implementation handed to QA');
+              await this.recordObservation({ kind: 'implementation.completed' });
+            }
             if (options.observationRunOwner !== 'caller' && result.success && this.implementationHandedOff) {
               await this.recordObservation({ kind: 'run.finished', outcome: 'succeeded', reason: 'implementation handed to QA' });
             }
@@ -936,22 +961,19 @@ export class WorkflowRunner {
           result = { success: false };
         }
       }
+      if (result.success && !this.preparedRepositories) await this.activeClaim?.heartbeat();
       if (this.providers && this.activeBacklog) {
         controller.signal.throwIfAborted();
-        if (result.success) {
-          await this.providers.backlog.transition(this.activeBacklog.id, 'verification', undefined);
-          this.implementationHandedOff = true;
-        } else {
+        if (!result.success) {
           await blockBacklog(this.providers.backlog, this.activeBacklog.id, this.runtimeErrorSummary ?? 'workflow execution failed');
         }
       }
       terminalOutcome = result.success ? 'success' : 'failed';
-      if (result.success) await this.recordObservation({ kind: 'implementation.completed' });
-      else await this.recordObservation({
+      if (!result.success) await this.recordObservation({
         kind: 'run.finished',
-        outcome: result.success ? 'succeeded' : 'failed',
-        reason: result.success ? 'implementation handed to QA' : this.runtimeErrorSummary ?? 'workflow execution failed',
-        reasonCode: result.success ? undefined : this.failureChain[0]?.code,
+        outcome: 'failed',
+        reason: this.runtimeErrorSummary ?? 'workflow execution failed',
+        reasonCode: this.failureChain[0]?.code,
       });
       return result;
     } catch (error) {
@@ -994,11 +1016,9 @@ export class WorkflowRunner {
       const cleanupSummary = scopeError === undefined ? undefined : [runSummary,
         `workflow terminal cleanup failed: ${scopeError instanceof Error ? scopeError.message : String(scopeError)}; cleanup ownership unconfirmed for run ${this.runtimeRunId ?? session} at ${recovery.worktreePath}; implementation handoff ${this.implementationHandedOff ? 'already performed' : 'not completed'}`,
       ].filter(Boolean).join('; ');
-      await this.finishRuntime(
-        scopeError === undefined && terminalOutcome === 'success' ? 'completed' : 'blocked',
-        terminalOutcome === 'success' ? 'implementation handed to QA' : 'implementation stopped',
-        cleanupSummary ?? runSummary,
-      );
+      if (scopeError !== undefined || terminalOutcome !== 'success') {
+        await this.finishRuntime('blocked', 'implementation stopped', cleanupSummary ?? runSummary);
+      }
       if (scopeError !== undefined) {
         await this.markBacklogBlocked(cleanupSummary!);
         throw new WorkflowScopeCleanupError(runError === undefined ? [scopeError] : [runError, scopeError], cleanupSummary, { cause: {
@@ -1103,7 +1123,6 @@ export class WorkflowRunner {
     try { await this.resourceScope?.finish({ status: 'failed' }); } catch (err) {
       logger.warn({ iid, err }, 'resource scope cleanup failed');
     }
-    this.stepBranchHandles = [];
     this.stepSandboxes = [];
   }
 
@@ -1220,23 +1239,19 @@ export class WorkflowRunner {
     const signalType = typedStep.completionSignal ?? this.resolveStepSignalType(step.role ?? 'agent');
     const effectiveTimeout = step.timeoutMs ?? ctx.hardTimeoutMs;
 
-    // Determine worktree: reuse primary for step 0 in group 0, or when the
-    // step's branch config uses the iid:0 placeholder (should reuse primary).
-    // Create a new worktree only for concurrent/branched steps with a real iid.
-    let branchHandle: BranchHandle;
     const branchConfig = step.branch;
-    // A step without an explicit branch reuses the provider-created primary worktree.
-    if (!shouldReusePrimaryWorktree(branchConfig)) {
-      // Non-placeholder explicit branch: create a dedicated worktree (for parallel branches).
-      branchHandle = await this.prepareStepWorktree(branchConfig, ctx.iid, ctx.baseBranch);
-      this.stepBranchHandles.push(branchHandle);
-      this.resourceScope?.registerStepHandle(
-        { branch: branchHandle.branch, path: branchHandle.path, isNewBranch: branchHandle.isNewBranch },
-        () => this.providers.branches.cleanup(branchHandle.path, { preserve: false }),
-      );
-    } else {
-      // Placeholder (iid:0) or no explicit branch: reuse primary worktree.
-      branchHandle = { branch: ctx.primaryBranch, path: ctx.primaryWtPath, isNewBranch: false };
+    let branchHandle: BranchHandle = { branch: ctx.primaryBranch, path: ctx.primaryWtPath, isNewBranch: false };
+    if (branchConfig && !shouldReusePrimaryWorktree(branchConfig)) {
+      // Explicit template step branches are independent of the backlog QA checkout.
+      const git = simpleGit(this.repoRoot);
+      const strategy = strategyForConfig(branchConfig);
+      const baseBranch = branchConfig.type === 'named' ? branchConfig.baseBranch ?? ctx.baseBranch : ctx.baseBranch;
+      const handle = await strategy.prepareWorktree(git, branchConfig, { repoPath: this.repoRoot, baseBranch });
+      this.resourceScope?.registerStepHandle(handle, async () => {
+        if (branchConfig.type === 'existing' && branchConfig.worktreePath) return;
+        await strategy.cleanup(git, branchConfig, handle, { force: true, keepBranch: !handle.isNewBranch });
+      });
+      branchHandle = handle;
     }
 
     // The goal is resolved after the worktree is known: the backlog context
@@ -1312,16 +1327,6 @@ export class WorkflowRunner {
       startedAt,
       completedAt,
     };
-  }
-
-  private async prepareStepWorktree(
-    config: unknown,
-    iid: number,
-    baseBranch: string,
-  ): Promise<BranchHandle> {
-    if (!this.activeBacklog) throw new Error('backlog is not active');
-    const handle = await this.providers.branches.createVerificationWorktree(this.activeBacklog, baseBranch);
-    return { branch: handle.branchName, path: handle.worktreePath, isNewBranch: true };
   }
 
   /**
@@ -1481,7 +1486,7 @@ export class WorkflowRunner {
 
     // ── Template execution: compilation + typed dispatch ─────────────────────
     logger.info({ iid, template }, 'using compiled execution plan');
-    const loadedTemplate = ctx.loadedTemplate ?? await new TemplateLoader({ projectRoot: repoRoot, getPluginTemplate: name => this.plugins?.getTemplate(name) }).load(template);
+    const loadedTemplate = ctx.loadedTemplate ?? await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load(template);
     await this.recordObservation({
       kind: 'workflow.recorded', name: loadedTemplate.name, version: loadedTemplate.version,
       steps: loadedTemplate.steps.map(step => ({
@@ -1506,7 +1511,7 @@ export class WorkflowRunner {
       },
       queueQA: async () => {
         if (autoWrapupOverridden) return { queued: true };
-        if (!this.preparedRepositories) await this.transitionBacklog(iid, 'verification');
+        // The runner publishes this handoff only after terminal cleanup.
         this.systemActionsRan = true;
         return { queued: true };
       },
@@ -1611,8 +1616,8 @@ export class WorkflowRunner {
   }
 
   /**
-   * Post-success implementation cleanup: push branch, transition to verification,
-   * close sandbox, and clean up the worktree. QA owns change creation.
+   * Post-success implementation cleanup: push the branch and register worktree
+   * cleanup. QA owns change creation.
    * Called after all steps complete (template or legacy).
    */
   private async autoWrapup(iid: number, worktreePath: string, session: string, targetBranch: string): Promise<{ success: boolean; url?: string }> {
@@ -1633,8 +1638,6 @@ export class WorkflowRunner {
       await this.markBacklogBlocked('claim heartbeat failed');
       return { success: false };
     }
-
-    if (!this.preparedRepositories) await this.transitionBacklog(iid, 'verification');
 
     await this.cleanupPrimary(iid, true);
     logger.info({ iid, worktreePath }, 'worktree cleanup registered');
@@ -1993,19 +1996,7 @@ export class WorkflowRunner {
   private async transitionBacklog(iid: number, state: BacklogState, reason?: string): Promise<void> {
     if (state !== 'blocked') await withCancellation(() => undefined, this.operationOptions);
     const id = this.activeBacklog?.id ?? String(iid);
-    if (state === 'verification' && this.activeClaim) {
-      try {
-        await this.activeClaim.heartbeat();
-      } catch (error) {
-        this.leaseLost = true;
-        if (!(error instanceof ClaimInterruptedError)) {
-          await this.markBacklogBlocked(`claim lease lost before verification: ${(error as Error).message}`);
-        }
-        throw error;
-      }
-    }
     await this.providers.backlog.transition(id, state, reason ? { reason } : undefined);
-    if (state === 'verification') this.implementationHandedOff = true;
     if (state === 'blocked') await this.providers.backlog.setExecutionMode(id, 'hitl');
   }
 

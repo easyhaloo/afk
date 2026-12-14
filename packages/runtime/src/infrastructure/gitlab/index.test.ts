@@ -2,6 +2,30 @@ import { describe, expect, it, vi } from 'vitest';
 import { GitLabClient } from './index.js';
 
 describe('GitLabClient listMRs', () => {
+  it('requires the exact native issue relation before reading a cross-project MR', async () => {
+    const client = new GitLabClient({ url: 'https://gitlab.example.test', token: 'token', projectId: 'team/issues' });
+    const url = 'https://gitlab.example.test/team/code/-/merge_requests/9';
+    const relatedMergeRequests = vi.fn().mockResolvedValue([{ iid: 9, web_url: url }]);
+    (client as any).client = { Issues: { relatedMergeRequests } };
+    const change = client.forProject('gitlab.example.test/team/code');
+    const getMR = vi.spyOn(change, 'getMR').mockResolvedValue({
+      id: 9, url, platform: 'gitlab', state: 'merged', title: 'Change',
+      sourceBranch: 'patch', targetBranch: 'master', projectId: 'team/code',
+    });
+    const forProject = vi.spyOn(client, 'forProject').mockReturnValue(change);
+
+    await expect(client.getIssueRelatedMR(42, url.replace('gitlab.example.test', 'other.example.test'))).rejects.toThrow('GitLab host');
+    expect(relatedMergeRequests).not.toHaveBeenCalled();
+    await expect(client.getIssueRelatedMR(42, url.replace('/code/', '/other/'))).resolves.toBeNull();
+    expect(forProject).not.toHaveBeenCalled();
+    await expect(client.getIssueRelatedMR(42, url)).resolves.toMatchObject({ id: 9, url, state: 'merged' });
+    expect(relatedMergeRequests).toHaveBeenCalledWith('team/issues', 42);
+    expect(forProject).toHaveBeenCalledWith('gitlab.example.test/team/code');
+    expect(getMR).toHaveBeenCalledWith(9);
+    getMR.mockResolvedValueOnce({ ...(await change.getMR(9)), url: url.replace('/code/', '/other/') });
+    await expect(client.getIssueRelatedMR(42, url)).rejects.toThrow('identity mismatch');
+  });
+
   it('scopes relationship reads to a project on the authenticated host', async () => {
     const client = new GitLabClient({ url: 'https://gitlab.example.test', token: 'token', projectId: 'team/code' });
     const scoped = client.forProject('gitlab.example.test/team/other');

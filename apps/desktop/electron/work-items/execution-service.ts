@@ -163,7 +163,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
     });
   }
 
-  async function startUnlocked(input: WorkItemRunStartInput): Promise<WorkItemRunStartResult> {
+  async function startUnlocked(input: WorkItemRunStartInput, templateProjectRoot?: string): Promise<WorkItemRunStartResult> {
     const item = await deps.getWorkItem(input.workItemId);
     if (!item.managed || !item.executionEligible) throw new Error(`工作项 ${input.workItemId} 当前不可执行`);
     const foregroundAgent = input.foreground
@@ -232,7 +232,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
 
     let child: SpawnedProcess;
     try {
-      child = deps.launchExecution({ workItemId: input.workItemId, manifestPath, executionId: runId, template: input.workflow }, workspace.root);
+      child = deps.launchExecution({ workItemId: input.workItemId, manifestPath, executionId: runId, template: input.workflow, templateProjectRoot }, workspace.root);
     } catch (error) {
       const failed: WorkItemRunRecord = {
         ...starting,
@@ -308,9 +308,9 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
     return { runId, workspace: { root: workspace.root } };
   }
 
-  function start(input: WorkItemRunStartInput): Promise<WorkItemRunStartResult> {
+  function start(input: WorkItemRunStartInput, templateProjectRoot?: string): Promise<WorkItemRunStartResult> {
     const previous = taskStarts.get(input.workItemId) ?? Promise.resolve();
-    const result = previous.then(() => startUnlocked(input));
+    const result = previous.then(() => startUnlocked(input, templateProjectRoot));
     const settled = result.then(() => undefined, () => undefined);
     taskStarts.set(input.workItemId, settled);
     void settled.then(() => {

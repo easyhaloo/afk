@@ -912,7 +912,7 @@ lifecycle modules 传给引擎。
 QA 复用相同 Runtime 的 lifecycle modules。Required `init` 包括无效配置闸门；
 `before-agent` 评估策略并收集上下文，QA prompt 引用 `.afk/plugin-context.md`，
 指针段计入 prompt 预算检查。QA 结果通过后，`after-agent` 再检查策略、发布配置的
-制品并发送通知。推送验证分支以及发布或更新变更请求前单独执行 `before-publish`
+制品并发送通知。QA 推送 backlog 分支以及发布或更新变更请求前单独执行 `before-publish`
 策略评估；cleanup 删除收集的上下文。因此这些集成同时覆盖实现阶段和 QA。
 
 上下文接入将收集的片段写入本次 attempt 的 worktree 下 `.afk/plugin-context.md`，

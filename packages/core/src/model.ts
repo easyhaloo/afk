@@ -87,6 +87,22 @@ export type RunCommand =
   | { type: 'request_human_gate'; runId: string; gateId: string; reason: string }
   | { type: 'finish'; runId: string; outcome: Extract<RunStatus, 'succeeded' | 'failed' | 'cancelled'> };
 
+export type RunnerEffectName =
+  | `qa.${'acquire' | 'workspace' | 'heartbeat' | 'lifecycle' | 'merge' | 'preflight' | 'sandbox' | 'probe_runtime' | 'context' | 'start_agent' | 'wait_agent' | 'budget' | 'handoff' | 'commit' | 'publish_branch' | 'publish_change' | 'provider_state' | 'rework' | 'runtime' | 'cleanup'}`
+  | `loop.${'execute' | 'reconcile' | 'recover_claim' | 'pid' | 'status'}`;
+
+/** A runner has resolved the domain preconditions and requests one effect in its run scope. */
+export interface RunnerEffectCommand {
+  type: RunnerEffectName;
+  runId: string;
+}
+
+export function decideRunnerEffect(runId: string, command: RunnerEffectCommand) {
+  return command.runId === runId
+    ? { accepted: true as const, effect: command }
+    : { accepted: false as const, reason: 'run_not_found' };
+}
+
 export interface Decision {
   accepted: boolean;
   reason?: string;

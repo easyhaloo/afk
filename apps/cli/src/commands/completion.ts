@@ -121,7 +121,9 @@ export function registerCompletionCommands(program: Command): void {
       try { printScript(shell); }
       catch (error) { this.error((error as Error).message, { exitCode: 1 }); }
     });
+}
 
+export function registerCompletionProtocol(program: Command): void {
   program
     .command('__complete [words...]', { hidden: true })
     .description('Internal: dynamic completion callback (reserved, currently empty).')

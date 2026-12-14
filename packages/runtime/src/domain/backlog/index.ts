@@ -14,6 +14,7 @@ export type BacklogChangeRequest = {
   state: 'open' | 'merged' | 'closed';
   sourceBranch: string;
   targetBranch: string;
+  draft?: boolean;
   url?: string;
   /**
    * Whether the change can land. 'conflict' means the target branch changed

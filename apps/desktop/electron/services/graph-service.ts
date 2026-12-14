@@ -1,3 +1,4 @@
+import { resolveTemplateProjectRoot } from '@afk/runtime/execution';
 import { workspaceDataDirectory } from '@afk/runtime/infrastructure/workspace';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -35,7 +36,7 @@ export class WorkflowGraphService {
     validateRequest(request);
     const format = request.format ?? 'json';
     try {
-      const result = await generateWorkflowGraph({ projectRoot: request.workspace, template: request.templateId });
+      const result = await generateWorkflowGraph({ projectRoot: await resolveTemplateProjectRoot(request.workspace), template: request.templateId });
       if (result.diagnostics.some(diagnostic => diagnostic.severity === 'error')) throw new Error('workflow graph validation failed');
       const cache = await writeGraphCache(request.workspace, result, format);
       const status = await this.status(request.workspace, request.templateId);

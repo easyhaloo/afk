@@ -47,7 +47,7 @@ describe('backlog runtime', () => {
       await mkdir(workspaceStateDirectory(), { recursive: true });
       await writeFile(join(workspaceStateDirectory(), 'config.yml'), 'targetBranch: release\n');
       const item = { id: '42', state: 'merge_ready', executionMode: 'hitl', branchName: 'afk/42' };
-      const change = { id: 'pr-42', state: 'open', sourceBranch: 'afk/42-qa', targetBranch: 'release' };
+      const change = { id: 'pr-42', state: 'open', sourceBranch: item.branchName, targetBranch: 'release' };
       const merge = vi.fn(async () => { change.state = 'merged'; });
       const transition = vi.fn(async () => { item.state = 'done'; });
       const runtime = createBacklogRuntime(async () => ({

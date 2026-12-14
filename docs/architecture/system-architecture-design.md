@@ -315,7 +315,7 @@ CLI 与 Desktop 共享 Runtime 用例。Desktop Renderer 只通过 Typed IPC 调
 
 ### 6.1 控制平面
 
-控制平面在目标架构中承载全部策略决策，并应成为执行副作用的**唯一授权来源**。这一约束定义目标边界，不代表当前所有 Runner、QA、Loop 副作用已经统一接入同一个协调器。
+控制平面承载策略决策，是执行副作用的**唯一授权来源**。现有 `WorkflowRunner` 通过注入的 observer 执行审计门控。
 
 | 组件 | 职责 | 关键约束 |
 | --- | --- | --- |
@@ -328,7 +328,14 @@ CLI 与 Desktop 共享 Runtime 用例。Desktop Renderer 只通过 Typed IPC 调
 
 **控制平面的核心纪律**：策略决策必须先落审计事件，再执行相应外部副作用；不得采用"先做后记"的路径。
 
-**当前实现边界**：`RunCoordinator` 已具备 command → decision → effect 的基础解释与审计能力，但现有 Runner 仍承担 effect adapter；QA、Loop 与其他状态编排尚未全部由它接管。因此，统一副作用授权仍是演进方向，而不是当前所有副作用均已由 `RunCoordinator` 统一授权的事实。详见[可观测性架构与实施状态](./observability.md)。
+QA 和 Loop 将副作用以类型化命令提交给 `RunCoordinator`。协调器持久化 `decision.made` 和 `effect.started` 后才调用执行函数，并以同一关联键追加 `effect.completed`。Runner 负责校验业务前置条件和调用具体 Provider。
+
+| 路径 | 已登记的副作用 |
+| --- | --- |
+| QA | 取得和释放租约、工作区与 Git 准备、合并及冲突修复、生命周期钩子、预检与模型探测、沙箱及 Agent 执行、上下文与经验记录、预算账本与交接、运行状态与诊断、提交及推送、变更请求发布或刷新、返工与 Provider 状态写回、资源清理 |
+| Loop | 每次托管工作项执行（包含清单、锁和执行 journal）、遗留认领恢复、合并对账的 Provider 写回、PID 和状态文件 |
+
+托管 QA 复用调用方的执行事件流。独立 QA 的早期租约操作、QA 后台心跳和 Loop 的调度事件写入事件根目录下的 `orchestration/`，采用相同的 JSONL 哈希链。详见[可观测性架构与实施状态](./observability.md)。
 
 ### 6.2 契约与语义平面
 
@@ -632,7 +639,7 @@ stateDiagram-v2
 
 **设计要求**：状态推进与外部副作用应有可追溯的审计事件，返工记录和预算快照为后续执行提供依据。
 
-**当前接线范围**：`WorkflowRunner` 已显式注入审计 observer，写入失败会 fail-closed；但 QA、Loop 与其他状态编排尚未全部由 `RunCoordinator` 接管。不能据此推断当前所有状态推进和副作用都已经通过统一协调器形成完整事件闭环。详见[可观测性架构与实施状态](./observability.md)。
+`WorkflowRunner` 通过注入的 observer 强制审计。QA 的副作用和 Loop 的调度操作采用 §6.1 的协调器门控。授权事件写入失败时，相应动作被阻断。完成事件写入失败时，已执行的动作仍需依据 Provider 和资源所有权对账。
 
 ### 9.4 上下行信号的不对称
 

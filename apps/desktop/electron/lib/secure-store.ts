@@ -70,7 +70,7 @@ export async function readYamlFile<T>(
 }
 
 /**
- * Writes data to a YAML file atomically: mkdir 0o700, tmp file, mode 0o600, rename, chmod, rm tmp on error.
+ * Writes data to a YAML file atomically with mode 0o600 and cleans up failed temporary files.
  */
 export async function writeYamlFileAtomic(
   file: string,
@@ -83,7 +83,6 @@ export async function writeYamlFileAtomic(
     await fileSystem.writeFile(temporary, dumpYaml(data, { noRefs: true, lineWidth: -1 }), { encoding: "utf8", mode: 0o600 });
     await fileSystem.chmod(temporary, 0o600);
     await fileSystem.rename(temporary, file);
-    await fileSystem.chmod(file, 0o600);
   } catch (error) {
     await fileSystem.rm(temporary, { force: true }).catch(() => undefined);
     throw error;

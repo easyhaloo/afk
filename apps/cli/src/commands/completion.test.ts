@@ -3,14 +3,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { Command } from 'commander';
-import { registerCompletionCommands } from './completion.js';
+import { registerCompletionCommands, registerCompletionProtocol } from './completion.js';
 import { buildCompletionTree } from '../completion/tree.js';
-import { COMMANDS } from '../command-registry.js';
+import { COMMANDS, INTERNAL_PROTOCOL_COMMANDS } from '../command-registry.js';
 
 function run(args: string[]): { stdout: string; exitCode: number | undefined } {
   const program = new Command();
   program.exitOverride();
   registerCompletionCommands(program);
+  registerCompletionProtocol(program);
   let stdout = '';
   const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
     stdout += chunk;
@@ -29,8 +30,9 @@ function run(args: string[]): { stdout: string; exitCode: number | undefined } {
 describe('registerCompletionCommands', () => {
   it('routes both public and hidden completion commands through the canonical CLI module', async () => {
     const entry = COMMANDS.find(({ names }) => names.includes('completion'));
-    expect(entry?.names).toEqual(['completion', '__complete']);
+    expect(entry?.names).toEqual(['completion']);
     expect(await entry?.loader()).toBe(registerCompletionCommands);
+    expect(await INTERNAL_PROTOCOL_COMMANDS.get('__complete')?.()).toBe(registerCompletionProtocol);
   });
 
   it('includes every public nested command needed by shell completion', () => {

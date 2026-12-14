@@ -319,7 +319,7 @@ GitHub 侧的附件 release 不能是 draft：draft 的 `browser_download_url` �
 最低全流程用例应至少覆盖：
 
 1. 一个 root backlog：`ready → in_progress → verification → merge_ready`，并确认 `human_gate.opened`、Change Request 和 `qa.passed`。
-2. 一个 child backlog：验证 QA PASS 后自动 merge，`change.merge_verified.child === true`，最终为 `done`。
+2. 一个 child backlog：验证 QA PASS 后同样进入 `merge_ready` + `hitl`，确认 `human_gate.opened`、Change Request 与 `qa.passed`（当前运行时不会自动 merge child）；经人工 merge 并通过 reconcile（如 `afk backlog reconcile-merge` 或 `afk backlog confirm-merge`）核对后才达到 `done`。
 3. 连续 QA FAIL：首次保存 `failedCriteria` 与 attempt 1，回到 `rework`；重新创建 runner 后再次 FAIL 必须从 Provider comment/note 读取并递增 attempt；达到上限后保持 `blocked` + `hitl`，后续 loop 不再重试。
 4. 一个 workflow failure/timeout/lease loss：事件中有失败分类，runtime 为 `blocked`，Provider execution mode 为 `hitl`。
 5. 每个内置模板至少通过模板图验证；需要验证 Agent/Git/Provider 语义时，按模板矩阵单独运行隔离项，不能只运行 `issue-implementation` 代替全部模板。
@@ -336,7 +336,7 @@ GitHub 侧的附件 release 不能是 draft：draft 的 `browser_download_url` �
 - workflow runner 的 `parallel` 字段目前不是独立调度器；同层 `Promise.all` 才是实际并发机制。并行模板声明独立 branch/worktree 是设计约束，但仍应由测试确认资源没有被错误共享。
 - runtime heartbeat 过期会在 Desktop 投影为 `stale`，不会自动修改 Provider backlog 生命周期状态；状态修复仍需执行器、loop 或人工处理。
 - runtime `completed` 是阶段记录：实现成功交付 QA 时就归档，QA 使用独立记录。实现成功后的资源清理失败还可能在 runtime 已归档 `completed` 后将 Provider 转为 `blocked`；终态仍需核对 Provider、journal 和事件。
-- root 与 child 的终态不同：root QA PASS 只是 `merge_ready`，只有人工 merge 且审计验证通过后才能达到 `done`；“QA passed”不能直接写成“任务完成”。
+- root 与 child 的人工合并门禁一致：无论是 root 还是 child，QA PASS 都只是停在 `merge_ready` + `hitl`，只有人工 merge 并经 reconcile 验证后才能达到 `done`（当前运行时不存在 child 自动 merge）；“QA passed”不能直接写成“任务完成”。
 - 模板缓存按进程存在，磁盘模板更新后需要新建 loader 或显式清空 cache；生产运行不会热加载模板文件。
 
 ## 10. 完成判定
@@ -345,7 +345,7 @@ GitHub 侧的附件 release 不能是 draft：draft 的 `browser_download_url` �
 
 - 所有身份字段能从 Provider backlog、manifest、`executionId`、`runId`、runtime 和事件流互相校验。
 - 每个模板的图结构和条件分支有独立证据；模板覆盖矩阵没有用单一默认模板代替。
-- 实现、QA、Change Request、人工 gate/自动 merge 和最终 Provider 状态与事件顺序一致。
+- 实现、QA、Change Request、人工 merge gate（含人工合并及 reconcile）和最终 Provider 状态与事件顺序一致。
 - 失败、超时、rework、blocked 和 lease loss 至少各有一条可复现或已有测试证据。
 - Desktop E2E 的 UI 结果与真实 Main/IPC 查询结果一致，并且归档包含日志、事件、runtime、journal 和必要截图/trace。
 - 证据经过脱敏、带有时间和 commit，能够从 `workItemId` 反查本次执行的全部材料。

@@ -363,7 +363,7 @@ export class GeelibBacklogProvider implements BacklogProvider {
       dependsOn,
       tags: issue.labels.filter(label => !RESERVED_LABEL_PREFIXES.some(prefix => label.startsWith(prefix))),
       // Hybrid mode: the item's branches and change requests live on the git
-      // platform, so the association scope (`<branch>`/`<branch>-qa`) must
+      // platform, so the association scope (`<branch>`) must
       // name the branch AFK actually works on — the same derivation the
       // inventory projection and the run request use.
       branchName: deriveBacklogBranchName(String(issue.id)),

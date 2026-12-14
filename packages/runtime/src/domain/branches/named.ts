@@ -25,7 +25,6 @@ import {
   checkNotShared,
   localBranchExists,
   removeWorktreeAtPath,
-  removeWorktreesHoldingBranch,
   removeLeftoverDirectory,
   releasingPathOnFailure,
   releasePath,
@@ -78,9 +77,8 @@ export class NamedBranchStrategy implements BranchStrategy {
         // the directory behind with the files it held, and Git refuses to
         // check a branch out into a directory that still holds files.
         // Whatever stands at the path is AFK's own scratch space for this
-        // branch.
+        // branch. Git rejects a checkout still held at any other path.
         await removeWorktreeAtPath(git, path);
-        await removeWorktreesHoldingBranch(git, branch);
         await removeLeftoverDirectory(path, baseDir);
         await git.raw(['worktree', 'add', path, branch]);
         return { branch, path, isNewBranch: false };

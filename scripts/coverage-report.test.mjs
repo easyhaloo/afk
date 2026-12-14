@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { aggregate, enforceBaseline, main, markdown, metrics, sourcePackage, sourceRoots, summarize } from './coverage-report.mjs';
+import { aggregate, enforceBaseline, main, markdown, mergeCoverageReports, metrics, sourcePackage, sourceRoots, summarize } from './coverage-report.mjs';
 
 const root = '/workspace';
 const entry = (covered, total) => Object.fromEntries(metrics.map(metric => [metric, { covered, total, pct: 99 }]));
@@ -104,6 +104,49 @@ test('requires nonempty artifacts, inventories real source, and writes JSON/Mark
     assert.equal(gated.violations.length, 5);
     writeFileSync(join(directory, sourceRoots.cli, 'untested.ts'), 'export const untested = true;\n');
     assert.throws(() => main(directory, {}), /missing 1.*untested.ts/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('merges sharded coverage-final.json files losslessly into unified artifacts and report', context => {
+  context.mock.method(console, 'log', () => {});
+  const directory = mkdtempSync(join(tmpdir(), 'coverage-merge-'));
+  try {
+    const shardA = join(directory, 'shards', 'shard-a');
+    const shardB = join(directory, 'shards', 'shard-b');
+    mkdirSync(shardA, { recursive: true });
+    mkdirSync(shardB, { recursive: true });
+    const fileCoverage = (filePath, s0, s1) => ({
+      path: filePath,
+      statementMap: {
+        0: { start: { line: 1, column: 0 }, end: { line: 1, column: 20 } },
+        1: { start: { line: 2, column: 0 }, end: { line: 2, column: 20 } },
+      },
+      fnMap: {},
+      branchMap: {},
+      s: { 0: s0, 1: s1 },
+      f: {},
+      b: {},
+    });
+    const mapA = {};
+    const mapB = {};
+    for (const sourceRoot of Object.values(sourceRoots)) {
+      const filePath = join(directory, sourceRoot, 'index.ts');
+      mkdirSync(join(directory, sourceRoot), { recursive: true });
+      writeFileSync(filePath, 'export const a = 1;\nexport const b = 2;\n');
+      mapA[filePath] = fileCoverage(filePath, 1, 0);
+      mapB[filePath] = fileCoverage(filePath, 0, 1);
+    }
+    writeFileSync(join(shardA, 'coverage-final.json'), JSON.stringify(mapA));
+    writeFileSync(join(shardB, 'coverage-final.json'), JSON.stringify(mapB));
+    const report = mergeCoverageReports(directory, [join(directory, 'shards')], {});
+    assert.equal(report.total.lines.pct, 100);
+    assert.equal(report.total.statements.covered, 10);
+    assert.equal(report.total.statements.total, 10);
+    assert.ok(readFileSync(join(directory, 'coverage', 'lcov.info'), 'utf8').length > 0);
+    assert.ok(readFileSync(join(directory, 'coverage', 'index.html'), 'utf8').includes('<!doctype html>'));
+    assert.equal(JSON.parse(readFileSync(join(directory, 'coverage', 'report.json'), 'utf8')).total.lines.pct, 100);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

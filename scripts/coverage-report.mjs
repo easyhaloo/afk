@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -194,25 +195,112 @@ export function main(root = process.cwd(), environment = process.env) {
   return report;
 }
 
-export function run(root = process.cwd(), testArguments = []) {
+function loadIstanbul() {
+  const scriptRequire = createRequire(import.meta.url);
+  const v8Require = createRequire(scriptRequire.resolve('@vitest/coverage-v8'));
+  return {
+    libCoverage: v8Require('istanbul-lib-coverage'),
+    libReport: v8Require('istanbul-lib-report'),
+    reports: v8Require('istanbul-reports'),
+  };
+}
+
+function collectCoverageJsonFiles(inputs) {
+  const found = [];
+  for (const input of inputs) {
+    const stat = statSync(input);
+    if (stat.isFile()) {
+      if (input.endsWith('.json')) found.push(input);
+      continue;
+    }
+    if (stat.isDirectory()) {
+      for (const entry of readdirSync(input, { withFileTypes: true })) {
+        const child = join(input, entry.name);
+        if (entry.isDirectory()) found.push(...collectCoverageJsonFiles([child]));
+        else if (entry.name === 'coverage-final.json') found.push(child);
+      }
+    }
+  }
+  return found.sort();
+}
+
+export function mergeCoverageReports(root = process.cwd(), inputs = [], environment = process.env) {
+  const files = collectCoverageJsonFiles(inputs.map(input => resolve(root, input)));
+  if (files.length === 0) throw new Error('No coverage-final.json files found to merge');
+  const { libCoverage, libReport, reports } = loadIstanbul(root);
+  const map = libCoverage.createCoverageMap({});
+  for (const file of files) {
+    map.merge(JSON.parse(readFileSync(file, 'utf8')));
+  }
+  const outputDir = join(root, 'coverage');
+  mkdirSync(outputDir, { recursive: true });
+  writeFileSync(join(outputDir, 'coverage-final.json'), JSON.stringify(map.toJSON()));
+  const context = libReport.createContext({ dir: outputDir, coverageMap: map });
+  for (const reporter of ['json-summary', 'lcovonly', 'html']) {
+    reports.create(reporter).execute(context);
+  }
+  return main(root, environment);
+}
+
+export function run(root = process.cwd(), rawArguments = []) {
+  let selectedProjects = process.env.COVERAGE_PROJECTS
+    ? process.env.COVERAGE_PROJECTS.split(',').map(name => name.trim()).filter(Boolean)
+    : null;
+  let skipReport = false;
+  const testArguments = [];
+  for (let index = 0; index < rawArguments.length; index += 1) {
+    const arg = rawArguments[index];
+    if (arg === '--no-report') {
+      skipReport = true;
+    } else if (arg === '--projects') {
+      const value = rawArguments[++index];
+      if (!value) throw new Error('--projects requires a comma-separated list of project names');
+      selectedProjects = value.split(',').map(name => name.trim()).filter(Boolean);
+    } else {
+      testArguments.push(arg);
+    }
+  }
+  const allProjects = [
+    ...Object.entries(sourceRoots).map(([name, path]) => ({
+      name,
+      root: resolve(root, path, '..'),
+      include: ['src/**/*.test.{ts,tsx}'],
+    })),
+    { name: 'repository', root, include: ['tests/**/*.test.ts'] },
+  ];
+  const activeProjects = selectedProjects
+    ? allProjects.filter(project => selectedProjects.includes(project.name))
+    : allProjects;
+  if (selectedProjects) {
+    const known = new Set(allProjects.map(project => project.name));
+    const unknown = selectedProjects.filter(name => !known.has(name));
+    if (unknown.length) throw new Error(`Unknown coverage project(s): ${unknown.join(', ')}`);
+    if (!activeProjects.length) throw new Error('No coverage projects selected');
+  }
   const directory = mkdtempSync(join(tmpdir(), 'source-coverage-'));
   try {
     const config = join(root, 'vitest.coverage.config.ts');
     const workspace = join(directory, 'vitest.workspace.json');
     const setup = join(directory, 'working-directory.mjs');
     writeFileSync(setup, 'process.chdir(process.env.COVERAGE_PROJECT_ROOT);\n');
-    writeFileSync(workspace, JSON.stringify([
-      ...Object.entries(sourceRoots).map(([name, path]) => ({
-        extends: config,
-        root: resolve(root, path, '..'),
-        test: { name, include: ['src/**/*.test.{ts,tsx}'], setupFiles: [setup], env: { COVERAGE_PROJECT_ROOT: resolve(root, path, '..') } },
-      })),
-      { extends: config, root, test: { name: 'repository', include: ['tests/**/*.test.ts'], setupFiles: [setup], env: { COVERAGE_PROJECT_ROOT: root } } },
-    ]));
+    writeFileSync(workspace, JSON.stringify(activeProjects.map(project => ({
+      extends: config,
+      root: project.root,
+      test: {
+        name: project.name,
+        include: project.include,
+        setupFiles: [setup],
+        env: { COVERAGE_PROJECT_ROOT: project.root },
+      },
+    }))));
     const result = spawnSync(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--workspace', workspace, '--coverage', ...testArguments], {
       cwd: root, stdio: 'inherit',
     });
     if (result.error) throw result.error;
+    if (skipReport) {
+      if (result.status !== 0) process.exitCode = result.status || 1;
+      return;
+    }
     try {
       main(root, { ...process.env, COVERAGE_TEST_STATUS: result.status === 0 ? 'passed' : 'failed',
         COVERAGE_TEST_SELECTION: testArguments.length ? JSON.stringify(testArguments) : 'all configured package and repository tests' });
@@ -227,6 +315,7 @@ export function run(root = process.cwd(), testArguments = []) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.argv[2] === '--run') run(process.cwd(), process.argv.slice(3));
+    else if (process.argv[2] === '--merge') mergeCoverageReports(process.cwd(), process.argv.slice(3));
     else main();
   } catch (error) {
     console.error(`Coverage report failed: ${error.message}`);

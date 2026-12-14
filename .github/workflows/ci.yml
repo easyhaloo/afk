@@ -272,12 +272,92 @@ jobs:
       - name: Run PRD validator tests
         run: python -B -m unittest discover -s skills/afk-to-prd/tests -p 'test_*.py' -v
 
-  cli:
-    name: Shared Packages And CLI
+  cli-test:
+    name: Test (${{ matrix.shard.name }})
     needs: changes
     if: needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: packages-cli
+            projects: core,application,workflow-graph,cli
+            run_static_checks: true
+            run_extra_tests: true
+          - name: runtime
+            projects: runtime
+            run_static_checks: false
+            run_extra_tests: false
+          - name: repository
+            projects: repository
+            run_static_checks: false
+            run_extra_tests: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies & tools
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
+          fi
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+          pnpm rebuild esbuild --pending --reporter=append-only
+
+      - name: Build & static checks
+        run: |
+          pnpm build
+          if [ "${{ matrix.shard.run_static_checks }}" = "true" ]; then
+            pnpm -r --filter "!afk-control-electron" typecheck
+            pnpm exec tsc -p tsconfig.tests.json
+            pnpm architecture:check --check-packages
+            python3 tests/qualification/w10/mounted-workspace.py apps/cli
+          fi
+
+      - name: Test & collect coverage (${{ matrix.shard.name }})
+        id: tests
+        run: |
+          if [ "${{ matrix.shard.run_extra_tests }}" = "true" ]; then
+            node --test scripts/learning-benefit-report.test.mjs scripts/coverage-report.test.mjs scripts/check-skill-commands.test.mjs
+            pnpm --filter @afk/delivery --filter @afk/learning test
+          fi
+          node scripts/coverage-report.mjs --run --no-report --projects "${{ matrix.shard.projects }}"
+        env:
+          COVERAGE_REPORTERS: text-summary,json
+          COVERAGE_MAX_WORKERS: '2'
+
+      - name: Upload shard coverage
+        if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard.name }}
+          path: coverage/coverage-final.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  cli:
+    name: Shared Packages And CLI
+    needs: [changes, cli-test]
+    if: always() && needs.changes.outputs.shared == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       COVERAGE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
       COVERAGE_CHANGED_LINES: ${{ vars.COVERAGE_CHANGED_LINES }}
@@ -290,18 +370,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Setup knowledge verification Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Prepare knowledge verification search dependency
-        run: |
-          if ! command -v rg >/dev/null 2>&1; then
-            cargo install --locked ripgrep --version 14.1.1
-          fi
-          rg --version
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -318,47 +386,34 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
 
-      - name: Cache node-gyp headers
-        uses: actions/cache@v4
+      - name: Download shard coverage
+        uses: actions/download-artifact@v4
         with:
-          path: ~/.cache/node-gyp
-          key: node-gyp-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            node-gyp-${{ runner.os }}-node22-
+          pattern: coverage-shard-*
+          path: .coverage-shards
 
-      - name: Build native dependencies
-        run: pnpm rebuild esbuild --pending --reporter=append-only
-
-      - name: Architecture check
-        run: pnpm architecture:check --check-packages
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Build
-        run: pnpm build
-
-      - name: Verify mounted workspace recovery and Git readback
-        run: python3 tests/qualification/w10/mounted-workspace.py apps/cli
-
-      - name: Test
-        id: tests
-        run: |
-          node --test scripts/learning-benefit-report.test.mjs scripts/coverage-report.test.mjs scripts/check-skill-commands.test.mjs
-          pnpm --filter @afk/delivery --filter @afk/learning test
-          node scripts/coverage-report.mjs --run
+      - name: Merge coverage & enforce baseline
+        id: coverage
+        run: node scripts/coverage-report.mjs --merge .coverage-shards
         env:
           COVERAGE_BASELINE: scripts/coverage-baseline.json
-          COVERAGE_MAX_WORKERS: '2'
+          COVERAGE_TEST_STATUS: ${{ needs.cli-test.result == 'success' && 'passed' || 'failed' }}
+          COVERAGE_TEST_SELECTION: all sharded package and repository tests (packages-cli, runtime, repository)
 
       - name: Upload source coverage reports
-        if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
+        if: always() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: source-coverage
           path: coverage/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Require all test shards to pass
+        if: needs.cli-test.result != 'success'
+        run: |
+          echo "One or more cli-test shards failed (result: ${{ needs.cli-test.result }})."
+          exit 1
 
 
   cli-pty-e2e:

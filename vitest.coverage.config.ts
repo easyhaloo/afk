@@ -19,6 +19,9 @@ const alias = packages.flatMap(name => {
 const coverageMaxWorkers = process.env.COVERAGE_MAX_WORKERS
   ? Number(process.env.COVERAGE_MAX_WORKERS)
   : undefined;
+const coverageReporters = process.env.COVERAGE_REPORTERS
+  ? process.env.COVERAGE_REPORTERS.split(',').map(name => name.trim()).filter(Boolean)
+  : ['text-summary', 'json', 'json-summary', 'lcovonly', 'html'];
 
 export default defineConfig({
   esbuild: { target: 'node22' },
@@ -44,7 +47,7 @@ export default defineConfig({
       clean: true,
       reportOnFailure: true,
       processingConcurrency: 4,
-      reporter: ['text-summary', 'json-summary', 'lcovonly', 'html'],
+      reporter: coverageReporters,
     },
   },
 });

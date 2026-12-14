@@ -170,14 +170,14 @@ describe('loop option parsing', () => {
     expect(loop.commands.map(c => c.name()).sort()).toEqual(['start', 'status', 'stop']);
 
     const start = loop.commands.find(c => c.name() === 'start')!;
-    start.parse(['node', 'start', '--backlog-id', '42', '--work-item-id', 'github:org/repo#42']);
+    start.parseOptions(['--backlog-id', '42', '--work-item-id', 'github:org/repo#42']);
     expect(start.opts()).toMatchObject({
       backlogId: ['42'],
       workItemId: 'github:org/repo#42',
     });
 
     const stop = loop.commands.find(c => c.name() === 'stop')!;
-    stop.parse(['node', 'stop', '-t', '10', '--run-tag', 'item-42']);
+    stop.parseOptions(['-t', '10', '--run-tag', 'item-42']);
     expect(stop.opts()).toMatchObject({
       timeout: 10,
       runTag: 'item-42',

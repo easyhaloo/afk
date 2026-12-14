@@ -493,7 +493,7 @@ export class LocalAgentExecution implements AgentExecution {
 
       const usage = await this.readUsage();
       if (usage && usage.totalTokens >= contextHighTokens) {
-        const request = 'AFK Token 阈值已达到。请立即停止新增工作并保存进度。已完成则提交原定完成信号，否则运行 afk signal handoff-ready --summary "已完成事项、未完成事项、下一步"（替换为实际进度）。';
+        const request = 'AFK Token 阈值已达到。请立即停止新增工作并保存进度。已完成则提交原定完成信号，否则运行 afk dev signal handoff-ready --summary "已完成事项、未完成事项、下一步"（替换为实际进度）。';
         let signal: Awaited<ReturnType<TmuxClient['waitForAnySignal']>> = null;
         try {
           await this.tmux.sendPrompt(this.worktreePath, this.sessionName, 'main', request, 'handoff_ready', this.metadata.provider);

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkSkillCommands,
   extractAfkCommandInvocations,
+  extractCommandTree,
   extractRegisteredCommands,
   validateCommandInvocations,
 } from './check-skill-commands.mjs';
@@ -15,14 +16,22 @@ import {
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const scriptPath = fileURLToPath(new URL('./check-skill-commands.mjs', import.meta.url));
 
-test('extractRegisteredCommands parses top-level commands and aliases from command-registry.ts', () => {
+test('extractRegisteredCommands parses the 7 CLI v2 top-level commands and __complete from command-registry.ts', () => {
   const registrySource = readFileSync(join(repoRoot, 'apps/cli/src/command-registry.ts'), 'utf8');
   const commands = extractRegisteredCommands(registrySource);
 
-  for (const expected of ['run', 'loop', 'schedule', 'backlog', 'execute', 'reconcile', 'observe', 'log', 'completion', '__complete', 'update']) {
-    assert.ok(commands.has(expected), `expected '${expected}' in registered commands`);
+  assert.deepEqual(
+    [...commands].sort(),
+    ['__complete', 'backlog', 'dev', 'learn', 'observe', 'prd', 'run', 'system'],
+  );
+
+  for (const removed of [
+    'board', 'loop', 'schedule', 'execute', 'reconcile', 'qa', 'env',
+    'log', 'retro', 'experience', 'doctor', 'plugin', 'host', 'kanban',
+    'update', 'completion', 'signal', 'tmux', 'isolate', 'debug', 'graph',
+  ]) {
+    assert.equal(commands.has(removed), false, `expected removed command '${removed}' to be absent`);
   }
-  assert.equal(commands.has('board'), false);
 
   const synthetic = extractRegisteredCommands(`
     export const COMMANDS = [
@@ -33,6 +42,95 @@ test('extractRegisteredCommands parses top-level commands and aliases from comma
   assert.deepEqual([...synthetic].sort(), ['alias-a', 'alpha', 'beta']);
 
   assert.throws(() => extractRegisteredCommands('export const OTHER = [];'), /COMMANDS/);
+});
+
+test('extractCommandTree resolves nested v2 subcommands and validates valid vs removed invocations', () => {
+  const tree = extractCommandTree(repoRoot);
+  assert.deepEqual(
+    [...tree.keys()].sort(),
+    ['__complete', 'backlog', 'dev', 'learn', 'observe', 'prd', 'run', 'system'],
+  );
+
+  const subNames = (...path) => {
+    let node = tree.get(path[0]);
+    for (const seg of path.slice(1)) node = node?.subcommands.get(seg);
+    return [...(node?.subcommands.keys() ?? [])].sort();
+  };
+
+  assert.deepEqual(subNames('prd'), ['authorize', 'check', 'close', 'converge', 'env', 'init', 'run', 'status', 'verify']);
+  assert.deepEqual(subNames('prd', 'env'), ['lease', 'release', 'status']);
+  assert.deepEqual(subNames('run'), ['item', 'loop', 'qa', 'reconcile', 'schedule']);
+  assert.deepEqual(subNames('run', 'loop'), ['start', 'status', 'stop']);
+  assert.deepEqual(subNames('backlog'), ['children', 'create', 'list', 'retry', 'set', 'show', 'sync', 'triage']);
+  assert.deepEqual(subNames('backlog', 'sync'), ['adopt', 'associate', 'init', 'manifest', 'merge', 'reconcile']);
+  assert.deepEqual(subNames('observe'), ['execution', 'executions', 'explain', 'replay', 'runs', 'timeline', 'verify']);
+  assert.deepEqual(subNames('learn'), ['experience', 'retro']);
+  assert.deepEqual(subNames('learn', 'retro'), ['run', 'show']);
+  assert.deepEqual(subNames('learn', 'experience', 'worker'), ['once', 'watch']);
+  assert.deepEqual(subNames('learn', 'experience', 'knowledge'), ['prepare', 'publish', 'reconcile']);
+  assert.deepEqual(subNames('system'), ['completion', 'doctor', 'host', 'kanban', 'plugin', 'update']);
+  assert.deepEqual(subNames('system', 'plugin', 'auth'), ['login', 'logout', 'status']);
+  assert.deepEqual(subNames('dev'), ['debug', 'graph', 'isolate', 'signal', 'tmux']);
+  assert.deepEqual(subNames('dev', 'debug'), ['hypothesize', 'investigate', 'propose', 'reproduce', 'reset', 'status', 'verify']);
+
+  const markdown = [
+    'Valid v2 commands:',
+    '- `afk prd check --id <prd>`',
+    '- `afk prd env status --env staging`',
+    '- `afk run --backlog-id <id>`',
+    '- `afk run item --work-item-id <id>`',
+    '- `afk run schedule --parent <prd>`',
+    '- `afk run loop --daemon`',
+    '- `afk run loop start --poll-interval 5`',
+    '- `afk run qa --backlog-id <id>`',
+    '- `afk run reconcile --work-item-id <id> --execution-id <eid>`',
+    '- `afk backlog list --global`',
+    '- `afk backlog set --id <prd> --role prd --description-file PRD.md`',
+    '- `afk backlog sync manifest plan.yaml --dry-run`',
+    '- `afk backlog retry --id <id> --interrupt --reason manual`',
+    '- `afk observe run-123`',
+    '- `afk observe timeline run-123`',
+    '- `afk learn retro run --run-id r1 --workspace .`',
+    '- `afk learn experience worker once --scope github:org/repo --request <key>`',
+    '- `afk system doctor --all`',
+    '- `afk system plugin auth login google --client client.json`',
+    '- `afk dev debug`',
+    '- `afk dev debug reproduce "npm test"`',
+    '',
+    'Invalid v1 or unknown commands:',
+    '- `afk schedule --parent <prd>`',
+    '- `afk debug`',
+    '- `afk backlog apply-manifest plan.yaml`',
+    '- `afk backlog revise --id <prd>`',
+    '- `afk backlog role --id <prd> --kind prd`',
+    '- `afk backlog inventory`',
+    '- `afk backlog sync unknown-sync`',
+    '- `afk prd env unknown-env`',
+    '- `afk run loop unknown-loop`',
+    '- `afk dev debug unknown-debug`',
+    '- `afk learn experience worker unknown-worker`',
+  ].join('\n');
+
+  const invocations = extractAfkCommandInvocations(markdown, 'skills/test/SKILL.md');
+  const violations = validateCommandInvocations(invocations, tree);
+
+  assert.deepEqual(
+    violations.map(item => item.command),
+    [
+      'schedule',
+      'debug',
+      'backlog apply-manifest',
+      'backlog revise',
+      'backlog role',
+      'backlog inventory',
+      'backlog sync unknown-sync',
+      'prd env unknown-env',
+      'run loop unknown-loop',
+      'dev debug unknown-debug',
+      'learn experience worker unknown-worker',
+    ],
+  );
+  assert.match(violations[2].message, /Unknown subcommand 'afk backlog apply-manifest'/);
 });
 
 test('extractAfkCommandInvocations and validateCommandInvocations catch unknown commands in inline code and fenced blocks', () => {
@@ -47,7 +145,7 @@ test('extractAfkCommandInvocations and validateCommandInvocations catch unknown 
     '```bash',
     '# afk commented-out should be ignored',
     '$ afk missing-in-bash --json',
-    'pnpm exec afk another-unknown && afk reconcile',
+    'pnpm exec afk another-unknown && afk prd check --id github:org/repo#1',
     '```',
     '',
     '~~~',
@@ -63,12 +161,12 @@ test('extractAfkCommandInvocations and validateCommandInvocations catch unknown 
       { line: 6, command: 'run', source: 'inline' },
       { line: 10, command: 'missing-in-bash', source: 'fenced' },
       { line: 11, command: 'another-unknown', source: 'fenced' },
-      { line: 11, command: 'reconcile', source: 'fenced' },
+      { line: 11, command: 'prd', source: 'fenced' },
       { line: 15, command: 'subshell-unknown', source: 'fenced' },
     ],
   );
 
-  const registered = new Set(['run', 'reconcile']);
+  const registered = new Set(['run', 'prd']);
   const violations = validateCommandInvocations(invocations, registered);
   assert.deepEqual(
     violations.map(item => ({ filePath: item.filePath, line: item.line, command: item.command })),
@@ -107,34 +205,34 @@ test('ignores placeholders, top-level flags, hyphenated words, paths, and non-co
   assert.deepEqual(validateCommandInvocations(invocations, new Set(['backlog'])), []);
 });
 
-test('catches invalid legacy command combinations such as afk loop --max-concurrent while allowing afk schedule --max-concurrent', () => {
+test('catches invalid command combinations such as afk run loop --max-concurrent while allowing afk run schedule --max-concurrent', () => {
   const markdown = [
-    'Inline invalid: `afk loop --max-concurrent`.',
-    'Inline equals: `afk loop --max-concurrent=4`.',
-    'Inline subcommand: `afk loop start --poll-interval 5 --max-concurrent 2`.',
-    'Inline removed agent flag: `afk loop --agent codex`.',
-    'Valid negative guidance: Do not pass `--max-concurrent` to `afk loop` (separate tokens).',
-    'Valid loop usage: `afk loop --daemon` and `afk loop status`.',
-    'Valid schedule usage: `afk schedule --parent github:org/repo#1 --max-concurrent 4`.',
+    'Inline invalid: `afk run loop --max-concurrent`.',
+    'Inline equals: `afk run loop --max-concurrent=4`.',
+    'Inline subcommand: `afk run loop start --poll-interval 5 --max-concurrent 2`.',
+    'Inline removed agent flag: `afk run loop --agent codex`.',
+    'Valid negative guidance: Do not pass `--max-concurrent` to `afk run loop` (separate tokens).',
+    'Valid loop usage: `afk run loop --daemon` and `afk run loop status`.',
+    'Valid schedule usage: `afk run schedule --parent github:org/repo#1 --max-concurrent 4`.',
     '',
     '```bash',
-    'afk loop \\',
+    'afk run loop \\',
     '  --poll-interval 5 \\',
     '  --max-concurrent 2',
     '```',
   ].join('\n');
 
-  const invocations = extractAfkCommandInvocations(markdown, 'skills/afk-scheduler/SKILL.md');
-  const violations = validateCommandInvocations(invocations, new Set(['loop', 'schedule']));
+  const invocations = extractAfkCommandInvocations(markdown, 'skills/afk-implement/SKILL.md');
+  const violations = validateCommandInvocations(invocations, new Set(['run']));
 
   assert.deepEqual(
     violations.map(item => ({ line: item.line, command: item.command })),
     [
-      { line: 1, command: 'loop' },
-      { line: 2, command: 'loop' },
-      { line: 3, command: 'loop' },
-      { line: 4, command: 'loop' },
-      { line: 10, command: 'loop' },
+      { line: 1, command: 'run loop' },
+      { line: 2, command: 'run loop' },
+      { line: 3, command: 'run loop' },
+      { line: 4, command: 'run loop' },
+      { line: 10, command: 'run loop' },
     ],
   );
   assert.match(violations[0].message, /--max-concurrent/);
@@ -151,20 +249,27 @@ test('CLI reports violations with file path and line number, exits 1 on failure,
 
   writeFileSync(
     join(dir, 'apps/cli/src/command-registry.ts'),
-    "export const COMMANDS = [{ names: ['run', 'loop', 'schedule'] }];\n",
+    "export const COMMANDS = [{ names: ['prd', 'run', 'backlog'] }];\n",
   );
   writeFileSync(join(dir, 'docs/guides/skills.md'), 'Use `afk run --backlog-id 1`.\n');
-  writeFileSync(join(dir, 'docs/guides/skills.zh.md'), '使用 `afk schedule --parent org/repo#1 --max-concurrent 2`。\n');
-  writeFileSync(join(dir, 'skills/sample/SKILL.md'), 'Valid `afk loop --daemon`.\n');
+  writeFileSync(join(dir, 'docs/guides/skills.zh.md'), '使用 `afk run schedule --parent org/repo#1 --max-concurrent 2`。\n');
+  writeFileSync(join(dir, 'skills/sample/SKILL.md'), 'Valid `afk run loop --daemon`.\n');
 
   const okOut = execFileSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
   assert.match(okOut, /checked 3 files \(3 invocations\), 0 invalid/);
 
-  writeFileSync(join(dir, 'skills/sample/SKILL.md'), 'Line 1\nBroken `afk loop --max-concurrent 2`\n');
+  writeFileSync(join(dir, 'skills/sample/SKILL.md'), 'Line 1\nBroken `afk run loop --max-concurrent 2`\n');
   const failRun = spawnSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
   assert.equal(failRun.status, 1);
   assert.match(failRun.stderr, /skills\/sample\/SKILL\.md:2/);
   assert.match(failRun.stderr, /--max-concurrent/);
+
+  mkdirSync(join(dir, 'skills/sample/references'), { recursive: true });
+  writeFileSync(join(dir, 'skills/sample/SKILL.md'), 'Valid `afk run loop --daemon`.\n');
+  writeFileSync(join(dir, 'skills/sample/references/ref.md'), 'Broken `afk unknown-ref`\n');
+  const refFail = spawnSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
+  assert.equal(refFail.status, 1);
+  assert.match(refFail.stderr, /skills\/sample\/references\/ref\.md:1/);
 
   rmSync(join(dir, 'skills/sample/SKILL.md'));
   assert.throws(() => checkSkillCommands(dir), /Found 0 skills\/\*\/SKILL\.md/);

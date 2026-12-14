@@ -126,7 +126,7 @@ export async function withRepositoryTemplate<Result>(entry: string, repair: bool
     cli: (...commands: string[]) => Promise<{ stdout: string }> }) => Promise<Result>) {
   const { installFailingHook } = await import('./workflow-hook-receipt.fixture.js');
   return withRepositoryFixture(repair, failureMode !== undefined, async ({ root, host, workItemId, env, requests }) => {
-    const args = repair ? ['qa', '--mode', 'batch'] : ['run', '--template', 'issue-implementation', '--execution-mode', 'batch', '--hard-timeout', '10000'];
+    const args = repair ? ['run', 'qa', '--mode', 'batch'] : ['run', '--template', 'issue-implementation', '--execution-mode', 'batch', '--hard-timeout', '10000'];
     if (repair) {
       const manifest = join(root, 'execution-manifest.json');
       const tracker = { platform: 'gitlab', projectKey: `${host}/acme/api`, providerProjectId: '7', providerHost: host };

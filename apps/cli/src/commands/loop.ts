@@ -55,7 +55,15 @@ export function resolveManagedLoopExecution(
 }
 
 export function registerLoopCommands(program: Command, composition: CommandRegistrationContext = {}): void {
-  const loop = program.command('loop').description('Continuous manifest-bound work item execution').usage('[command] [options]');
+  for (let node: Command | null = program; node; node = node.parent) {
+    node.enablePositionalOptions();
+  }
+  const loop = program
+    .command('loop')
+    .description('Continuous manifest-bound work item execution')
+    .usage('[command] [options]')
+    .allowExcessArguments(false)
+    .passThroughOptions();
   addLoopStartOptions(loop);
   loop.action(async (options: LoopStartOptions) => {
     try { await startLoop(options, composition); } catch (error) { handleCommandError(error); }
@@ -177,7 +185,7 @@ function printStartup(pollIntervalMs: number, statusIntervalMs: number, shutdown
 async function startDaemon(runTag: string, explicitTag = false): Promise<void> {
   const existingPid = readPid(runTag);
   if (existingPid !== null && isProcessAlive(existingPid)) {
-    handleCommandError(new Error(`afk loop: already running (pid=${existingPid}, run=${runTag})`), 'use `afk loop stop` to stop it first');
+    handleCommandError(new Error(`afk loop: already running (pid=${existingPid}, run=${runTag})`), 'use `afk run loop stop` to stop it first');
     return;
   }
   // A loop started by an older CLI is still running under the legacy pid file,
@@ -186,7 +194,7 @@ async function startDaemon(runTag: string, explicitTag = false): Promise<void> {
   if (!explicitTag && isLegacyLoopAlive()) {
     handleCommandError(
       new Error(`afk loop: already running (pid=${readPidFileAt(LEGACY_LOOP_PID_FILE)}, legacy layout)`),
-      'pass --run-tag <tag> to run a second loop, or `afk loop stop` to stop the running one',
+      'pass --run-tag <tag> to run a second loop, or `afk run loop stop` to stop the running one',
     );
     return;
   }

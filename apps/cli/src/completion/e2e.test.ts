@@ -8,12 +8,12 @@ const run = (args: string) =>
   });
 
 describe('completion end-to-end via dispatcher', () => {
-  it('afk completion zsh prints the zsh script', () => {
-    expect(run('completion zsh')).toContain('#compdef afk');
+  it('afk system completion zsh prints the zsh script', () => {
+    expect(run('system completion zsh')).toContain('#compdef afk');
   });
 
-  it('afk completion bash prints the bash script', () => {
-    expect(run('completion bash')).toContain('complete -F _afk afk');
+  it('afk system completion bash prints the bash script', () => {
+    expect(run('system completion bash')).toContain('complete -F _afk afk');
   });
 
   it('afk __complete returns empty (no candidates yet)', () => {

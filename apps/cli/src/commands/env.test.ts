@@ -27,19 +27,20 @@ vi.mock('../output.js', () => ({
 }));
 
 import { registerEnvCommands } from './env.js';
+import { registerPrdCommands } from './prd.js';
 import { COMMANDS } from '../command-registry.js';
 
 async function invoke(argv: string[]): Promise<void> {
   const program = new Command().name('afk').exitOverride();
-  registerEnvCommands(program);
-  await program.parseAsync(['node', 'afk', 'env', ...argv]);
+  registerPrdCommands(program);
+  await program.parseAsync(['node', 'afk', 'prd', 'env', ...argv]);
 }
 
 async function invokeSilently(argv: string[]): Promise<void> {
   const program = new Command().name('afk').exitOverride();
-  registerEnvCommands(program);
+  registerPrdCommands(program);
   program.configureOutput({ writeErr: () => {} });
-  await program.parseAsync(['node', 'afk', 'env', ...argv]);
+  await program.parseAsync(['node', 'afk', 'prd', 'env', ...argv]);
 }
 
 describe('env CLI', () => {
@@ -50,10 +51,20 @@ describe('env CLI', () => {
     process.exitCode = 0;
   });
 
-  it('is registered in the canonical CLI command registry', async () => {
-    const entry = COMMANDS.find(candidate => candidate.names.includes('env'));
-    expect(entry).toBeDefined();
-    expect(await entry?.loader()).toBe(registerEnvCommands);
+  it('is mounted under prd in the v2 command registry rather than top-level', async () => {
+    expect(COMMANDS.find(candidate => candidate.names.includes('env'))).toBeUndefined();
+    const prdEntry = COMMANDS.find(candidate => candidate.names.includes('prd'));
+    expect(prdEntry).toBeDefined();
+    expect(await prdEntry?.loader()).toBe(registerPrdCommands);
+
+    const program = new Command().name('afk').exitOverride();
+    registerPrdCommands(program);
+    const prd = program.commands.find(command => command.name() === 'prd');
+    expect(prd?.commands.map(command => command.name())).toContain('env');
+
+    const standalone = new Command().name('afk').exitOverride();
+    registerEnvCommands(standalone);
+    expect(standalone.commands.map(command => command.name())).toContain('env');
   });
 
   describe('lease subcommand', () => {

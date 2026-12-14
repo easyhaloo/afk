@@ -36,6 +36,7 @@ AFK skills are organized below by user goal. These are **documentation categorie
 
 | Skill | Trigger | Description |
 |---|---|---|
+| [afk-cli](./afk-cli/) | `/afk-cli` | Operate AFK CLI v2 for issues, PRDs, backlog, observation, and diagnostics |
 | [afk-hand-off](./afk-hand-off/) | `/afk-hand-off` | Capture progress, decisions, blockers, and next steps |
 | [session-time-analysis](./session-time-analysis/) | `/session-time-analysis` | Analyze session time distribution and bottlenecks |
 

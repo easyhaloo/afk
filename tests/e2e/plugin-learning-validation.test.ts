@@ -43,7 +43,7 @@ async function setup(kind: 'fact' | 'tool' | 'process' = 'fact') {
   const configure = async (id: string, config: unknown, builtin = true) => {
     const file = join(fixture.root, `plugin-config-${sequence++}.json`);
     await fs.writeFile(file, JSON.stringify(config), { mode: 0o600 });
-    const result = await command('plugin', 'configure', id, ...(builtin ? ['--builtin'] : []), '--file', file);
+    const result = await command('system', 'plugin', 'configure', id, ...(builtin ? ['--builtin'] : []), '--file', file);
     expect(result, `plugin configure ${id}`).toMatchObject({ code: 0 });
   };
   const scope = fixture.policy.scope;
@@ -136,13 +136,13 @@ async function setup(kind: 'fact' | 'tool' | 'process' = 'fact') {
       });
     } });
   `);
-  expect(await command('plugin', 'install', extension)).toMatchObject({ code: 0 });
+  expect(await command('system', 'plugin', 'install', extension)).toMatchObject({ code: 0 });
   expect(await fs.readFile(join(home, '.afk', 'plugins', manifest.id, 'install.json'), 'utf8')).toContain(manifest.id);
   await configure(manifest.id, { authorityFile, callsFile }, false);
   const learningConfig = { enabled: true, dailyCalls: 0, validation: { configurationFile },
     ...(kind === 'process' ? { knowledge: { wikiScript, grants: [fixture.authorizationFile] } } : {}) };
   await configure('learning.distiller', learningConfig);
-  const validate = (options: { scope?: string; expectedVersion?: number } = {}) => command('experience', 'validate', candidate.id,
+  const validate = (options: { scope?: string; expectedVersion?: number } = {}) => command('learn', 'experience', 'validate', candidate.id,
     '--scope', options.scope ?? scope, '--expected-version', String(options.expectedVersion ?? 1), '--checker', identity.checkerId, '--json');
   const calls = async () => (await fs.readFile(callsFile, 'utf8')).split('\n').filter(Boolean)
     .map(line => JSON.parse(line) as { operation: string; pid: number });
@@ -187,9 +187,9 @@ describe('built CLI installed learning validation checker', () => {
     const validated = await fixture.validate();
     expect(validated.code).toBe(0);
     expect(JSON.parse(validated.stdout)).toMatchObject({ status: 'validated', candidateId: fixture.candidate.id, validatedVersion: 2 });
-    const prepared = await invoke('experience', 'knowledge', 'prepare', fixture.candidate.id, '--scope', scope, '--expected-version', '2');
+    const prepared = await invoke('learn', 'experience', 'knowledge', 'prepare', fixture.candidate.id, '--scope', scope, '--expected-version', '2');
     expect(prepared).toMatchObject({ phase: 'prepared', candidateId: fixture.candidate.id });
-    expect(await invoke('experience', 'knowledge', 'publish', prepared.key, '--scope', scope))
+    expect(await invoke('learn', 'experience', 'knowledge', 'publish', prepared.key, '--scope', scope))
       .toMatchObject({ publication: { phase: 'committed', key: prepared.key } });
     const target = join(fixture.vault, '知识/Approval.md');
     const content = await fs.readFile(target, 'utf8');
@@ -197,14 +197,14 @@ describe('built CLI installed learning validation checker', () => {
     const input = join(fixture.root, 'process-context.json');
     const recall = async (version: string) => {
       await fs.writeFile(input, JSON.stringify({ scope, prompt: 'Approval', applicability: { version } }));
-      return invoke('plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather', '--input', input);
+      return invoke('system', 'plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather', '--input', input);
     };
     expect(await recall('fixture-v1')).toEqual([{ origin: `knowledge:${prepared.key}; target:wiki:approval`, content }]);
     expect(await recall('fixture-v2')).toEqual([]);
     await fs.writeFile(fixture.authorityFile, JSON.stringify({ ...fixture.authority, completion: 'denied' }));
     expect(await recall('fixture-v1')).toEqual([]);
     expect(await fs.readFile(target, 'utf8')).toBe(content);
-    expect(await invoke('experience', 'knowledge', 'reconcile', '--scope', scope)).toMatchObject({ blocked: [], results: [
+    expect(await invoke('learn', 'experience', 'knowledge', 'reconcile', '--scope', scope)).toMatchObject({ blocked: [], results: [
       { publication: { key: prepared.key }, withdrawal: { key: prepared.key, status: 'withdrawn' } },
     ] });
     expect(await fs.readFile(target, 'utf8')).toContain('knowledge_status: revoked');
@@ -231,24 +231,24 @@ describe('built CLI installed learning validation checker', () => {
     const configuration = join(current.root, 'learning-plugin-config.json');
     await fs.writeFile(configuration, JSON.stringify({ enabled: true, dailyCalls: 0,
       validation: { configurationFile: current.configurationFile }, knowledge: { wikiScript, grants: [current.authorizationFile] } }), { mode: 0o600 });
-    await command('plugin', 'configure', 'learning.distiller', '--builtin', '--file', configuration);
-    const prepared = JSON.parse((await command('experience', 'knowledge', 'prepare', current.candidate.id,
+    await command('system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', configuration);
+    const prepared = JSON.parse((await command('learn', 'experience', 'knowledge', 'prepare', current.candidate.id,
       '--scope', current.scope, '--expected-version', String(current.candidate.version), '--json')).stdout);
     expect(prepared).toMatchObject({ phase: 'prepared', candidateId: current.candidate.id });
-    const published = JSON.parse((await command('experience', 'knowledge', 'publish', prepared.key, '--scope', current.scope, '--json')).stdout);
+    const published = JSON.parse((await command('learn', 'experience', 'knowledge', 'publish', prepared.key, '--scope', current.scope, '--json')).stdout);
     expect(published).toMatchObject({ publication: { phase: 'committed', key: prepared.key } });
     const target = join(current.vault, 'Retry.md');
     expect(await fs.readFile(target, 'utf8')).toContain(current.revision);
     const input = join(current.root, 'recall.json');
     const recall = async (version: string) => {
       await fs.writeFile(input, JSON.stringify({ scope: current.scope, prompt: 'duplicate retry', applicability: { version } }));
-      return JSON.parse((await command('plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather', '--input', input, '--json')).stdout);
+      return JSON.parse((await command('system', 'plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather', '--input', input, '--json')).stdout);
     };
     expect(await recall('fixture-v1')).toHaveLength(1);
     expect(await recall('fixture-v2')).toEqual([]);
     await current.append('independent-qa', [{ kind: 'qa.failed', reason: 'Retry fix regressed' }]);
     expect(await recall('fixture-v1')).toEqual([]);
-    const reconcile = async () => JSON.parse((await command('experience', 'knowledge', 'reconcile', '--scope', current.scope, '--json')).stdout);
+    const reconcile = async () => JSON.parse((await command('learn', 'experience', 'knowledge', 'reconcile', '--scope', current.scope, '--json')).stdout);
     expect(await reconcile()).toMatchObject({ blocked: [], results: [{ withdrawal: { status: 'withdrawn' } }] });
     expect(await fs.readFile(target, 'utf8')).toContain('knowledge_status: revoked');
     expect(await reconcile()).toMatchObject({ blocked: [] });

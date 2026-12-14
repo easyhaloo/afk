@@ -2,39 +2,16 @@ import { Command } from 'commander';
 import { describe, expect, it, vi } from 'vitest';
 import { buildCommandArgv, COMMANDS, dispatchCommand, INTERNAL_PROTOCOL_COMMANDS } from './command-registry.js';
 
-describe('CLI command registry and dispatcher', () => {
-  it('exposes the canonical public command registry without duplicate routes', () => {
+describe('CLI v2 command registry and dispatcher', () => {
+  it('exposes exactly the 7 canonical top-level commands without aliases or legacy routes', () => {
     const names = COMMANDS.flatMap(entry => entry.names);
-    expect(names).toEqual(expect.arrayContaining([
-      'signal',
-      'tmux',
-      'kanban',
-      'debug',
-      'isolate',
-      'backlog',
-      'run',
-      'execute',
-      'qa',
-      'loop',
-      'schedule',
-      'doctor',
-      'observe',
-      'log',
-      'retro',
-      'graph',
-      'completion',
-      'host',
-      'plugin',
-      'experience',
-      'update',
-      'reconcile',
-    ]));
+    expect(names).toEqual(['prd', 'run', 'backlog', 'observe', 'learn', 'system', 'dev']);
     expect(new Set(names).size).toBe(names.length);
     expect(names).not.toContain('__complete');
     expect([...INTERNAL_PROTOCOL_COMMANDS.keys()]).toEqual(['__complete']);
   });
 
-  it.each(['backlog', 'run', 'execute', 'loop', 'schedule', 'doctor', 'qa', 'observe', 'log', 'retro', 'graph', 'completion', 'host', 'plugin', 'experience'])('loads the public %s command advertised by the registry', async name => {
+  it.each(['prd', 'run', 'backlog', 'observe', 'learn', 'system', 'dev'])('loads the public %s command advertised by the registry', async name => {
     const entry = COMMANDS.find(candidate => candidate.names.includes(name));
     expect(entry).toBeDefined();
 
@@ -45,44 +22,53 @@ describe('CLI command registry and dispatcher', () => {
     expect(program.commands.map(command => command.name())).toContain(name);
   });
 
-  it('registers backlog create and nested tag commands exactly once', async () => {
-    const backlogEntry = COMMANDS.find(entry => entry.names.includes('backlog'))!;
-    const registerBacklog = await backlogEntry.loader();
-    const program = new Command().name('afk').exitOverride();
-    registerBacklog(program);
+  it('registers the expected v2 subtrees under each top-level command', async () => {
+    const program = new Command().name('afk').enablePositionalOptions().exitOverride();
+    for (const entry of COMMANDS) {
+      (await entry.loader())(program);
+    }
 
-    const backlog = program.commands.find(command => command.name() === 'backlog');
-    const create = backlog?.commands.filter(command => command.name() === 'create');
-    const inventory = backlog?.commands.filter(command => command.name() === 'inventory');
-    const adopt = backlog?.commands.filter(command => command.name() === 'adopt');
-    const tag = backlog?.commands.find(command => command.name() === 'tag');
+    const subNames = (name: string) =>
+      program.commands.find(command => command.name() === name)?.commands.map(command => command.name()) ?? [];
 
-    expect(create).toHaveLength(1);
-    expect(inventory).toHaveLength(1);
-    expect(adopt).toHaveLength(1);
-    expect(adopt?.[0]?.options.filter(option => option.mandatory).map(option => option.long)).toEqual([
-      '--id', '--project', '--platform',
+    expect(subNames('prd').sort()).toEqual([
+      'authorize', 'check', 'close', 'converge', 'env', 'init', 'run', 'status', 'verify',
     ]);
-    expect(adopt?.[0]?.options.find(option => option.long === '--platform')?.argChoices).toEqual(['github', 'gitlab', 'geelib']);
-    expect(adopt?.[0]?.options.some(option => option.long === '--json')).toBe(true);
-    expect(inventory?.[0]?.options.map(option => option.long)).toEqual(expect.arrayContaining([
-      '--platform', '--state', '--mode', '--tag', '--project', '--json',
-    ]));
-    expect(create?.[0]?.options.map(option => option.long)).toEqual(expect.arrayContaining([
-      '--description-file', '--parent', '--base-backlog', '--depends-on', '--mode', '--tag', '--project', '--platform', '--json',
-    ]));
-    const tagNames = tag?.commands.map(command => command.name()) ?? [];
-    expect(tagNames).toEqual(expect.arrayContaining(['add', 'remove']));
-    expect(new Set(tagNames).size).toBe(tagNames.length);
+    expect(
+      program.commands.find(c => c.name() === 'prd')?.commands.find(c => c.name() === 'env')?.commands.map(c => c.name()).sort(),
+    ).toEqual(['lease', 'release', 'status']);
+
+    expect(subNames('run').sort()).toEqual(['item', 'loop', 'qa', 'reconcile', 'schedule']);
+    expect(
+      program.commands.find(c => c.name() === 'run')?.commands.find(c => c.name() === 'loop')?.commands.map(c => c.name()).sort(),
+    ).toEqual(['start', 'status', 'stop']);
+
+    expect(subNames('backlog').sort()).toEqual([
+      'children', 'create', 'list', 'retry', 'set', 'show', 'sync', 'triage',
+    ]);
+
+    expect(subNames('observe').sort()).toEqual([
+      'execution', 'executions', 'explain', 'replay', 'runs', 'timeline', 'verify',
+    ]);
+    expect(subNames('observe')).not.toContain('doctor');
+    expect(program.commands.map(c => c.name())).not.toContain('log');
+
+    expect(subNames('learn').sort()).toEqual(['experience', 'retro']);
+    expect(subNames('system').sort()).toEqual(['completion', 'doctor', 'host', 'kanban', 'plugin', 'update']);
+    expect(subNames('dev').sort()).toEqual(['debug', 'graph', 'isolate', 'signal', 'tmux']);
   });
 
-  it('characterizes the current run command contract', async () => {
+  it('characterizes the unified run command contract', async () => {
     const program = new Command().name('afk').exitOverride();
     const runEntry = COMMANDS.find(entry => entry.names.includes('run'))!;
     (await runEntry.loader())(program);
 
     const run = program.commands.find(command => command.name() === 'run');
-    expect(run?.options.find(option => option.long === '--backlog-id')).toMatchObject({ required: true });
+    expect(run?.options.find(option => option.long === '--backlog-id')).toMatchObject({ mandatory: false, required: true });
+    expect(run?.options.find(option => option.long === '--work-item-id')).toMatchObject({ mandatory: false, required: true });
+    expect(run?.options.map(option => option.long)).toEqual(expect.arrayContaining([
+      '--template', '--project', '--platform', '--json',
+    ]));
     expect(run?.options.some(option => option.long === '--iid')).toBe(false);
   });
 
@@ -90,8 +76,8 @@ describe('CLI command registry and dispatcher', () => {
     expect(buildCommandArgv('run', ['--backlog-id', '42'])).toEqual([
       'afk', 'run', '--backlog-id', '42',
     ]);
-    expect(buildCommandArgv('backlog', ['tag', 'add', '--id', '42'], 'tag')).toEqual([
-      'afk', 'tag', 'add', '--id', '42',
+    expect(buildCommandArgv('backlog', ['show', '42'], 'show')).toEqual([
+      'afk', 'show', '42',
     ]);
   });
 
@@ -123,15 +109,18 @@ describe('CLI command registry and dispatcher', () => {
     expect(captured.join('')).toContain('action-complete');
   });
 
-  it('fails unknown commands without loading the full command set', async () => {
-    await expect(dispatchCommand('not-a-command', [])).rejects.toThrow(
-      "Unknown command 'not-a-command'. Run 'afk --help' to see available commands.",
-    );
-  });
+  it.each(['not-a-command', 'log', 'execute', 'reconcile', 'qa', 'loop', 'schedule', 'doctor', 'env', 'plugin', 'host', 'retro', 'experience', 'signal', 'graph'])(
+    'fails unknown or removed top-level command %s without compatibility aliases',
+    async removed => {
+      await expect(dispatchCommand(removed, [])).rejects.toThrow(
+        `Unknown command '${removed}'. Run 'afk --help' to see available commands.`,
+      );
+    },
+  );
 
-  const core = ['backlog', 'run', 'reconcile', 'execute', 'qa'];
-  const advanced = ['host', 'plugin', 'experience', 'kanban', 'loop', 'schedule', 'prd', 'env', 'observe', 'log', 'update'];
-  const internal = ['signal', 'tmux', 'debug', 'isolate', 'doctor', 'retro', 'graph', 'completion'];
+  const core = ['prd', 'run', 'backlog', 'observe'];
+  const advanced = ['learn', 'system'];
+  const internal = ['dev'];
   it.each([
     { flag: '--help', args: [], expected: core },
     { flag: '-h', args: ['--advanced'], expected: [...core, ...advanced] },
@@ -166,15 +155,23 @@ describe('CLI command registry and dispatcher', () => {
   });
 
   it.each([
-    ['doctor', ['--help'], 'Usage: afk doctor'],
-    ['backlog', ['--help'], /Query commands:[\s\S]+show[\s\S]+Change commands:[\s\S]+create[\s\S]+Relationship commands:[\s\S]+relation[\s\S]+Rework commands:[\s\S]+retry/],
-    ['backlog', ['tag', 'add', '--help'], 'Add a business tag'],
-    ['backlog', ['tag', 'remove', '--help'], 'Remove a business tag'],
+    ['prd', ['env', 'status', '--help'], 'Inspect the current lease status'],
+    ['run', ['qa', '--help'], 'Verify one backlog item'],
+    ['run', ['loop', 'start', '--help'], 'Start the loop'],
+    ['run', ['schedule', '--help'], 'Schedule a PRD tree'],
+    ['run', ['item', '--help'], 'Implement, independently verify, and publish one managed work item'],
+    ['run', ['reconcile', '--help'], 'Verify a human-merged root PR'],
+    ['backlog', ['--help'], /Query commands:[\s\S]+show[\s\S]+Change commands:[\s\S]+create[\s\S]+Workflow & sync commands:[\s\S]+retry/],
     ['observe', ['timeline', '--help'], 'Show ordered audit events for a run'],
-    ['log', ['--help'], 'Show one observed run and its verified timeline'],
-    ['experience', ['verify', '--help'], 'Verify a scoped experience with correction evidence'],
-    ['experience', ['worker', 'once', '--help'], 'Process one exact learning request'],
-    ['experience', ['worker', 'watch', '--help'], 'Watch the saved learning queue until stopped'],
+    ['learn', ['retro', 'run', '--help'], 'Read a completed run and generate a retro report'],
+    ['learn', ['experience', 'verify', '--help'], 'Verify a scoped experience with correction evidence'],
+    ['learn', ['experience', 'worker', 'once', '--help'], 'Process one exact learning request'],
+    ['learn', ['experience', 'worker', 'watch', '--help'], 'Watch the saved learning queue until stopped'],
+    ['system', ['doctor', '--help'], 'Usage: afk system doctor'],
+    ['system', ['plugin', 'list', '--help'], 'List static plugin metadata'],
+    ['system', ['completion', '--help'], 'Print a shell completion script'],
+    ['dev', ['signal', 'read', '--help'], 'Read and display current signal'],
+    ['dev', ['graph', 'workflow', '--help'], 'Generate a deterministic workflow graph'],
   ] as const)('runs the nested parser for %s %j', async (command, args, expectedHelp) => {
     const captured: string[] = [];
     const originalWrite = process.stdout.write.bind(process.stdout);

@@ -1,29 +1,21 @@
 import { Command } from 'commander';
-import { registerSignalCommands } from '../commands/signal.js';
-import { registerTmuxCommands } from '../commands/tmux.js';
-import { registerKanbanCommands } from '../commands/kanban.js';
-import { registerDebugCommands } from '../commands/debug.js';
-import { registerIsolateCommands } from '../commands/isolate.js';
-import { registerQACommands } from '../commands/qa.js';
-import { registerLoopCommands } from '../commands/loop.js';
-import { registerBacklogCommands } from '../commands/backlog.js';
+import { registerPrdCommands } from '../commands/prd.js';
 import { registerRunCommands } from '../commands/run.js';
-import { registerGraphCommands } from '../commands/graph.js';
+import { registerBacklogCommands } from '../commands/backlog.js';
 import { registerObserveCommands } from '../commands/observe.js';
+import { registerLearnCommands } from '../commands/learn.js';
+import { registerSystemCommands } from '../commands/system.js';
+import { registerDevCommands } from '../commands/dev.js';
 
 export function buildCompletionTree(): Command {
   const program = new Command();
-  program.name('afk');
-  registerSignalCommands(program);
-  registerTmuxCommands(program);
-  registerKanbanCommands(program);
-  registerDebugCommands(program);
-  registerIsolateCommands(program);
-  registerQACommands(program);
-  registerLoopCommands(program);
-  registerBacklogCommands(program);
+  program.name('afk').enablePositionalOptions();
+  registerPrdCommands(program);
   registerRunCommands(program);
-  registerGraphCommands(program);
+  registerBacklogCommands(program);
   registerObserveCommands(program);
+  registerLearnCommands(program);
+  registerSystemCommands(program);
+  registerDevCommands(program);
   return program;
 }

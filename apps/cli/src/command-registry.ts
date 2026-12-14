@@ -9,7 +9,7 @@ export interface CommandRegistrationContext {
 export type RegisterFn = (p: Command, context?: CommandRegistrationContext) => void;
 
 export interface CommandEntry {
-  /** Public command names and aliases handled by this loader. */
+  /** Public command names handled by this loader. */
   names: string[];
   tier: 'core' | 'advanced' | 'internal';
   /** Dynamically imports the module that registers this command. */
@@ -17,33 +17,18 @@ export interface CommandEntry {
 }
 
 /**
- * Single source of truth for command names, aliases, and lazy registration.
+ * Single source of truth for CLI v2 top-level commands and lazy registration.
  * The dispatcher lives here so the registry and the only supported dispatch
  * path cannot drift apart.
  */
 export const COMMANDS: CommandEntry[] = [
-  { names: ['host'], tier: 'advanced', loader: () => import('./commands/host.js').then(m => m.registerHostCommands) },
-  { names: ['plugin'], tier: 'advanced', loader: () => import('./commands/plugin.js').then(m => m.registerPluginCommands) },
-  { names: ['experience'], tier: 'advanced', loader: () => import('./commands/experience.js').then(m => m.registerExperienceCommands) },
-  { names: ['signal'], tier: 'internal', loader: () => import('./commands/signal.js').then(m => m.registerSignalCommands) },
-  { names: ['tmux'], tier: 'internal', loader: () => import('./commands/tmux.js').then(m => m.registerTmuxCommands) },
-  { names: ['kanban'], tier: 'advanced', loader: () => import('./commands/kanban.js').then(m => m.registerKanbanCommands) },
-  { names: ['debug'], tier: 'internal', loader: () => import('./commands/debug.js').then(m => m.registerDebugCommands) },
-  { names: ['isolate'], tier: 'internal', loader: () => import('./commands/isolate.js').then(m => m.registerIsolateCommands) },
-  { names: ['backlog'], tier: 'core', loader: () => import('./commands/backlog.js').then(m => m.registerBacklogCommands) },
-  { names: ['prd'], tier: 'advanced', loader: () => import('./commands/prd.js').then(m => m.registerPrdCommands) },
-  { names: ['env'], tier: 'advanced', loader: () => import('./commands/env.js').then(m => m.registerEnvCommands) },
+  { names: ['prd'], tier: 'core', loader: () => import('./commands/prd.js').then(m => m.registerPrdCommands) },
   { names: ['run'], tier: 'core', loader: () => import('./commands/run.js').then(m => m.registerRunCommands) },
-  { names: ['execute', 'reconcile'], tier: 'core', loader: () => import('./commands/execute.js').then(m => m.registerExecuteCommands) },
-  { names: ['qa'], tier: 'core', loader: () => import('./commands/qa.js').then(m => m.registerQACommands) },
-  { names: ['loop'], tier: 'advanced', loader: () => import('./commands/loop.js').then(m => m.registerLoopCommands) },
-  { names: ['schedule'], tier: 'advanced', loader: () => import('./commands/schedule.js').then(m => m.registerScheduleCommands) },
-  { names: ['doctor'], tier: 'internal', loader: () => import('./commands/doctor.js').then(m => m.registerDoctorCommands) },
-  { names: ['observe', 'log'], tier: 'advanced', loader: () => import('./commands/observe.js').then(m => m.registerObserveCommands) },
-  { names: ['retro'], tier: 'internal', loader: () => import('./commands/retro.js').then(m => m.registerRetroCommands) },
-  { names: ['graph'], tier: 'internal', loader: () => import('./commands/graph.js').then(m => m.registerGraphCommands) },
-  { names: ['completion'], tier: 'internal', loader: () => import('./commands/completion.js').then(m => m.registerCompletionCommands) },
-  { names: ['update'], tier: 'advanced', loader: () => import('./commands/update.js').then(m => m.registerUpdateCommand) },
+  { names: ['backlog'], tier: 'core', loader: () => import('./commands/backlog.js').then(m => m.registerBacklogCommands) },
+  { names: ['observe'], tier: 'core', loader: () => import('./commands/observe.js').then(m => m.registerObserveCommands) },
+  { names: ['learn'], tier: 'advanced', loader: () => import('./commands/learn.js').then(m => m.registerLearnCommands) },
+  { names: ['system'], tier: 'advanced', loader: () => import('./commands/system.js').then(m => m.registerSystemCommands) },
+  { names: ['dev'], tier: 'internal', loader: () => import('./commands/dev.js').then(m => m.registerDevCommands) },
 ];
 
 export const INTERNAL_PROTOCOL_COMMANDS = new Map<string, CommandEntry['loader']>([
@@ -61,7 +46,7 @@ export function buildCommandArgv(command: string, args: string[], subcommand?: s
 export async function dispatchCommand(command: string, args: string[], context: CommandRegistrationContext = {}): Promise<void> {
   if (command === '--help' || command === '-h') {
     const program = new Command();
-    program.name('afk').version('0.1.0').exitOverride()
+    program.name('afk').version('0.1.0').enablePositionalOptions().exitOverride()
       .option('--advanced', 'Show core and advanced commands')
       .option('--all', 'Show all command tiers');
     program.parseOptions(args);
@@ -81,7 +66,7 @@ export async function dispatchCommand(command: string, args: string[], context: 
 
   const register = await loader();
   const program = new Command();
-  program.name('afk').version('0.1.0').exitOverride();
+  program.name('afk').version('0.1.0').enablePositionalOptions().exitOverride();
   register(program, { ...context, argv: ['node', 'afk', command, ...args] });
 
   const matched = program.commands.find(candidate => candidate.name() === command || candidate.aliases().includes(command));
@@ -90,7 +75,15 @@ export async function dispatchCommand(command: string, args: string[], context: 
     return;
   }
 
-  const subcommand = matched.commands.find(candidate => candidate.name() === args[0]);
-  const target = subcommand ?? matched;
-  await target.parseAsync(buildCommandArgv(command, args, subcommand?.name()));
+  let target = matched;
+  let remaining = args;
+  while (remaining.length > 0) {
+    const next = target.commands.find(
+      candidate => candidate.name() === remaining[0] || candidate.aliases().includes(remaining[0]),
+    );
+    if (!next) break;
+    target = next;
+    remaining = remaining.slice(1);
+  }
+  await target.parseAsync(buildCommandArgv(target.name(), remaining));
 }

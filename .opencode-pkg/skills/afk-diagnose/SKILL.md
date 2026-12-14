@@ -90,7 +90,7 @@ changed, how it was verified.
 
 ## Script Interface
 
-Use `afk debug` subcommands: reproduce, hypothesize, investigate,
+Use `afk dev debug` subcommands: reproduce, hypothesize, investigate,
 propose, verify, status, reset. State files: `.debug/state.json`,
 `.debug/commands.log`.
 

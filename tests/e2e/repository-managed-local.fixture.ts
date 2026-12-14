@@ -130,7 +130,7 @@ export async function prepareRepositoryRun(root: string, host: string, entry: st
   } }));
   const config = join(root, 'repositories.json');
   await writeFile(config, JSON.stringify({ repositories: repositories.map(repo => repo.config), managed: { workspaceRoot: managed } }));
-  await cli('plugin', 'configure', 'repository.multi-repository', '--builtin', '--file', config);
+  await cli('system', 'plugin', 'configure', 'repository.multi-repository', '--builtin', '--file', config);
   const result = (kind: string) => JSON.stringify({ type: 'result', is_error: false,
     result: `<goal_complete>${JSON.stringify({ type: 'goal_complete', kind, result: 'PASS', summary: 'Checked shared.txt' })}</goal_complete>` });
   await writeFile(join(bin, 'claude'), `#!/bin/sh

@@ -16,6 +16,13 @@ const alias = packages.flatMap(name => {
   }));
 });
 
+const coverageMaxWorkers = process.env.COVERAGE_MAX_WORKERS
+  ? Number(process.env.COVERAGE_MAX_WORKERS)
+  : undefined;
+const coverageReporters = process.env.COVERAGE_REPORTERS
+  ? process.env.COVERAGE_REPORTERS.split(',').map(name => name.trim()).filter(Boolean)
+  : ['text-summary', 'json', 'json-summary', 'lcovonly', 'html'];
+
 export default defineConfig({
   esbuild: { target: 'node22' },
   resolve: { alias },
@@ -27,9 +34,10 @@ export default defineConfig({
     exclude: ['**/node_modules/**', 'tests/pty/**'],
     testTimeout: 60000,
     pool: 'forks',
-    fileParallelism: false,
-    maxWorkers: 1,
-    minWorkers: 1,
+    fileParallelism: true,
+    ...(coverageMaxWorkers && Number.isFinite(coverageMaxWorkers) && coverageMaxWorkers > 0
+      ? { minWorkers: 1, maxWorkers: coverageMaxWorkers }
+      : {}),
     coverage: {
       provider: 'v8',
       all: true,
@@ -38,8 +46,8 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       clean: true,
       reportOnFailure: true,
-      processingConcurrency: 2,
-      reporter: ['text-summary', 'json-summary', 'lcovonly', 'html'],
+      processingConcurrency: 4,
+      reporter: coverageReporters,
     },
   },
 });

@@ -25,7 +25,7 @@ it.skipIf(!entry)('routes implementation and QA through leased command-backend w
     await writeFile(configFile, JSON.stringify({ backend, lifecycle: { repositories: repositories.map(repo => ({ url: repo.name, ref: 'main' })),
       operations: ['prepare', 'checkout', 'publish', 'cleanup'] }, managed: { workspaceRoot: managed,
       repositories: repositories.map(({ config }) => ({ name: config.name, gitDirectory: join(config.path, '.git'), leaseKey: config.leaseKey, remoteUrl: config.remoteUrl })) } }));
-    await cli('plugin', 'configure', 'repository.special-git-backend', '--builtin', '--file', configFile);
+    await cli('system', 'plugin', 'configure', 'repository.special-git-backend', '--builtin', '--file', configFile);
     const run = () => cli('run', '--template', 'issue-implementation', '--agent', 'claude-code', '--execution-mode', 'batch',
       '--backlog-id', workItemId, '--execution-manifest', manifest, '--hard-timeout', '20000');
     const operations = async () => (await readFile(join(root, 'operations.jsonl'), 'utf8')).trimEnd().split('\n')

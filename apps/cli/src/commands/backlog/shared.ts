@@ -1,5 +1,6 @@
 import type { Command } from 'commander';
 import { readFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import {
   createManagementProviders,
   type GlobalTrackerPlatform,
@@ -42,7 +43,9 @@ export const modes: BacklogExecutionMode[] = ['afk', 'hitl'];
 export const inventoryPlatforms: GlobalTrackerPlatform[] = ['github', 'gitlab', 'geelib', 'all'];
 
 function asPlatform(value: unknown): TrackerPlatform | undefined {
-  return value === 'github' || value === 'gitlab' ? value : undefined;
+  if (value === undefined) return undefined;
+  if (value === 'github' || value === 'gitlab' || value === 'geelib') return value;
+  throw new Error(`invalid provider platform: ${String(value)}`);
 }
 
 /** The provider project a backlog command addresses. */
@@ -177,7 +180,7 @@ export async function runLifecycleAction(
  */
 export async function readRevisionBody(options: { descriptionFile?: string; descriptionStdin?: boolean }): Promise<string> {
   if (options.descriptionFile && options.descriptionStdin) {
-    throw new Error('pass either --description-file or --description-stdin, not both');
+    throw new Error('invalid description input: must pass either --description-file or --description-stdin, not both');
   }
   if (options.descriptionFile) {
     try {
@@ -190,10 +193,10 @@ export async function readRevisionBody(options: { descriptionFile?: string; desc
     }
   }
   if (options.descriptionStdin) {
-    if (process.stdin.isTTY) throw new Error('--description-stdin needs the body on stdin');
+    if (process.stdin.isTTY) throw new Error('invalid input: --description-stdin must receive the body on stdin');
     return readFile('/dev/stdin', 'utf8');
   }
-  throw new Error('a body is required: pass --description-file <path> or --description-stdin');
+  throw new Error('invalid description input: must pass --description-file <path> or --description-stdin');
 }
 
 /** Read a backlog creation description from a file or piped stdin. */
@@ -201,4 +204,85 @@ export async function readDescription(path?: string): Promise<string> {
   if (path) return readFile(path, 'utf8');
   if (!process.stdin.isTTY) return readFile('/dev/stdin', 'utf8');
   return '';
+}
+
+/**
+ * Remove the `## Base Version` section from a Markdown backlog body.
+ *
+ * Mirrors `applyExecutionBaseBranch` heading detection so clearing `--base`
+ * removes only the declared Base Version block while preserving all other text.
+ */
+export function stripExecutionBaseSection(description: string): string {
+  const lines = description.split(/\r?\n/);
+  const kept: string[] = [];
+  let inBaseVersion = false;
+  let found = false;
+
+  for (const line of lines) {
+    const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      if (heading[2].trim().toLowerCase() === 'base version') {
+        inBaseVersion = true;
+        found = true;
+        continue;
+      }
+      inBaseVersion = false;
+      kept.push(line);
+      continue;
+    }
+    if (!inBaseVersion) kept.push(line);
+  }
+
+  if (!found) return description;
+
+  // Collapse runs of blank lines left where the Base Version block sat.
+  const collapsed: string[] = [];
+  for (const line of kept) {
+    const isBlank = line.trim() === '';
+    if (isBlank && (collapsed.length === 0 || collapsed[collapsed.length - 1] === '')) continue;
+    collapsed.push(isBlank ? '' : line);
+  }
+  while (collapsed.length > 0 && collapsed[collapsed.length - 1] === '') collapsed.pop();
+  return collapsed.length > 0 ? `${collapsed.join('\n')}\n` : '';
+}
+
+function safeUserName(): string {
+  try {
+    return userInfo().username;
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Who is correcting a rework record.
+ *
+ * A correction that does not say who made it is a silent overwrite, so the
+ * trail names the local account and the provider host the correction was
+ * written against.
+ */
+export function revisionActor(host?: string): string {
+  const account = process.env.USER || process.env.USERNAME || safeUserName();
+  return host ? `${account}@${host}` : account;
+}
+
+/** Validate common list/filter arguments shared across local and global listing. */
+export function validateFilterOptions(options: {
+  state?: string;
+  kind?: string;
+  mode?: string;
+  limit?: number;
+}): void {
+  if (options.state && !states.includes(options.state as BacklogState)) {
+    throw new Error(`invalid backlog state: ${options.state}`);
+  }
+  if (options.kind && !kinds.includes(options.kind as BacklogKind)) {
+    throw new Error(`invalid backlog role: ${options.kind}`);
+  }
+  if (options.mode && !modes.includes(options.mode as BacklogExecutionMode)) {
+    throw new Error(`invalid execution mode: ${options.mode}`);
+  }
+  if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit <= 0)) {
+    throw new Error('--limit must be a positive integer');
+  }
 }

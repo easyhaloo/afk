@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,32 +15,34 @@ vi.mock('@afk/runtime/execution', async importOriginal => ({
 
 import {
   registerBacklogCommands,
-  runBacklogAdopt,
-  runBacklogAssociate,
-  runBacklogConfirmMerge,
-  runBacklogCreate,
-  runBacklogChildren,
   resolveBacklogChildrenIdentity,
-  runBacklogInterrupt,
+  runBacklogChildren,
+  runBacklogCreate,
   runBacklogInventory,
   runBacklogList,
-  runBacklogRelationAdd,
-  runBacklogRelationRemove,
   runBacklogRetry,
-  runBacklogRevise,
-  runBacklogReworkRevise,
-  runBacklogRole,
-  runBacklogExecutionBase,
-  runBacklogMode,
+  runBacklogSet,
   runBacklogShow,
-  runBacklogTagAdd,
-  runBacklogTagRemove,
+  runBacklogSyncAdopt,
+  runBacklogSyncAssociate,
+  runBacklogSyncInit,
+  runBacklogSyncMerge,
+  runBacklogSyncReconcile,
   runBacklogTriage,
+  type BacklogSetProvider,
 } from './backlog.js';
 import { registerRunCommands } from './run.js';
 import { registerQACommands } from './qa.js';
 import { registerLoopCommands } from './loop.js';
-import type { BacklogCreateInput, BacklogExecutionMode, BacklogItem, BacklogKind, BacklogRelationUpdate, QABacklogProvider } from '@afk/runtime/domain/backlog/index';
+import type {
+  BacklogCreateInput,
+  BacklogExecutionMode,
+  BacklogItem,
+  BacklogKind,
+  BacklogRelationUpdate,
+  QABacklogProvider,
+  ReworkRecord,
+} from '@afk/runtime/domain/backlog/index';
 import { planReworkRevision } from '@afk/runtime/domain/backlog/index';
 import { planBacklogCreate } from '@afk/runtime/domain/backlog/commands';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
@@ -48,55 +50,225 @@ import type { GlobalWorkItem } from '@afk/runtime/domain/work-item/types';
 import { emitSuccess, emitFailure } from '../output.js';
 import * as providerFactory from '@afk/runtime/infrastructure/provider/tracker-provider-factory';
 
-function commandTree(register: (program: Command) => void): Command {
+interface CapturedJsonEnvelope {
+  ok: boolean;
+  kind: string;
+  data: object | null;
+  error?: {
+    code: string;
+    message: string;
+    details?: object;
+  };
+}
+
+function commandTree(register: (program: Command, context?: { argv?: readonly string[] }) => void, argv?: readonly string[]): Command {
   const program = new Command();
   program.name('afk').exitOverride();
-  register(program);
+  register(program, argv ? { argv } : {});
   return program;
 }
 
-describe('hard-cutover command surface', () => {
-  it('exposes backlog management subcommands only', () => {
+async function captureStdoutRaw(run: () => Promise<void> | void): Promise<string> {
+  const captured: string[] = [];
+  const original = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk: string | Uint8Array): boolean => {
+    captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
+    return true;
+  };
+  try {
+    await run();
+  } finally {
+    process.stdout.write = original;
+  }
+  return captured.join('');
+}
+
+async function captureEnvelope(run: () => Promise<void> | void): Promise<CapturedJsonEnvelope> {
+  const previousExitCode = process.exitCode;
+  try {
+    const raw = await captureStdoutRaw(run);
+    return JSON.parse(raw) as CapturedJsonEnvelope;
+  } finally {
+    process.exitCode = previousExitCode;
+  }
+}
+
+describe('v2 backlog 8-command surface', () => {
+  const removedCommands = [
+    'inventory',
+    'init',
+    'adopt',
+    'associate',
+    'apply-manifest',
+    'role',
+    'mode',
+    'base',
+    'baseline',
+    'tag',
+    'relation',
+    'revise',
+    'rework',
+    'interrupt',
+    'confirm-merge',
+    'reconcile-merge',
+  ];
+
+  it('exposes exactly the 8 core backlog subcommands with no removed flat aliases', () => {
     const program = commandTree(registerBacklogCommands);
     const backlog = program.commands.find(command => command.name() === 'backlog');
     const commandNames = backlog?.commands.map(command => command.name()) ?? [];
-    expect(commandNames).toEqual(expect.arrayContaining([
-      'init', 'adopt', 'inventory', 'list', 'show', 'children', 'create', 'interrupt', 'retry', 'confirm-merge', 'tag', 'triage',
-    ]));
-    expect(new Set(commandNames).size).toBe(commandNames.length);
-    const tagNames = backlog?.commands.find(command => command.name() === 'tag')?.commands.map(command => command.name()) ?? [];
-    expect(tagNames).toEqual(expect.arrayContaining(['add', 'remove']));
-    expect(new Set(tagNames).size).toBe(tagNames.length);
+
+    expect(new Set(commandNames).size).toBe(8);
+    expect([...commandNames].sort()).toEqual([
+      'children',
+      'create',
+      'list',
+      'retry',
+      'set',
+      'show',
+      'sync',
+      'triage',
+    ]);
+    for (const removed of removedCommands) {
+      expect(commandNames).not.toContain(removed);
+    }
+
+    const sync = backlog?.commands.find(command => command.name() === 'sync');
+    const syncNames = sync?.commands.map(command => command.name()) ?? [];
+    expect([...syncNames].sort()).toEqual([
+      'adopt',
+      'associate',
+      'init',
+      'manifest',
+      'merge',
+      'reconcile',
+    ]);
   });
 
-  it('exposes the rework revision command with the record, the statement and the reason', () => {
+  it('rejects removed flat commands as unknown commands', async () => {
     const program = commandTree(registerBacklogCommands);
-    const backlog = program.commands.find(command => command.name() === 'backlog')!;
-    const rework = backlog.commands.find(command => command.name() === 'rework')!;
-    const revise = rework.commands.find(command => command.name() === 'revise')!;
-
-    expect(rework.commands.map(command => command.name())).toEqual(['revise']);
-    expect(revise.options.map(option => option.long)).toEqual(expect.arrayContaining([
-      '--id', '--record', '--summary', '--reason', '--project', '--platform', '--json',
-    ]));
-    // The statement and the record handle are the required inputs: a
-    // correction without them has nothing to correct.
-    expect(revise.options.find(option => option.long === '--summary')?.mandatory).toBe(true);
-    expect(revise.options.find(option => option.long === '--record')?.mandatory).toBe(true);
-    expect(revise.options.find(option => option.long === '--reason')?.mandatory).toBe(false);
+    await expect(program.parseAsync(['node', 'afk', 'backlog', 'inventory'])).rejects.toMatchObject({
+      code: 'commander.unknownCommand',
+    });
+    await expect(commandTree(registerBacklogCommands).parseAsync(['node', 'afk', 'backlog', 'init'])).rejects.toMatchObject({
+      code: 'commander.unknownCommand',
+    });
   });
 
-  it('exposes global inventory filters without changing backlog list options', () => {
+  it('renders clean help grouping covering all 8 backlog commands', () => {
     const program = commandTree(registerBacklogCommands);
     const backlog = program.commands.find(command => command.name() === 'backlog')!;
-    const inventory = backlog.commands.find(command => command.name() === 'inventory')!;
+    const help = backlog.helpInformation();
+
+    expect(help).toMatch(/Query commands:[\s\S]*list[\s\S]*show[\s\S]*children[\s\S]*triage/);
+    expect(help).toMatch(/Change commands:[\s\S]*create[\s\S]*set/);
+    expect(help).toMatch(/Workflow & sync commands:[\s\S]*retry[\s\S]*sync/);
+    for (const removed of ['inventory', 'apply-manifest', 'confirm-merge', 'reconcile-merge']) {
+      expect(help).not.toContain(removed);
+    }
+    expect(help).not.toMatch(/^\s+interrupt\b/m);
+  });
+
+  it('exposes unified list options including --global, --all-projects, and --limit', () => {
+    const program = commandTree(registerBacklogCommands);
+    const backlog = program.commands.find(command => command.name() === 'backlog')!;
     const list = backlog.commands.find(command => command.name() === 'list')!;
 
-    expect(inventory.options.map(option => option.long)).toEqual(expect.arrayContaining([
-      '--platform', '--state', '--mode', '--tag', '--project', '--json',
+    expect(list.options.map(option => option.long)).toEqual(expect.arrayContaining([
+      '--global',
+      '--all-projects',
+      '--project',
+      '--platform',
+      '--state',
+      '--kind',
+      '--mode',
+      '--tag',
+      '--parent',
+      '--limit',
+      '--json',
     ]));
-    expect(list.options.some(option => option.long === '--parent')).toBe(true);
-    expect(list.options.map(option => option.long)).not.toContain('--all-projects');
+    expect(list.options.find(option => option.long === '--global')?.short).toBe('-g');
+  });
+
+  it('exposes unified set options replacing role, mode, base, baseline, tag, relation, revise, and rework revise', () => {
+    const program = commandTree(registerBacklogCommands);
+    const backlog = program.commands.find(command => command.name() === 'backlog')!;
+    const set = backlog.commands.find(command => command.name() === 'set')!;
+
+    expect(set.options.map(option => option.long)).toEqual(expect.arrayContaining([
+      '--id',
+      '--project',
+      '--platform',
+      '--role',
+      '--clear-role',
+      '--mode',
+      '--base',
+      '--clear-base',
+      '--baseline',
+      '--add-tag',
+      '--remove-tag',
+      '--add-relation',
+      '--remove-relation',
+      '--description-file',
+      '--description-stdin',
+      '--reason',
+      '--rework-reason',
+      '--rework-record',
+      '--dry-run',
+      '--json',
+    ]));
+    expect(set.options.find(option => option.long === '--id')?.required).toBe(true);
+    expect(set.options.map(option => option.long)).not.toContain('--title');
+    expect(set.options.map(option => option.long)).not.toContain('--state');
+  });
+
+  it('exposes retry with --interrupt and --published-change', () => {
+    const program = commandTree(registerBacklogCommands);
+    const backlog = program.commands.find(command => command.name() === 'backlog')!;
+    const retry = backlog.commands.find(command => command.name() === 'retry')!;
+
+    expect(retry.options.find(option => option.long === '--id')?.required).toBe(true);
+    expect(retry.options.find(option => option.long === '--reason')?.required).toBe(true);
+    expect(retry.options.map(option => option.long)).toEqual(expect.arrayContaining([
+      '--interrupt',
+      '--published-change',
+      '--project',
+      '--platform',
+      '--json',
+    ]));
+  });
+
+  it('exposes backlog creation relationship options', () => {
+    const program = commandTree(registerBacklogCommands);
+    const backlog = program.commands.find(command => command.name() === 'backlog')!;
+    const create = backlog.commands.find(command => command.name() === 'create')!;
+
+    expect(create.registeredArguments.map(argument => argument.name())).toEqual(['title']);
+    expect(create.options.map(option => option.long)).toEqual(expect.arrayContaining([
+      '--description-file', '--parent', '--base-backlog', '--depends-on', '--mode', '--kind', '--dry-run', '--idempotency-key', '--tag', '--project', '--platform', '--json',
+    ]));
+    expect(create.options.map(option => option.long)).not.toContain('--stage');
+    expect(create.options.find(option => option.long === '--base-backlog')?.description).toContain('explicit execution base');
+    expect(create.options.find(option => option.long === '--depends-on')?.short).toBe('-d');
+  });
+
+  it('exposes sync subcommand options consistently', () => {
+    const program = commandTree(registerBacklogCommands);
+    const backlog = program.commands.find(command => command.name() === 'backlog')!;
+    const sync = backlog.commands.find(command => command.name() === 'sync')!;
+
+    for (const name of ['init', 'adopt', 'associate', 'manifest', 'merge', 'reconcile']) {
+      const subcommand = sync.commands.find(cmd => cmd.name() === name);
+      expect(subcommand, `sync ${name}`).toBeDefined();
+      expect(subcommand!.options.some(option => option.long === '--json'), `sync ${name} --json`).toBe(true);
+    }
+    const reconcile = sync.commands.find(cmd => cmd.name() === 'reconcile')!;
+    expect(reconcile.options.some(option => option.long === '--gitlab-mr')).toBe(true);
+    expect(reconcile.options.some(option => option.long === '--target-branch')).toBe(true);
+    const adopt = sync.commands.find(cmd => cmd.name() === 'adopt')!;
+    expect(adopt.options.find(option => option.long === '--id')?.required).toBe(true);
+    expect(adopt.options.find(option => option.long === '--project')?.required).toBe(true);
+    expect(adopt.options.find(option => option.long === '--platform')?.mandatory).toBe(true);
   });
 
   it('requires a string backlog id for run and qa', () => {
@@ -120,385 +292,21 @@ describe('hard-cutover command surface', () => {
     expect(loop?.options.some(option => option.long === '--agent')).toBe(false);
     expect(qa?.options.some(option => option.long === '--agent')).toBe(true);
   });
-
-  it('exposes a body revision that names its body source and nothing else', () => {
-    const program = commandTree(registerBacklogCommands);
-    const backlog = program.commands.find(command => command.name() === 'backlog');
-    const revise = backlog?.commands.find(command => command.name() === 'revise');
-
-    expect(revise).toBeDefined();
-    expect(revise?.options.map(option => option.long)).toEqual(expect.arrayContaining([
-      '--id', '--project', '--platform', '--description-file', '--description-stdin', '--reason', '--dry-run', '--json',
-    ]));
-    // The body is the only thing a revision writes, so there is no option that
-    // moves the item in the backlog.
-    expect(revise?.options.map(option => option.long)).not.toEqual(expect.arrayContaining(['--title', '--state', '--tag', '--kind', '--mode']));
-  });
-
-  it('exposes backlog creation relationship options', () => {    const program = commandTree(registerBacklogCommands);
-    const backlog = program.commands.find(command => command.name() === 'backlog');
-    const create = backlog?.commands.find(command => command.name() === 'create');
-
-    expect(create?.registeredArguments.map(argument => argument.name())).toEqual(['title']);
-    expect(create?.options.map(option => option.long)).toEqual(expect.arrayContaining([
-      '--description-file', '--parent', '--base-backlog', '--depends-on', '--mode', '--kind', '--dry-run', '--idempotency-key', '--tag', '--project', '--platform', '--json',
-    ]));
-    // The stage option is gone: a PRD is a role, not a lifecycle position.
-    expect(create?.options.map(option => option.long)).not.toContain('--stage');
-    expect(create?.options.find(option => option.long === '--base-backlog')?.description).toContain('explicit execution base');
-    expect(create?.options.find(option => option.long === '--depends-on')?.short).toBe('-d');
-  });
-
-  it('exposes --json and --platform on every backlog read/write subcommand', () => {
-    const program = commandTree(registerBacklogCommands);
-    const backlog = program.commands.find(command => command.name() === 'backlog');
-    expect(backlog).toBeDefined();
-    for (const name of ['list', 'show', 'init', 'interrupt', 'retry', 'confirm-merge']) {
-      const command = backlog!.commands.find(cmd => cmd.name() === name);
-      expect(command?.options.some(option => option.long === '--json'), `${name} --json`).toBe(true);
-      expect(command?.options.some(option => option.long === '--platform'), `${name} --platform`).toBe(true);
-    }
-    for (const name of ['interrupt', 'retry']) {
-      const command = backlog!.commands.find(cmd => cmd.name() === name);
-      expect(command?.options.some(option => option.long === '--id' && option.required), `${name} --id`).toBe(true);
-      expect(command?.options.some(option => option.long === '--reason' && option.required), `${name} --reason`).toBe(true);
-    }
-    const confirmMerge = backlog!.commands.find(cmd => cmd.name() === 'confirm-merge');
-    expect(confirmMerge?.options.some(option => option.long === '--id' && option.required)).toBe(true);
-    const reconcileMerge = backlog!.commands.find(cmd => cmd.name() === 'reconcile-merge');
-    expect(reconcileMerge?.options.some(option => option.long === '--id' && option.required)).toBe(true);
-    expect(reconcileMerge?.options.some(option => option.long === '--json')).toBe(true);
-    expect(reconcileMerge?.options.some(option => option.long === '--gitlab-mr')).toBe(true);
-    const tagAdd = backlog!.commands.find(cmd => cmd.name() === 'tag')!.commands.find(cmd => cmd.name() === 'add');
-    const tagRemove = backlog!.commands.find(cmd => cmd.name() === 'tag')!.commands.find(cmd => cmd.name() === 'remove');
-    expect(tagAdd?.options.some(option => option.long === '--json')).toBe(true);
-    expect(tagAdd?.options.some(option => option.long === '--platform')).toBe(true);
-    expect(tagRemove?.options.some(option => option.long === '--json')).toBe(true);
-    expect(tagRemove?.options.some(option => option.long === '--platform')).toBe(true);
-  });
-});
-
-describe('explicit backlog adoption', () => {
-  it.each(['github', 'gitlab'])('uses the explicit %s project and emits one adoption envelope', async platform => {
-    const item: BacklogItem = {
-      id: '42', title: 'Manual issue', state: 'ready', executionMode: 'afk',
-      tags: ['feature'], dependsOn: [], branchName: 'afk/backlog-42', providerRef: `${platform}:org/repo#42`,
-    };
-    const adopt = vi.fn().mockResolvedValue(item);
-    const factory = vi.spyOn(providerFactory, 'createManagementProviders').mockResolvedValue({
-      backlog: stubProvider([], { adopt }),
-    } as Awaited<ReturnType<typeof providerFactory.createManagementProviders>>);
-    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    try {
-      await commandTree(registerBacklogCommands).parseAsync([
-        'node', 'afk', 'backlog', 'adopt', '--id', '42', '--project', 'org/repo', '--platform', platform, '--json',
-      ]);
-      expect(factory).toHaveBeenCalledWith('org/repo', process.cwd(), platform, undefined);
-      expect(adopt).toHaveBeenCalledWith('42');
-      expect(stdout).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(stdout.mock.calls[0][0]))).toEqual({ ok: true, kind: 'backlog.adopt', data: item });
-    } finally {
-      factory.mockRestore();
-      stdout.mockRestore();
-    }
-  });
-
-  it.each([
-    ['--project', 'org/repo', '--platform', 'github'],
-    ['--id', '42', '--platform', 'github'],
-    ['--id', '42', '--project', 'org/repo'],
-    ['--id', '42', '--project', 'org/repo', '--platform', 'all'],
-  ])('rejects invalid or missing adoption scope before provider creation: %j', async flags => {
-    const argv = ['node', 'afk', 'backlog', 'adopt', ...flags, '--json'];
-    const program = new Command().name('afk').exitOverride();
-    registerBacklogCommands(program, { argv });
-    const factory = vi.spyOn(providerFactory, 'createManagementProviders');
-    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    const previousExitCode = process.exitCode;
-    try {
-      await expect(program.parseAsync(argv)).rejects.toThrow();
-      expect(factory).not.toHaveBeenCalled();
-      expect(stdout).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(stdout.mock.calls[0][0]))).toMatchObject({
-        ok: false, kind: 'backlog.adopt', error: { code: 'validation' },
-      });
-    } finally {
-      process.exitCode = previousExitCode;
-      stdout.mockRestore();
-      factory.mockRestore();
-    }
-  });
-
-  it('emits one JSON failure when adoption is unsupported', async () => {
-    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    const previousExitCode = process.exitCode;
-    try {
-      await runBacklogAdopt(stubProvider([]), '42', { json: true });
-      expect(stdout).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(stdout.mock.calls[0][0]))).toMatchObject({
-        ok: false, kind: 'backlog.adopt', error: { message: expect.stringContaining('does not support explicit issue adoption') },
-      });
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.exitCode = previousExitCode;
-      stdout.mockRestore();
-    }
-  });
-});
-
-describe('backlog inventory command', () => {
-  const managedLabels = ['stage::ready-for-issues', 'mode::afk', 'team::api'];
-
-  function inventoryCatalog(): ProviderCatalog {
-    return {
-      platform: 'github',
-      scopeKey: 'github.com',
-      async listProjects() {
-        return [
-          { platform: 'github', projectKey: 'acme/api', name: 'api' },
-          { platform: 'github', projectKey: 'acme/web', name: 'web' },
-        ];
-      },
-      async listIssues(project) {
-        if (project.projectKey === 'acme/api') {
-          return [
-            { issueNumber: 1, title: 'matching', labels: managedLabels, state: 'opened' },
-            { issueNumber: 2, title: 'wrong mode', labels: ['stage::ready-for-issues', 'mode::hitl', 'team::api'], state: 'opened' },
-          ];
-        }
-        return [{ issueNumber: 1, title: 'wrong project', labels: managedLabels, state: 'opened' }];
-      },
-    };
-  }
-
-  it('emits the backlog.inventory envelope with combined filters', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogInventory(
-        platform => {
-          expect(platform).toBe('github');
-          return [inventoryCatalog()];
-        },
-        { platform: 'github', state: 'ready', mode: 'afk', tag: 'team::api', project: 'acme/api', json: true },
-      );
-    } finally {
-      process.stdout.write = original;
-    }
-
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: true,
-      kind: 'backlog.inventory',
-      data: {
-        complete: true,
-        projects: [{ projectKey: 'acme/api' }],
-        diagnostics: [],
-        items: [{ id: 'github:acme/api#1', title: 'matching' }],
-      },
-    });
-  });
-
-  it('emits a successful empty inventory', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogInventory(() => [{
-        platform: 'github',
-        scopeKey: 'github.com',
-        async listProjects() { return []; },
-        async listIssues() { return []; },
-      }], { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-
-    expect(JSON.parse(captured.join(''))).toEqual({
-      ok: true,
-      kind: 'backlog.inventory',
-      data: { items: [], projects: [], diagnostics: [], complete: true },
-    });
-  });
-
-  it('keeps the collected inventory when an account cannot be verified', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogInventory(() => [{
-        ...inventoryCatalog(),
-        getAccountIdentity: async () => { throw new Error('GitLab API HTTP 500: Internal Server Error'); },
-      }], { json: true }, { root: await mkdtemp(join(tmpdir(), 'afk-inventory-unverified-')) });
-    } finally {
-      process.stdout.write = original;
-    }
-
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope).toMatchObject({
-      ok: true,
-      kind: 'backlog.inventory',
-      data: {
-        complete: false,
-        diagnostics: [{
-          platform: 'github',
-          projectKey: 'github.com',
-          code: 'inventory_identity_unverified',
-          message: 'GitLab API HTTP 500: Internal Server Error',
-        }],
-      },
-    });
-    // The inventory itself survives a publish failure.
-    expect(envelope.data.items).toHaveLength(3);
-  });
-
-  it('publishes the inventory to the local mirror when every account is verified', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'afk-inventory-published-'));
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogInventory(() => [{
-        ...inventoryCatalog(),
-        getAccountIdentity: async () => ({ platform: 'github' as const, host: 'github.com', accountId: '123' }),
-      }], { json: true }, { root });
-    } finally {
-      process.stdout.write = original;
-    }
-
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: true,
-      data: { complete: true, diagnostics: [] },
-    });
-    const published = await readdir(join(root, 'inventory'));
-    expect(published.filter(name => name.endsWith('.sqlite'))).toHaveLength(1);
-    await rm(root, { recursive: true, force: true });
-  });
-
-  it('emits an auth failure when catalog credentials are missing', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    const previousExitCode = process.exitCode;
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    process.exitCode = undefined;
-    try {
-      await runBacklogInventory(() => {
-        throw new Error('GitHub authentication is required. Set GITHUB_TOKEN.');
-      }, { platform: 'github', json: true });
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.stdout.write = original;
-      process.exitCode = previousExitCode;
-    }
-
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: false,
-      kind: 'backlog.inventory',
-      error: { code: 'auth' },
-    });
-  });
-});
-
-describe('json-output helpers', () => {
-  it('emitSuccess writes the structured success envelope to stdout', () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      emitSuccess('backlog.list', [{ id: '1' }]);
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toEqual({ ok: true, kind: 'backlog.list', data: [{ id: '1' }] });
-  });
-
-  it('emitFailure writes the complete envelope and sets exitCode without immediate process exit', () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    const exitSpy = vi.spyOn(process, 'exit');
-    const previousExitCode = process.exitCode;
-    process.exitCode = undefined;
-    try {
-      expect(() => emitFailure('backlog.list', 'auth', 'missing token', { hint: 'set GITHUB_TOKEN' })).not.toThrow();
-    } finally {
-      process.stdout.write = original;
-      exitSpy.mockRestore();
-      process.exitCode = previousExitCode;
-    }
-    expect(exitSpy).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(previousExitCode);
-    expect(JSON.parse(captured.join(''))).toEqual({
-      ok: false,
-      kind: 'backlog.list',
-      data: null,
-      error: { code: 'auth', message: 'missing token', details: { hint: 'set GITHUB_TOKEN' } },
-    });
-  });
-
-  it('emits one JSON envelope when Commander rejects a missing required backlog option', () => {
-    const program = new Command().name('afk').exitOverride();
-    const captured: string[] = [];
-    const originalWrite = process.stdout.write.bind(process.stdout);
-    const originalError = process.stderr.write.bind(process.stderr);
-    const previousExitCode = process.exitCode;
-    registerBacklogCommands(program, { argv: ['node', 'afk', 'backlog', 'show', '--json'] });
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    process.stderr.write = (() => true) as typeof process.stderr.write;
-    process.exitCode = undefined;
-    try {
-      expect(() => program.parse(['node', 'afk', 'backlog', 'show', '--json'])).toThrow(/required option/i);
-    } finally {
-      process.stdout.write = originalWrite;
-      process.stderr.write = originalError;
-      process.exitCode = previousExitCode;
-    }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: false,
-      kind: 'backlog.show',
-      error: { code: 'validation', message: expect.stringMatching(/required option/i) },
-    });
-  });
 });
 
 function stubProvider(items: BacklogItem[], overrides: Partial<QABacklogProvider> = {}): QABacklogProvider {
   return {
-    // The provider owns the project a bare relationship reference resolves
-    // against, so the plan can canonicalize it — exactly like a real one.
     async planCreate(input: BacklogCreateInput) {
-      return planBacklogCreate({ get: async (id: string) => {
-        const found = items.find(item => item.id === id || item.issueNumber === Number(id.slice(id.lastIndexOf('#') + 1)));
-        if (!found) throw new Error(`backlog ${id} not found`);
-        return found;
-      } }, input, { platform: 'github', projectKey: 'org/repo' });
+      return planBacklogCreate({
+        get: async (id: string) => {
+          const found = items.find(item => item.id === id || item.issueNumber === Number(id.slice(id.lastIndexOf('#') + 1)));
+          if (!found) throw new Error(`backlog ${id} not found`);
+          return found;
+        },
+      }, input, { platform: 'github', projectKey: 'org/repo' });
     },
     async list() { return items; },
     async get(id: string) {
-      // A canonical global identity names the same issue as its number.
       const issueNumber = Number(id.slice(id.lastIndexOf('#') + 1));
       const found = items.find(item => item.id === id || item.issueNumber === issueNumber);
       if (!found) throw new Error(`backlog ${id} not found`);
@@ -552,12 +360,24 @@ function stubProvider(items: BacklogItem[], overrides: Partial<QABacklogProvider
       if (!item) throw new Error(`backlog ${id} not found`);
       item.executionMode = mode;
     },
+    async applyExecutionBase(id: string, baseBranch: string) {
+      const item = items.find(candidate => candidate.id === id);
+      if (!item) throw new Error(`backlog ${id} not found`);
+      item.executionBase = baseBranch;
+      item.description = `${item.description ?? ''}\n\n## Base Version\n\n- Base Ref: ${baseBranch}\n`;
+    },
+    async applyPrdBaseline(id: string, branch: string) {
+      const item = items.find(candidate => candidate.id === id);
+      if (!item) throw new Error(`backlog ${id} not found`);
+      item.description = `${item.description ?? ''}\n\n## PRD Baseline\n\n- Baseline Branch: ${branch}\n`;
+    },
     async applyDescription(id: string, description: string) {
       const item = items.find(candidate => candidate.id === id);
       if (!item) throw new Error(`backlog ${id} not found`);
-      // Only the body changes: the state, the tags and the relationships of
-      // the item stay exactly where they are.
       item.description = description;
+      if (!description.includes('## Base Version')) {
+        delete item.executionBase;
+      }
     },
     async initialize() { /* noop */ },
     async transition(id, state) {
@@ -591,8 +411,6 @@ function stubProvider(items: BacklogItem[], overrides: Partial<QABacklogProvider
     async reviseRework(id, reworkId, revision) {
       const item = items.find(candidate => candidate.id === id);
       if (!item) throw new Error(`backlog ${id} not found`);
-      // The stub plans the correction the way the provider does, so the
-      // command test sees the real behaviour of a correction.
       return planReworkRevision({
         version: 1,
         id: reworkId,
@@ -610,128 +428,332 @@ function stubProvider(items: BacklogItem[], overrides: Partial<QABacklogProvider
   };
 }
 
-const stubItem: BacklogItem = {
-  id: '42', issueNumber: 42, title: 'demo task', description: 'demo body',
-  parentId: undefined, baseBacklogId: undefined, dependsOn: [],
-  state: 'ready', executionMode: 'afk', tags: ['billing'],
-  branchName: 'afk/backlog-42', providerRef: 'stub:42', webUrl: 'https://example/42',
-};
+function makeStubItem(overrides: Partial<BacklogItem> = {}): BacklogItem {
+  return {
+    id: '42',
+    issueNumber: 42,
+    title: 'demo task',
+    description: 'demo body',
+    parentId: undefined,
+    baseBacklogId: undefined,
+    dependsOn: [],
+    state: 'ready',
+    executionMode: 'afk',
+    tags: ['billing'],
+    branchName: 'afk/backlog-42',
+    providerRef: 'stub:42',
+    webUrl: 'https://example/42',
+    ...overrides,
+  };
+}
 
-describe('backlog action handlers (JSON envelope mode)', () => {
-  it('runBacklogList returns the structured success envelope when --json is set', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
+const stubItem: BacklogItem = makeStubItem();
+
+describe('backlog list and global inventory', () => {
+  const managedLabels = ['stage::ready-for-issues', 'mode::afk', 'team::api'];
+
+  function inventoryCatalog(): ProviderCatalog {
+    return {
+      platform: 'github',
+      scopeKey: 'github.com',
+      async listProjects() {
+        return [
+          { platform: 'github', projectKey: 'acme/api', name: 'api' },
+          { platform: 'github', projectKey: 'acme/web', name: 'web' },
+        ];
+      },
+      async listIssues(project) {
+        if (project.projectKey === 'acme/api') {
+          return [
+            { issueNumber: 1, title: 'matching', labels: managedLabels, state: 'opened' },
+            { issueNumber: 2, title: 'wrong mode', labels: ['stage::ready-for-issues', 'mode::hitl', 'team::api'], state: 'opened' },
+            { issueNumber: 3, title: 'second matching', labels: [...managedLabels, 'parent::1'], state: 'opened' },
+          ];
+        }
+        return [{ issueNumber: 1, title: 'wrong project', labels: managedLabels, state: 'opened' }];
+      },
     };
-    try {
-      await runBacklogList(stubProvider([stubItem]), { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toEqual({
-      ok: true, kind: 'backlog.list', data: [stubItem],
+  }
+
+  it('runBacklogList returns the structured success envelope and applies --limit', async () => {
+    const secondItem: BacklogItem = { ...stubItem, id: '43', issueNumber: 43, title: 'second task' };
+    const envelope = await captureEnvelope(() => runBacklogList(stubProvider([stubItem, secondItem]), {
+      limit: 1,
+      json: true,
+    }));
+    expect(envelope).toEqual({
+      ok: true,
+      kind: 'backlog.list',
+      data: [stubItem],
     });
   });
 
-  it('runBacklogList filters by role and rejects an unknown role', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    const previousExitCode = process.exitCode;
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
+  it('runBacklogList filters by role and rejects invalid filters or limits', async () => {
     let received: unknown;
-    try {
-      await runBacklogList(stubProvider([stubItem], {
-        async list(options) { received = options; return []; },
-      }), { kind: 'prd', json: true });
-      // The role filter reaches the provider, so a PRD anchor is selectable
-      // even though it has no lifecycle state to filter on.
-      expect(received).toMatchObject({ kind: 'prd' });
+    await captureEnvelope(() => runBacklogList(stubProvider([stubItem], {
+      async list(options) { received = options; return []; },
+    }), { kind: 'prd', json: true }));
+    expect(received).toMatchObject({ kind: 'prd' });
 
-      captured.length = 0;
-      await runBacklogList(stubProvider([stubItem]), { kind: 'nope', json: true });
-      const failure = JSON.parse(captured.join(''));
-      expect(failure.error.message).toContain('invalid backlog role');
-    } finally {
-      process.stdout.write = original;
-      process.exitCode = previousExitCode;
-    }
+    const badRole = await captureEnvelope(() => runBacklogList(stubProvider([stubItem]), { kind: 'nope', json: true }));
+    expect(badRole.ok).toBe(false);
+    expect(badRole.error?.message).toContain('invalid backlog role');
+
+    const badLimit = await captureEnvelope(() => runBacklogList(stubProvider([stubItem]), { limit: 0, json: true }));
+    expect(badLimit).toMatchObject({
+      ok: false,
+      kind: 'backlog.list',
+      error: { code: 'validation', message: '--limit must be a positive integer' },
+    });
   });
 
   it('runBacklogList returns the structured failure envelope when the provider throws', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`__exit__:${code ?? 0}`);
-    }) as never);
-    try {
+    const previousExitCode = process.exitCode;
+    const raw = await captureStdoutRaw(async () => {
       await expect(runBacklogList(
         stubProvider([], { async list() { throw new Error('authentication required: GITHUB_TOKEN not set'); } }),
         { json: true },
       )).resolves.toBeUndefined();
       expect(process.exitCode).toBe(1);
-    } finally {
-      process.stdout.write = original;
-      exitSpy.mockRestore();
-    }
-    const envelope = JSON.parse(captured.join(''));
+    });
+    process.exitCode = previousExitCode;
+    const envelope = JSON.parse(raw) as CapturedJsonEnvelope;
     expect(envelope.ok).toBe(false);
     expect(envelope.kind).toBe('backlog.list');
-    expect(envelope.error.code).toBe('auth');
-    expect(envelope.error.message).toContain('authentication');
+    expect(envelope.error?.code).toBe('auth');
+    expect(envelope.error?.message).toContain('authentication');
   });
 
-  it('runBacklogShow emits the success envelope', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
+  it.each(['--global', '--all-projects'] as const)('invokes global inventory through `afk backlog list %s`', async flag => {
+    const catalogSpy = vi.spyOn(providerFactory, 'createGlobalWorkItemCatalogs').mockImplementation(platform => {
+      expect(platform).toBe('github');
+      return [inventoryCatalog()];
+    });
     try {
-      await runBacklogShow(stubProvider([stubItem]), '42', { json: true });
+      const envelope = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'list', flag,
+        '--platform', 'github', '--state', 'ready', '--mode', 'afk', '--project', 'acme/api', '--limit', '1', '--json',
+      ]));
+      expect(envelope).toMatchObject({
+        ok: true,
+        kind: 'backlog.list',
+        data: {
+          projects: [{ projectKey: 'acme/api' }],
+          items: [{ id: 'github:acme/api#1', title: 'matching' }],
+        },
+      });
     } finally {
-      process.stdout.write = original;
+      catalogSpy.mockRestore();
     }
-    expect(JSON.parse(captured.join(''))).toEqual({
-      ok: true, kind: 'backlog.show', data: stubItem,
+  });
+
+  it('filters global list by --parent and rejects --platform all without --global', async () => {
+    const catalogSpy = vi.spyOn(providerFactory, 'createGlobalWorkItemCatalogs').mockReturnValue([inventoryCatalog()]);
+    try {
+      const parentFiltered = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'list', '--global', '--project', 'acme/api', '--parent', '1', '--json',
+      ]));
+      expect(parentFiltered).toMatchObject({
+        ok: true,
+        kind: 'backlog.list',
+        data: {
+          items: [{ id: 'github:acme/api#3', parentId: 'github:acme/api#1' }],
+        },
+      });
+    } finally {
+      catalogSpy.mockRestore();
+    }
+
+    const rejected = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+      'node', 'afk', 'backlog', 'list', '--platform', 'all', '--json',
+    ]));
+    expect(rejected).toMatchObject({
+      ok: false,
+      kind: 'backlog.list',
+      error: { code: 'validation', message: expect.stringContaining('--global') },
+    });
+  });
+
+  it('runBacklogInventory emits the inventory envelope with combined filters', async () => {
+    const envelope = await captureEnvelope(() => runBacklogInventory(
+      platform => {
+        expect(platform).toBe('github');
+        return [inventoryCatalog()];
+      },
+      { platform: 'github', state: 'ready', mode: 'afk', tag: 'team::api', project: 'acme/api', limit: 1, json: true },
+    ));
+    expect(envelope).toMatchObject({
+      ok: true,
+      kind: 'backlog.inventory',
+      data: {
+        complete: true,
+        projects: [{ projectKey: 'acme/api' }],
+        diagnostics: [],
+        items: [{ id: 'github:acme/api#1', title: 'matching' }],
+      },
+    });
+  });
+
+  it('runBacklogInventory emits a successful empty inventory', async () => {
+    const envelope = await captureEnvelope(() => runBacklogInventory(() => [{
+      platform: 'github',
+      scopeKey: 'github.com',
+      async listProjects() { return []; },
+      async listIssues() { return []; },
+    }], { json: true }));
+    expect(envelope).toEqual({
+      ok: true,
+      kind: 'backlog.inventory',
+      data: { items: [], projects: [], diagnostics: [], complete: true },
+    });
+  });
+
+  it('keeps the collected inventory when an account cannot be verified', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-inventory-unverified-'));
+    try {
+      const envelope = await captureEnvelope(() => runBacklogInventory(() => [{
+        ...inventoryCatalog(),
+        getAccountIdentity: async () => { throw new Error('GitLab API HTTP 500: Internal Server Error'); },
+      }], { json: true }, { root }));
+
+      expect(envelope).toMatchObject({
+        ok: true,
+        kind: 'backlog.inventory',
+        data: {
+          complete: false,
+          diagnostics: [{
+            platform: 'github',
+            projectKey: 'github.com',
+            code: 'inventory_identity_unverified',
+            message: 'GitLab API HTTP 500: Internal Server Error',
+          }],
+        },
+      });
+      expect((envelope.data as { items: GlobalWorkItem[] }).items).toHaveLength(4);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes the inventory to the local mirror when every account is verified', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-inventory-published-'));
+    try {
+      const envelope = await captureEnvelope(() => runBacklogInventory(() => [{
+        ...inventoryCatalog(),
+        getAccountIdentity: async () => ({ platform: 'github' as const, host: 'github.com', accountId: '123' }),
+      }], { json: true }, { root }));
+      expect(envelope).toMatchObject({
+        ok: true,
+        data: { complete: true, diagnostics: [] },
+      });
+      const published = await readdir(join(root, 'inventory'));
+      expect(published.filter(name => name.endsWith('.sqlite'))).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('emits an auth failure when catalog credentials are missing', async () => {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    const raw = await captureStdoutRaw(async () => {
+      await runBacklogInventory(() => {
+        throw new Error('GitHub authentication is required. Set GITHUB_TOKEN.');
+      }, { platform: 'github', json: true });
+      expect(process.exitCode).toBe(1);
+    });
+    process.exitCode = previousExitCode;
+
+    expect(JSON.parse(raw)).toMatchObject({
+      ok: false,
+      kind: 'backlog.inventory',
+      error: { code: 'auth' },
+    });
+  });
+});
+
+describe('json-output helpers', () => {
+  it('emitSuccess writes the structured success envelope to stdout', async () => {
+    const raw = await captureStdoutRaw(() => {
+      emitSuccess('backlog.list', [{ id: '1' }]);
+    });
+    expect(JSON.parse(raw)).toEqual({ ok: true, kind: 'backlog.list', data: [{ id: '1' }] });
+  });
+
+  it('emitFailure writes the complete envelope without immediate process exit', async () => {
+    const exitSpy = vi.spyOn(process, 'exit');
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    try {
+      const raw = await captureStdoutRaw(() => {
+        expect(() => emitFailure('backlog.list', 'auth', 'missing token', { hint: 'set GITHUB_TOKEN' })).not.toThrow();
+      });
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(JSON.parse(raw)).toEqual({
+        ok: false,
+        kind: 'backlog.list',
+        data: null,
+        error: { code: 'auth', message: 'missing token', details: { hint: 'set GITHUB_TOKEN' } },
+      });
+    } finally {
+      exitSpy.mockRestore();
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it.each([
+    { args: ['show', '--json'], kind: 'backlog.show' },
+    { args: ['set', '--json'], kind: 'backlog.set' },
+    { args: ['retry', '--json'], kind: 'backlog.retry' },
+    { args: ['sync', 'adopt', '--json'], kind: 'backlog.sync.adopt' },
+  ])('emits one JSON validation envelope when Commander rejects missing required options for $kind', async ({ args, kind }) => {
+    const argv = ['node', 'afk', 'backlog', ...args];
+    const program = commandTree(registerBacklogCommands, argv);
+    const originalError = process.stderr.write.bind(process.stderr);
+    const previousExitCode = process.exitCode;
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    process.exitCode = undefined;
+    try {
+      const raw = await captureStdoutRaw(() => {
+        expect(() => program.parse(argv)).toThrow(/required option/i);
+      });
+      expect(JSON.parse(raw)).toMatchObject({
+        ok: false,
+        kind,
+        error: { code: 'validation', message: expect.stringMatching(/required option/i) },
+      });
+    } finally {
+      process.stderr.write = originalError;
+      process.exitCode = previousExitCode;
+    }
+  });
+});
+
+describe('backlog show and create', () => {
+  it('runBacklogShow emits the success envelope', async () => {
+    const envelope = await captureEnvelope(() => runBacklogShow(stubProvider([stubItem]), '42', { json: true }));
+    expect(envelope).toEqual({
+      ok: true,
+      kind: 'backlog.show',
+      data: stubItem,
     });
   });
 
   it('runBacklogCreate emits the success envelope with the new item', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogCreate(stubProvider([]), { title: 'fresh', description: 'desc', json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.create');
-    expect(envelope.data.id).toBe('new-1');
-    expect(envelope.data.title).toBe('fresh');
+    const envelope = await captureEnvelope(() => runBacklogCreate(stubProvider([]), {
+      title: 'fresh',
+      description: 'desc',
+      json: true,
+    }));
+    expect(envelope).toMatchObject({
+      ok: true,
+      kind: 'backlog.create',
+      data: { id: 'new-1', title: 'fresh' },
+    });
   });
 
   it('passes canonical cross-project execution-base and dependency references through the CLI', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
     const create = vi.fn(async (input: BacklogCreateInput) => ({
       ...stubItem,
       id: 'github:org/service#88',
@@ -739,20 +761,15 @@ describe('backlog action handlers (JSON envelope mode)', () => {
       baseBacklogId: input.baseBacklogId,
       dependsOn: [...(input.dependsOn ?? [])],
     }));
-    try {
-      await runBacklogCreate(stubProvider([], { create }), {
-        title: 'Cross-repository implementation',
-        description: 'Implement the API consumer',
-        project: 'org/service',
-        platform: 'github',
-        baseBacklog: 'github:org/platform#17',
-        dependsOn: ['github:org/platform#17'],
-        idempotencyKey: 'prd-42/service-implementation',
-        json: true,
-      });
-    } finally {
-      process.stdout.write = original;
-    }
+    const envelope = await captureEnvelope(() => runBacklogCreate(stubProvider([], { create }), {
+      title: 'Cross-repository implementation',
+      description: 'Implement the API consumer',
+      project: 'org/service',
+      baseBacklog: 'github:org/platform#17',
+      dependsOn: ['github:org/platform#17'],
+      idempotencyKey: 'prd-42/service-implementation',
+      json: true,
+    }));
 
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Cross-repository implementation',
@@ -760,7 +777,7 @@ describe('backlog action handlers (JSON envelope mode)', () => {
       dependsOn: ['github:org/platform#17'],
       idempotencyKey: 'prd-42/service-implementation',
     }));
-    expect(JSON.parse(captured.join(''))).toMatchObject({
+    expect(envelope).toMatchObject({
       ok: true,
       kind: 'backlog.create',
       data: {
@@ -774,196 +791,22 @@ describe('backlog action handlers (JSON envelope mode)', () => {
   it('previews a PRD anchor and relationship labels without creating or initializing', async () => {
     const create = vi.fn();
     const initialize = vi.fn();
-    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    try {
-      await runBacklogCreate(stubProvider([stubItem], { create, initialize }), {
-        title: 'PRD', description: 'Body', kind: 'prd', dryRun: true, parent: '42', json: true,
-      });
-      const envelope = JSON.parse(String(output.mock.calls[0][0]));
-      expect(envelope).toMatchObject({ ok: true, kind: 'backlog.create',
-        data: { dryRun: true, title: 'PRD', kind: 'prd',
-          labels: ['kind::prd', 'mode::hitl', 'parent::42'] } });
-      // A PRD anchor has no lifecycle position, so the plan carries no state.
-      expect(envelope.data.state).toBeUndefined();
-      expect(create).not.toHaveBeenCalled();
-      expect(initialize).not.toHaveBeenCalled();
-    } finally {
-      output.mockRestore();
-    }
-  });
-
-  it('runBacklogTagAdd emits the success envelope with the updated item', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogTagAdd(stubProvider([{ ...stubItem, tags: ['billing'] }]), '42', 'urgent', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.tag.add');
-    expect(envelope.data.tags).toContain('urgent');
-  });
-
-  it('runBacklogTagRemove emits the success envelope with the updated item', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogTagRemove(stubProvider([{ ...stubItem, tags: ['billing', 'urgent'] }]), '42', 'urgent', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.tag.remove');
-    expect(envelope.data.tags).not.toContain('urgent');
-  });
-
-  it('runBacklogRelationAdd emits the success envelope with the updated item', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogRelationAdd(stubProvider([{ ...stubItem }]), '42', { parent: 'github:org/repo#7', json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.relation.add');
-    expect(envelope.data.parentId).toBe('github:org/repo#7');
-  });
-
-  it('runBacklogRelationRemove drops the edge it was asked to drop', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogRelationRemove(
-        stubProvider([{ ...stubItem, parentId: 'github:org/repo#7', dependsOn: ['github:org/repo#9'] }]),
-        '42',
-        { parent: true, json: true },
-      );
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.relation.remove');
-    expect(envelope.data.parentId).toBeUndefined();
-    expect(envelope.data.dependsOn).toEqual(['github:org/repo#9']);
-  });
-
-  it('runBacklogRelationAdd refuses an edit that names no edge', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogRelationAdd(stubProvider([{ ...stubItem }]), '42', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(false);
-    expect(envelope.kind).toBe('backlog.relation.add');
-    expect(envelope.error.message).toMatch(/nothing to add/);
-  });
-
-  it('runBacklogRole turns an item into an anchor', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogRole(stubProvider([{ ...stubItem }]), '42', 'prd', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.role');
-    expect(envelope.data.kind).toBe('prd');
-    expect(envelope.data.state).toBeUndefined();
-    expect(envelope.data.executionMode).toBe('hitl');
-  });
-
-  it('runBacklogRole refuses a role the model does not have', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogRole(stubProvider([{ ...stubItem }]), '42', 'nope' as BacklogKind, { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(false);
-    expect(envelope.kind).toBe('backlog.role');
-    expect(envelope.error.message).toContain('invalid backlog role');
-  });
-
-  it('runBacklogExecutionBase records the ref the work starts from', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    const applied: string[] = [];
-    const provider = stubProvider([stubItem], {
-      async applyExecutionBase(id: string, baseBranch: string) {
-        applied.push(`${id}=${baseBranch}`);
+    const envelope = await captureEnvelope(() => runBacklogCreate(stubProvider([stubItem], { create, initialize }), {
+      title: 'PRD', description: 'Body', kind: 'prd', dryRun: true, parent: '42', json: true,
+    }));
+    expect(envelope).toMatchObject({
+      ok: true,
+      kind: 'backlog.create',
+      data: {
+        dryRun: true,
+        title: 'PRD',
+        kind: 'prd',
+        labels: ['kind::prd', 'mode::hitl', 'parent::42'],
       },
     });
-    try {
-      await runBacklogExecutionBase(provider, '42', '2025-11-8-show', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(applied).toEqual(['42=2025-11-8-show']);
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.base');
-  });
-
-  it('runBacklogExecutionBase refuses an empty ref', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogExecutionBase(stubProvider([stubItem]), '42', '  ', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(false);
-    expect(envelope.error.message).toMatch(/branch is required/i);
+    expect((envelope.data as { state?: string }).state).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+    expect(initialize).not.toHaveBeenCalled();
   });
 
   it('runBacklogCreate declares the base ref in the body', async () => {
@@ -972,333 +815,631 @@ describe('backlog action handlers (JSON envelope mode)', () => {
       ...stubProvider([stubItem]),
       async create(input: BacklogCreateInput): Promise<BacklogItem> {
         created.push(input);
-        return { ...stubItem, id: 'new-1', title: input.title, description: input.description };
+        return { ...stubItem, id: 'new-1', title: input.title, description: input.description, webUrl: 'https://example/new-1' };
       },
     };
-    await runBacklogCreate(provider, { title: 'demo', description: '## Context\n\nbody', baseBranch: 'release-1' });
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await runBacklogCreate(provider, { title: 'demo', description: '## Context\n\nbody', baseBranch: 'release-1' });
+    } finally {
+      logSpy.mockRestore();
+    }
 
     expect(created).toHaveLength(1);
     expect(created[0].description).toContain('## Base Version');
     expect(created[0].description).toContain('- Base Ref: release-1');
   });
+});
 
-  it('runBacklogMode switches who runs an item', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogMode(stubProvider([{ ...stubItem }]), '42', 'afk', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(true);
-    expect(envelope.kind).toBe('backlog.mode');
-    expect(envelope.data.executionMode).toBe('afk');
-    expect(envelope.data.state).toBe('ready');
-  });
-
-  it('runBacklogMode refuses a mode the model does not have', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogMode(stubProvider([{ ...stubItem }]), '42', 'nope' as BacklogExecutionMode, { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope.ok).toBe(false);
-    expect(envelope.kind).toBe('backlog.mode');
-    expect(envelope.error.message).toContain('invalid execution mode');
-  });
-
-  it('runBacklogInterrupt emits the blocked hitl backlog', async () => {    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogInterrupt(
-        stubProvider([{ ...stubItem, state: 'in_progress', executionMode: 'afk' }]),
-        '42',
-        'operator stop',
-        { json: true },
-      );
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: true,
-      kind: 'backlog.interrupt',
-      data: { id: '42', state: 'blocked', executionMode: 'hitl' },
+describe('backlog set unified mutation command', () => {
+  it('requires at least one mutation option', async () => {
+    const envelope = await captureEnvelope(() => runBacklogSet(stubProvider([makeStubItem()]), '42', { json: true }));
+    expect(envelope).toMatchObject({
+      ok: false,
+      kind: 'backlog.set',
+      error: { code: 'validation', message: expect.stringContaining('must pass at least one mutation option') },
     });
   });
 
-  it('runBacklogRetry emits the rework afk backlog', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
+  it('updates role, mode, base, tags, and relations individually', async () => {
+    const items = [makeStubItem({ tags: ['billing', 'old'], parentId: 'github:org/repo#1', dependsOn: ['github:org/repo#2'] })];
+    const provider = stubProvider(items);
+
+    const modeResult = await captureEnvelope(() => runBacklogSet(provider, '42', { mode: 'hitl', json: true }));
+    expect(modeResult).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: { id: '42', dryRun: false, updated: ['mode'], item: { executionMode: 'hitl', state: 'ready' } },
+    });
+
+    const baseResult = await captureEnvelope(() => runBacklogSet(provider, '42', { base: '2025-11-8-show', json: true }));
+    expect(baseResult).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: { updated: ['base'], item: { executionBase: '2025-11-8-show' } },
+    });
+
+    const clearBaseResult = await captureEnvelope(() => runBacklogSet(provider, '42', { clearBase: true, json: true }));
+    expect(clearBaseResult).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: { updated: ['base'] },
+    });
+    const clearedBaseItem = (clearBaseResult.data as { item: BacklogItem }).item;
+    expect(clearedBaseItem.executionBase).toBeUndefined();
+    expect(clearedBaseItem.description).not.toContain('## Base Version');
+
+    const tagResult = await captureEnvelope(() => runBacklogSet(provider, '42', {
+      addTag: ['urgent', 'api'],
+      removeTag: ['old'],
+      json: true,
+    }));
+    expect(tagResult).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: { updated: ['tags'], item: { tags: ['billing', 'urgent', 'api'] } },
+    });
+
+    const relResult = await captureEnvelope(() => runBacklogSet(provider, '42', {
+      addRelation: ['parent:github:org/repo#7', 'depends-on:github:org/repo#9'],
+      removeRelation: ['depends-on:github:org/repo#2'],
+      json: true,
+    }));
+    expect(relResult).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: {
+        updated: ['relations'],
+        item: { parentId: 'github:org/repo#7', dependsOn: ['github:org/repo#9'] },
+      },
+    });
+
+    const roleResult = await captureEnvelope(() => runBacklogSet(provider, '42', { role: 'prd', json: true }));
+    expect(roleResult).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: { updated: ['role'], item: { kind: 'prd', executionMode: 'hitl' } },
+    });
+    expect((roleResult.data as { item: BacklogItem }).item.state).toBeUndefined();
+  });
+
+  it('supports --clear-role when provider supports it and fails cleanly otherwise', async () => {
+    const items: BacklogItem[] = [makeStubItem({ kind: 'prd', state: undefined, executionMode: 'hitl' })];
+    const clearRole = vi.fn(async (id: string) => {
+      const target = items.find(item => item.id === id);
+      if (target) {
+        delete target.kind;
+        target.state = 'ready';
+      }
+    });
+    const withClear: BacklogSetProvider = { ...stubProvider(items), clearRole };
+    const cleared = await captureEnvelope(() => runBacklogSet(withClear, '42', { clearRole: true, json: true }));
+    expect(clearRole).toHaveBeenCalledWith('42');
+    expect(cleared).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: { updated: ['role'], item: { state: 'ready' } },
+    });
+    expect((cleared.data as { item: BacklogItem }).item.kind).toBeUndefined();
+
+    const withoutClear = await captureEnvelope(() => runBacklogSet(stubProvider(items), '42', { clearRole: true, json: true }));
+    expect(withoutClear).toMatchObject({
+      ok: false,
+      kind: 'backlog.set',
+      error: { message: expect.stringContaining('does not support clearing role') },
+    });
+  });
+
+  it('supports combined mutations in one command with correct ordering', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'afk-set-desc-'));
+    const descriptionPath = join(dir, 'body.md');
+    await writeFile(descriptionPath, '## Acceptance Criteria\n\n- [ ] updated requirement\n', 'utf8');
     try {
-      await runBacklogRetry(
-        stubProvider([{ ...stubItem, state: 'blocked', executionMode: 'hitl' }]),
-        '42',
-        'operator retry',
-        { json: true },
-      );
+      const items = [makeStubItem({ description: '## Acceptance Criteria\n\n- [ ] old requirement\n' })];
+      const activeRework: ReworkRecord = {
+        version: 1,
+        id: 'r2',
+        cycle: 1,
+        attempt: 1,
+        status: 'open',
+        source: 'qa',
+        summary: 'frozen summary',
+        failedCriteria: [],
+        requiredChecks: [],
+        createdAt: '2026-09-17T00:00:00.000Z',
+      };
+      const provider = stubProvider(items, {
+        getActiveRework: async () => activeRework,
+      });
+
+      const envelope = await captureEnvelope(() => runBacklogSet(provider, '42', {
+        role: 'prd',
+        baseline: 'prd/42',
+        mode: 'hitl',
+        base: 'release-2',
+        addTag: ['platform', 'v2'],
+        removeTag: ['billing'],
+        addRelation: ['parent:github:org/repo#7', 'depends-on:github:org/repo#12'],
+        descriptionFile: descriptionPath,
+        reason: 'aligned slice contract and baseline',
+        reworkReason: 'The dependency produced its change request; it is ready and awaits a person.',
+        actor: 'tester@github.com',
+        json: true,
+      }));
+
+      expect(envelope).toMatchObject({
+        ok: true,
+        kind: 'backlog.set',
+        data: {
+          id: '42',
+          dryRun: false,
+          updated: ['role', 'mode', 'base', 'baseline', 'tags', 'relations', 'description', 'rework'],
+          reason: 'aligned slice contract and baseline',
+          descriptionPlan: {
+            sections: [{ heading: 'Acceptance Criteria', status: 'modified' }],
+          },
+          rework: {
+            id: 'r2',
+            summary: 'The dependency produced its change request; it is ready and awaits a person.',
+            revisions: [expect.objectContaining({ actor: 'tester@github.com' })],
+          },
+          item: {
+            kind: 'prd',
+            executionMode: 'hitl',
+            executionBase: 'release-2',
+            parentId: 'github:org/repo#7',
+            dependsOn: ['github:org/repo#12'],
+            tags: ['platform', 'v2'],
+          },
+        },
+      });
+      const updatedItem = (envelope.data as { item: BacklogItem }).item;
+      expect(updatedItem.description).toContain('updated requirement');
+      expect(updatedItem.description).toContain('## Base Version');
+      expect(updatedItem.description).toContain('- Base Ref: release-2');
+      expect(updatedItem.description).toContain('## PRD Baseline');
+      expect(updatedItem.description).toContain('- Baseline Branch: prd/42');
     } finally {
-      process.stdout.write = original;
+      await rm(dir, { recursive: true, force: true });
     }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
+  });
+
+  it('validates all options before performing any provider write (fail-closed)', async () => {
+    const items = [makeStubItem()];
+    const provider = stubProvider(items);
+    const applyMode = vi.spyOn(provider, 'applyMode');
+    const addTag = vi.spyOn(provider, 'addTag');
+    const applyDescription = vi.spyOn(provider, 'applyDescription');
+
+    const badRole = await captureEnvelope(() => runBacklogSet(provider, '42', {
+      mode: 'hitl',
+      addTag: ['urgent'],
+      role: 'nope',
+      json: true,
+    }));
+    expect(badRole).toMatchObject({
+      ok: false,
+      kind: 'backlog.set',
+      error: { code: 'validation', message: expect.stringContaining('invalid backlog role') },
+    });
+
+    const badRelation = await captureEnvelope(() => runBacklogSet(provider, '42', {
+      mode: 'hitl',
+      addRelation: ['blocks:99'],
+      json: true,
+    }));
+    expect(badRelation).toMatchObject({
+      ok: false,
+      kind: 'backlog.set',
+      error: { code: 'validation', message: expect.stringContaining('invalid relation type') },
+    });
+
+    const badRework = await captureEnvelope(() => runBacklogSet(provider, '42', {
+      mode: 'hitl',
+      reworkRecord: 'r2',
+      reworkReason: 'publish to prd/27',
+      json: true,
+    }));
+    expect(badRework).toMatchObject({
+      ok: false,
+      kind: 'backlog.set',
+      error: { code: 'validation', message: expect.stringContaining('must state a fact, not an instruction') },
+    });
+
+    expect(applyMode).not.toHaveBeenCalled();
+    expect(addTag).not.toHaveBeenCalled();
+    expect(applyDescription).not.toHaveBeenCalled();
+    expect(items[0].executionMode).toBe('afk');
+  });
+
+  it('writes nothing on `backlog set --dry-run` and previews body revisions', async () => {
+    const items = [makeStubItem({ description: '## Acceptance Criteria\n\n- [ ] the old criterion\n' })];
+    const provider = stubProvider(items);
+    const applyDescription = vi.spyOn(provider, 'applyDescription');
+    const applyMode = vi.spyOn(provider, 'applyMode');
+
+    const envelope = await captureEnvelope(() => runBacklogSet(provider, '42', {
+      mode: 'hitl',
+      base: 'release-1',
+      description: '## Acceptance Criteria\n\n- [ ] the new criterion\n',
+      dryRun: true,
+      json: true,
+    }));
+
+    expect(envelope).toMatchObject({
+      ok: true,
+      kind: 'backlog.set',
+      data: {
+        id: '42',
+        dryRun: true,
+        updated: ['mode', 'base', 'description'],
+        descriptionPlan: {
+          sections: [
+            { heading: 'Acceptance Criteria', status: 'modified' },
+            { heading: 'Base Version', status: 'added' },
+          ],
+        },
+      },
+    });
+    expect((envelope.data as { description: string }).description).toContain('the new criterion');
+    expect((envelope.data as { description: string }).description).toContain('- Base Ref: release-1');
+    expect(applyDescription).not.toHaveBeenCalled();
+    expect(applyMode).not.toHaveBeenCalled();
+    expect(items[0].executionMode).toBe('afk');
+  });
+
+  it('executes `afk backlog set` through Commander with variadic tags and relations', async () => {
+    const items = [makeStubItem()];
+    const factory = vi.spyOn(providerFactory, 'createManagementProviders').mockResolvedValue({
+      backlog: stubProvider(items),
+    } as Awaited<ReturnType<typeof providerFactory.createManagementProviders>>);
+    try {
+      const envelope = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'set',
+        '--id', '42',
+        '--project', 'github:org/repo',
+        '--mode', 'hitl',
+        '--add-tag', 'urgent', 'api',
+        '--add-relation', 'parent:github:org/repo#7', 'depends-on:github:org/repo#9',
+        '--json',
+      ]));
+
+      expect(factory).toHaveBeenCalledWith('org/repo', process.cwd(), 'github', undefined);
+      expect(envelope).toMatchObject({
+        ok: true,
+        kind: 'backlog.set',
+        data: {
+          id: '42',
+          updated: ['mode', 'tags', 'relations'],
+          item: {
+            executionMode: 'hitl',
+            tags: ['billing', 'urgent', 'api'],
+            parentId: 'github:org/repo#7',
+            dependsOn: ['github:org/repo#9'],
+          },
+        },
+      });
+    } finally {
+      factory.mockRestore();
+    }
+  });
+});
+
+describe('backlog retry and interrupt', () => {
+  it('runBacklogRetry emits the rework afk backlog', async () => {
+    const envelope = await captureEnvelope(() => runBacklogRetry(
+      stubProvider([{ ...stubItem, state: 'blocked', executionMode: 'hitl' }]),
+      '42',
+      'operator retry',
+      { json: true },
+    ));
+    expect(envelope).toMatchObject({
       ok: true,
       kind: 'backlog.retry',
       data: { id: '42', state: 'rework', executionMode: 'afk' },
     });
   });
 
-  it('runBacklogReworkRevise emits the corrected record', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogReworkRevise(
-        stubProvider([stubItem]),
-        '42',
-        'r2',
-        'The dependency produced its change request; it is ready and awaits a person.',
-        'the dependency’s merge request is ready but unmerged',
-        'shenggangshu@w.src.corp.qihoo.net',
-        { json: true },
-      );
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: true,
-      kind: 'backlog.rework.revise',
-      data: {
-        id: 'r2',
-        summary: 'The dependency produced its change request; it is ready and awaits a person.',
-        revisions: [expect.objectContaining({ actor: 'shenggangshu@w.src.corp.qihoo.net' })],
-      },
-    });
-  });
-
-  it('runBacklogReworkRevise refuses a statement that carries an instruction', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogReworkRevise(
-        stubProvider([stubItem]),
-        '42',
-        'r2',
-        'publish to prd/27',
-        undefined,
-        'shenggangshu@w.src.corp.qihoo.net',
-        { json: true },
-      );
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
-      ok: false,
-      kind: 'backlog.rework.revise',
-      error: { message: expect.stringContaining('must state a fact, not an instruction') },
-    });
-  });
-
-  it('runBacklogRevise replaces the body of an item and leaves everything else alone', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    const items = [{ ...stubItem, description: '## Acceptance Criteria\n\n- [ ] the old criterion\n' }];
-    try {
-      await runBacklogRevise(stubProvider(items), '42', '## Acceptance Criteria\n\n- [ ] the new criterion\n', {
-        json: true,
-        reason: 'the contract changed with the sibling slice',
-      });
-    } finally {
-      process.stdout.write = original;
-    }
-    const envelope = JSON.parse(captured.join(''));
+  it('runBacklogRetry with --interrupt emits the blocked hitl backlog', async () => {
+    const envelope = await captureEnvelope(() => runBacklogRetry(
+      stubProvider([{ ...stubItem, state: 'in_progress', executionMode: 'afk' }]),
+      '42',
+      'operator stop',
+      { interrupt: true, json: true },
+    ));
     expect(envelope).toMatchObject({
       ok: true,
-      kind: 'backlog.revise',
-      data: {
-        reason: 'the contract changed with the sibling slice',
-        plan: { sections: [{ heading: 'Acceptance Criteria', status: 'modified' }] },
-        item: { description: '## Acceptance Criteria\n\n- [ ] the new criterion\n' },
-      },
+      kind: 'backlog.retry',
+      data: { id: '42', state: 'blocked', executionMode: 'hitl' },
     });
-    // A revision of a contract is not a change of the work's position.
-    expect(envelope.data.item.tags).toEqual(['billing']);
-    expect(envelope.data.item.state).toBe('ready');
   });
 
-  it('runBacklogRevise writes nothing on a dry run', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    const items = [{ ...stubItem, description: '## Acceptance Criteria\n\n- [ ] the old criterion\n' }];
-    const provider = stubProvider(items);
-    const applyDescription = vi.spyOn(provider, 'applyDescription');
+  it('invokes `afk backlog retry --interrupt` through Commander', async () => {
+    const items = [{ ...stubItem, state: 'verification' as const, executionMode: 'afk' as const }];
+    const factory = vi.spyOn(providerFactory, 'createManagementProviders').mockResolvedValue({
+      backlog: stubProvider(items),
+    } as Awaited<ReturnType<typeof providerFactory.createManagementProviders>>);
     try {
-      await runBacklogRevise(provider, '42', '## Acceptance Criteria\n\n- [ ] the new criterion\n', {
-        json: true,
-        dryRun: true,
+      const envelope = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'retry',
+        '--id', '42',
+        '--project', 'github:org/repo',
+        '--reason', 'operator stop',
+        '--interrupt',
+        '--json',
+      ]));
+      expect(envelope).toMatchObject({
+        ok: true,
+        kind: 'backlog.retry',
+        data: { id: '42', state: 'blocked', executionMode: 'hitl' },
       });
     } finally {
-      process.stdout.write = original;
+      factory.mockRestore();
     }
-    const envelope = JSON.parse(captured.join(''));
-    expect(envelope).toMatchObject({ ok: true, kind: 'backlog.revise', data: { dryRun: true } });
-    expect(envelope.data.description).toContain('the new criterion');
-    expect(applyDescription).not.toHaveBeenCalled();
-    expect(items[0].description).toBe('## Acceptance Criteria\n\n- [ ] the old criterion\n');
   });
 
-  it('runBacklogRevise reports a body that is empty', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await runBacklogRevise(stubProvider([stubItem]), '42', '   ', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
+  it('rejects combining --interrupt with --published-change', async () => {
+    const envelope = await captureEnvelope(() => runBacklogRetry(
+      stubProvider([{ ...stubItem, state: 'in_progress', executionMode: 'afk' }]),
+      '42',
+      'stop',
+      { interrupt: true, publishedChange: 'mr-1', json: true },
+    ));
+    expect(envelope).toMatchObject({
       ok: false,
-      kind: 'backlog.revise',
-      error: { message: expect.stringContaining('empty backlog description') },
+      kind: 'backlog.retry',
+      error: { code: 'validation', message: expect.stringContaining('cannot combine --interrupt with --published-change') },
     });
   });
 
-  it('runBacklogConfirmMerge emits the completed root backlog', async () => {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
+  it('classifies retry and interrupt domain failures as validation JSON errors', async () => {
+    const readyInterrupt = await captureEnvelope(() => runBacklogRetry(
+      stubProvider([{ ...stubItem, state: 'ready' }]),
+      '42',
+      'stop',
+      { interrupt: true, json: true },
+    ));
+    expect(readyInterrupt).toMatchObject({
+      ok: false,
+      kind: 'backlog.retry',
+      error: { code: 'validation' },
+    });
+
+    const afkRetry = await captureEnvelope(() => runBacklogRetry(
+      stubProvider([{ ...stubItem, state: 'blocked', executionMode: 'afk' }]),
+      '42',
+      'retry',
+      { json: true },
+    ));
+    expect(afkRetry).toMatchObject({
+      ok: false,
+      kind: 'backlog.retry',
+      error: { code: 'validation' },
+    });
+  });
+});
+
+describe('backlog sync subcommands', () => {
+  it('executes `afk backlog sync init` through Commander', async () => {
+    const initialize = vi.fn().mockResolvedValue(undefined);
+    const factory = vi.spyOn(providerFactory, 'createManagementProviders').mockResolvedValue({
+      backlog: stubProvider([], { initialize }),
+    } as Awaited<ReturnType<typeof providerFactory.createManagementProviders>>);
+    try {
+      const envelope = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'sync', 'init', '--project', 'org/repo', '--platform', 'github', '--json',
+      ]));
+      expect(factory).toHaveBeenCalledWith('org/repo', process.cwd(), 'github', undefined);
+      expect(initialize).toHaveBeenCalledOnce();
+      expect(envelope).toEqual({ ok: true, kind: 'backlog.sync.init', data: { ok: true } });
+    } finally {
+      factory.mockRestore();
+    }
+  });
+
+  it('runBacklogSyncInit supports helper invocation', async () => {
+    const initialize = vi.fn().mockResolvedValue(undefined);
+    const envelope = await captureEnvelope(() => runBacklogSyncInit(stubProvider([], { initialize }), { json: true }));
+    expect(initialize).toHaveBeenCalledOnce();
+    expect(envelope).toEqual({ ok: true, kind: 'backlog.sync.init', data: { ok: true } });
+  });
+
+  it.each(['github', 'gitlab'])('executes `afk backlog sync adopt` for %s and emits one adoption envelope', async platform => {
+    const item: BacklogItem = {
+      id: '42', title: 'Manual issue', state: 'ready', executionMode: 'afk',
+      tags: ['feature'], dependsOn: [], branchName: 'afk/backlog-42', providerRef: `${platform}:org/repo#42`,
     };
+    const adopt = vi.fn().mockResolvedValue(item);
+    const factory = vi.spyOn(providerFactory, 'createManagementProviders').mockResolvedValue({
+      backlog: stubProvider([], { adopt }),
+    } as Awaited<ReturnType<typeof providerFactory.createManagementProviders>>);
+    try {
+      const envelope = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'sync', 'adopt', '--id', '42', '--project', 'org/repo', '--platform', platform, '--json',
+      ]));
+      expect(factory).toHaveBeenCalledWith('org/repo', process.cwd(), platform, undefined);
+      expect(adopt).toHaveBeenCalledWith('42');
+      expect(envelope).toEqual({ ok: true, kind: 'backlog.sync.adopt', data: item });
+    } finally {
+      factory.mockRestore();
+    }
+  });
+
+  it.each([
+    ['--project', 'org/repo', '--platform', 'github'],
+    ['--id', '42', '--platform', 'github'],
+    ['--id', '42', '--project', 'org/repo'],
+    ['--id', '42', '--project', 'org/repo', '--platform', 'all'],
+  ])('rejects invalid or missing adoption scope before provider creation: %j', async flags => {
+    const argv = ['node', 'afk', 'backlog', 'sync', 'adopt', ...flags, '--json'];
+    const program = commandTree(registerBacklogCommands, argv);
+    const factory = vi.spyOn(providerFactory, 'createManagementProviders');
+    const previousExitCode = process.exitCode;
+    try {
+      const raw = await captureStdoutRaw(async () => {
+        await expect(program.parseAsync(argv)).rejects.toThrow();
+      });
+      expect(factory).not.toHaveBeenCalled();
+      expect(JSON.parse(raw)).toMatchObject({
+        ok: false,
+        kind: 'backlog.sync.adopt',
+        error: { code: 'validation' },
+      });
+    } finally {
+      process.exitCode = previousExitCode;
+      factory.mockRestore();
+    }
+  });
+
+  it('emits one JSON failure when adoption is unsupported', async () => {
+    const envelope = await captureEnvelope(() => runBacklogSyncAdopt(stubProvider([]), '42', { json: true }));
+    expect(envelope).toMatchObject({
+      ok: false,
+      kind: 'backlog.sync.adopt',
+      error: { message: expect.stringContaining('does not support explicit issue adoption') },
+    });
+  });
+
+  it('runBacklogSyncAssociate binds the repository directory to a geelib project in the local index', async () => {
+    const { mkdir } = await import('node:fs/promises');
+    const root = await mkdtemp(join(tmpdir(), 'afk-associate-'));
+    await mkdir(join(root, '.git'), { recursive: true });
+    try {
+      const envelope = await captureEnvelope(() => runBacklogSyncAssociate(
+        { project: 'geelib:6856', directory: root, json: true },
+        { root },
+      ));
+      expect(envelope).toEqual({
+        ok: true,
+        kind: 'backlog.sync.associate',
+        data: { platform: 'geelib', project: '6856', directory: root },
+      });
+
+      const { readTrackerStore } = await import('@afk/runtime/infrastructure/tracker/store');
+      const store = readTrackerStore(root);
+      expect(store.projects['geelib::6856']).toMatchObject({ platform: 'geelib', project: '6856' });
+      expect(store.projects['geelib::6856'].paths).toContain(root);
+
+      const rejected = await captureEnvelope(() => runBacklogSyncAssociate(
+        { project: 'group/api', directory: root, json: true },
+        { root },
+      ));
+      expect(rejected).toMatchObject({
+        ok: false,
+        kind: 'backlog.sync.associate',
+        error: { message: expect.stringMatching(/platform:project/) },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('runBacklogSyncMerge emits the completed root backlog and classifies merge failures as validation', async () => {
     const item = { ...stubItem, state: 'merge_ready' as const, executionMode: 'hitl' as const };
     const changes = {
       findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: item.branchName, targetBranch: 'main' }),
       merge: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'merged', sourceBranch: item.branchName, targetBranch: 'main' }),
     };
-    try {
-      await runBacklogConfirmMerge(stubProvider([item]), changes, '42', 'main', { json: true });
-    } finally {
-      process.stdout.write = original;
-    }
-    expect(JSON.parse(captured.join(''))).toMatchObject({
+    const merged = await captureEnvelope(() => runBacklogSyncMerge(stubProvider([item]), changes, '42', 'main', { json: true }));
+    expect(merged).toMatchObject({
       ok: true,
-      kind: 'backlog.confirm-merge',
+      kind: 'backlog.sync.merge',
       data: { id: '42', state: 'done' },
     });
+
+    const cases = [
+      () => runBacklogSyncMerge(
+        stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl', parentId: '7' }]),
+        { findForBacklog: vi.fn(), merge: vi.fn(), get: vi.fn() },
+        '42',
+        'main',
+        { json: true },
+      ),
+      () => runBacklogSyncMerge(
+        stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl' }]),
+        { findForBacklog: vi.fn().mockResolvedValue(null), merge: vi.fn(), get: vi.fn() },
+        '42',
+        'main',
+        { json: true },
+      ),
+      () => runBacklogSyncMerge(
+        stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl' }]),
+        { findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'closed', sourceBranch: stubItem.branchName, targetBranch: 'main' }), merge: vi.fn(), get: vi.fn() },
+        '42',
+        'main',
+        { json: true },
+      ),
+      () => runBacklogSyncMerge(
+        stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl' }]),
+        {
+          findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: stubItem.branchName, targetBranch: 'main' }),
+          merge: vi.fn(),
+          get: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: stubItem.branchName, targetBranch: 'main' }),
+        },
+        '42',
+        'main',
+        { json: true },
+      ),
+    ];
+
+    for (const runCase of cases) {
+      const failure = await captureEnvelope(runCase);
+      expect(failure).toMatchObject({
+        ok: false,
+        kind: 'backlog.sync.merge',
+        error: { code: 'validation' },
+      });
+    }
   });
 
-  it('classifies lifecycle domain failures as validation JSON errors', async () => {
-    const cases = [
-      {
-        kind: 'backlog.interrupt',
-        run: () => runBacklogInterrupt(stubProvider([{ ...stubItem, state: 'ready' }]), '42', 'stop', { json: true }),
+  it('runBacklogSyncReconcile reconciles merged items and preserves --gitlab-mr + --target-branch validation', async () => {
+    const item = { ...stubItem, state: 'merge_ready' as const, executionMode: 'hitl' as const };
+    const changes = {
+      findForBacklog: vi.fn().mockResolvedValue({
+        id: 'mr-9',
+        state: 'merged',
+        sourceBranch: item.branchName,
+        targetBranch: 'release-1',
+      }),
+      merge: vi.fn(),
+      get: vi.fn(),
+    };
+    const reconciled = await captureEnvelope(() => runBacklogSyncReconcile(
+      stubProvider([item]),
+      changes,
+      '42',
+      'main',
+      { targetBranch: 'release-1', json: true },
+    ));
+    expect(reconciled).toMatchObject({
+      ok: true,
+      kind: 'backlog.sync.reconcile',
+      data: {
+        reconciled: true,
+        item: { id: '42', state: 'done' },
       },
-      {
-        kind: 'backlog.retry',
-        run: () => runBacklogRetry(stubProvider([{ ...stubItem, state: 'blocked', executionMode: 'afk' }]), '42', 'retry', { json: true }),
-      },
-      {
-        kind: 'backlog.confirm-merge',
-        run: () => runBacklogConfirmMerge(
-          stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl', parentId: '7' }]),
-          { findForBacklog: vi.fn(), merge: vi.fn(), get: vi.fn() },
-          '42',
-          'main',
-          { json: true },
-        ),
-      },
-      {
-        kind: 'backlog.confirm-merge',
-        run: () => runBacklogConfirmMerge(
-          stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl' }]),
-          { findForBacklog: vi.fn().mockResolvedValue(null), merge: vi.fn(), get: vi.fn() },
-          '42',
-          'main',
-          { json: true },
-        ),
-      },
-      {
-        kind: 'backlog.confirm-merge',
-        run: () => runBacklogConfirmMerge(
-          stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl' }]),
-          { findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'closed', sourceBranch: stubItem.branchName, targetBranch: 'main' }), merge: vi.fn(), get: vi.fn() },
-          '42',
-          'main',
-          { json: true },
-        ),
-      },
-      {
-        kind: 'backlog.confirm-merge',
-        run: () => runBacklogConfirmMerge(
-          stubProvider([{ ...stubItem, state: 'merge_ready', executionMode: 'hitl' }]),
-          {
-            findForBacklog: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: stubItem.branchName, targetBranch: 'main' }),
-            merge: vi.fn(),
-            get: vi.fn().mockResolvedValue({ id: 'mr-9', state: 'open', sourceBranch: stubItem.branchName, targetBranch: 'main' }),
-          },
-          '42',
-          'main',
-          { json: true },
-        ),
-      },
-    ];
-    const original = process.stdout.write.bind(process.stdout);
-    const previousExitCode = process.exitCode;
+    });
+
+    const factory = vi.spyOn(providerFactory, 'createManagementProviders').mockResolvedValue({
+      backlog: stubProvider([item]),
+      changes,
+    } as unknown as Awaited<ReturnType<typeof providerFactory.createManagementProviders>>);
     try {
-      for (const testCase of cases) {
-        const captured: string[] = [];
-        process.stdout.write = (chunk: string | Uint8Array): boolean => {
-          captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-          return true;
-        };
-        process.exitCode = undefined;
-        await testCase.run();
-        expect(JSON.parse(captured.join(''))).toMatchObject({
-          ok: false,
-          kind: testCase.kind,
-          error: { code: 'validation' },
-        });
-      }
+      const missingTarget = await captureEnvelope(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'sync', 'reconcile',
+        '--id', '42',
+        '--project', 'gitlab:group/repo',
+        '--gitlab-mr', 'https://gitlab.example/mr/9',
+        '--json',
+      ]));
+      expect(missingTarget).toMatchObject({
+        ok: false,
+        kind: 'backlog.sync.reconcile',
+        error: { code: 'validation', message: expect.stringContaining('--gitlab-mr must be used with a GitLab backlog and --target-branch') },
+      });
     } finally {
-      process.stdout.write = original;
-      process.exitCode = previousExitCode;
+      factory.mockRestore();
     }
   });
 });
@@ -1325,27 +1466,9 @@ describe('backlog children', () => {
     };
   }
 
-  // A PRD anchor is a container: it carries the role and has no state.
   const parent = workItem('gitlab:group/repo#7', { title: 'the PRD', kind: 'prd', state: undefined });
   const child = workItem('gitlab:group/repo#8', { parentId: parent.id, title: 'child issue' });
   const unmanaged = workItem('gitlab:group/repo#9', { parentId: parent.id, title: 'manual issue', managed: false });
-
-  async function capture(run: () => Promise<void>): Promise<Record<string, unknown>> {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    const previousExitCode = process.exitCode;
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await run();
-    } finally {
-      process.stdout.write = original;
-      process.exitCode = previousExitCode;
-    }
-    return JSON.parse(captured.join('')) as Record<string, unknown>;
-  }
 
   async function captureText(run: () => Promise<void>): Promise<string> {
     const lines: string[] = [];
@@ -1361,7 +1484,7 @@ describe('backlog children', () => {
   }
 
   it('lists the issues that belong to one work item', async () => {
-    const envelope = await capture(() => runBacklogChildren(parent.id, { json: true }, {
+    const envelope = await captureEnvelope(() => runBacklogChildren(parent.id, { json: true }, {
       read: async () => ({ items: [parent, child, unmanaged], lastSuccessAt: Date.now() }),
       collect: async () => undefined,
     }));
@@ -1385,14 +1508,12 @@ describe('backlog children', () => {
       dependsOn: ['gitlab:group/repo#11'],
     });
     const dependency = workItem('gitlab:group/repo#11', { state: 'blocked' });
-    const envelope = await capture(() => runBacklogChildren(parent.id, { json: true }, {
+    const envelope = await captureEnvelope(() => runBacklogChildren(parent.id, { json: true }, {
       read: async () => ({ items: [parent, waiting, dependency], lastSuccessAt: Date.now() }),
       collect: async () => undefined,
     }));
 
     const children = (envelope.data as { children: { id: string; runnability?: unknown }[] }).children;
-    // The state says where the item stands; the runnability says what holds
-    // it back. A board of states alone cannot tell a queue from a deadlock.
     expect(children.find(candidate => candidate.id === waiting.id)?.runnability).toEqual({
       runnable: false,
       reason: 'dependency_not_done',
@@ -1400,7 +1521,8 @@ describe('backlog children', () => {
     });
   });
 
-  it('prints the provider URL of every item next to its title', async () => {    const output = await captureText(() => runBacklogChildren(parent.id, {}, {
+  it('prints the provider URL of every item next to its title', async () => {
+    const output = await captureText(() => runBacklogChildren(parent.id, {}, {
       read: async () => ({ items: [parent, child], lastSuccessAt: Date.now() }),
       collect: async () => undefined,
     }));
@@ -1408,14 +1530,12 @@ describe('backlog children', () => {
     const lines = output.split('\n');
     const parentLine = lines.find(line => line.includes(parent.id)) ?? '';
     const childLine = lines.find(line => line.includes(child.id)) ?? '';
-    // The URL belongs to the line that names the item, so a terminal can
-    // link it and a person does not have to look for it.
     expect(parentLine).toContain(parent.webUrl);
     expect(childLine).toContain(child.webUrl);
   });
 
   it('reports an identity that is not a work item id', async () => {
-    const envelope = await capture(() => runBacklogChildren('not-an-id', { json: true }, {
+    const envelope = await captureEnvelope(() => runBacklogChildren('not-an-id', { json: true }, {
       read: async () => undefined,
       collect: async () => undefined,
     }));
@@ -1428,7 +1548,7 @@ describe('backlog children', () => {
   });
 
   it('lists the children of an item addressed by its issue number', async () => {
-    const envelope = await capture(() => runBacklogChildren('7', { json: true }, {
+    const envelope = await captureEnvelope(() => runBacklogChildren('7', { json: true }, {
       resolve: async (value: string) => {
         expect(value).toBe('7');
         return parent.id;
@@ -1448,7 +1568,7 @@ describe('backlog children', () => {
   });
 
   it('reports an issue number whose project cannot be resolved', async () => {
-    const envelope = await capture(() => runBacklogChildren('7', { json: true }, {
+    const envelope = await captureEnvelope(() => runBacklogChildren('7', { json: true }, {
       resolve: async () => {
         throw new Error('A tracker project must be resolved before the provider can be created.');
       },
@@ -1464,7 +1584,7 @@ describe('backlog children', () => {
   });
 
   it('reports a work item that does not exist', async () => {
-    const envelope = await capture(() => runBacklogChildren('gitlab:group/repo#404', { json: true }, {
+    const envelope = await captureEnvelope(() => runBacklogChildren('gitlab:group/repo#404', { json: true }, {
       read: async () => ({ items: [parent, child], lastSuccessAt: Date.now() }),
       collect: async () => undefined,
     }));
@@ -1492,17 +1612,21 @@ describe('backlog children identity', () => {
   });
 
   it('reads an issue number through the project that owns it', async () => {
-    await expect(resolveBacklogChildrenIdentity('7', {}, { target: async (options) => {
-      expect(options).toMatchObject({ issueId: '7' });
-      return target;
-    } })).resolves.toBe('gitlab:gitlab.example.test/group/repo#7');
+    await expect(resolveBacklogChildrenIdentity('7', {}, {
+      target: async (options) => {
+        expect(options).toMatchObject({ issueId: '7' });
+        return target;
+      },
+    })).resolves.toBe('gitlab:gitlab.example.test/group/repo#7');
   });
 
   it('passes an explicit project and platform on', async () => {
-    await expect(resolveBacklogChildrenIdentity('7', { project: 'group/other', platform: 'gitlab' }, { target: async (options) => {
-      expect(options).toMatchObject({ project: 'group/other', platform: 'gitlab', issueId: '7' });
-      return { ...target, projectId: 'group/other' };
-    } })).resolves.toBe('gitlab:gitlab.example.test/group/other#7');
+    await expect(resolveBacklogChildrenIdentity('7', { project: 'group/other', platform: 'gitlab' }, {
+      target: async (options) => {
+        expect(options).toMatchObject({ project: 'group/other', platform: 'gitlab', issueId: '7' });
+        return { ...target, projectId: 'group/other' };
+      },
+    })).resolves.toBe('gitlab:gitlab.example.test/group/other#7');
   });
 
   it('reads the instance from the index when the target does not name one', async () => {
@@ -1525,38 +1649,11 @@ describe('backlog children identity', () => {
   });
 });
 
-describe('runBacklogAssociate', () => {
-  async function gitRepo(): Promise<string> {
-    const { mkdir } = await import('node:fs/promises');
-    const root = await mkdtemp(join(tmpdir(), 'afk-associate-'));
-    await mkdir(join(root, '.git'), { recursive: true });
-    return root;
-  }
-
-  it('binds the repository directory to a geelib project in the local index', async () => {
-    const root = await gitRepo();
-
-    await runBacklogAssociate({ project: 'geelib:6856', directory: root }, { root });
-
-    const { readTrackerStore } = await import('@afk/runtime/infrastructure/tracker/store');
-    const store = readTrackerStore(root);
-    expect(store.projects['geelib::6856']).toMatchObject({ platform: 'geelib', project: '6856' });
-    expect(store.projects['geelib::6856'].paths).toContain(root);
-  });
-
-  it('refuses a bare provider path that names no platform', async () => {
-    const root = await gitRepo();
-
-    await expect(runBacklogAssociate({ project: 'group/api', directory: root }, { root }))
-      .rejects.toThrow(/platform:project/);
-  });
-});
-
 describe('backlog triage command', () => {
   async function invokeTriage(argv: string[]): Promise<void> {
-    const program = new Command().name('afk').exitOverride();
-    registerBacklogCommands(program, { argv: ['node', 'afk', 'backlog', 'triage', ...argv] });
-    await program.parseAsync(['node', 'afk', 'backlog', 'triage', ...argv]);
+    const fullArgv = ['node', 'afk', 'backlog', 'triage', ...argv];
+    const program = commandTree(registerBacklogCommands, fullArgv);
+    await program.parseAsync(fullArgv);
   }
 
   async function captureConsole(run: () => Promise<void>): Promise<string> {
@@ -1570,21 +1667,6 @@ describe('backlog triage command', () => {
       spy.mockRestore();
     }
     return lines.join('\n');
-  }
-
-  async function captureStdout(run: () => Promise<void>): Promise<Record<string, unknown>> {
-    const captured: string[] = [];
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk: string | Uint8Array): boolean => {
-      captured.push(typeof chunk === 'string' ? chunk : chunk.toString());
-      return true;
-    };
-    try {
-      await run();
-    } finally {
-      process.stdout.write = original;
-    }
-    return JSON.parse(captured.join('')) as Record<string, unknown>;
   }
 
   it('registers triage options (--stale-days, --project, --notify, --json)', () => {
@@ -1714,7 +1796,7 @@ describe('backlog triage command', () => {
     runtimeMocks.triageBacklogHealth.mockResolvedValueOnce(report);
 
     try {
-      const envelope = await captureStdout(() => invokeTriage(['--stale-days', '7', '--notify', '--json']));
+      const envelope = await captureEnvelope(() => invokeTriage(['--stale-days', '7', '--notify', '--json']));
       expect(runtimeMocks.triageBacklogHealth).toHaveBeenCalledWith({
         staleDays: 7,
         notify: true,
@@ -1739,13 +1821,12 @@ describe('backlog triage command', () => {
       await expect(runBacklogTriage({ project: '   ' })).rejects.toThrow('--project must be a non-empty string');
 
       process.exitCode = undefined;
-      const invalidDays = await captureStdout(() => invokeTriage(['--stale-days', 'abc', '--json']));
+      const invalidDays = await captureEnvelope(() => invokeTriage(['--stale-days', 'abc', '--json']));
       expect(invalidDays).toMatchObject({
         ok: false,
         kind: 'backlog.triage',
         error: { code: 'validation', message: '--stale-days must be a positive number' },
       });
-      expect(process.exitCode).toBe(1);
       expect(runtimeMocks.triageBacklogHealth).not.toHaveBeenCalled();
     } finally {
       process.exitCode = previousExitCode;

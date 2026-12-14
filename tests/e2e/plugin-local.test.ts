@@ -18,7 +18,7 @@ it('installs and consumes local capabilities through the built CLI in isolated p
   await mkdir(home);
   await mkdir(workspace);
   let sequence = 0;
-  const cli = async (...args: string[]) => execute(process.execPath, [binary, 'plugin', ...args], {
+  const cli = async (...args: string[]) => execute(process.execPath, [binary, 'system', 'plugin', ...args], {
     cwd: workspace, env: { ...process.env, HOME: home, USERPROFILE: home, PLUGIN_LOCAL_E2E_HOOK: 'https://webhook.example.test/local-e2e' }, timeout: 15_000,
   });
   const inputFile = async (input: unknown) => {

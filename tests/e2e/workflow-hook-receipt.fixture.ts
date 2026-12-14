@@ -22,7 +22,7 @@ export async function installFailingHook(root: string, cli: Cli, failureMode: 'b
           throw new Error('${canary}');
         } });
     } };`);
-  await cli('plugin', 'install', directory);
+  await cli('system', 'plugin', 'install', directory);
 }
 
 export async function checkRequiredHookFailure(root: string, cli: Cli, workItemId: string, eventRoot = join(root, '.afk', 'events')) {

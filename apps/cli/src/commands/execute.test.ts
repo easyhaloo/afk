@@ -23,21 +23,22 @@ vi.mock('../output.js', () => ({
 import { registerExecuteCommands } from './execute.js';
 import type { PluginRuntime } from '@afk/runtime/plugin-sdk';
 
-async function invoke(argv: string[], command = 'execute') {
+async function invoke(argv: string[], command = 'item') {
   const program = new Command().name('afk').exitOverride();
   registerExecuteCommands(program);
   await program.parseAsync(['node', 'afk', command, ...argv]);
 }
 
-describe('execute CLI', () => {
-  afterEach(() => { vi.clearAllMocks(); process.exitCode = 0; });
+describe('execute subcommands (run item & run reconcile)', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); process.exitCode = 0; });
   const argv = ['--work-item-id', 'github:acme/api#42', '--execution-manifest', '/tmp/item.json', '--template', 'custom'];
+
   it('reuses the process composition without disposing a runtime owned by its caller', async () => {
     mocks.executeWorkItem.mockResolvedValue({ status: 'merge_ready' });
     const shared = { getAgentProviderRegistry: () => mocks.registry, dispose: mocks.dispose } as unknown as PluginRuntime;
     const program = new Command().name('afk').exitOverride();
     registerExecuteCommands(program, { pluginRuntime: shared });
-    await program.parseAsync(['node', 'afk', 'execute', ...argv]);
+    await program.parseAsync(['node', 'afk', 'item', ...argv]);
     expect(mocks.executeWorkItem).toHaveBeenCalledWith(expect.anything(), { plugins: shared, agentProviderRegistry: mocks.registry });
     expect(mocks.dispose).not.toHaveBeenCalled();
   });
@@ -65,6 +66,17 @@ describe('execute CLI', () => {
     expect(mocks.executeWorkItem).toHaveBeenCalledWith(expect.objectContaining({
       runOptions: { agentProvider: 'claude-code', sandboxProvider: 'local', executionMode: 'batch' },
     }), { plugins, agentProviderRegistry: mocks.registry });
+  });
+
+  it('emits JSON output for item and reconcile when --json is passed', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    mocks.executeWorkItem.mockResolvedValueOnce({ status: 'done', executionId: 'exec-1', workItemId: 'github:acme/api#42' });
+    await invoke([...argv, '--json']);
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({ status: 'done' });
+
+    mocks.reconcileWorkItemMerge.mockResolvedValueOnce({ status: 'integrated', changeUrl: 'https://example.test/pr/1' });
+    await invoke(['--work-item-id', 'github:acme/api#42', '--execution-id', 'attempt-1', '--json'], 'reconcile');
+    expect(JSON.parse(String(logSpy.mock.calls[1][0]))).toMatchObject({ status: 'integrated' });
   });
 
   it.each(['rework', 'blocked', 'not_claimed'])('exits nonzero on %s', async status => {

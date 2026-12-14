@@ -53,7 +53,7 @@ async function sandbox(credential?: string) {
     await writeFile(path, JSON.stringify(value));
     return path;
   };
-  const cli = (...args: string[]) => execute(process.execPath, [binary, 'plugin', ...args], {
+  const cli = (...args: string[]) => execute(process.execPath, [binary, 'system', 'plugin', ...args], {
     cwd: workspace, env: environment, timeout: 15_000, maxBuffer: 1024 * 1024,
   });
   const configure = async (id: string, config: unknown) => cli('configure', id, '--builtin', '--file', await inputFile(config));

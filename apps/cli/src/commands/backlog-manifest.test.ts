@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
 import { Command } from 'commander';
-import { registerBacklogCommands, runBacklogApplyManifest } from './backlog.js';
+import { registerBacklogCommands, runBacklogSyncManifest } from './backlog.js';
 import type { BacklogCreateInput, BacklogItem, BacklogManagementProvider } from '@afk/runtime/domain/backlog/index';
 
 function commandTree(register: (program: Command) => void): Command {
@@ -63,12 +66,16 @@ async function capture(run: () => Promise<void>): Promise<string> {
   return captured.join('');
 }
 
-describe('backlog apply-manifest', () => {
-  it('exposes the command with its options', () => {
+describe('backlog sync manifest', () => {
+  it('exposes sync manifest with its options and removes standalone apply-manifest', () => {
     const program = commandTree(registerBacklogCommands);
     const backlog = program.commands.find(command => command.name() === 'backlog')!;
-    const apply = backlog.commands.find(command => command.name() === 'apply-manifest')!;
+    expect(backlog.commands.find(command => command.name() === 'apply-manifest')).toBeUndefined();
 
+    const sync = backlog.commands.find(command => command.name() === 'sync')!;
+    const apply = sync.commands.find(command => command.name() === 'manifest')!;
+
+    expect(apply).toBeDefined();
     expect(apply.registeredArguments.map(argument => argument.name())).toEqual(['manifest']);
     expect(apply.options.map(option => option.long)).toEqual(expect.arrayContaining([
       '--project', '--platform', '--idempotency-key', '--dry-run', '--json',
@@ -77,13 +84,13 @@ describe('backlog apply-manifest', () => {
 
   it('creates one record per item and reports them', async () => {
     const recorded: Recorded[] = [];
-    const output = await capture(() => runBacklogApplyManifest({
+    const output = await capture(() => runBacklogSyncManifest({
       read: async () => manifest,
       create: async (project) => provider(recorded, project),
     }, { manifest: '/tmp/manifest.yml', json: true }));
 
     const envelope = JSON.parse(output);
-    expect(envelope).toMatchObject({ ok: true, kind: 'backlog.apply-manifest' });
+    expect(envelope).toMatchObject({ ok: true, kind: 'backlog.sync.manifest' });
     expect(envelope.data.records.map((record: { project: string }) => record.project)).toEqual([
       'github:org/api', 'github:org/web',
     ]);
@@ -93,21 +100,38 @@ describe('backlog apply-manifest', () => {
 
   it('writes nothing on a dry run', async () => {
     const recorded: Recorded[] = [];
-    const output = await capture(() => runBacklogApplyManifest({
+    const output = await capture(() => runBacklogSyncManifest({
       read: async () => manifest,
       create: async (project) => provider(recorded, project),
     }, { manifest: '/tmp/manifest.yml', dryRun: true, json: true }));
 
     expect(recorded).toHaveLength(0);
     const envelope = JSON.parse(output);
+    expect(envelope).toMatchObject({ ok: true, kind: 'backlog.sync.manifest', data: { dryRun: true } });
     expect(envelope.data.records.map((record: { item: { title: string } }) => record.item.title)).toEqual([
       'Publish the route map', 'Resolve the endpoint',
     ]);
   });
 
+  it('parses `afk backlog sync manifest --dry-run --json` through Commander', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'afk-manifest-cli-'));
+    const manifestPath = join(dir, 'manifest.yml');
+    await writeFile(manifestPath, manifest, 'utf8');
+    try {
+      const output = await capture(() => commandTree(registerBacklogCommands).parseAsync([
+        'node', 'afk', 'backlog', 'sync', 'manifest', manifestPath, '--dry-run', '--json',
+      ]));
+      const envelope = JSON.parse(output);
+      expect(envelope).toMatchObject({ ok: true, kind: 'backlog.sync.manifest', data: { dryRun: true } });
+      expect(envelope.data.records).toHaveLength(2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('uses the default project for an item without one', async () => {
     const recorded: Recorded[] = [];
-    await capture(() => runBacklogApplyManifest({
+    await capture(() => runBacklogSyncManifest({
       read: async () => '- title: One\n  description: Body.',
       create: async (project) => provider(recorded, project),
     }, { manifest: '/tmp/manifest.yml', project: 'github:org/api', json: true }));
@@ -116,13 +140,19 @@ describe('backlog apply-manifest', () => {
   });
 
   it('reports a manifest that cannot be applied', async () => {
-    const output = await capture(() => runBacklogApplyManifest({
-      read: async () => '- title: One\n  description: Body.\n  project: github:org/api\n  dependsOn: [missing]',
-      create: async () => { throw new Error('not used'); },
-    }, { manifest: '/tmp/manifest.yml', json: true }));
+    const previousExitCode = process.exitCode;
+    try {
+      const output = await capture(() => runBacklogSyncManifest({
+        read: async () => '- title: One\n  description: Body.\n  project: github:org/api\n  dependsOn: [missing]',
+        create: async () => { throw new Error('not used'); },
+      }, { manifest: '/tmp/manifest.yml', json: true }));
 
-    const envelope = JSON.parse(output);
-    expect(envelope.ok).toBe(false);
-    expect(envelope.error.message).toContain('missing');
+      const envelope = JSON.parse(output);
+      expect(envelope.ok).toBe(false);
+      expect(envelope.kind).toBe('backlog.sync.manifest');
+      expect(envelope.error.message).toContain('missing');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 });

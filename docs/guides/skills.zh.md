@@ -51,6 +51,7 @@ Skills 是 Claude Code 的可复用工作流模板，每个 skill 封装了特�
 
 | Skill | Trigger | 说明 |
 |---|---|---|
+| [afk-cli](../../skills/afk-cli/) | `/afk-cli` | 使用 AFK CLI v2 执行单任务、PRD 闭环、Backlog 管理、观测与诊断 |
 | [afk-hand-off](../../skills/afk-hand-off/) | `/afk-hand-off` | 记录进度、决策、阻塞与下一步 |
 | [session-time-analysis](../../skills/session-time-analysis/) | `/session-time-analysis` | 分析会话耗时分布与瓶颈 |
 
@@ -713,7 +714,7 @@ tests/api-workflow/
 3. **切片与推导验证** — 按 `references/ddd-slicing.md` 与 `references/issue-template.md` 切分为可独立验证的垂直切片（通常每项对应一个仓库），构建全局无环依赖 DAG。为条目设置规范 `project`（`platform:projectKey`）、局部 `ref`、`parentId`、`baseBacklogId`、`dependsOn`、`executionMode`（`afk` | `hitl`）和纯业务 `tags`（不在标签名中编码状态或执行模式）；在正文 `description` 中依据仓库证据推断非变更状态的验收检查（`- [ ] <ac_text> -- <evidence_type> -- <check_command>`，`evidence_type` 为 `test | curl | log | manual | none`）
 4. **质量自检** — 核查需求覆盖率、grounded 变更范围、全局 DAG 无环、跨仓生产者/消费者契约一致、验收检查真实且非占位符（不用 `echo` 等恒真命令冒充验收）、不重复创建已有 Backlog
 5. **HITL 门控批准** — 展示 Change Analysis 摘要、各任务目标仓、范围与非目标、来源需求 ID、跨仓依赖、发布风险、验证方式及未决问题，等待人工明确批准
-6. **通过 AFK CLI 创建与回读校验** — 保留已批准 manifest 作为审计/恢复产物；检查 `afk backlog apply-manifest --help`，先运行 `afk backlog apply-manifest <file> --dry-run` 校验本地引用/DAG 与拓扑创建计划，再使用 `afk backlog apply-manifest <file> --idempotency-key <prefix>` 幂等创建记录并写入跨仓关系；随后通过 CLI 回读每一条已创建工作项，核对其目标项目、标题/正文、执行模式、标签、父子/依赖链接及返回 URL，并保存创建台账（部分失败时按台账与幂等键续跑，不重复建单）
+6. **通过 AFK CLI 创建与回读校验** — 保留已批准 manifest 作为审计/恢复产物；检查 `afk backlog sync manifest --help`，先运行 `afk backlog sync manifest <file> --dry-run` 校验本地引用/DAG 与拓扑创建计划，再使用 `afk backlog sync manifest <file> --idempotency-key <prefix>` 幂等创建记录并写入跨仓关系；随后通过 CLI 回读每一条已创建工作项，核对其目标项目、标题/正文、执行模式、标签、父子/依赖链接及返回 URL，并保存创建台账（部分失败时按台账与幂等键续跑，不重复建单）
 
 **设计决策：**
 
@@ -721,13 +722,13 @@ tests/api-workflow/
 - PRD Mode 基于结构化且含稳定 ID 的正式 PRD，切片边界与需求追溯更精确
 - Direct Mode 在已有对齐上下文时提供快速路径，无需额外先补一份正式 PRD
 
-**为什么批准后直接调用 `afk backlog apply-manifest` 并回读校验，而不是只输出清单？**
+**为什么批准后直接调用 `afk backlog sync manifest` 并回读校验，而不是只输出清单？**
 - 仅输出 manifest 交由外部人工导入容易破坏跨仓 `ref` 到规范 ID 的拓扑解析，也难以处理部分失败重试
 - 先 `--dry-run` 校验、再 `--idempotency-key <prefix>` 幂等应用，并结合 CLI 逐条回读校验与创建台账，可确保跨仓 `parentId`、`baseBacklogId`、`dependsOn` 关系准确落地且重试安全
 
 **与其他 skills 协作：**
 - **前置** ← **afk-to-prd** 的输出（PRD Mode）
-- **输出** → 经回读校验的 Provider Backlog 工作项 → **afk-implement** / **afk-do**，或交由 **`afk schedule --parent <canonical-id>`** 调度执行
+- **输出** → 经回读校验的 Provider Backlog 工作项 → **afk-implement** / **afk-do**，或交由 **`afk run schedule --parent <canonical-id>`** 调度执行
 
 ---
 

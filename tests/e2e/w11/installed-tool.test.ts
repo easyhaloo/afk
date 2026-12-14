@@ -60,7 +60,7 @@ async function withProfile(name: string, test: (profile: Profile) => Promise<voi
   let workspace: string | undefined;
   try {
     const env = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'), PATH: process.env.PATH, NO_COLOR: '1', npm_config_offline: 'true' };
-    const cli = async (...args: string[]) => (await execute(process.execPath, [binary, 'plugin', ...args], { env, cwd: home, timeout: 20_000 })).stdout;
+    const cli = async (...args: string[]) => (await execute(process.execPath, [binary, 'system', 'plugin', ...args], { env, cwd: home, timeout: 20_000 })).stdout;
     const unpack = join(home, 'delivery');
     await fs.mkdir(unpack);
     await execute('tar', ['-xzf', artifact, '-C', unpack]);

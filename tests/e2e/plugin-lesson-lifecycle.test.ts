@@ -44,7 +44,7 @@ it('publishes a validated lesson through the compiled CLI, binds Context and aud
     AFK_EVENT_STORE_DIR: join(home, 'consumer-events'), AFK_LOG_DIR: join(home, 'logs'), NO_COLOR: '1', LANG: 'C', LC_ALL: 'C' };
   const command = (...args: string[]) => execute(process.execPath,
     [resolve(process.env.AFK_E2E_CLI_ENTRY ?? 'apps/cli/dist/index.js'), ...args], { cwd: home, env, timeout: 30_000 });
-  const cli = (...args: string[]) => command('experience', ...args);
+  const cli = (...args: string[]) => command('learn', 'experience', ...args);
   const compiled = (code: string, input: unknown) => execute(process.execPath, ['--input-type=module', '--eval', code, JSON.stringify(input)],
     { cwd: home, env, timeout: 30_000 });
   const moduleUrl = (path: string) => JSON.stringify(pathToFileURL(join(runtime, `${path}.js`)).href);
@@ -55,7 +55,7 @@ it('publishes a validated lesson through the compiled CLI, binds Context and aud
   await fs.writeFile(configuration, JSON.stringify({ enabled: true, dailyCalls: 0,
     executionContexts: [queryContext],
     knowledge: { wikiScript, grants: [current.authorizationFile] }, validation: { configurationFile: current.configurationFile } }), { mode: 0o600 });
-  await command('plugin', 'configure', 'learning.distiller', '--builtin', '--file', configuration);
+  await command('system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', configuration);
 
   const prepared = JSON.parse((await cli('knowledge', 'prepare', current.candidate.id, '--scope', current.scope,
     '--expected-version', String(current.candidate.version), '--json')).stdout);
@@ -84,7 +84,7 @@ it('publishes a validated lesson through the compiled CLI, binds Context and aud
   expect(JSON.parse((await cli('recall', '--scope', current.scope, '--query', 'duplicate retry', '--context', mismatchedContextFile, '--json')).stdout)).toEqual([]);
   const queryFile = join(home, 'context-query.json');
   await fs.writeFile(queryFile, JSON.stringify({ scope: current.scope, prompt: 'duplicate retry', ...queryContext }));
-  const knowledge = async () => JSON.parse((await command('plugin', 'invoke', 'context.provider', 'context.knowledge',
+  const knowledge = async () => JSON.parse((await command('system', 'plugin', 'invoke', 'context.provider', 'context.knowledge',
     'gather', '--input', queryFile, '--json')).stdout);
   const fragments = await knowledge();
   expect(fragments).toEqual([{ origin: `knowledge:${prepared.key}; target:wiki:retry`, content: publishedPage }]);

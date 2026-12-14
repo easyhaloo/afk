@@ -161,4 +161,26 @@ describe('loop option parsing', () => {
     expect(transport.parseArg?.('app-server', undefined)).toBe('app-server');
     expect(() => transport.parseArg?.('remote', undefined)).toThrow(/transport/i);
   });
+
+  it('mounts loop (start, status, stop) under run without stealing nested options', () => {
+    const program = new Command().exitOverride();
+    registerRunCommands(program);
+    const run = program.commands.find(command => command.name() === 'run')!;
+    const loop = run.commands.find(command => command.name() === 'loop')!;
+    expect(loop.commands.map(c => c.name()).sort()).toEqual(['start', 'status', 'stop']);
+
+    const start = loop.commands.find(c => c.name() === 'start')!;
+    start.parseOptions(['--backlog-id', '42', '--work-item-id', 'github:org/repo#42']);
+    expect(start.opts()).toMatchObject({
+      backlogId: ['42'],
+      workItemId: 'github:org/repo#42',
+    });
+
+    const stop = loop.commands.find(c => c.name() === 'stop')!;
+    stop.parseOptions(['-t', '10', '--run-tag', 'item-42']);
+    expect(stop.opts()).toMatchObject({
+      timeout: 10,
+      runTag: 'item-42',
+    });
+  });
 });

@@ -8,6 +8,8 @@ import type {
 } from '../../domain/backlog/prd-lifecycle.js';
 import type { StagingEnvironmentConfig } from '../../domain/environment/deployment.js';
 import * as executionExports from '../../execution.js';
+import { logger } from '../../infrastructure/io/index.js';
+import { PluginRuntime } from '../plugins/runtime.js';
 import type { ScheduleResult } from '../runners/scheduler.js';
 import type { PrdStatusReport } from './prd-converge.js';
 import { runPrdLifecycle, type PrdRunDependencies, type PrdRunPhaseEvent } from './prd-run.js';
@@ -99,6 +101,9 @@ describe('runPrdLifecycle', () => {
     expect(typeof executionExports.runPrdLifecycle).toBe('function');
     expect(typeof executionExports.loadPrdProjectConfig).toBe('function');
     expect(typeof executionExports.parsePrdProjectConfig).toBe('function');
+    expect(typeof executionExports.detectDefaultPrdConfig).toBe('function');
+    expect(typeof executionExports.renderPrdConfigYaml).toBe('function');
+    expect(typeof executionExports.inspectPrdConfig).toBe('function');
   });
 
   it('executes the full local happy path to awaiting_merge and delivers under watch', async () => {
@@ -987,5 +992,122 @@ describe('runPrdLifecycle', () => {
     expect(payload.body).toContain('E2E verification: staging (rework cycle 1/3)');
     expect(payload.body).toContain('https://gitlab.example.test/acme/api/-/merge_requests/51');
     expect(payload.body).toContain('https://gitlab.example.test/acme/web/-/merge_requests/52');
+  });
+
+  it('forwards pluginRuntime to scheduleWorkItems and dispatches awaiting_merge notifications through PluginRuntime', async () => {
+    const runtime = new PluginRuntime();
+    const notifyMock = vi.fn(async () => ({ delivered: true, channel: 'slack' }));
+    await runtime.activate({
+      manifest: {
+        id: 'test.prd-notifier',
+        version: '0.1.0',
+        apiVersion: 1,
+        provides: ['notification.provider'],
+        trusted: true,
+      },
+      activate(context) {
+        context.registerNotificationProvider('notification.slack', {
+          id: 'notification.slack',
+          capabilities: { 'direct-message': false, 'channel-post': true, mention: false },
+          notify: notifyMock,
+        });
+      },
+    });
+
+    let state: PrdLifecycleState = 'executing';
+    let pendingSliceIds = ['github:acme/api#28'];
+    const schedule = vi.fn(async () => {
+      state = 'awaiting_merge';
+      pendingSliceIds = [];
+      return makeScheduleResult([{ workItemId: 'github:acme/api#28', executionId: 'exec-1', status: 'integrated' }]);
+    });
+    const publish = vi.fn(async () => ({
+      prdId: PRD_ID,
+      state: 'awaiting_merge' as const,
+      requests: [
+        {
+          projectKey: 'github:acme/api',
+          changeId: '77',
+          url: 'https://github.com/acme/api/pull/77',
+          sourceBranch: 'prd/27',
+          targetBranch: 'main',
+          state: 'open' as const,
+        },
+      ],
+    }));
+
+    try {
+      const result = await runPrdLifecycle(
+        {
+          prdId: PRD_ID,
+          config: { e2eMode: 'local', local: LOCAL_CONFIG },
+          pluginRuntime: runtime,
+        },
+        {
+          getStatus: async () => makeStatus(state, { pendingSliceIds: [...pendingSliceIds] }),
+          schedule,
+          publish,
+        },
+      );
+
+      expect(result.finalState).toBe('awaiting_merge');
+      expect(schedule).toHaveBeenCalledWith(
+        expect.objectContaining({ parent: PRD_ID }),
+        expect.objectContaining({
+          plugins: runtime,
+          agentProviderRegistry: expect.anything(),
+        }),
+      );
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining(PRD_ID),
+          body: expect.stringContaining('https://github.com/acme/api/pull/77'),
+        }),
+        undefined,
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('falls back cleanly to logger.info when pluginRuntime has no delivering notification provider', async () => {
+    const emptyRuntime = new PluginRuntime();
+    const infoSpy = vi.spyOn(logger, 'info');
+
+    const result = await runPrdLifecycle(
+      {
+        prdId: PRD_ID,
+        config: { e2eMode: 'local', local: LOCAL_CONFIG },
+        pluginRuntime: emptyRuntime,
+      },
+      {
+        getStatus: async () => makeStatus('awaiting_merge'),
+        publish: async () => ({
+          prdId: PRD_ID,
+          state: 'awaiting_merge' as const,
+          requests: [
+            {
+              projectKey: 'github:acme/api',
+              changeId: '88',
+              sourceBranch: 'prd/27',
+              targetBranch: 'main',
+              state: 'open' as const,
+            },
+          ],
+        }),
+      },
+    );
+
+    expect(result.finalState).toBe('awaiting_merge');
+    expect(result.blocked).toBe(false);
+    expect(infoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prdId: PRD_ID,
+        title: expect.stringContaining(PRD_ID),
+      }),
+      expect.stringContaining(PRD_ID),
+    );
+    infoSpy.mockRestore();
   });
 });

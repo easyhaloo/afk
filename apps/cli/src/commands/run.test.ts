@@ -1,17 +1,33 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
-const mocks = vi.hoisted(() => ({
-  runWorkflowCli: vi.fn(async (_options: { signal: AbortSignal }) => ({ success: true })),
-  getAgentProviderRegistry: vi.fn(() => { throw new Error('Agent registry accessed before routing'); }),
-  resolveAgentProviderName: vi.fn(() => { throw new Error('Agent resolved before routing'); }),
-  resolveAgentRuntimeOptions: vi.fn(() => { throw new Error('Agent runtime resolved before routing'); }),
-  dispose: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  const agentRegistry = {};
+  return {
+    runWorkflowCli: vi.fn(async (_options: { signal: AbortSignal }) => ({ success: true })),
+    executeWorkItem: vi.fn(async () => ({ executionId: 'exec-1', workItemId: 'github:acme/api#42', status: 'merge_ready' })),
+    reconcileWorkItemMerge: vi.fn(async () => ({ status: 'done' })),
+    scheduleWorkItems: vi.fn(async () => ({ capacity: 1, executions: [], waiting: [], waves: [] })),
+    resolveTemplateProjectRoot: vi.fn(async () => '/source/project'),
+    agentRegistry,
+    getAgentProviderRegistry: vi.fn(() => agentRegistry),
+    resolveAgentProviderName: vi.fn(() => { throw new Error('Agent resolved before routing'); }),
+    resolveAgentRuntimeOptions: vi.fn(() => { throw new Error('Agent runtime resolved before routing'); }),
+    dispose: vi.fn(),
+  };
+});
 vi.mock('@afk/runtime/plugin-sdk', () => ({ createDefaultPluginRuntime: async () => ({ getAgentProviderRegistry: mocks.getAgentProviderRegistry, dispose: mocks.dispose }) }));
 
 vi.mock('@afk/runtime/application/workflows/run-cmd', () => ({ runWorkflowCli: mocks.runWorkflowCli }));
-vi.mock('@afk/runtime/infrastructure/config/manager', () => ({
+vi.mock('@afk/runtime/execution', async importOriginal => ({
+  ...await importOriginal<typeof import('@afk/runtime/execution')>(),
+  executeWorkItem: mocks.executeWorkItem,
+  reconcileWorkItemMerge: mocks.reconcileWorkItemMerge,
+  scheduleWorkItems: mocks.scheduleWorkItems,
+  resolveTemplateProjectRoot: mocks.resolveTemplateProjectRoot,
+}));
+vi.mock('@afk/runtime/infrastructure/config/manager', async importOriginal => ({
+  ...await importOriginal<typeof import('@afk/runtime/infrastructure/config/manager')>(),
   getWorkflowConfig: () => ({
     agentDefault: 'claude-code',
     maxRetries: 2,
@@ -20,6 +36,7 @@ vi.mock('@afk/runtime/infrastructure/config/manager', () => ({
     maxHandoffs: 2,
     agents: { codex: {} },
   }),
+  getSchedulerConfig: () => ({ pollInterval: 60 }),
 }));
 vi.mock('@afk/runtime/domain/agents/index', () => ({
   defaultAgentProviderRegistry: {},
@@ -34,12 +51,18 @@ vi.mock('../output.js', () => ({
   success: vi.fn(),
   warning: vi.fn(),
   detail: vi.fn(),
+  info: vi.fn(),
+  fail: vi.fn(),
 }));
 
 import { registerRunCommands } from './run.js';
 
 describe('run command', () => {
-  afterEach(() => { vi.clearAllMocks(); });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    process.exitCode = 0;
+  });
 
   it('accepts --execution-manifest and passes it to runWorkflowCli', async () => {
     const program = new Command().name('afk').exitOverride();
@@ -91,6 +114,164 @@ describe('run command', () => {
       },
     }));
     expect(mocks.resolveAgentRuntimeOptions).not.toHaveBeenCalled();
+  });
+
+  it('routes --work-item-id directly to executeWorkItem and supports --json', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+
+    await program.parseAsync([
+      'node', 'afk', 'run', '--work-item-id', 'github:acme/api#42',
+      '--template', 'custom', '--project', 'acme/api', '--json',
+    ]);
+
+    expect(mocks.runWorkflowCli).not.toHaveBeenCalled();
+    expect(mocks.executeWorkItem).toHaveBeenCalledWith(expect.objectContaining({
+      workItemId: 'github:acme/api#42',
+      template: 'custom',
+      project: 'acme/api',
+      templateProjectRoot: '/source/project',
+    }), expect.any(Object));
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({ status: 'merge_ready' });
+    expect(mocks.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('qualifies numeric --backlog-id when --platform and --project are provided', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+
+    await program.parseAsync([
+      'node', 'afk', 'run', '--backlog-id', '42', '--platform', 'github', '--project', 'acme/api',
+    ]);
+
+    expect(mocks.runWorkflowCli).toHaveBeenCalledWith(expect.objectContaining({
+      backlogId: 'github:acme/api#42',
+      projectName: 'acme/api',
+    }));
+  });
+
+  it('rejects missing or conflicting target selectors on default run', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+
+    await expect(program.parseAsync(['node', 'afk', 'run'])).rejects.toThrow('--backlog-id');
+    await expect(program.parseAsync([
+      'node', 'afk', 'run', '--backlog-id', 'github:acme/api#42', '--work-item-id', 'github:acme/api#42',
+    ])).rejects.toThrow('not both');
+    await expect(program.parseAsync([
+      'node', 'afk', 'run', 'github:acme/api#42', '--backlog-id', 'github:acme/api#42',
+    ])).rejects.toThrow('Cannot combine positional [id] with --backlog-id or --work-item-id');
+    await expect(program.parseAsync([
+      'node', 'afk', 'run', 'github:acme/api#42', '--work-item-id', 'github:acme/api#42',
+    ])).rejects.toThrow('Cannot combine positional [id] with --backlog-id or --work-item-id');
+  });
+
+  it('routes positional [id] without workflow flags to executeWorkItem', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+
+    await program.parseAsync(['node', 'afk', 'run', 'github:owner/repo#42']);
+
+    expect(mocks.runWorkflowCli).not.toHaveBeenCalled();
+    expect(mocks.executeWorkItem).toHaveBeenCalledWith(expect.objectContaining({
+      workItemId: 'github:owner/repo#42',
+    }), expect.any(Object));
+  });
+
+  it('qualifies numeric positional [id] with canonical --project or --platform + --project', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+
+    await program.parseAsync(['node', 'afk', 'run', '42', '--project', 'github:owner/repo']);
+    expect(mocks.executeWorkItem).toHaveBeenLastCalledWith(expect.objectContaining({
+      workItemId: 'github:owner/repo#42',
+      project: 'owner/repo',
+    }), expect.any(Object));
+
+    await program.parseAsync(['node', 'afk', 'run', '42', '--platform', 'github', '--project', 'acme/api']);
+    expect(mocks.executeWorkItem).toHaveBeenLastCalledWith(expect.objectContaining({
+      workItemId: 'github:acme/api#42',
+      project: 'acme/api',
+    }), expect.any(Object));
+  });
+
+  it('routes positional [id] with --template or workflow-only flags to runWorkflowCli', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+
+    await program.parseAsync([
+      'node', 'afk', 'run', 'github:owner/repo#42', '--template', 'custom',
+    ]);
+    expect(mocks.executeWorkItem).not.toHaveBeenCalled();
+    expect(mocks.runWorkflowCli).toHaveBeenLastCalledWith(expect.objectContaining({
+      backlogId: 'github:owner/repo#42',
+      template: 'custom',
+    }));
+
+    await program.parseAsync([
+      'node', 'afk', 'run', 'github:owner/repo#42', '--execution-manifest', '/tmp/manifest.json',
+    ]);
+    expect(mocks.executeWorkItem).not.toHaveBeenCalled();
+    expect(mocks.runWorkflowCli).toHaveBeenLastCalledWith(expect.objectContaining({
+      backlogId: 'github:owner/repo#42',
+      executionManifestPath: '/tmp/manifest.json',
+    }));
+
+    await program.parseAsync([
+      'node', 'afk', 'run', '42', '--project', 'github:owner/repo', '--session', 'custom-session',
+    ]);
+    expect(mocks.runWorkflowCli).toHaveBeenLastCalledWith(expect.objectContaining({
+      backlogId: 'github:owner/repo#42',
+      projectName: 'owner/repo',
+      session: 'custom-session',
+    }));
+  });
+
+  it('mounts item, qa, loop, schedule, and reconcile subcommands under run without swallowing by [id]', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+    const run = program.commands.find(command => command.name() === 'run')!;
+    expect(run.commands.map(c => c.name()).sort()).toEqual([
+      'item', 'loop', 'qa', 'reconcile', 'schedule',
+    ]);
+
+    const dispatched: string[] = [];
+    run.hook('preSubcommand', (_thisCommand, subCommand) => {
+      dispatched.push(subCommand.name());
+    });
+
+    await program.parseAsync(['node', 'afk', 'run', 'item', '--work-item-id', 'github:acme/api#42']);
+    expect(mocks.executeWorkItem).toHaveBeenCalledWith(expect.objectContaining({
+      workItemId: 'github:acme/api#42',
+    }), expect.any(Object));
+
+    await program.parseAsync([
+      'node', 'afk', 'run', 'reconcile', '--work-item-id', 'github:acme/api#42', '--execution-id', 'exec-1',
+    ]);
+    expect(mocks.reconcileWorkItemMerge).toHaveBeenCalledWith(expect.objectContaining({
+      workItemId: 'github:acme/api#42',
+      executionId: 'exec-1',
+    }));
+
+    await program.parseAsync([
+      'node', 'afk', 'run', 'schedule', '--parent', 'github:acme/api#1', '--dry-run',
+    ]);
+    expect(mocks.scheduleWorkItems).toHaveBeenCalledWith(expect.objectContaining({
+      parent: 'github:acme/api#1',
+      dryRun: true,
+    }), expect.any(Object));
+
+    await expect(program.parseAsync([
+      'node', 'afk', 'run', 'qa', '--backlog-id', 'github:acme/api#42', '--mode', 'invalid',
+    ])).rejects.toThrow('invalid QA execution mode: invalid');
+
+    await expect(program.parseAsync([
+      'node', 'afk', 'run', 'loop', 'start', '--work-item-id', 'github:acme/api#42',
+    ])).rejects.toThrow('managed loop execution requires --work-item-id, exactly one --backlog-id');
+
+    expect(dispatched).toEqual(['item', 'reconcile', 'schedule', 'qa', 'loop']);
+    expect(mocks.runWorkflowCli).not.toHaveBeenCalled();
   });
 
   it.each(['SIGINT', 'SIGTERM'] as const)('forwards %s to the workflow and disposes before returning', async signalName => {

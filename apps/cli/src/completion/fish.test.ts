@@ -10,9 +10,11 @@ describe('emitFish', () => {
     expect(script).toContain('complete -c afk');
   });
 
-  it('inlines top-level commands gated on __fish_use_subcommand', () => {
-    expect(script).toMatch(/complete -c afk -n '__fish_use_subcommand' -a 'backlog'/);
-    expect(script).toMatch(/complete -c afk -n '__fish_use_subcommand' -a 'signal'/);
+  it('inlines the 7 v2 top-level commands gated on __fish_use_subcommand', () => {
+    for (const cmd of ['prd', 'run', 'backlog', 'observe', 'learn', 'system', 'dev']) {
+      expect(script).toMatch(new RegExp(`complete -c afk -n '__fish_use_subcommand' -a '${cmd}'`));
+    }
+    expect(script).not.toMatch(/-n '__fish_use_subcommand' -a 'signal'/);
   });
 
   it('excludes board from top-level candidates', () => {
@@ -21,10 +23,13 @@ describe('emitFish', () => {
 
   it('gates subcommands on __fish_seen_subcommand_from', () => {
     expect(script).toMatch(/__fish_seen_subcommand_from backlog/);
+    expect(script).toMatch(/__fish_seen_subcommand_from dev' -a 'signal'/);
+    expect(script).toMatch(/__fish_seen_subcommand_from run' -a 'qa'/);
   });
 
   it('inlines option flags as -l long', () => {
     expect(script).toContain('-l backlog-id');
+    expect(script).toContain('-l work-item-id');
   });
 
   it('pre-wires the __complete dynamic hook', () => {

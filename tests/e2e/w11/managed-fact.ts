@@ -70,7 +70,7 @@ export async function verifyManagedFact(input: {
     target: { ...retrieval.query.target, project: fact.asset.scope, productVersions: { parcel: positiveVersion } } };
   const controlFile = join(runDirectory, 'control-query.json');
   await writeFile(controlFile, JSON.stringify(control));
-  const gathered = await execute(process.execPath, [binary, 'plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather', '--input', controlFile], { env, cwd: fixture });
+  const gathered = await execute(process.execPath, [binary, 'system', 'plugin', 'invoke', 'context.provider', 'context.knowledge', 'gather', '--input', controlFile], { env, cwd: fixture });
   const fragments = JSON.parse(gathered.stdout);
   expect(fragments).toEqual(input.withdrawn ? [] : [{ origin, content: expect.stringContaining(fact.asset.source) }]);
   const exported = await execute('opencode', ['session', 'export', native.sessionId, '--standalone'], { cwd: workspace, maxBuffer: 8 * 1024 * 1024,

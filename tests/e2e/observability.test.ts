@@ -46,7 +46,7 @@ it('loads CLI-configured OTLP into managed execution, isolates collector failure
     ...process.env, HOME: home, USERPROFILE: home, AFK_EVENT_STORE_DIR: join(root, 'events'),
     OBSERVABILITY_E2E_AUTH: 'Bearer local-e2e-fixture', WORKSPACE_E2E: workspace,
   };
-  const cli = (...args: string[]) => execute(process.execPath, [resolve(process.env.AFK_E2E_CLI_ENTRY ?? 'apps/cli/dist/index.js'), 'plugin', ...args], { cwd: workspace, env, timeout: 15_000 });
+  const cli = (...args: string[]) => execute(process.execPath, [resolve(process.env.AFK_E2E_CLI_ENTRY ?? 'apps/cli/dist/index.js'), 'system', 'plugin', ...args], { cwd: workspace, env, timeout: 15_000 });
   await cli('configure', 'observability.otlp', '--builtin', '--file', settings);
   const inventory = await cli('list', '--json');
   expect(inventory.stdout).toContain('observability.otlp');
@@ -129,7 +129,7 @@ it('mirrors audit evidence only to the selected store and keeps local evidence o
     } };
   `);
   const cliEntry = resolve(process.env.AFK_E2E_CLI_ENTRY ?? 'apps/cli/dist/index.js');
-  await execute(process.execPath, [cliEntry, 'plugin', 'install', extension], { cwd: root, env, timeout: 15_000 });
+  await execute(process.execPath, [cliEntry, 'system', 'plugin', 'install', extension], { cwd: root, env, timeout: 15_000 });
   const runtime = resolve(process.env.AFK_E2E_RUNTIME_ROOT ?? 'packages/runtime/dist');
   const moduleUrl = (path: string) => JSON.stringify(pathToFileURL(join(runtime, `${path}.js`)).href);
   const script = join(root, 'evidence-run.mjs');

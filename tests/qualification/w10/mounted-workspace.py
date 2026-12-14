@@ -49,7 +49,7 @@ def qualify(args, root, stack):
 
     def configure(plugin, data):
         (root / 'config.json').write_text(json.dumps(data))
-        run(*cli, 'plugin', 'configure', plugin, '--builtin', '--file', 'config.json')
+        run(*cli, 'system', 'plugin', 'configure', plugin, '--builtin', '--file', 'config.json')
 
     service = root / 'cgi/mounted'
     service.parent.mkdir()
@@ -170,7 +170,7 @@ Require all granted
         payload = dict(repository=repository, runId=run_id, checkout=dict(ref='source',branch='afk/'+run_id),
                        action='capability.invoke', input=action)
         (root/'input.json').write_text(json.dumps(payload))
-        return run(*cli,'plugin','invoke','repository.provider','remote-workspace','run','--input','input.json','--json',checked=checked)
+        return run(*cli,'system','plugin','invoke','repository.provider','remote-workspace','run','--input','input.json','--json',checked=checked)
 
     def inspect():
         return json.loads(run(service, config, 'inspect').stdout)

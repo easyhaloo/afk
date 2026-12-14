@@ -102,10 +102,10 @@ async function publishFixture(home: string, runtime: string, cli: (...args: stri
           ({ ...assertion, status: 'observed', actual: observed[assertion.node.slice('lesson.'.length)] })) }) };
       },
     }); } });`);
-  await cli('plugin', 'install', extension);
-  await cli('plugin', 'configure', 'learning.distiller', '--builtin', '--file', await save('config.json', { enabled: true, dailyCalls: 0,
+  await cli('system', 'plugin', 'install', extension);
+  await cli('system', 'plugin', 'configure', 'learning.distiller', '--builtin', '--file', await save('config.json', { enabled: true, dailyCalls: 0,
     knowledge: { wikiScript, grants: [grant] }, validation: { configurationFile } }));
-  const validation = await invoke('experience', 'validate', candidateId, '--scope', scope, '--expected-version', '1', '--checker', identity.checkerId);
+  const validation = await invoke('learn', 'experience', 'validate', candidateId, '--scope', scope, '--expected-version', '1', '--checker', identity.checkerId);
   expect(validation).toMatchObject({ status: 'validated', candidateId, validatedVersion: 2, receiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
   const validated = new CandidateStore({ file });
   let aliasObservation;
@@ -117,9 +117,9 @@ async function publishFixture(home: string, runtime: string, cli: (...args: stri
     if (observeAlias) expect(aliasObservation).toMatchObject({ status: 'observed', expected: ['上下错位'], actual: ['上下错位'], evidence: [expect.objectContaining({ digest: pack.entries[0].ref.digest })] });
     else expect(aliasObservation).toBeUndefined();
   } finally { validated.close(); }
-  const prepared = await invoke('experience', 'knowledge', 'prepare', candidateId, '--scope', scope, '--expected-version', String(validation.validatedVersion));
+  const prepared = await invoke('learn', 'experience', 'knowledge', 'prepare', candidateId, '--scope', scope, '--expected-version', String(validation.validatedVersion));
   expect(prepared).toMatchObject({ phase: 'prepared', candidateId, targetRef });
-  const { publication, experienceProjection } = await invoke('experience', 'knowledge', 'publish', prepared.key, '--scope', scope);
+  const { publication, experienceProjection } = await invoke('learn', 'experience', 'knowledge', 'publish', prepared.key, '--scope', scope);
   expect(experienceProjection).toEqual({ blocked: [] });
   expect(publication).toMatchObject({ key: prepared.key, phase: 'committed', targetRef, candidateId, candidateVersion: validation.validatedVersion,
     evidenceDigest: pack.digest, validatorVersion: `learning-validation-v1:${validation.executionId}` });
@@ -155,7 +155,7 @@ async function withInstalledCli(test: (home: string, runtime: string, cli: (...a
 async function gather(home: string, cli: (...args: string[]) => Promise<string>, query: ContextQuery): Promise<ContextFragment[]> {
   const queryFile = join(home, 'query.json');
   await fs.writeFile(queryFile, JSON.stringify(query));
-  return JSON.parse(await cli('plugin', 'invoke', 'context.provider', 'context.experience', 'gather', '--input', queryFile, '--json'));
+  return JSON.parse(await cli('system', 'plugin', 'invoke', 'context.provider', 'context.experience', 'gather', '--input', queryFile, '--json'));
 }
 
 it.skipIf(!installed)('scores lesson-06 on a fresh installed context.experience profile', () => withInstalledCli(async (home, _runtime, cli) => {
@@ -174,7 +174,7 @@ it.skipIf(!installed).each(['lesson-01', 'lesson-02', 'lesson-03', 'lesson-04', 
     const entry = frozen(caseId);
     const invoke = async (...args: string[]) => JSON.parse(await cli(...args, '--json'));
     const { validation, publication, qaDigest, pagePath, append, aliasObservation } = await publishFixture(home, runtime, cli, caseId !== 'lesson-01');
-    const records: ExperienceRecord[] = await invoke('experience', 'list', '--scope', scope);
+    const records: ExperienceRecord[] = await invoke('learn', 'experience', 'list', '--scope', scope);
     expect(records).toHaveLength(1);
     const [record] = records;
     expect(record).toMatchObject({ status: 'verified', scope, trigger: payload.trigger, action: payload.fix, verifiedEvidence: { runId: qaRun },
@@ -205,7 +205,7 @@ it.skipIf(!installed).each(['lesson-01', 'lesson-02', 'lesson-03', 'lesson-04', 
     let withdrawal;
     if (entry.state === 'withdrawn') {
       await append(qaRun, [{ kind: 'qa.failed', reason: '走纸回归检查失败' }]);
-      const reconciled = await invoke('experience', 'knowledge', 'reconcile', '--scope', scope);
+      const reconciled = await invoke('learn', 'experience', 'knowledge', 'reconcile', '--scope', scope);
       expect(reconciled).toMatchObject({ blocked: [], results: [{ withdrawal: { key: publication.key, status: 'withdrawn', evidenceDigest: publication.evidenceDigest } }] });
       withdrawal = reconciled.results[0].withdrawal;
       expect(await fs.readFile(pagePath, 'utf8')).toContain('knowledge_status: revoked');
@@ -227,7 +227,7 @@ it.skipIf(!installed)('binds installed lesson adoption to the exact publication 
   withInstalledCli(async (home, runtime, cli) => {
     const invoke = async (...args: string[]) => JSON.parse(await cli(...args, '--json'));
     const { publication, append } = await publishFixture(home, runtime, cli, false);
-    const [record]: ExperienceRecord[] = await invoke('experience', 'list', '--scope', scope);
+    const [record]: ExperienceRecord[] = await invoke('learn', 'experience', 'list', '--scope', scope);
     expect(record.publication?.key).toBe(publication.key);
 
     const runId = 'label-offset-consumer';
@@ -236,9 +236,9 @@ it.skipIf(!installed)('binds installed lesson adoption to the exact publication 
     const source = { runId, workItemId: consumer };
     const { applicability, target } = frozen('lesson-01').query;
     const context = { applicability, target: { ...target, project: scope, revision: consumerRevision, dirty: false } };
-    const adopt = async (item = consumer) => JSON.parse(await cli('experience', 'adopt', record.id, '--scope', scope,
+    const adopt = async (item = consumer) => JSON.parse(await cli('learn', 'experience', 'adopt', record.id, '--scope', scope,
       '--root', join(home, 'audit'), '--run-id', runId, '--work-item-id', item));
-    const metrics = () => invoke('experience', 'metrics', '--scope', scope);
+    const metrics = () => invoke('learn', 'experience', 'metrics', '--scope', scope);
 
     await append(runId, [{ kind: 'qa.started' }, { kind: 'decision.made', command: 'experience.qa-target', accepted: true,
       reason: JSON.stringify(context) }], consumer);
@@ -257,7 +257,7 @@ it.skipIf(!installed)('binds installed lesson adoption to the exact publication 
     expect((await metrics()).adoptions).toBe(1);
 
     await append(qaRun, [{ kind: 'qa.failed', reason: '走纸回归检查失败' }]);
-    expect(await invoke('experience', 'knowledge', 'reconcile', '--scope', scope)).toMatchObject({ blocked: [],
+    expect(await invoke('learn', 'experience', 'knowledge', 'reconcile', '--scope', scope)).toMatchObject({ blocked: [],
       results: [{ withdrawal: { key: publication.key, status: 'withdrawn' } }] });
     expect(await gather(home, cli, frozen('lesson-01').query)).toEqual([]);
     await expect(adopt()).rejects.toMatchObject({ stderr: expect.stringContaining('matching verified applicability') });

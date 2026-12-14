@@ -13,7 +13,13 @@ import { findProjectByName, readTrackerStore } from '@afk/runtime/infrastructure
 import { resolveTrackerTarget } from '@afk/runtime/infrastructure/tracker/target';
 import { collectWorkItems, readChildrenFromMirror } from './mirror.js';
 import { renderBacklogChildren } from './render.js';
-import { emitSuccess, executeBacklogCommand, runWithJsonErrors, type JsonMode } from './shared.js';
+import {
+  configureBacklogJsonErrors,
+  emitSuccess,
+  executeBacklogCommand,
+  runWithJsonErrors,
+  type JsonMode,
+} from './shared.js';
 
 export interface BacklogChildrenOptions extends JsonMode {
   /** The project the queried item belongs to, when the id does not name one. */
@@ -152,8 +158,8 @@ export async function runBacklogChildren(
 }
 
 /** Register the `children` subcommand on `backlog`. */
-export function registerChildrenCommand(backlog: Command): void {
-  backlog
+export function registerChildrenCommand(backlog: Command, argv: readonly string[] = []): void {
+  const children = backlog
     .command('children')
     .description('List the issues that belong to one work item')
     .argument('<prd-id>', 'Issue number or canonical work item ID (platform:projectKey#issueNumber)')
@@ -165,4 +171,6 @@ export function registerChildrenCommand(backlog: Command): void {
         await runBacklogChildren(prdId, options);
       });
     });
+
+  configureBacklogJsonErrors(children, 'backlog.children', argv);
 }

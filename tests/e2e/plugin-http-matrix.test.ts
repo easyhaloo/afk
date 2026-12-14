@@ -135,7 +135,7 @@ afterEach(async () => {
 });
 
 const afk = (...args: string[]) => execute(process.execPath, [binary, ...args], { cwd: workspace, env: environment, timeout: 15_000 });
-const cli = (...args: string[]) => afk('plugin', ...args);
+const cli = (...args: string[]) => afk('system', 'plugin', ...args);
 const settings = () => readFile(join(home, '.afk', 'plugins.yml'), 'utf8');
 const inputFile = async (input: unknown) => {
   const file = join(root, `input-${sequence++}.json`);
@@ -530,7 +530,7 @@ it('metadata management avoids OAuth activation and graph generation honors disa
   await configure('artifact.report-platform', { endpoint: `${https}/reports`, token: { provider: 'credential.oauth', name: 'reports', scope } });
   fallbackReply = { json: token };
   expect((await afk('--help')).stdout).toContain('Usage: afk');
-  expect((await cli('--help')).stdout).toContain('Usage: afk plugin');
+  expect((await cli('--help')).stdout).toContain('Usage: afk system plugin');
   await configure('context.retrieval', { documents: [{ origin: 'fixture', content: 'metadata only' }] });
   const extension = join(root, 'extension');
   await mkdir(extension);
@@ -548,7 +548,7 @@ it('metadata management avoids OAuth activation and graph generation honors disa
   const workflows = join(home, '.afk', 'workflows');
   await mkdir(workflows, { recursive: true });
   await writeFile(join(workflows, 'matrix.yml'), 'name: matrix\nversion: 1\nsteps:\n  - id: implement\n    role: implementer\n    prompt: local graph fixture\n');
-  const graph = JSON.parse((await afk('graph', 'workflow', 'matrix', '--project', workspace, '--format', 'json')).stdout);
+  const graph = JSON.parse((await afk('dev', 'graph', 'workflow', 'matrix', '--project', workspace, '--format', 'json')).stdout);
   expect(graph.nodes).toHaveLength(1);
   expect(JSON.parse(await readFile(graph.cache.graphPath, 'utf8')).nodes).toEqual(graph.nodes);
   expect(requests).toHaveLength(0);

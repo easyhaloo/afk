@@ -61,7 +61,7 @@ async function fixture() {
     await writeFile(path, JSON.stringify(input));
     return path;
   };
-  const cli = (...args: string[]) => execute(process.execPath, [binary, 'plugin', ...args], { cwd: workspace, env, timeout: 15_000 });
+  const cli = (...args: string[]) => execute(process.execPath, [binary, 'system', 'plugin', ...args], { cwd: workspace, env, timeout: 15_000 });
   const configure = async (id: string, config: unknown, action?: string) => cli('configure', id, '--builtin', '--file', await inputFile(config), ...(action ? ['--action', action] : []));
   const invoke = async (host: Host, input: unknown) => cli('invoke', 'host.connection', host, 'exec', '--input', await inputFile(input), '--json');
   const configureHost = async (host: Host) => {
@@ -87,7 +87,7 @@ async function fixture() {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   };
   const service = async (args: string[], ready: string) => {
-    const child = spawn(process.execPath, [binary, 'plugin', ...args, '--port', '0', '--token-env', 'MATRIX_TOKEN'], { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [binary, 'system', 'plugin', ...args, '--port', '0', '--token-env', 'MATRIX_TOKEN'], { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'] });
     processes.add(child);
     let stdout = '';
     let stderr = '';

@@ -1,23 +1,21 @@
 import { Help, type Command } from 'commander';
 import type { CommandRegistrationContext } from '../../command-registry.js';
-import { registerAttributeCommands } from './attributes.js';
 import { registerChildrenCommand } from './children.js';
-import { registerCrudCommands } from './crud.js';
-import { registerInventoryCommands } from './inventory.js';
+import { registerCreateCommand } from './create.js';
 import { registerLifecycleCommands } from './lifecycle.js';
-import { registerRelationCommands } from './relations.js';
+import { registerQueryCommands } from './query.js';
+import { registerSetCommand } from './set.js';
 import { hasBacklogJsonArgs } from './shared.js';
+import { registerSyncCommands } from './sync.js';
 
-export type { JsonMode } from './shared.js';
+export type { BacklogTarget, JsonMode } from './shared.js';
 export {
-  runBacklogAdopt,
-  runBacklogAssociate,
   runBacklogInventory,
   runBacklogList,
   runBacklogShow,
-  type BacklogAssociateOptions,
   type BacklogInventoryOptions,
-} from './inventory.js';
+  type BacklogListOptions,
+} from './query.js';
 export {
   resolveBacklogChildrenIdentity,
   runBacklogChildren,
@@ -26,40 +24,39 @@ export {
   type BacklogChildrenOptions,
 } from './children.js';
 export {
-  runBacklogApplyManifest,
   runBacklogCreate,
-  runBacklogRevise,
-  type BacklogApplyManifestDependencies,
-  type BacklogApplyManifestOptions,
-  type BacklogReviseOptions,
-} from './crud.js';
+  type BacklogCreateOptions,
+} from './create.js';
 export {
-  runBacklogConfirmMerge,
-  runBacklogInterrupt,
-  runBacklogReconcileMerge,
+  buildBacklogRelationUpdate,
+  parseBacklogRelationSpec,
+  runBacklogSet,
+  type BacklogSetOptions,
+  type BacklogSetProvider,
+  type BacklogSetRelationType,
+  type BacklogSetResult,
+} from './set.js';
+export {
   runBacklogRetry,
   runBacklogTriage,
+  type BacklogRetryOptions,
   type BacklogTriageOptions,
 } from './lifecycle.js';
 export {
-  runBacklogRelationAdd,
-  runBacklogRelationRemove,
-  runBacklogReworkRevise,
-  runBacklogTagAdd,
-  runBacklogTagRemove,
-  type BacklogRelationAddOptions,
-  type BacklogRelationRemoveOptions,
-} from './relations.js';
-export {
-  runBacklogExecutionBase,
-  runBacklogMode,
-  runBacklogPrdBaseline,
-  runBacklogRole,
-  type BacklogPrdBaselineReport,
-  type BacklogPrdBaselineSlice,
-} from './attributes.js';
+  runBacklogSyncAdopt,
+  runBacklogSyncAssociate,
+  runBacklogSyncInit,
+  runBacklogSyncManifest,
+  runBacklogSyncMerge,
+  runBacklogSyncReconcile,
+  type BacklogSyncAssociateOptions,
+  type BacklogSyncManifestDependencies,
+  type BacklogSyncManifestOptions,
+  type BacklogSyncMergeOptions,
+  type BacklogSyncReconcileOptions,
+} from './sync.js';
 
-/** Register the `afk backlog` command tree and all management subcommands. */
+/** Register the `afk backlog` command tree with its 8 core subcommands. */
 export function registerBacklogCommands(program: Command, context: CommandRegistrationContext = {}): void {
   const argv = context.argv ?? process.argv;
   const inheritedOutput = program.configureOutput();
@@ -75,18 +72,17 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
 
   const backlog = program.command('backlog').description('Manage and inspect backlog items (read/manage only)');
 
-  registerInventoryCommands(backlog, argv);
-  registerChildrenCommand(backlog);
-  registerCrudCommands(backlog, argv);
+  registerQueryCommands(backlog, argv);
+  registerChildrenCommand(backlog, argv);
+  registerCreateCommand(backlog, argv);
+  registerSetCommand(backlog, argv);
   registerLifecycleCommands(backlog, argv);
-  registerRelationCommands(backlog, argv);
-  registerAttributeCommands(backlog, argv);
+  registerSyncCommands(backlog, argv);
 
   const helpGroups = {
-    'Query commands': ['inventory', 'list', 'show', 'children', 'triage'],
-    'Change commands': ['init', 'adopt', 'create', 'apply-manifest', 'tag', 'mode', 'confirm-merge', 'reconcile-merge'],
-    'Relationship commands': ['associate', 'relation', 'role', 'base', 'baseline'],
-    'Rework commands': ['interrupt', 'retry', 'rework', 'revise'],
+    'Query commands': ['list', 'show', 'children', 'triage'],
+    'Change commands': ['create', 'set'],
+    'Workflow & sync commands': ['retry', 'sync'],
   };
   backlog.configureHelp({
     formatHelp(command, helper) {
@@ -103,5 +99,4 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
         lines.length ? `${title}:\n${lines.join('\n')}\n` : '').filter(Boolean)].join('\n');
     },
   });
-  backlog.action(() => backlog.outputHelp());
 }

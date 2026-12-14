@@ -114,7 +114,7 @@ behavior must match the criterion.
 ## Handoff
 
 After approval, the skill applies this manifest with the AFK CLI: run
-`afk backlog apply-manifest <file> --dry-run` first, read the plan it
+`afk backlog sync manifest <file> --dry-run` first, read the plan it
 prints, then run the same command without `--dry-run`. The provider applies
 the provider-neutral fields (`project`, `ref`, `parentId`, `dependsOn`,
 `executionMode`, and business `tags`) and writes the relationships between

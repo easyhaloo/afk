@@ -7,6 +7,7 @@ import { assembleProviders } from '@afk/runtime/infrastructure/provider/assembly
 import { QARunner } from '@afk/runtime/application/runners/qa-runner';
 import type { AgentProvider } from '@afk/runtime/domain/agents/index';
 import { registerQACommands } from './qa.js';
+import { registerRunCommands } from './run.js';
 import { detail, handleCommandError } from '../output.js';
 
 vi.mock('@afk/runtime/plugin-sdk', async importOriginal => ({
@@ -113,6 +114,14 @@ describe('QA plugin execution', () => {
   it('rejects unknown agents rather than using a static fallback', async () => {
     await expect(invoke('--agent', 'missing-agent')).rejects.toThrow('missing-agent');
     expect(createExecution).not.toHaveBeenCalled();
+    expect(plugins.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('runs cleanly when mounted under afk run qa', async () => {
+    const program = new Command().name('afk').exitOverride();
+    registerRunCommands(program);
+    await program.parseAsync(['node', 'afk', 'run', 'qa', '--backlog-id', 'github:acme/api#42', '--agent', agent.name, '--mode', 'batch']);
+    expect(createExecution).toHaveBeenCalledOnce();
     expect(plugins.dispose).toHaveBeenCalledOnce();
   });
 });

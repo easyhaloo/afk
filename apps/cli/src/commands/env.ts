@@ -69,7 +69,7 @@ function renderEnvStatusResult(status: EnvironmentLeaseInspection): void {
 }
 
 /**
- * Register `afk env` subcommands for managing shared environment leases
+ * Register `afk prd env` subcommands for managing shared environment leases
  * (`lease`, `release`, `status`) per ADR-0043.
  */
 export function registerEnvCommands(program: Command, _composition: CommandRegistrationContext = {}): void {

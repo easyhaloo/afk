@@ -198,7 +198,7 @@ describe('architecture guard migration baseline', () => {
 
 describe('architecture guard CI', () => {
   it('runs the architecture check in CI', () => {
-    expect(readFileSync(resolve('.github/workflows/ci.yml'), 'utf8')).toMatch(/run: pnpm architecture:check --check-packages/);
+    expect(readFileSync(resolve('.github/workflows/ci.yml'), 'utf8')).toMatch(/pnpm architecture:check --check-packages/);
   });
 });
 

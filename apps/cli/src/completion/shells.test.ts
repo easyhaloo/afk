@@ -11,10 +11,18 @@ describe('emitZsh', () => {
     expect(script).toContain('compdef _afk afk');
   });
 
-  it('inlines top-level command names with descriptions', () => {
-    expect(script).toContain("'backlog:");
+  it('inlines the 7 v2 top-level command names and nested subcommands with descriptions', () => {
+    const topMatch = script.match(/^_afk_top=\((.+)\)$/m);
+    expect(topMatch).toBeDefined();
+    const topLine = topMatch![1];
+    for (const cmd of ['prd', 'run', 'backlog', 'observe', 'learn', 'system', 'dev']) {
+      expect(topLine).toContain(`'${cmd}:`);
+    }
+    expect(topLine).not.toContain("'signal:");
+    expect(topLine).not.toContain("'loop:");
+    expect(script).toContain("_afk_sub_dev=(");
     expect(script).toContain("'signal:");
-    expect(script).toContain("'run:");
+    expect(script).toContain("_afk_sub_run=(");
     expect(script).toContain("'loop:");
   });
 
@@ -24,6 +32,7 @@ describe('emitZsh', () => {
 
   it('inlines option flags', () => {
     expect(script).toContain('--backlog-id');
+    expect(script).toContain('--work-item-id');
   });
 
   it('pre-wires the __complete dynamic hook', () => {

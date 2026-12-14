@@ -10,7 +10,9 @@ import type {
   PrdIntegrationRequestRecord,
   PrdLifecycleState,
 } from '../../domain/backlog/prd-lifecycle.js';
+import type { AgentProviderRegistry } from '../../domain/agents/index.js';
 import { logger } from '../../infrastructure/io/index.js';
+import type { PluginRuntime } from '../plugins/runtime.js';
 import { scheduleWorkItems, type ScheduleOptions, type ScheduleResult } from '../runners/scheduler.js';
 import { checkPrdEntryContract, type PrdCheckOptions } from './prd-check.js';
 import {
@@ -71,6 +73,7 @@ export interface PrdRunOptions {
   configPath?: string;
   workspaceRoot?: string;
   config?: PrdProjectConfig;
+  pluginRuntime?: PluginRuntime;
   watch?: boolean;
   maxConcurrent?: number;
   pollIntervalMs?: number;
@@ -99,11 +102,16 @@ export interface PrdRunNotificationMessage {
   body: string;
 }
 
+export interface PrdScheduleDependencies {
+  plugins?: PluginRuntime;
+  agentProviderRegistry?: AgentProviderRegistry;
+}
+
 export interface PrdRunDependencies {
   loadConfig?: (input?: { configPath?: string; workspaceRoot?: string }) => Promise<PrdProjectConfig | undefined>;
   checkEntry?: (options: PrdCheckOptions) => Promise<PrdEntryCheckReport>;
   getStatus?: (options: PrdStatusOptions) => Promise<PrdStatusReport>;
-  schedule?: (options: ScheduleOptions) => Promise<ScheduleResult>;
+  schedule?: (options: ScheduleOptions, dependencies?: PrdScheduleDependencies) => Promise<ScheduleResult>;
   converge?: (options: PrdConvergeBaselineOptions) => Promise<PrdConvergeBaselineResult>;
   verifyLocal?: (options: PrdLocalE2eOptions) => Promise<PrdLocalE2eResult>;
   verifyStaging?: (options: PrdStagingE2eOptions) => Promise<PrdStagingE2eResult>;
@@ -127,18 +135,64 @@ interface ResolvedPorts {
   sleep: NonNullable<PrdRunDependencies['sleep']>;
 }
 
-function resolvePorts(deps: PrdRunDependencies): ResolvedPorts {
+async function notifyWithPluginRuntime(
+  pluginRuntime: PluginRuntime,
+  message: PrdRunNotificationMessage,
+  prdId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const providerNames = typeof pluginRuntime.listProviders === 'function'
+    ? pluginRuntime.listProviders('notification.provider')
+    : [];
+
+  let delivered = false;
+  for (const providerName of providerNames) {
+    const provider = typeof pluginRuntime.getNotificationProvider === 'function'
+      ? pluginRuntime.getNotificationProvider(providerName)
+      : undefined;
+    if (!provider) continue;
+    try {
+      const receipt = await provider.notify(
+        { title: message.title, body: message.body },
+        signal ? { signal } : undefined,
+      );
+      if (receipt === undefined || receipt.delivered) {
+        delivered = true;
+      } else {
+        logger.warn(
+          { prdId, provider: providerName, channel: receipt.channel, error: receipt.error },
+          'PRD notification provider did not deliver',
+        );
+      }
+    } catch (error) {
+      logger.warn({ prdId, provider: providerName, error }, 'PRD notification provider threw an error');
+    }
+  }
+
+  if (!delivered) {
+    logger.info({ prdId, title: message.title, body: message.body }, message.title);
+  }
+}
+
+function resolvePorts(deps: PrdRunDependencies, options: PrdRunOptions): ResolvedPorts {
+  const notify = deps.notify ?? (
+    options.pluginRuntime
+      ? (message: PrdRunNotificationMessage) =>
+          notifyWithPluginRuntime(options.pluginRuntime!, message, options.prdId, options.signal)
+      : undefined
+  );
+
   return {
     loadConfig: deps.loadConfig ?? loadPrdProjectConfig,
-    checkEntry: deps.checkEntry ?? (options => checkPrdEntryContract(options)),
-    getStatus: deps.getStatus ?? (options => getPrdStatus(options)),
-    schedule: deps.schedule ?? (options => scheduleWorkItems(options)),
-    converge: deps.converge ?? (options => convergePrdBaseline(options)),
-    verifyLocal: deps.verifyLocal ?? (options => runPrdLocalE2e(options)),
-    verifyStaging: deps.verifyStaging ?? (options => runPrdStagingE2e(options)),
-    publish: deps.publish ?? (options => publishPrdIntegrationRequests(options)),
-    close: deps.close ?? (options => closePrdDelivery(options)),
-    notify: deps.notify,
+    checkEntry: deps.checkEntry ?? (checkOptions => checkPrdEntryContract(checkOptions)),
+    getStatus: deps.getStatus ?? (statusOptions => getPrdStatus(statusOptions)),
+    schedule: deps.schedule ?? ((scheduleOptions, scheduleDeps) => scheduleWorkItems(scheduleOptions, scheduleDeps)),
+    converge: deps.converge ?? (convergeOptions => convergePrdBaseline(convergeOptions)),
+    verifyLocal: deps.verifyLocal ?? (localOptions => runPrdLocalE2e(localOptions)),
+    verifyStaging: deps.verifyStaging ?? (stagingOptions => runPrdStagingE2e(stagingOptions)),
+    publish: deps.publish ?? (publishOptions => publishPrdIntegrationRequests(publishOptions)),
+    close: deps.close ?? (closeOptions => closePrdDelivery(closeOptions)),
+    notify,
     sleep: deps.sleep ?? ((ms, signal) => delay(ms, undefined, { signal })),
   };
 }
@@ -328,7 +382,7 @@ export async function runPrdLifecycle(
     throw new Error('prdId must be a non-empty work item ID');
   }
 
-  const ports = resolvePorts(deps);
+  const ports = resolvePorts(deps, options);
   const steps: PrdRunStepRecord[] = [];
   let lastStatus: PrdStatusReport | undefined;
 
@@ -389,7 +443,7 @@ export async function runPrdLifecycle(
         'executing',
         `Scheduling ${current.pendingSliceIds.length} pending slice(s) for ${prdId}`,
       );
-      const scheduleResult = await ports.schedule({
+      const scheduleOptions: ScheduleOptions = {
         parent: prdId,
         ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
         pollIntervalMs,
@@ -397,7 +451,18 @@ export async function runPrdLifecycle(
         enforcePrdEntryContract: true,
         ...(e2eConfig ? { e2eConfig } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
-      });
+      };
+      const scheduleDeps: PrdScheduleDependencies | undefined = options.pluginRuntime
+        ? {
+            plugins: options.pluginRuntime,
+            ...(typeof options.pluginRuntime.getAgentProviderRegistry === 'function'
+              ? { agentProviderRegistry: options.pluginRuntime.getAgentProviderRegistry() }
+              : {}),
+          }
+        : undefined;
+      const scheduleResult = scheduleDeps
+        ? await ports.schedule(scheduleOptions, scheduleDeps)
+        : await ports.schedule(scheduleOptions);
       if (options.signal?.aborted || scheduleResult.stopped) {
         return { done: true, result: abortResult(iteration, current.state) };
       }

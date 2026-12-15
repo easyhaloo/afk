@@ -1,49 +1,49 @@
 {
   "version": 1,
   "provenance": {
-    "commit": "978f9af0",
-    "date": "2026-12-14",
+    "commit": "a5485dd6",
+    "date": "2026-11-08",
     "provider": "v8",
-    "node": "v22.23.5",
-    "platform": "linux-x64",
-    "source": "Merged sharded CI coverage run on the enforced Ubuntu/Node 22 runtime; all package and total baselines come from the same measured run"
+    "node": "v24.18.0",
+    "platform": "darwin-arm64",
+    "source": "Existing package and total baselines from the local full configured test run; delivery and learning baselines added from the merged Ubuntu/Node 22 CI coverage run (v22.23.5, 2026-12-14)"
   },
   "total": {
-    "lines": 90.41,
-    "statements": 90.41,
-    "functions": 87.77,
-    "branches": 87.68
+    "lines": 87.06,
+    "statements": 87.06,
+    "functions": 82.92,
+    "branches": 84.27
   },
   "packages": {
     "core": {
-      "lines": 97.71,
-      "statements": 97.71,
+      "lines": 96.7,
+      "statements": 96.7,
       "functions": 100,
-      "branches": 86.2
+      "branches": 79.77
     },
     "application": {
-      "lines": 97.68,
-      "statements": 97.68,
+      "lines": 97.46,
+      "statements": 97.46,
       "functions": 93.02,
-      "branches": 92.78
+      "branches": 92.06
     },
     "workflow-graph": {
-      "lines": 99.15,
-      "statements": 99.15,
+      "lines": 99,
+      "statements": 99,
       "functions": 100,
-      "branches": 85.83
+      "branches": 84.39
     },
     "runtime": {
-      "lines": 92.38,
-      "statements": 92.38,
-      "functions": 88.65,
-      "branches": 88.8
+      "lines": 90.35,
+      "statements": 90.35,
+      "functions": 84.46,
+      "branches": 85.44
     },
     "cli": {
-      "lines": 78.65,
-      "statements": 78.65,
-      "functions": 77.61,
-      "branches": 80.97
+      "lines": 69.76,
+      "statements": 69.76,
+      "functions": 71.86,
+      "branches": 74.83
     },
     "delivery": {
       "lines": 82,

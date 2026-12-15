@@ -24,6 +24,7 @@ import {
   planRelationLabelDelta,
   planModeLabelDelta,
   planRoleLabelDelta,
+  planClearRoleLabelDelta,
   type BacklogMetadataScope,
   type BacklogRelationUpdate,
 } from './metadata-codec.js';
@@ -524,6 +525,22 @@ export class TrackerBacklogProvider implements BacklogProvider {
     const target = this.resolveTarget(id);
     const issue = await target.tracker.getIssue(target.issueId);
     const delta = planRoleLabelDelta(issue.labels, kind);
+    if (delta.add.length === 0 && delta.remove.length === 0) return;
+    if (delta.add.length && target.tracker.ensureBacklogMetadata) {
+      await target.tracker.ensureBacklogMetadata(delta.add.map(name => ({
+        name,
+        color: 'C5DEF5',
+        description: 'AFK backlog metadata',
+      })));
+    }
+    await target.tracker.updateLabels(target.issueId, { add: delta.add, remove: delta.remove });
+  }
+
+  /** Clear an item's organizational role (`role::*`) and restore `ready` stage when missing. */
+  async clearRole(id: string): Promise<void> {
+    const target = this.resolveTarget(id);
+    const issue = await target.tracker.getIssue(target.issueId);
+    const delta = planClearRoleLabelDelta(issue.labels);
     if (delta.add.length === 0 && delta.remove.length === 0) return;
     if (delta.add.length && target.tracker.ensureBacklogMetadata) {
       await target.tracker.ensureBacklogMetadata(delta.add.map(name => ({

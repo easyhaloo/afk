@@ -832,6 +832,23 @@ describe('TrackerBacklogProvider', () => {
     await expect(provider.get('24')).resolves.toMatchObject({ kind: 'prd', state: undefined, executionMode: 'hitl' });
   });
 
+  it('clears the organizational role and restores ready stage when missing', async () => {
+    const issue = { id: 24, title: 'PRD', description: '', labels: ['kind::prd', 'mode::hitl', 'billing'], state: 'opened', url: '', projectId: '' };
+    const t = tracker(issue);
+    const provider = new TrackerBacklogProvider(t, { atomicClaim: vi.fn() });
+
+    await provider.clearRole('24');
+
+    expect(t.updateLabels).toHaveBeenCalledWith(24, {
+      add: ['stage::ready-for-issues'],
+      remove: ['kind::prd'],
+    });
+    expect([...issue.labels].sort()).toEqual(['billing', 'mode::hitl', 'stage::ready-for-issues']);
+    const reloaded = await provider.get('24');
+    expect(reloaded.kind).toBeUndefined();
+    expect(reloaded).toMatchObject({ state: 'ready', executionMode: 'hitl' });
+  });
+
   it('initializes provider metadata idempotently and reports capabilities', async () => {
     const ensureMetadata = vi.fn(async () => {});
     const t = tracker({ id: 1, title: 'Item', description: '', labels: [], state: 'opened', url: '', projectId: '' });

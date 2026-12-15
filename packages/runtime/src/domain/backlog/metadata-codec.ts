@@ -474,6 +474,17 @@ export function planRoleLabelDelta(
 }
 
 /**
+ * Plan label changes that clear an item's organizational role (`role::*`) and
+ * restore a default `ready` lifecycle state if the item has no stage label.
+ */
+export function planClearRoleLabelDelta(labels: readonly string[]): BacklogLabelDelta {
+  const remove = labels.filter(label => label.startsWith(BACKLOG_LABEL_PREFIX.kind));
+  const hasState = labels.some(label => label.startsWith(BACKLOG_LABEL_PREFIX.state));
+  const add = hasState ? [] : [BACKLOG_METADATA.stateLabels.ready];
+  return { add, remove };
+}
+
+/**
  * Plan the label changes that switch who runs an item.
  *
  * The execution mode is the only thing the edit touches: the stage, the role,

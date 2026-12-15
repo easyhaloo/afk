@@ -64,6 +64,28 @@ describe('run command', () => {
     process.exitCode = 0;
   });
 
+  it('groups run help without dropping options or changing subcommand help', async () => {
+    let help = '';
+    const program = new Command().name('afk').exitOverride().configureOutput({ writeOut: text => { help += text; } });
+    registerRunCommands(program);
+    await expect(program.parseAsync(['node', 'afk', 'run', '--help'])).rejects.toMatchObject({ code: 'commander.helpDisplayed' });
+
+    expect(help).toContain('Usage: afk run');
+    expect(help).toContain('[id]');
+    const sections = help.split(/^(?:Core Execution|Workspace & Branches|Agent & Transport|Lifecycle & Output|Subcommands):$/m);
+    expect(sections).toHaveLength(6);
+    expect(sections[1]).toContain('--work-item-id');
+    expect(sections[2]).toContain('--execution-manifest');
+    expect(sections[3]).toContain('--agent <name>');
+    expect(sections[3]).toContain('--agent-transport');
+    expect(sections[4]).toContain('--max-retries');
+    expect(sections[4]).toContain('--json');
+    const run = program.commands[0];
+    for (const option of run.options) expect(help.split(option.flags)).toHaveLength(2);
+    for (const sub of run.commands) expect(sections[5]).toContain(sub.name());
+    expect(run.commands.find(sub => sub.name() === 'item')!.helpInformation()).toContain('Options:');
+  });
+
   it('accepts --execution-manifest and passes it to runWorkflowCli', async () => {
     const program = new Command().name('afk').exitOverride();
     registerRunCommands(program);

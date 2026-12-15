@@ -235,6 +235,8 @@ export interface BacklogManagementProvider {
    * role replaces the stage and mode labels the item had.
    */
   applyRole?(id: string, kind: BacklogKind): Promise<void>;
+  /** Clear an item's organizational role (`role::*`) and restore a lifecycle state when missing. */
+  clearRole?(id: string): Promise<void>;
   /**
    * Switch who runs an item.
    *
@@ -310,6 +312,8 @@ export interface BacklogProvider {
   applyRelationUpdate(id: string, update: BacklogRelationUpdate): Promise<void>;
   /** Give an item the organizational role of a PRD anchor. */
   applyRole(id: string, kind: BacklogKind): Promise<void>;
+  /** Clear an item's organizational role (`role::*`). */
+  clearRole?(id: string): Promise<void>;
   /** Switch who runs an item. */
   applyMode(id: string, mode: BacklogExecutionMode): Promise<void>;
   /** Record the ref the work starts from. */
@@ -535,6 +539,14 @@ export class InMemoryBacklogProvider implements BacklogProvider {
     item.kind = kind;
     delete item.state;
     item.executionMode = 'hitl';
+    this.items.set(id, item);
+  }
+
+  /** Clear an item's organizational role and restore a ready stage if none is set. */
+  async clearRole(id: string): Promise<void> {
+    const item = await this.get(id);
+    delete item.kind;
+    if (!item.state) item.state = 'ready';
     this.items.set(id, item);
   }
 

@@ -1,4 +1,4 @@
-import { Command, InvalidArgumentError } from 'commander';
+import { Command, Help, InvalidArgumentError } from 'commander';
 import { success, warning, detail } from '../output.js';
 import { runWorkflowCli } from '@afk/runtime/application/workflows/run-cmd';
 import { getWorkflowConfig } from '@afk/runtime/infrastructure/config/manager';
@@ -122,7 +122,45 @@ export function registerRunCommands(program: Command, composition: CommandRegist
     .option('--template <name>', 'Workflow template name')
     .option('--json', 'Emit JSON result');
 
+  // Commander copies the parent's help configuration when adding subcommands.
+  registerExecuteCommands(command, composition);
+  registerQACommands(command, composition);
+  registerLoopCommands(command, composition);
+  registerScheduleCommands(command, composition);
+
   addAgentRuntimeOptions(addWorkItemBudgetOptions(command))
+    .configureHelp({
+      formatHelp(current, helper) {
+        const groups = new Map<string, string[]>([
+          ['Core Execution', []],
+          ['Workspace & Branches', []],
+          ['Agent & Transport', []],
+          ['Lifecycle & Output', []],
+        ]);
+        const groupFor = (option: Command['options'][number]): string => {
+          const name = option.name();
+          if (name === 'agent' || name.startsWith('agent-')) return 'Agent & Transport';
+          if (['session', 'project', 'platform', 'target-branch', 'base-branch', 'execution-manifest'].includes(name)) return 'Workspace & Branches';
+          if (['backlog-id', 'work-item-id', 'execution-id', 'help'].includes(name)) return 'Core Execution';
+          return 'Lifecycle & Output';
+        };
+        const width = helper.longestOptionTermLength(current, helper) + 2;
+        for (const option of helper.visibleOptions(current)) {
+          const term = helper.optionTerm(option).padEnd(width);
+          const line = helper.wrap(`${term}${helper.optionDescription(option)}`, (helper.helpWidth ?? 80) - 2, width);
+          groups.get(groupFor(option))!.push(line.replace(/^/gm, '  '));
+        }
+        const standard = Object.assign(new Help(), helper, { visibleOptions: () => [], visibleCommands: () => [] });
+        const sections = [Help.prototype.formatHelp(current, standard)];
+        for (const [title, lines] of groups) if (lines.length) sections.push(`${title}:\n${lines.join('\n')}\n`);
+        const commands = helper.visibleCommands(current);
+        if (commands.length) {
+          const commandWidth = helper.longestSubcommandTermLength(current, helper) + 2;
+          sections.push(`Subcommands:\n${commands.map(sub => `  ${helper.subcommandTerm(sub).padEnd(commandWidth)}${helper.subcommandDescription(sub)}`).join('\n')}\n`);
+        }
+        return sections.join('\n');
+      },
+    })
     .action(async (id: string | undefined, options: RunCommandOptions) => {
       if (id !== undefined && (options.backlogId !== undefined || options.workItemId !== undefined)) {
         throw new Error('Cannot combine positional [id] with --backlog-id or --work-item-id');
@@ -204,8 +242,4 @@ export function registerRunCommands(program: Command, composition: CommandRegist
       });
     });
 
-  registerExecuteCommands(command, composition);
-  registerQACommands(command, composition);
-  registerLoopCommands(command, composition);
-  registerScheduleCommands(command, composition);
 }

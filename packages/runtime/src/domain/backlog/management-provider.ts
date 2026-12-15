@@ -28,6 +28,10 @@ export class ManagementBacklogProvider implements QABacklogProvider {
   removeTag(id: string, tag: string): Promise<void> { return this.provider.removeTag(id, tag); }
   applyRelationUpdate(id: string, update: BacklogRelationUpdate): Promise<void> { return this.provider.applyRelationUpdate(id, update); }
   applyRole(id: string, kind: BacklogKind): Promise<void> { return this.provider.applyRole(id, kind); }
+  async clearRole(id: string): Promise<void> {
+    if (!this.provider.clearRole) throw new Error('backlog provider does not support clearing role');
+    return this.provider.clearRole(id);
+  }
   applyMode(id: string, mode: BacklogExecutionMode): Promise<void> { return this.provider.applyMode(id, mode); }
   applyExecutionBase(id: string, baseBranch: string): Promise<void> { return this.provider.applyExecutionBase(id, baseBranch); }
   applyPrdBaseline(id: string, branch: string): Promise<void> { return this.provider.applyPrdBaseline(id, branch); }

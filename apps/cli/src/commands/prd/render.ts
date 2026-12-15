@@ -48,6 +48,39 @@ function formatCheckLine(check: PrdEntryCheckReport['checks'][number]): string {
   return `${CHECK_STATUS_LABELS[check.status]} ${check.check}: ${check.message}`;
 }
 
+function shellArg(value: string): string {
+  return /^[a-zA-Z0-9_./:@-][a-zA-Z0-9_./:@#-]*$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function renderNextStep(prdId: string, state: PrdStatusReport['state'], reason = '', report?: PrdStatusReport): void {
+  const id = shellArg(prdId);
+  if (/\bauth(?:orization)?\b|missing_authorization|not authorized/i.test(reason)) {
+    detail(`After approval: afk prd authorize --id ${id} --approval-evidence ./approval-evidence.md`);
+  } else if (state === 'awaiting_merge') {
+    detail(`After human merge: afk prd converge --id ${id} --reconcile`);
+  } else if (state === 'awaiting_staging') {
+    const environment = /environment '([^']+)'/i.exec(reason)?.[1];
+    detail(`Check ${environment ? 'lease' : 'lease (replace staging with your environment)'}: afk prd env status --env ${shellArg(environment ?? 'staging')}`);
+  } else if (state === 'blocked' || report?.sliceCounts.blocked) {
+    // Pending includes active slices. Only name retry targets when all are blocked.
+    if (report?.sliceCounts.blocked && !report.sliceCounts.active && report.pendingSliceIds.length === report.sliceCounts.blocked) {
+      for (const sliceId of report.pendingSliceIds) {
+        detail(`After resolving the blocker: afk backlog retry --id ${shellArg(sliceId)} --reason "Blocker resolved"`);
+      }
+    } else if (report?.sliceCounts.blocked) {
+      detail(`Identify blocked slices: afk backlog children ${id}`);
+    } else {
+      detail(`Next: afk prd check --id ${id}`);
+    }
+  } else if (state === 'approved' || state === 'decomposed') {
+    detail(`Next: afk prd check --id ${id}`);
+  } else if (state === 'delivered') {
+    detail(`To close: afk prd close --id ${id}`);
+  } else {
+    detail(`To resume: afk prd run --id ${id}`);
+  }
+}
+
 function renderIntegrationRequestSummaries(
   label: string,
   requests: readonly IntegrationRequestSummary[],
@@ -88,6 +121,9 @@ export function renderEntryCheckReport(report: PrdEntryCheckReport): void {
   }
   for (const violation of report.sliceDorViolations) {
     warning(`Slice DoR violation (${violation.workItemId}): ${violation.reasons.join('; ')}`);
+  }
+  if (report.checks.some(check => check.check === 'authorization' && check.status === 'failed')) {
+    renderNextStep(report.prdId, 'blocked', 'authorization');
   }
 }
 
@@ -143,14 +179,15 @@ export function renderPrdStatusReport(report: PrdStatusReport): void {
 
   if (!report.integrationRequests.length) {
     detail('Integration MRs: none');
-    return;
+  } else {
+    detail(`Integration MRs (${report.integrationRequests.length}):`);
   }
 
-  detail(`Integration MRs (${report.integrationRequests.length}):`);
   for (const request of report.integrationRequests) {
     const link = request.url ? ` (${request.url})` : '';
     detail(`  ${request.projectKey} [${request.state}] ${request.changeId}: ${request.sourceBranch} -> ${request.targetBranch}${link}`);
   }
+  renderNextStep(report.prdId, report.state, report.waitReason, report);
 }
 
 /** Render human-readable output for `afk prd converge` baseline sync mode. */
@@ -324,4 +361,5 @@ export function renderRunResult(result: PrdRunLifecycleResult): void {
       detail(`  [iter ${step.iteration}] ${step.phase}: ${step.outcome} - ${step.detail}`);
     }
   }
+  if (!result.delivered) renderNextStep(result.prdId, result.blocked ? 'blocked' : result.finalState, result.reason);
 }

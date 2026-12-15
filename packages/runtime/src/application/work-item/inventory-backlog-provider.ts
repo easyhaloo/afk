@@ -142,6 +142,10 @@ export class InventoryBacklogProvider implements BacklogManagementProvider {
     throw new Error('全局 Backlog 模式不能修改角色；请在 Git 仓库目录内或使用 --project 指定项目');
   }
 
+  async clearRole(): Promise<void> {
+    throw new Error('全局 Backlog 模式不能修改角色；请在 Git 仓库目录内或使用 --project 指定项目');
+  }
+
   async applyExecutionBase(): Promise<void> {
     throw new Error('inventory backlog provider does not support execution base edits');
   }

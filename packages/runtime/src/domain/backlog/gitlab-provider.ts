@@ -31,6 +31,7 @@ export class GitLabBacklogProvider implements BacklogProvider {
   removeTag(id: string, tag: string): Promise<void> { return this.implementation.removeTag(id, tag); }
   applyRelationUpdate(id: string, update: BacklogRelationUpdate): Promise<void> { return this.implementation.applyRelationUpdate(id, update); }
   applyRole(id: string, kind: BacklogKind): Promise<void> { return this.implementation.applyRole(id, kind); }
+  clearRole(id: string): Promise<void> { return this.implementation.clearRole(id); }
   applyMode(id: string, mode: BacklogExecutionMode): Promise<void> { return this.implementation.applyMode(id, mode); }
   applyExecutionBase(id: string, baseBranch: string): Promise<void> { return this.implementation.applyExecutionBase(id, baseBranch); }
   applyPrdBaseline(id: string, branch: string): Promise<void> { return this.implementation.applyPrdBaseline(id, branch); }

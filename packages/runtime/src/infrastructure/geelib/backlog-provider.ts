@@ -422,6 +422,7 @@ export class GeelibBacklogProvider implements BacklogProvider {
   addTag = this.refused('editing tags; the platform cannot create tags through its API');
   removeTag = this.refused('editing tags; the platform cannot create tags through its API');
   applyRole = this.refused('assigning the PRD role');
+  clearRole = this.refused('clearing the PRD role');
   applyExecutionBase = this.refused('recording the execution base');
   applyPrdBaseline = this.refused('recording the PRD baseline');
   applyDescription = this.refused('replacing the body');

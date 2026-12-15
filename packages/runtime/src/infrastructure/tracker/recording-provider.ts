@@ -121,6 +121,10 @@ export class RecordingBacklogProvider implements BacklogProvider {
   applyRole(id: string, kind: BacklogKind): Promise<void> {
     return this.provider.applyRole(id, kind);
   }
+  clearRole(id: string): Promise<void> {
+    if (!this.provider.clearRole) throw new Error('backlog provider does not support clearing role');
+    return this.provider.clearRole(id);
+  }
 
   applyExecutionBase(id: string, baseBranch: string): Promise<void> {
     return this.provider.applyExecutionBase(id, baseBranch);

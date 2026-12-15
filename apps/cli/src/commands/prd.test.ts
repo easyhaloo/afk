@@ -370,7 +370,41 @@ describe('prd CLI', () => {
       expect(details).toContain('Coverage matrix: 1/2 covered, 1/2 integrated/done');
       expect(details).toContain('Integration MRs (1):');
       expect(details).toContain('  acme/api [open] 42: prd/1 -> main (https://github.com/acme/api/pull/42)');
+      expect(details).toContain('After human merge: afk prd converge --id github:acme/prd#1 --reconcile');
       expect(process.exitCode ?? 0).toBe(0);
+    });
+
+    it('renders actionable next-step CLI commands for blocked, awaiting_staging, and delivered PRDs', async () => {
+      mocks.getPrdStatus.mockResolvedValueOnce({
+        ...statusReport(),
+        state: 'blocked',
+        sliceCounts: { total: 2, integrated: 0, done: 0, blocked: 2, active: 0 },
+        pendingSliceIds: ['github:acme/api#2', 'github:acme/web#3'],
+      });
+      await invoke(['status', '--id', 'github:acme/prd#1']);
+      let details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('After resolving the blocker: afk backlog retry --id github:acme/api#2 --reason "Blocker resolved"');
+      expect(details).toContain('After resolving the blocker: afk backlog retry --id github:acme/web#3 --reason "Blocker resolved"');
+
+      mocks.detail.mockClear();
+      mocks.getPrdStatus.mockResolvedValueOnce({
+        ...statusReport(),
+        state: 'awaiting_staging',
+        pendingSliceIds: [],
+      });
+      await invoke(['status', '--id', 'github:acme/prd#1']);
+      details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details.some(line => line.includes('afk prd env status --env staging'))).toBe(true);
+
+      mocks.detail.mockClear();
+      mocks.getPrdStatus.mockResolvedValueOnce({
+        ...statusReport(),
+        state: 'delivered',
+        pendingSliceIds: [],
+      });
+      await invoke(['status', '--id', 'github:acme/prd#1']);
+      details = mocks.detail.mock.calls.map(call => String(call[0]));
+      expect(details).toContain('To close: afk prd close --id github:acme/prd#1');
     });
 
     it('prints warning header, wait reason, and empty integration MRs when blocked', async () => {
@@ -1682,6 +1716,37 @@ describe('prd CLI', () => {
         prdId: 'github:acme/prd#1',
         pluginRuntime,
       }));
+    });
+
+    it('reports daemon status/stop cleanly when no daemon is running and stops an active daemon PID', async () => {
+      const home = mkdtempSync(join(tmpdir(), 'afk-prd-daemon-home-'));
+      const originalHome = process.env.HOME;
+      process.env.HOME = home;
+      try {
+        await invoke(['run', 'status', '--id', 'github:acme/prd#1']);
+        expect(mocks.warning).toHaveBeenCalledWith('PRD run github:acme/prd#1: no daemon state found');
+
+        const runDir = join(home, '.afk', 'prd-runs', encodeURIComponent('github:acme/prd#1'));
+        const { mkdirSync } = await import('node:fs');
+        mkdirSync(runDir, { recursive: true });
+        writeFileSync(join(runDir, 'prd.pid'), `${process.pid}\n`, 'utf8');
+        writeFileSync(join(runDir, 'status.json'), JSON.stringify({ id: 'github:acme/prd#1', state: 'running', pid: process.pid }), 'utf8');
+
+        mocks.detail.mockClear();
+        await invoke(['run', 'status', '--id', 'github:acme/prd#1']);
+        const details = mocks.detail.mock.calls.map(call => String(call[0]));
+        expect(details).toContain('State: running');
+        expect(details).toContain(`PID: ${process.pid}`);
+
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        await invoke(['run', 'stop', '--id', 'github:acme/prd#1']);
+        expect(killSpy).toHaveBeenCalledWith(process.pid, 'SIGTERM');
+        expect(mocks.success).toHaveBeenCalledWith(`PRD run github:acme/prd#1: stop requested (pid=${process.pid})`);
+      } finally {
+        if (originalHome === undefined) delete process.env.HOME;
+        else process.env.HOME = originalHome;
+        rmSync(home, { recursive: true, force: true });
+      }
     });
   });
 

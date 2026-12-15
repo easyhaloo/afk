@@ -25,6 +25,7 @@ The repository is a pnpm workspace. Applications consume shared capabilities thr
 | --- | --- |
 | `apps/cli` | CLI commands, shell completion, terminal interaction, and operations entry points |
 | `apps/desktop` | Electron main process, preload, IPC, and React UI |
+| `apps/web` | Loopback HTTP service, local task inventory views and human-confirmed planning |
 | `packages/core` (`@afk/core`) | Domain models, events, reducers, policies, and ports |
 | `packages/application` (`@afk/application`) | Shared use cases, manifests, and execution queries; depends on Core |
 | `packages/runtime` (`@afk/runtime`) | Workflow execution, backlog operations, and Provider, Git, tmux, sandbox, and storage adapters |
@@ -59,6 +60,16 @@ Different state categories have different authoritative sources and must not be 
 | Commit, phase-transition, and execution audit evidence | AFK append-only audit events | Supports traceability and explanation of recorded activity; it cannot recover output that was never recorded |
 
 Configuration and AFK system data live under `~/.afk/`. Workspace metadata, execution manifests, launch receipts, budgets, sessions, diagnostics, and execution audit records are isolated under directories keyed by the workspace-path hash. The execution directory and system-state directory serve different purposes and are not interchangeable.
+
+## Local Web console
+
+Run `pnpm install` and `pnpm web` from the workspace root with Node.js 22.16 or newer. The service binds to `127.0.0.1` on port 48731 (`AFK_WEB_PORT` overrides it). Open the printed link once within five minutes and keep it private. Authorization lasts one hour in that tab. Restart the service for a fresh link.
+
+- The console reads an authenticated AFK inventory mirror. If several exist, set `AFK_INVENTORY_NAMESPACE` to the 64-character filename stem in `~/.afk/storage/inventory/`. Refresh rereads local records. Provider synchronization runs separately.
+- **New task** sends the conversation, selected project IDs, explicitly referenced issue IDs and titles, and proposed items to an external planner. Install `codex` with `CODEX_API_KEY` or `OPENAI_API_KEY`, or `claude` with `ANTHROPIC_API_KEY`, on the service host. Planning runs in an isolated temporary directory with tools disabled. Each mirror has one conversation with revision history and receipts in `~/.afk/storage/web/`. Starting a new conversation retains old revisions.
+- Preview invokes `afk backlog sync manifest --dry-run`. Only confirmation of that revision permits a write. Supply `GITHUB_TOKEN` or `GH_TOKEN` for GitHub, or `GITLAB_TOKEN` and, for a private instance, `GITLAB_URL` for GitLab. Accounts must match the mirror. Keep related items on the same provider instance. Creation uses `hitl` and does not start execution. For uncertain results, check the provider against the original operation key before creating anything else.
+- Run logs, the last recorded commit, review evidence and registered tmux panes are read-only. A container alone does not grant terminal access. Review and merge on the provider after checking the latest commit.
+- Workflow templates, preferences and plugin bindings live in browser storage. Templates can supply planning context. Bundled plugin declarations render configuration forms and bindings. They do not open SSH connections, send notifications or change runtime policy. Store only credential references.
 
 ## Work-item identity and relationships
 

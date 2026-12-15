@@ -1,0 +1,132 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { Run, Snapshot, Task } from '../model.js';
+import { Console, resolveRun } from './Console.js';
+import { dependencyGraph, Graph } from './Graph.js';
+import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
+
+const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Task => ({
+  id: `github:acme/console#${issueNumber}`,
+  projectId: 'github:acme/console', issueNumber, title, state: 'ready', dependsOn: [], ...rest,
+});
+const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
+
+function render(data: Snapshot, refreshing = false) {
+  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} />);
+}
+
+describe('Console shell and runs', () => {
+  it('shows the partial-data warning and refresh state beside an empty list', () => {
+    const html = render({ ...snapshot, warning: '部分仓库不可读' }, true);
+    expect(html).toContain('部分仓库不可读');
+    expect(html).toContain('暂无任务');
+    expect(html).toContain('正在刷新');
+    expect(html).toMatch(/aria-label="刷新数据"[^>]*disabled/);
+  });
+
+  it('groups cross-repository children and counts canonical tasks once', () => {
+    const parent = task(1, '发布控制台', { kind: 'prd' });
+    const child = task(2, '写接入说明', {
+      id: 'gitlab:acme/docs#2', projectId: 'gitlab:acme/docs', parentId: parent.id, state: 'done',
+    });
+    const html = render({ ...snapshot, tasks: [child, parent, child], projects: [{ id: child.projectId, name: 'acme/docs', platform: 'gitlab' }] });
+    expect(html).toContain('2 项任务');
+    expect(html.indexOf('发布控制台</span>')).toBeLessThan(html.indexOf('写接入说明</span>'));
+    expect(html).toContain('gitlab:acme/docs#2');
+    expect(html).toContain('1/1 已完成');
+  });
+
+  it('uses the searchable trigger and localizes starting and completed states', () => {
+    const html = render({ ...snapshot, tasks: [task(1, '启动', { state: 'starting' }), task(2, '完成', { state: 'completed' })] });
+    expect(html).toContain('aria-label="任务筛选：全部 (2)"');
+    expect(html).not.toContain('<select');
+    expect(html).toContain('启动中');
+    expect(html).toContain('已完成</span>');
+  });
+
+  it('keeps a historical attempt selected and leaves a missing attempt unresolved', () => {
+    const older: Run = { id: 'old', taskId: task(1, '').id, status: 'failed', startedAt: '2026-12-01' };
+    const newer: Run = { ...older, id: 'new', status: 'running' };
+    expect(resolveRun([newer, older])).toBe(newer);
+    expect(resolveRun([newer, older], older.id)).toBe(older);
+    expect(resolveRun([newer], older.id)).toBeUndefined();
+    expect(resolveRun([], older.id)).toBeUndefined();
+  });
+});
+
+describe('dependency graph', () => {
+  it('includes all prerequisites, preserving unknown and cross-repo identities', () => {
+    const parent = task(1, '控制台', { kind: 'prd' });
+    const api = task(2, '接口', { id: 'gitlab:acme/api#2', state: 'done' });
+    const docs = task(3, '文档', { parentId: parent.id, state: 'in_progress' });
+    const missing = 'github:acme/private#5';
+    const web = task(4, '联调', { parentId: parent.id, dependsOn: [api.id, docs.id, missing, api.id] });
+    const unrelated = task(5, '无关');
+    const tasks = new Map([parent, api, docs, web, unrelated].map(task => [task.id, task]));
+    const children = new Map([[parent.id, [docs, web]]]);
+    const graph = dependencyGraph(parent, tasks, children);
+    expect(new Set(graph.layers[0])).toEqual(new Set([api.id, docs.id, missing]));
+    expect(graph.layers[1]).toEqual([web.id]);
+    expect(graph.edges).toEqual([api.id, docs.id, missing].map(from => ({ from, to: web.id })));
+    const html = renderToStaticMarkup(<Graph task={parent} tasks={tasks} childrenByParent={children}
+      label={item => item.id} status={state => state} openTask={() => {}} openWorkspace={() => {}}
+      activeRun={id => id === docs.id ? { id: 'docs-run', taskId: docs.id, status: 'running', startedAt: '2026-12-01' } : undefined} />);
+    expect(html).toContain('仍等待 2 项');
+    expect(html).toContain(missing);
+    expect(html).toContain('打开 文档 的工作区');
+    expect(html).not.toContain('打开 控制台 的工作区');
+  });
+
+  it('preserves the readable part of a graph and reports a closed cycle', () => {
+    const known = task(1, '已完成', { state: 'done' });
+    const a = task(2, 'A');
+    const b = task(3, 'B', { dependsOn: [a.id, known.id] });
+    a.dependsOn = [b.id];
+    const target = task(4, '等待', { dependsOn: [a.id] });
+    const tasks = new Map([known, a, b, target].map(task => [task.id, task]));
+    const graph = dependencyGraph(target, tasks, new Map());
+    expect(graph.layers[0]).toEqual([known.id]);
+    expect(new Set(graph.layers[1])).toEqual(new Set([a.id, b.id, target.id]));
+    expect(graph.cycle).toHaveLength(3);
+    expect(new Set(graph.cycle)).toEqual(new Set([a.id, b.id]));
+    expect(graph.cycle[0]).toBe(graph.cycle[2]);
+  });
+});
+
+
+describe('SearchSelect', () => {
+  const blocked = { value: 'blocked', label: '不可选', disabled: true };
+  const first = { value: 'first', label: '第一项' };
+  const last = { value: 'last', label: '最后一项' };
+
+  it('keeps a disabled control labelled and out of the keyboard sequence', () => {
+    const html = renderToStaticMarkup(<SearchSelect label="工作流" value={blocked.value}
+      options={[blocked, first, last]} onChange={() => {}} disabled />);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="工作流：不可选"[^>]*aria-expanded="false"/);
+    expect(html).not.toContain('role="combobox"');
+  });
+
+  it('skips disabled options when opening or navigating in either direction', () => {
+    const options = [blocked, first, { ...blocked, value: 'other-blocked' }, last];
+    expect(nextEnabledOption(options, -1, 1)).toBe(1);
+    expect(nextEnabledOption(options, -1, -1)).toBe(3);
+    expect(nextEnabledOption(options, 1, 1)).toBe(3);
+    expect(nextEnabledOption(options, 3, 1)).toBe(1);
+    expect(nextEnabledOption(options, 1, -1)).toBe(3);
+    expect(nextEnabledOption([blocked], -1, 1)).toBe(-1);
+    expect(nextEnabledOption([], -1, -1)).toBe(-1);
+  });
+
+  it('flips above a bottom-row trigger and stays inside a narrow visual viewport', () => {
+    const viewport = { left: 24, right: 284, top: 30, bottom: 470 };
+    const layout = pickerPlacement({ left: 188, right: 270, top: 422, bottom: 456 }, viewport, false);
+    expect(layout).toEqual({ left: 32, width: 244, top: 416, maxHeight: 300, opensAbove: true });
+    expect(layout.left + layout.width).toBe(viewport.right - 8);
+  });
+
+  it('uses right alignment and caps list space when the viewport is short', () => {
+    const viewport = { left: 0, right: 700, top: 0, bottom: 230 };
+    const layout = pickerPlacement({ left: 455, right: 555, top: 55, bottom: 89 }, viewport, true);
+    expect(layout).toEqual({ left: 255, width: 300, top: 95, maxHeight: 127, opensAbove: false });
+  });
+});

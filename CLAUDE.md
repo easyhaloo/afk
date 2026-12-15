@@ -21,7 +21,8 @@ separate package with its own toolchain — see
 ```
 apps/
 ├── cli/             # afk executable, Commander commands, completion, Ink TUI
-└── desktop/         # Electron main/preload and React renderer
+├── desktop/         # Electron main/preload and React renderer
+└── web/             # loopback HTTP service and React task console
 packages/
 ├── core/            # @afk/core: pure models, events, reducer, ports
 ├── application/     # @afk/application: shared use cases and queries
@@ -97,6 +98,7 @@ documents ship as `name.md` + `name.zh.md`; update both.
 ## Workflow
 
 ```bash
+pnpm web                # build and start the local Web console
 pnpm build              # compile to dist/ (runs workspace package builds first)
 pnpm typecheck          # root + workspace typecheck
 pnpm test               # shared packages + CLI + repository contract tests
@@ -108,6 +110,8 @@ pnpm docs:check         # broken/case-mismatched doc links
 architecture:check → typecheck → build → test on `main` and `release/*` before
 letting a push through. Desktop work is scoped to `apps/desktop/`, whose
 packages are built and tested separately — run its own scripts there.
+See [Local Web console](docs/architecture/overview.md#local-web-console) for authorization, inventory and planner prerequisites.
+
 The built executable is `apps/cli/dist/index.js`; `pnpm --filter afk dev --help`
 runs the source CLI. `pnpm --filter afk-control-electron build` builds Desktop
 and its shared dependencies.

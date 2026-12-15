@@ -1,0 +1,129 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { Snapshot, Task } from '../model.js';
+import type { Conversation, PlanItem } from '../planning.js';
+import type { WorkflowTemplateSelection } from './Workflow.js';
+import { Chat, Receipt, confirmationDigest, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+
+const repo = 'github:acme/web';
+const issue = `${repo}#42`;
+const docs = 'gitlab:org/group/docs';
+const docIssue = `${docs}#7`;
+const task = (id: string, projectId: string): Task => ({ id, projectId, title: '已有任务', issueNumber: 42, state: '', dependsOn: [] });
+const parent: PlanItem = { ref: 'P', title: '计划', project: repo, description: '验收条件', dependsOn: [] };
+const child = (ref: string, dependsOn: string[] = [], project = repo): PlanItem => ({ ...parent, ref, parentId: 'P', dependsOn, project });
+
+const template: WorkflowTemplateSelection = {
+  templateId: 'test-template', name: '开发和并行验证', version: 3, projectId: repo,
+  steps: [
+    { id: 'build', name: '实现', role: 'implementation', agent: '', dependsOn: [], prompt: '具体实现细节' },
+    { id: 'test', name: '回归', role: 'test', agent: '', dependsOn: ['build'], prompt: '' },
+    { id: 'review', name: '审查', role: 'review', agent: '', dependsOn: ['build'], prompt: '' },
+  ],
+};
+
+const proposal: Conversation = {
+  revision: 4, history: [], items: [parent], projects: [repo], references: [], agent: 'codex',
+};
+
+describe('Chat', () => {
+  it('uses the configured planner for new and reset conversations', () => {
+    const empty: Conversation = { revision: 0, history: [], items: [], projects: [], references: [], agent: 'codex' };
+    expect(resolvePlannerAgent('claude', empty)).toBe('claude');
+    expect(resolvePlannerAgent('codex', { ...empty, revision: 5, agent: 'claude' })).toBe('codex');
+    expect(resolvePlannerAgent('claude', empty, 'codex')).toBe('codex');
+  });
+
+  it('keeps the saved planner for an existing conversation unless manually overridden', () => {
+    const answer: Conversation = { ...proposal, items: [], history: [{ role: 'assistant', text: '答复' }] };
+    expect(resolvePlannerAgent('claude', answer)).toBe('codex');
+    expect(resolvePlannerAgent('claude', proposal)).toBe('codex');
+    expect(resolvePlannerAgent('codex', answer, 'claude')).toBe('claude');
+  });
+
+  it('renders the conversation landing page without an initial creation control', () => {
+    const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
+    const html = renderToStaticMarkup(<Chat snapshot={snapshot} template={template} />);
+    expect(html).toContain('今天想做什么？');
+    expect(html).not.toContain('确认创建');
+  });
+
+  it('formats the exact template version with dependencies as editable planning text', () => {
+    expect(templateDraft(template)).toBe([
+      '规划参考：开发和并行验证 · v3', '1. 实现', '2. 回归（前置：实现）', '3. 审查（前置：实现）',
+    ].join('\n'));
+  });
+});
+
+describe('existing Issue references', () => {
+  const scoped = [task(issue, repo), task(docIssue, docs)];
+
+  it('resolves canonical IDs and supported links to the same ID', () => {
+    expect(referenceId(` ${issue} `, scoped)).toBe(issue);
+    expect(referenceId('https://github.com/ACME/Web/issues/42#discussion', scoped)).toBe(issue);
+    expect(referenceId('https://gitlab.com/org/group/docs/-/issues/7?tab=notes', scoped)).toBe(docIssue);
+  });
+
+  it('rejects unknown, out-of-scope, and malformed references', () => {
+    expect(referenceId(docIssue, scoped.slice(0, 1))).toBeUndefined();
+    expect(referenceId('https://github.com/acme/web/pull/42', scoped)).toBeUndefined();
+    expect(referenceId('https://lookalike.invalid/acme/web/issues/42', scoped)).toBeUndefined();
+    expect(referenceId('https://github.com@lookalike.invalid/acme/web/issues/42', scoped)).toBeUndefined();
+    expect(referenceId('https://%', scoped)).toBeUndefined();
+  });
+});
+
+describe('precise plan editing', () => {
+  it('supports standalone P and multiple independent prerequisites across selected repositories', () => {
+    expect(planProblem([{ ...parent, dependsOn: [issue] }], [repo], [issue])).toBeUndefined();
+    expect(planProblem([parent, child('T1'), child('T2', [], docs), child('T3', ['T1', 'T2', docIssue], docs)], [repo, docs], [docIssue])).toBeUndefined();
+  });
+
+  it('finds transitive cycles and labels the conflicting path', () => {
+    const items = [parent, child('T1'), child('T2', ['T1']), child('T3', ['T2'])];
+    expect(dependencyConflict(items, 'T1', 'T3')).toBe('循环依赖 T1 → T3 → T2 → T1');
+    expect(dependencyConflict(items, 'T1', 'T1')).toBe('不能依赖自身');
+    expect(dependencyConflict(items, 'T1', 'T2')).toBe('循环依赖 T1 → T2 → T1');
+    expect(planProblem(items.map(item => item.ref === 'T1' ? child('T1', ['T3']) : item), [repo], [])).toContain('循环依赖');
+  });
+
+  it('rejects orphaned, reparented, unknown, and off-scope items', () => {
+    expect(planProblem([parent, child('T3', ['T2'])], [repo], [])).toContain('T2');
+    expect(planProblem([parent, { ...child('T1'), parentId: issue }], [repo], [issue])).toContain('父子关系无效');
+    expect(planProblem([parent, child('T1', ['P'])], [repo], [])).toContain('父任务');
+    expect(planProblem([{ ...parent, dependsOn: [issue] }, child('T1')], [repo], [issue])).toContain('只组织子任务');
+    expect(planProblem([parent, child('T1', [docIssue])], [repo], [])).toContain(docIssue);
+    expect(planProblem([parent, child('T1', [], docs)], [repo], [])).toContain('目标仓库');
+    expect(planProblem([{ ...parent, ref: issue }], [repo], [issue])).toContain('编号为 P');
+    expect(planProblem([parent], [], [])).toContain('选择');
+  });
+});
+
+describe('creation approval', () => {
+  it('requires a preview receipt, its digest, and the current valid scope', () => {
+    const preview: Conversation = { ...proposal, digest: 'approved-digest', receipt: { status: 'preview', text: '', entries: [] } };
+    expect(confirmationDigest(proposal, true)).toBeUndefined();
+    expect(confirmationDigest(preview, true)).toBe('approved-digest');
+    expect(confirmationDigest(preview, false)).toBeUndefined();
+    expect(confirmationDigest(preview, true, '方案不完整')).toBeUndefined();
+    expect(confirmationDigest({ ...preview, digest: undefined }, true)).toBeUndefined();
+    expect(confirmationDigest({ ...preview, receipt: { status: 'uncertain', text: '', entries: [] } }, true)).toBeUndefined();
+  });
+});
+
+
+it('displays the complete idempotency key only on an uncertain receipt', () => {
+  const digest = '0123456789abcdef'.repeat(4);
+  const uncertain = renderToStaticMarkup(<Receipt receipt={{ status: 'uncertain', text: '核对中', entries: [] }} digest={digest} />);
+  expect(uncertain).toContain(`<code>${digest}</code>`);
+  expect(uncertain).toContain('复制幂等键');
+  const created = renderToStaticMarkup(<Receipt receipt={{ status: 'created', text: '已完成', entries: [] }} digest={digest} />);
+  expect(created).not.toContain(digest);
+});
+
+
+it('uses Chinese labels for receipt entry statuses', () => {
+  const entries = ['planned', 'created', 'uncertain', 'not_started'].map((status, index) => ({ ref: `T${index + 1}`, status }));
+  const html = renderToStaticMarkup(<Receipt receipt={{ status: 'preview', text: '', entries }} />);
+  for (const text of ['已通过预检', '已创建', '待核实', '未开始']) expect(html).toContain(`<span>${text}</span>`);
+});

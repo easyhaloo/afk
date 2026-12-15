@@ -1,0 +1,104 @@
+.afk-dialog:has(.afk-settings) {
+  width: min(820px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+.afk-settings {
+  color: var(--txt);
+  background: var(--panel);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(620px, calc(100dvh - 28px));
+}
+
+.afk-settings-header, .afk-settings-footer { padding: 15px 22px; }
+.afk-settings-header { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
+.afk-settings-header h2 { margin: 0 0 4px; font-size: 20px; }
+.afk-settings-footer { border-top: 1px solid var(--line); }
+.afk-settings-main { min-height: 0; display: grid; grid-template-columns: 172px minmax(0, 1fr); }
+.afk-settings-nav { overflow: auto; border-right: 1px solid var(--line); padding: 14px 10px; background: var(--low); }
+.afk-settings-nav h3 { color: var(--sub); margin: 8px 9px 3px; font-size: 12px; font-weight: 500; }
+.afk-settings-nav > div + div { margin-top: 16px; }
+.afk-settings-page { overflow: auto; min-height: 0; padding: 18px 22px; align-content: start; }
+.afk-settings-page > h3 { margin: 0 0 4px; font-size: 17px; }
+.afk-settings h4 { margin: 0; font-size: 14px; }
+.afk-settings p, .afk-settings-slots p { margin: 0; color: var(--body); }
+.afk-settings small, .afk-settings-slots small, .afk-settings-header p { color: var(--sub); font-size: 12px; }
+.afk-settings-stack, .afk-settings-slots { display: grid; gap: 12px; }
+.afk-settings label, .afk-settings-picker { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.afk-settings .afk-settings-check { display: flex; align-items: center; gap: 7px; min-height: 30px; }
+.afk-settings input[type='checkbox'] { accent-color: var(--brand); margin: 0; }
+
+.afk-settings button:not(.afk-picker-trigger), .afk-settings input:not([type='checkbox'], .afk-picker-search input) {
+  box-sizing: border-box;
+  color: var(--txt);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  min-height: 32px;
+  padding: 4px 9px;
+  font: inherit;
+}
+.afk-settings input:not([type='checkbox'], .afk-picker-search input) { width: min(100%, 360px); }
+.afk-settings :focus-visible, .afk-settings-slots :focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.afk-settings button:not(:disabled):hover { background: var(--hover); }
+.afk-settings button:disabled, .afk-settings-slots button:disabled { opacity: .65; cursor: default; }
+.afk-settings-picker .afk-picker { width: min(100%, 300px); }
+.afk-settings-picker .afk-picker-trigger { width: 100%; max-width: none; }
+.afk-settings-picker .afk-picker-search { box-sizing: border-box; }
+.afk-settings-picker .afk-picker-search input:focus-visible { outline: none; }
+.afk-settings .afk-settings-close { border: 0; display: grid; align-self: flex-start; place-items: center; padding: 5px; }
+.afk-settings .afk-settings-link { border: 0; color: var(--run); padding: 0 3px; text-decoration: underline; background: transparent; }
+.afk-settings .afk-settings-save { color: var(--onbrand); background: var(--brand); border-color: var(--brand); }
+.afk-settings .afk-settings-save:not(:disabled):hover { color: var(--onbrand); background: var(--brand); filter: brightness(.9); }
+.afk-settings .afk-settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+}
+.afk-settings .afk-settings-nav [aria-current='page'], .afk-settings .afk-settings-catalog [aria-pressed='true'] {
+  background: var(--hover);
+  border-color: var(--edge);
+  font-weight: 600;
+}
+.afk-settings-actions, .afk-settings-card-heading, .afk-settings-confirm, .afk-settings .afk-settings-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.afk-settings-actions { justify-content: flex-end; }
+.afk-settings-confirm, .afk-settings-card-heading { justify-content: space-between; }
+.afk-settings-confirm { margin-bottom: 6px; }
+.afk-settings-card, .afk-settings-slot-row { border: 1px solid var(--line); border-radius: 9px; padding: 10px 13px; min-width: 0; }
+.afk-settings-card { display: grid; gap: 8px; margin: 0; }
+.afk-settings-instance { border-top: 1px solid var(--line); padding-top: 9px; }
+.afk-settings .afk-settings-inline { justify-self: start; }
+.afk-settings-catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 6px; }
+.afk-settings-catalog button { text-align: left; display: grid; }
+.afk-settings-repos { padding: 0; margin: 0; list-style: none; }
+.afk-settings-repos li { display: grid; gap: 1px; border-bottom: 1px solid var(--line); padding: 6px 0; overflow-wrap: anywhere; }
+.afk-settings [role='alert'], .afk-settings-slots [role='alert'] { color: var(--bad); }
+
+@media (max-width: 610px) {
+  .afk-settings-header, .afk-settings-footer, .afk-settings-page { padding: 12px; }
+  .afk-settings-main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .afk-settings-nav {
+    display: flex;
+    gap: 8px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 6px 10px;
+    overflow-x: auto;
+  }
+  .afk-settings-nav > div { display: flex; flex-shrink: 0; gap: 4px; }
+  .afk-settings-nav > div + div { margin-top: 0; border-left: 1px solid var(--line); padding-left: 8px; }
+  .afk-settings-nav h3 { display: none; }
+  .afk-settings .afk-settings-nav button { width: auto; }
+}

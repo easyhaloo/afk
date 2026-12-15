@@ -1,0 +1,119 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Snapshot } from '../model.js';
+import { PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { initialFields, PLUGINS, validateFields } from './pluginDeclarations.js';
+import * as settingsStore from './pluginSettings.js';
+import {
+  availableInstances, bindingFor, bindInstance, DEFAULT_SETTINGS, deleteInstance, parseSettings, pluginConfig,
+  saveSettings, SETTINGS_KEY, updateInstance,
+} from './pluginSettings.js';
+
+const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
+const ssh = PLUGINS.find(plugin => plugin.id === 'host.ssh')!;
+const policy = PLUGINS.find(plugin => plugin.id === 'policy.secret-scan')!;
+const host = { id: 'build', values: { ...initialFields(ssh), name: '构建机', host: 'build.example', credential: 'SSH_BUILD', user: 'runner' } };
+
+function localStorageMock() {
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: vi.fn((key: string, value: string) => values.set(key, value)) };
+  const dispatchEvent = vi.fn();
+  vi.stubGlobal('window', { localStorage: storage, dispatchEvent });
+  return { storage, dispatchEvent };
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('browser settings', () => {
+  it('uses Claude for an empty or invalid default and reads saved Codex', () => {
+    function NewConversation() { return <span>{useDefaultPlannerAgent(snapshot)}</span>; }
+    expect(renderToStaticMarkup(<NewConversation />)).toBe('<span>claude</span>');
+    expect(parseSettings('invalid JSON').planner).toBe('claude');
+    expect(parseSettings('{"version":1,"planner":"unknown"}').planner).toBe('claude');
+    expect(parseSettings('{"version":1,"planner":"codex"}').planner).toBe('codex');
+  });
+
+  it('renders the stable dialog title and browser-only scope', () => {
+    const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="system" onTheme={vi.fn()} close={vi.fn()} />);
+    expect(html).toContain('id="afk-settings-title"');
+    expect(html).toContain('配置仅保存在当前浏览器');
+    expect(html).toContain('Agent 配置');
+    expect(html).toContain('插件管理');
+    expect(html).not.toMatch(/<select\b/);
+    expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
+  });
+
+  it('renders a disabled picker when an enabled plugin has no bindable instances', () => {
+    const record = { version: 1, enabled: true, instances: [] };
+    vi.spyOn(settingsStore, 'useSettingsRaw').mockReturnValue(JSON.stringify({
+      ...DEFAULT_SETTINGS, plugins: { [ssh.id]: record },
+    }));
+    const html = renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />);
+    expect(html).toMatch(/<button[^>]*class="afk-picker-trigger"[^>]*>/);
+    expect(html.match(/<button[^>]*>/)?.[0]).toMatch(/\bdisabled(?:="")?/);
+    expect(html).toContain('待配置');
+    expect(html).not.toMatch(/<select\b/);
+  });
+
+  it('keeps the picker enabled to allow clearing an unavailable binding', () => {
+    const record = { version: 1, enabled: false, instances: [host] };
+    const scope = 'github:acme/web#7';
+    vi.spyOn(settingsStore, 'useSettingsRaw').mockReturnValue(JSON.stringify({
+      ...DEFAULT_SETTINGS, plugins: { [ssh.id]: record },
+      bindings: [{ slot: 'task', scope, pluginId: ssh.id, instanceId: host.id, version: 1 }],
+    }));
+    const html = renderToStaticMarkup(<PluginSlot slot="task" scope={scope} />);
+    expect(html).toContain('SSH 主机：不可用 · 构建机');
+    expect(html.match(/<button[^>]*>/)?.[0]).not.toMatch(/\bdisabled(?:="")?/);
+    expect(html).toContain('可解除或重新选择');
+  });
+
+  it('rejects credentials other than configured references before writing storage', () => {
+    const { storage } = localStorageMock();
+    const enteredSecret = { ...host, values: { ...host.values, credential: 'https://example.invalid/secret' } };
+    expect(validateFields(ssh, enteredSecret.values)).toContain('凭据引用');
+    expect(updateInstance(DEFAULT_SETTINGS, ssh, enteredSecret)).toBe(DEFAULT_SETTINGS);
+    const invalid = { ...DEFAULT_SETTINGS, plugins: { [ssh.id]: { version: 1, enabled: true, instances: [enteredSecret] } } };
+    expect(saveSettings(invalid, null)).toContain('凭据引用');
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(validateFields(ssh, { ...host.values, port: 65536 })).toContain('端口');
+    expect(validateFields(ssh, host.values)).toBeUndefined();
+  });
+
+  it('preserves a binding through rename and disable until it is explicitly removed', () => {
+    const withHost = updateInstance(DEFAULT_SETTINGS, ssh, host);
+    const record = { ...pluginConfig(withHost, ssh), enabled: true };
+    const enabled = { ...withHost, plugins: { [ssh.id]: record } };
+    const scope = 'github:acme/web#7';
+    const bound = bindInstance(enabled, ssh, 'task', scope, host.id);
+    const renamed = updateInstance(bound, ssh, { ...host, values: { ...host.values, name: '构建机 B' } });
+    expect(bindingFor(renamed, ssh.id, 'task', scope)).toEqual({ slot: 'task', scope, pluginId: ssh.id, instanceId: host.id, version: 1 });
+    expect(bindingFor(renamed, ssh.id, 'step', scope)).toBeUndefined();
+    const disabled = { ...renamed, plugins: { [ssh.id]: { ...pluginConfig(renamed, ssh), enabled: false } } };
+    expect(availableInstances(pluginConfig(disabled, ssh), ssh)).toEqual([]);
+    expect(bindInstance(disabled, ssh, 'task', 'another-task', host.id)).toBe(disabled);
+    expect(deleteInstance(disabled, ssh, host.id)).toBe(disabled);
+    const unbound = bindInstance(disabled, ssh, 'task', scope, '');
+    expect(pluginConfig(deleteInstance(unbound, ssh, host.id), ssh).instances).toEqual([]);
+  });
+
+  it('keeps a single stable instance for settings views and preserves incompatible versions', () => {
+    const draft = updateInstance(DEFAULT_SETTINGS, policy, { id: 'ignore', values: initialFields(policy) });
+    const updated = updateInstance(draft, policy, { id: 'ignored-again', values: { block: false } });
+    expect(pluginConfig(updated, policy).instances).toEqual([{ id: 'settings', values: { block: false } }]);
+    const future = { ...updated, plugins: { [policy.id]: { version: 2, enabled: true, instances: [] } } };
+    expect(availableInstances(pluginConfig(future, policy), policy)).toEqual([]);
+    expect(updateInstance(future, policy, { id: 'settings', values: { block: true } })).toBe(future);
+  });
+
+  it('rejects a stale save and dispatches changes only after writing successfully', () => {
+    const { storage, dispatchEvent } = localStorageMock();
+    expect(saveSettings({ ...DEFAULT_SETTINGS, planner: 'codex' }, null)).toBeUndefined();
+    expect(parseSettings(storage.getItem(SETTINGS_KEY)).planner).toBe('codex');
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
+    expect(saveSettings(DEFAULT_SETTINGS, null)).toContain('已更新');
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  });
+});

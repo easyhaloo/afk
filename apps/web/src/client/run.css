@@ -1,0 +1,8 @@
+.afk-start { display: grid; place-content: center; justify-items: center; gap: 14px; min-height: 85vh; font: 14px system-ui; }
+.afk-start button { padding: 6px 14px; cursor: pointer; }
+.afk-run-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.afk-run-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--sub); font-size: 13px; }
+.afk-output { overflow: auto; max-height: 56vh; margin: 0; padding: 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--low); color: var(--body); font: 12px/1.75 var(--mono); tab-size: 4; }
+.afk-output [data-change='+'] { color: var(--good); }
+.afk-output [data-change='-'] { color: var(--bad); }
+.afk-terminal { background: #202120; color: #eef1ea; min-height: 13rem; }

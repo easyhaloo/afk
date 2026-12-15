@@ -25,6 +25,7 @@ AFK 消费外部规划结果，不负责创建需求分解本身。Agent 是执�
 | --- | --- |
 | `apps/cli` | CLI 命令、补全、终端交互与运维入口 |
 | `apps/desktop` | Electron 主进程、preload、IPC 与 React 界面 |
+| `apps/web` | 本机 HTTP 服务、任务镜像视图与人工确认的规划流程 |
 | `packages/core`（`@afk/core`） | 领域模型、事件、Reducer、策略与 Port |
 | `packages/application`（`@afk/application`） | 共享用例、清单处理与执行查询，依赖 Core |
 | `packages/runtime`（`@afk/runtime`） | 工作流执行、backlog 操作，以及 Provider、Git、tmux、sandbox 和存储适配器 |
@@ -59,6 +60,16 @@ CLI 与 Desktop 共用 Runtime。Desktop 的 backlog 管理和图生成直接调
 | 提交、阶段变化和执行结果的审计证据 | AFK append-only 审计事件 | 用于追踪与解释已经记录的过程；不能推断未记录的输出 |
 
 配置和 AFK 系统数据位于 `~/.afk/`。工作区元数据、执行清单、启动回执、预算、会话、诊断与执行审计按工作区路径哈希隔离保存。执行目录与系统状态目录用途不同，不能互相替代。
+
+## 本机 Web 控制台
+
+使用 Node.js 22.16 或更新版本，在仓库根目录执行 `pnpm install` 和 `pnpm web`。服务仅监听 `127.0.0.1`，默认端口 48731，可用 `AFK_WEB_PORT` 修改。请在五分钟内打开终端打印的一次性链接，勿转发。当前标签页的授权有效期为一小时，重启服务可获得新的链接。
+
+- 控制台读取 AFK 已认证的账号镜像。如果 `~/.afk/storage/inventory/` 中有多份镜像，请将 `AFK_INVENTORY_NAMESPACE` 设为对应的 64 位文件名，去掉 `.sqlite` 后缀。刷新会重读本地数据，平台同步由原有 AFK 流程负责。
+- 「新建任务」将对话、所选仓库 ID、主动引用的 Issue ID 和标题、当前方案交给外部规划 Agent。服务所在机器需安装 `codex` 并配置 `CODEX_API_KEY` 或 `OPENAI_API_KEY`，或安装 `claude` 并配置 `ANTHROPIC_API_KEY`。规划在隔离的临时目录中运行，禁用工具。每份镜像有一条当前对话，版本和回执保存在 `~/.afk/storage/web/`，开始新对话会保留旧版本。
+- 预检调用 `afk backlog sync manifest --dry-run`。人工确认该版本后才能写入。GitHub 需要 `GITHUB_TOKEN` 或 `GH_TOKEN`，GitLab 需要 `GITLAB_TOKEN`，私有实例还要配置 `GITLAB_URL`。账号须与镜像一致，关联工作项使用同一平台实例。创建采用 `hitl` 模式，不会立即执行。回执不明确时，先用原操作的幂等键核对平台结果，避免重复创建。
+- 运行日志、最后记录的提交、评审证据和已登记的 tmux 终端均为只读。只有容器记录时无法接入终端。请在平台核对最新提交并完成人工评审和合并。
+- 工作流模板、个人偏好和插件绑定保存在浏览器。模板可以作为对话规划的参考。内置插件声明用于渲染表单和绑定资源，当前不会连接 SSH、发送通知或修改执行策略。只填写凭据引用。
 
 ## 工作项身份与关系
 

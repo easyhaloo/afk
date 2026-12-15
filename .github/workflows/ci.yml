@@ -283,7 +283,7 @@ jobs:
       matrix:
         shard:
           - name: packages-cli
-            projects: core,application,workflow-graph,cli
+            projects: core,application,workflow-graph,delivery,learning,cli
             run_static_checks: true
             run_extra_tests: true
           - name: runtime
@@ -336,7 +336,6 @@ jobs:
         run: |
           if [ "${{ matrix.shard.run_extra_tests }}" = "true" ]; then
             node --test scripts/learning-benefit-report.test.mjs scripts/coverage-report.test.mjs scripts/check-skill-commands.test.mjs
-            pnpm --filter @afk/delivery --filter @afk/learning test
           fi
           node scripts/coverage-report.mjs --run --no-report --projects "${{ matrix.shard.projects }}"
         env:

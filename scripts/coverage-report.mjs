@@ -10,6 +10,8 @@ export const sourceRoots = {
   core: 'packages/core/src',
   application: 'packages/application/src',
   'workflow-graph': 'packages/workflow-graph/src',
+  delivery: 'packages/delivery/src',
+  learning: 'packages/learning/src',
   runtime: 'packages/runtime/src',
   cli: 'apps/cli/src',
 };
@@ -101,7 +103,7 @@ export function markdown(report) {
   return [
     '# Source coverage',
     '',
-    'Scope: core, application, workflow-graph, runtime, CLI. Desktop uses a separate toolchain and is excluded.',
+    `Scope: ${Object.keys(report.scope).map(name => name === 'cli' ? 'CLI' : name).join(', ')}. Desktop uses a separate toolchain and is excluded.`,
     '',
     `Test result: ${report.measurement?.tests || 'not checked by report-only command'}.`,
     `Test selection: ${report.measurement?.testSelection || 'not checked by report-only command'}.`,

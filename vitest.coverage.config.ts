@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
-const packages = ['core', 'application', 'workflow-graph', 'runtime'];
+const packages = ['core', 'application', 'workflow-graph', 'delivery', 'learning', 'runtime'];
 const sourceRoots = [...packages.map(name => `packages/${name}/src`), 'apps/cli/src'];
 const alias = packages.flatMap(name => {
   const packageRoot = new URL(`./packages/${name}/`, import.meta.url);

@@ -16,12 +16,13 @@ test('aggregates raw counters, including untested files, instead of averaging ro
   input[join(root, expected[0])] = entry(0, 100);
   input.total = entry(999, 1000);
   const report = aggregate(input, expected, { root });
-  assert.deepEqual(report.total.lines, { covered: 4, total: 108, pct: 3.7 });
+  assert.deepEqual(report.total.lines, { covered: 6, total: 112, pct: 5.35 });
   assert.deepEqual(report.packages.core.untestedFiles, [expected[0]]);
   assert.equal(report.packages.cli.lines.pct, 50);
   assert.equal(summarize([entry(57, 100)]).lines.pct, 57);
   assert.equal(report.policy.packageBaselines, null);
   assert.match(markdown(report), /Desktop.*excluded/);
+  assert.match(markdown(report), /Scope: core, application, workflow-graph, delivery, learning, runtime, CLI\. Desktop/);
 });
 
 test('rejects missing files, entire missing packages, extra paths and out-of-scope sources', () => {
@@ -98,10 +99,10 @@ test('requires nonempty artifacts, inventories real source, and writes JSON/Mark
     const base = execFileSync('git', ['hash-object', '-w', '-t', 'tree', '--stdin'], {
       cwd: directory, input: '', encoding: 'utf8',
     }).trim();
-    assert.throws(() => main(directory, { COVERAGE_BASE_REF: base, COVERAGE_CHANGED_LINES: '60' }), /5 changed-file coverage threshold/);
+    assert.throws(() => main(directory, { COVERAGE_BASE_REF: base, COVERAGE_CHANGED_LINES: '60' }), /7 changed-file coverage threshold/);
     const gated = JSON.parse(readFileSync(join(directory, 'coverage', 'report.json'), 'utf8'));
-    assert.equal(gated.changed.length, 10);
-    assert.equal(gated.violations.length, 5);
+    assert.equal(gated.changed.length, 14);
+    assert.equal(gated.violations.length, 7);
     writeFileSync(join(directory, sourceRoots.cli, 'untested.ts'), 'export const untested = true;\n');
     assert.throws(() => main(directory, {}), /missing 1.*untested.ts/);
   } finally {
@@ -142,8 +143,8 @@ test('merges sharded coverage-final.json files losslessly into unified artifacts
     writeFileSync(join(shardB, 'coverage-final.json'), JSON.stringify(mapB));
     const report = mergeCoverageReports(directory, [join(directory, 'shards')], {});
     assert.equal(report.total.lines.pct, 100);
-    assert.equal(report.total.statements.covered, 10);
-    assert.equal(report.total.statements.total, 10);
+    assert.equal(report.total.statements.covered, 14);
+    assert.equal(report.total.statements.total, 14);
     assert.ok(readFileSync(join(directory, 'coverage', 'lcov.info'), 'utf8').length > 0);
     assert.ok(readFileSync(join(directory, 'coverage', 'index.html'), 'utf8').includes('<!doctype html>'));
     assert.equal(JSON.parse(readFileSync(join(directory, 'coverage', 'report.json'), 'utf8')).total.lines.pct, 100);

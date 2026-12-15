@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { packages, sourceRoots as coverageSourceRoots } from './scripts/coverage-scope.mjs';
 
-const packages = ['core', 'application', 'workflow-graph', 'delivery', 'learning', 'runtime'];
-const sourceRoots = [...packages.map(name => `packages/${name}/src`), 'apps/cli/src'];
+const sourceRoots = Object.values(coverageSourceRoots);
 const alias = packages.flatMap(name => {
   const packageRoot = new URL(`./packages/${name}/`, import.meta.url);
   const manifest = JSON.parse(readFileSync(new URL('package.json', packageRoot), 'utf8'));

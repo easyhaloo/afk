@@ -1,0 +1,124 @@
+name: Coverage Baseline
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  collect:
+    name: Collect coverage (${{ matrix.shard.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: packages-cli
+            projects: core,application,workflow-graph,delivery,learning,cli
+          - name: runtime
+            projects: runtime
+          - name: repository
+            projects: repository
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          ref: main
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies & tools
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          fi
+          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+          pnpm rebuild esbuild --pending --reporter=append-only
+
+      - name: Build
+        run: pnpm build
+
+      - name: Collect coverage
+        env:
+          COVERAGE_REPORTERS: text-summary,json
+          COVERAGE_MAX_WORKERS: '2'
+        run: node scripts/coverage-report.mjs --run --no-report --projects "${{ matrix.shard.projects }}"
+
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard.name }}
+          path: coverage/coverage-final.json
+          if-no-files-found: error
+          retention-days: 1
+
+  baseline:
+    name: Refresh measured baseline
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+
+      - name: Download shard coverage
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          path: .coverage-shards
+
+      - name: Merge coverage
+        env:
+          COVERAGE_SKIP_BASELINE: '1'
+          COVERAGE_TEST_STATUS: passed
+          COVERAGE_TEST_SELECTION: all sharded package and repository tests (packages-cli, runtime, repository)
+        run: node scripts/coverage-report.mjs --merge .coverage-shards
+
+      - name: Write measured baseline
+        run: node scripts/coverage-report.mjs --write-baseline
+
+      - name: Commit baseline update
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- scripts/coverage-baseline.json; then
+            echo "Coverage baseline is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/coverage-baseline.json
+          git commit -m "chore(coverage): refresh measured baseline [skip ci]"
+          git push origin HEAD:main

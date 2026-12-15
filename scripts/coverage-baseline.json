@@ -1,12 +1,12 @@
 {
   "version": 1,
   "provenance": {
-    "commit": "a5485dd6",
-    "date": "2026-11-08",
+    "commit": "71c08e9",
+    "date": "2026-12-15",
     "provider": "v8",
-    "node": "v24.18.0",
-    "platform": "darwin-arm64",
-    "source": "Existing package and total baselines from the local full configured test run; delivery and learning baselines added from the merged Ubuntu/Node 22 CI coverage run (v22.23.5, 2026-12-14)"
+    "node": "v22.23.5",
+    "platform": "linux-x64",
+    "source": "Coverage floors seeded from measured runs; delivery and learning seeded from the merged Ubuntu/Node 22 CI run; regenerate with the Coverage Baseline workflow"
   },
   "total": {
     "lines": 87.06,
@@ -33,18 +33,6 @@
       "functions": 100,
       "branches": 84.39
     },
-    "runtime": {
-      "lines": 90.35,
-      "statements": 90.35,
-      "functions": 84.46,
-      "branches": 85.44
-    },
-    "cli": {
-      "lines": 69.76,
-      "statements": 69.76,
-      "functions": 71.86,
-      "branches": 74.83
-    },
     "delivery": {
       "lines": 82,
       "statements": 82,
@@ -56,6 +44,18 @@
       "statements": 97.16,
       "functions": 95.94,
       "branches": 87.61
+    },
+    "runtime": {
+      "lines": 90.35,
+      "statements": 90.35,
+      "functions": 84.46,
+      "branches": 85.44
+    },
+    "cli": {
+      "lines": 69.76,
+      "statements": 69.76,
+      "functions": 71.86,
+      "branches": 74.83
     }
   }
 }

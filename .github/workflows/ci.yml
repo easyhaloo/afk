@@ -13,6 +13,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   changes:
@@ -310,7 +311,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies & tools
@@ -379,11 +380,63 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+
+      - name: Resolve base coverage run
+        id: base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          BASE_SHA="$EVENT_BASE_SHA"
+          # Pull request checkouts are merge commits: the first parent is the current base branch tip.
+          if [[ "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" -eq 3 ]]; then
+            BASE_SHA="$(git rev-parse HEAD^1)"
+          fi
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "run_id=" >> "$GITHUB_OUTPUT"
+            echo "run_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          RUNS="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 50 --json databaseId,headSha)"
+          RUN_ID=""
+          RUN_SHA=""
+          while read -r candidate candidate_sha; do
+            [[ -z "$candidate" ]] && continue
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate/artifacts" --jq '.artifacts[] | select(.name == "source-coverage" and (.expired | not)) | .id' | grep -q .; then
+              RUN_ID="$candidate"
+              RUN_SHA="$candidate_sha"
+              break
+            fi
+          done < <(node -e 'const runs = JSON.parse(process.argv[1]); const sha = process.argv[2]; const ordered = [...runs].sort((a, b) => Number(b.headSha === sha) - Number(a.headSha === sha)); console.log(ordered.map(run => `${run.databaseId} ${run.headSha}`).join("\n"));' "$RUNS" "$BASE_SHA")
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "run_sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+          echo "Base coverage run: ${RUN_ID:-none} (base ${BASE_SHA}, run head ${RUN_SHA:-none})"
+
+      - name: Download base coverage report
+        if: steps.base.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: source-coverage
+          path: .coverage-base
+          run-id: ${{ steps.base.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Locate base coverage report
+        id: base-report
+        if: steps.base.outputs.run_id != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="$(find .coverage-base -type f -name report.json | head -n 1)"
+          echo "path=$REPORT" >> "$GITHUB_OUTPUT"
 
       - name: Download shard coverage
         uses: actions/download-artifact@v4
@@ -396,6 +449,9 @@ jobs:
         run: node scripts/coverage-report.mjs --merge .coverage-shards
         env:
           COVERAGE_BASELINE: scripts/coverage-baseline.json
+          COVERAGE_BASE_REF: ${{ steps.base.outputs.sha || github.event.pull_request.base.sha || github.event.before }}
+          COVERAGE_BASE_REPORT: ${{ steps.base-report.outputs.path }}
+          COVERAGE_BASE_LABEL: main@${{ steps.base.outputs.run_sha || steps.base.outputs.sha }}
           COVERAGE_TEST_STATUS: ${{ needs.cli-test.result == 'success' && 'passed' || 'failed' }}
           COVERAGE_TEST_SELECTION: all sharded package and repository tests (packages-cli, runtime, repository)
 
@@ -439,7 +495,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -505,7 +561,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Cache node-gyp headers

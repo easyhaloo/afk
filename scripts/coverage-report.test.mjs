@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { aggregate, enforceBaseline, main, markdown, mergeCoverageReports, metrics, sourcePackage, sourceRoots, summarize } from './coverage-report.mjs';
+import { fileURLToPath } from 'node:url';
+import { aggregate, baselineFromReport, baselineRuntimeMismatch, compareWithBase, enforceBaseline, main, markdown, mergeCoverageReports, metrics, sourcePackage, sourceRoots, summarize, writeBaseline } from './coverage-report.mjs';
 
 const root = '/workspace';
 const entry = (covered, total) => Object.fromEntries(metrics.map(metric => [metric, { covered, total, pct: 99 }]));
@@ -57,7 +58,7 @@ test('changed-file gates apply only to selected source files and configured metr
 
 test('measured baselines gate every package and metric without averaging away regressions', () => {
   const minimum = Object.fromEntries(metrics.map(metric => [metric, 50]));
-  const baseline = { version: 1, provenance: { source: 'test' }, total: minimum,
+  const baseline = { version: 1, provenance: { source: 'test', node: process.version, platform: `${process.platform}-${process.arch}` }, total: minimum,
     packages: Object.fromEntries(Object.keys(sourceRoots).map(name => [name, minimum])) };
   const report = aggregate(summary(), expected, { root });
   assert.equal(enforceBaseline(report, baseline).violations.length, 0);
@@ -108,6 +109,70 @@ test('requires nonempty artifacts, inventories real source, and writes JSON/Mark
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('rejects baselines measured on another runtime', () => {
+  const minimum = Object.fromEntries(metrics.map(metric => [metric, 50]));
+  const baseline = { version: 1, provenance: { source: 'test', node: 'v22.23.5', platform: 'linux-x64' }, total: minimum,
+    packages: Object.fromEntries(Object.keys(sourceRoots).map(name => [name, minimum])) };
+  const linux = { version: 'v22.23.5', platform: 'linux', arch: 'x64' };
+  assert.equal(enforceBaseline(aggregate(summary(), expected, { root }), baseline, linux).violations.length, 0);
+  assert.throws(
+    () => enforceBaseline(aggregate(summary(), expected, { root }), baseline, { version: 'v24.18.0', platform: 'darwin', arch: 'arm64' }),
+    /runtime mismatch/,
+  );
+  assert.throws(
+    () => enforceBaseline(aggregate(summary(), expected, { root }), { ...baseline, provenance: { source: 'test' } }, linux),
+    /runtime mismatch/,
+  );
+});
+
+test('derives baselines from measured reports and only writes them in CI', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'coverage-baseline-'));
+  try {
+    mkdirSync(join(directory, 'coverage'), { recursive: true });
+    mkdirSync(join(directory, 'scripts'), { recursive: true });
+    const report = aggregate(summary(), expected, { root });
+    const baseline = baselineFromReport(report, { commit: 'abc12345', date: '2026-12-15', node: 'v22.23.5', platform: 'linux-x64' });
+    assert.deepEqual(Object.keys(baseline.packages), Object.keys(sourceRoots));
+    assert.equal(baseline.packages.cli.lines, 50);
+    assert.equal(baseline.provenance.node, 'v22.23.5');
+    writeFileSync(join(directory, 'coverage', 'report.json'), JSON.stringify(report));
+    assert.throws(() => writeBaseline(directory, {}), /Refusing to write coverage baseline outside CI/);
+    const written = writeBaseline(directory, { CI: 'true', GITHUB_SHA: 'deadbeefcafe' });
+    assert.equal(JSON.parse(readFileSync(written.path, 'utf8')).provenance.commit, 'deadbeef');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('compares coverage against the base report with tolerance and skips new packages', () => {
+  const head = aggregate(summary(), expected, { root });
+  const base = JSON.parse(JSON.stringify(head));
+  base.packages.cli.lines.pct = 55;
+  delete base.packages.delivery;
+  const report = compareWithBase(head, base, { tolerance: 0.25, label: 'main@abc' });
+  assert.deepEqual(report.violations, ['cli: lines 50% < base 55% (tolerance 0.25pp)']);
+  assert.equal(report.policy.baseComparison.label, 'main@abc');
+  assert.deepEqual(report.policy.baseComparison.skipped, [{ name: 'delivery', reason: 'not present in base report' }]);
+  const within = JSON.parse(JSON.stringify(base));
+  within.packages.cli.lines.pct = 50.2;
+  assert.deepEqual(compareWithBase(aggregate(summary(), expected, { root }), within, { tolerance: 0.25 }).violations, []);
+  assert.throws(() => compareWithBase(head, base, { tolerance: -1 }), /Invalid base comparison tolerance/);
+});
+
+test('keeps coverage scope, CI shard matrices, and Vitest config on one source of truth', () => {
+  const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
+  for (const workflow of ['.github/workflows/ci.yml', '.github/workflows/coverage-baseline.yml']) {
+    const content = readFileSync(join(repositoryRoot, workflow), 'utf8');
+    const projects = [...content.matchAll(/projects:\s*([^\n]+)/g)].map(match => match[1].split(',').map(name => name.trim()));
+    assert.deepEqual([...new Set(projects.flat().filter(name => name !== 'repository'))].sort(), Object.keys(sourceRoots).sort());
+    assert.equal(projects.flat().filter(name => name === 'repository').length, 1);
+  }
+  assert.match(readFileSync(join(repositoryRoot, 'vitest.coverage.config.ts'), 'utf8'), /coverage-scope\.mjs/);
+  const baseline = JSON.parse(readFileSync(join(repositoryRoot, 'scripts/coverage-baseline.json'), 'utf8'));
+  assert.deepEqual(Object.keys(baseline.packages).sort(), Object.keys(sourceRoots).sort());
+  assert.equal(baselineRuntimeMismatch(baseline, { version: baseline.provenance.node, platform: 'linux', arch: 'x64' }), undefined);
 });
 
 test('merges sharded coverage-final.json files losslessly into unified artifacts and report', context => {

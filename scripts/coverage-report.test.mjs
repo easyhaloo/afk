@@ -22,6 +22,7 @@ test('aggregates raw counters, including untested files, instead of averaging ro
   assert.equal(summarize([entry(57, 100)]).lines.pct, 57);
   assert.equal(report.policy.packageBaselines, null);
   assert.match(markdown(report), /Desktop.*excluded/);
+  assert.match(markdown(report), /Scope: core, application, workflow-graph, delivery, learning, runtime, CLI\. Desktop/);
 });
 
 test('rejects missing files, entire missing packages, extra paths and out-of-scope sources', () => {

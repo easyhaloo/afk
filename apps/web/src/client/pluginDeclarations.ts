@@ -1,5 +1,14 @@
 export type Slot = 'personal' | 'task' | 'step' | 'repository';
 export const SLOT_LABELS: Record<Slot, string> = { personal: '个人通知', task: '任务', step: '工作流步骤', repository: '仓库' };
+export const PLUGIN_KIND_LABELS = { provider: 'Provider 插件', capability: '能力插件' } as const;
+
+export function pluginKindLabel(kind: PluginDeclaration['kind']) {
+  return PLUGIN_KIND_LABELS[kind];
+}
+
+export function pluginScopeLabels(plugin: Pick<PluginDeclaration, 'slots'>) {
+  return plugin.slots.map(slot => SLOT_LABELS[slot]);
+}
 export type FieldValue = string | number | boolean;
 export type FieldValues = Record<string, FieldValue>;
 export type Field = { key: string; label: string; required?: boolean } & (

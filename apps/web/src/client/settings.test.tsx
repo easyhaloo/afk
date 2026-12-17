@@ -1,15 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
-import { PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
-import { initialFields, PLUGINS, validateFields } from './pluginDeclarations.js';
+import { filterConnectors, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
   availableInstances, bindingFor, bindInstance, DEFAULT_SETTINGS, deleteInstance, parseSettings, pluginConfig,
   saveSettings, SETTINGS_KEY, updateInstance,
 } from './pluginSettings.js';
 
-const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
+const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '', connectors: [{ id: 'github-acme', provider: 'github', providerPluginId: 'tracker.github', providerHost: 'github.com', providerRef: 'acme', label: 'Acme GitHub', namespace: 'github:acme', host: 'github.com', status: 'ready', lastSyncAt: '刚刚', projectCount: 3, taskCount: 12, sources: [{ provider: 'github', providerPluginId: 'tracker.github', host: 'github.com', projectCount: 3, taskCount: 12 }] }], providers: [{ id: 'tracker.github', label: 'GitHub', capabilities: ['issues', 'pulls'], configured: true }] };
 const ssh = PLUGINS.find(plugin => plugin.id === 'host.ssh')!;
 const policy = PLUGINS.find(plugin => plugin.id === 'policy.secret-scan')!;
 const host = { id: 'build', values: { ...initialFields(ssh), name: '构建机', host: 'build.example', credential: 'SSH_BUILD', user: 'runner' } };
@@ -33,6 +33,17 @@ describe('browser settings', () => {
     expect(parseSettings('invalid JSON').planner).toBe('claude');
     expect(parseSettings('{"version":1,"planner":"unknown"}').planner).toBe('claude');
     expect(parseSettings('{"version":1,"planner":"codex"}').planner).toBe('codex');
+  });
+
+  it('exposes plugin kinds and supported scopes for the renderer', () => {
+    expect(pluginKindLabel('provider')).toBe(PLUGIN_KIND_LABELS.provider);
+    expect(pluginScopeLabels(ssh)).toEqual(['任务', '工作流步骤']);
+  });
+
+  it('filters connector instances across labels, providers and namespaces', () => {
+    expect(filterConnectors(snapshot.connectors, 'acme')).toHaveLength(1);
+    expect(filterConnectors(snapshot.connectors, 'linear')).toHaveLength(0);
+    expect(filterConnectors(snapshot.connectors, '')).toHaveLength(1);
   });
 
   it('renders the stable dialog title and browser-only scope', () => {
@@ -65,7 +76,7 @@ describe('browser settings', () => {
       bindings: [{ slot: 'task', scope, pluginId: ssh.id, instanceId: host.id, version: 1 }],
     }));
     const html = renderToStaticMarkup(<PluginSlot slot="task" scope={scope} />);
-    expect(html).toContain('SSH 主机：不可用 · 构建机');
+    expect(html).toContain('SSH 主机实例：不可用 · 构建机');
     expect(html.match(/<button[^>]*>/)?.[0]).not.toMatch(/\bdisabled(?:="")?/);
     expect(html).toContain('可解除或重新选择');
   });

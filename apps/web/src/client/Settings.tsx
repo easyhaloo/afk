@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Bell, Bot, GitBranch, Monitor, Plug, Plus, Server, Settings2, UserRound, X } from 'lucide-react';
-import type { Snapshot } from '../model.js';
-import { initialFields, PLUGINS, SLOT_LABELS, validateFields } from './pluginDeclarations.js';
+import { Activity, Bell, Bot, CheckCircle2, CircleAlert, Database, GitBranch, Monitor, Plug, Plus, Search, Server, Settings2, UserRound, X } from 'lucide-react';
+import type { Connector, Snapshot } from '../model.js';
+import { initialFields, PLUGINS, pluginKindLabel, pluginScopeLabels, SLOT_LABELS, validateFields } from './pluginDeclarations.js';
 import type { Field, FieldValue, PluginDeclaration, Slot } from './pluginDeclarations.js';
 import {
   availableInstances, bindingFor, bindInstance, deleteInstance, instanceReferences, parseSettings,
@@ -39,8 +39,34 @@ interface SlotControlsProps extends SlotProps {
   settings: BrowserSettings;
   update: (settings: BrowserSettings) => void;
 }
+export function filterConnectors(connectors: readonly Connector[] | undefined, query: string) {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [...(connectors ?? [])];
+  return (connectors ?? []).filter(connector => [connector.label, connector.id, connector.namespace, connector.provider, connector.providerPluginId, connector.host, ...connector.sources.flatMap(source => [source.provider, source.providerPluginId, source.host])].filter(Boolean).join(' ').toLowerCase().includes(normalized));
+}
+
 function instanceLabel(plugin: PluginDeclaration, item: PluginInstance) {
   return typeof item.values.name === 'string' && item.values.name ? item.values.name : plugin.unit;
+}
+
+function instanceDetail(item: PluginInstance) {
+  const host = typeof item.values.host === 'string' ? item.values.host : undefined;
+  const user = typeof item.values.user === 'string' ? item.values.user : undefined;
+  return [user, host].filter(Boolean).join(' · ');
+}
+
+type HealthTone = 'good' | 'warn' | 'bad' | 'off';
+interface PluginHealth { tone: HealthTone; label: string; detail: string }
+function pluginHealth(plugin: PluginDeclaration, record: ReturnType<typeof pluginConfig>): PluginHealth {
+  if (record.version !== plugin.uiVersion) return { tone: 'bad', label: '配置不兼容', detail: `需要配置版本 v${plugin.uiVersion}` };
+  if (!record.enabled) return { tone: 'off', label: '已停用', detail: '绑定会保留，启用后才能使用' };
+  if (!record.instances.length) return { tone: 'warn', label: '待配置', detail: `添加${plugin.unit}后才能绑定` };
+  const invalid = record.instances.filter(instance => validateFields(plugin, instance.values)).length;
+  if (invalid) return { tone: 'bad', label: '需修复', detail: `${invalid} 个配置需要检查` };
+  return { tone: 'good', label: '已启用', detail: `${record.instances.length} 个${plugin.unit}` };
+}
+function StatusBadge({ tone, children }: { tone: HealthTone; children: ReactNode }) {
+  return <span className="afk-status-badge" data-tone={tone}>{tone === 'good' ? <CheckCircle2 size={13} /> : tone === 'bad' ? <CircleAlert size={13} /> : tone === 'warn' ? <Activity size={13} /> : <span className="afk-status-dot" />}{children}</span>;
 }
 function SlotControls({ slot, scope, settings, update }: SlotControlsProps) {
   const plugins = PLUGINS.filter(plugin => plugin.slots.includes(slot));
@@ -53,6 +79,7 @@ function SlotControls({ slot, scope, settings, update }: SlotControlsProps) {
     const unavailable = binding && !current;
     const boundInstance = record.instances.find(item => item.id === binding?.instanceId);
     const value = unavailable ? '__unavailable' : binding?.instanceId ?? '';
+    const health = pluginHealth(plugin, record);
     let hint: string | undefined;
     if (unavailable) hint = '已保留不可用的绑定，可解除或重新选择。';
     else if (record.version !== plugin.uiVersion) hint = '配置版本不兼容。';
@@ -65,7 +92,8 @@ function SlotControls({ slot, scope, settings, update }: SlotControlsProps) {
     });
     options.push(...choices.map(item => ({ value: item.id, label: instanceLabel(plugin, item) })));
     return <div className="afk-settings-slot-row" key={plugin.id}>
-      <SettingsPicker label={plugin.title} value={value} options={options} disabled={!scope || (!choices.length && !binding)}
+      <div className="afk-settings-slot-heading"><div><strong>{plugin.title}</strong><small>{pluginKindLabel(plugin.kind)} · {SLOT_LABELS[slot]}</small></div><StatusBadge tone={unavailable ? 'bad' : health.tone}>{unavailable ? '绑定不可用' : health.label}</StatusBadge></div>
+      <SettingsPicker label={`${plugin.title}实例`} value={value} options={options} disabled={!scope || (!choices.length && !binding)}
         onChange={next => update(bindInstance(settings, plugin, slot, scope, next))} />
       {hint && <small>{hint}</small>}
     </div>;
@@ -109,13 +137,15 @@ function PluginManager({ draft, update, editor, setEditor }: {
   editor: Editor | null; setEditor: (editor: Editor | null) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [kind, setKind] = useState<'all' | PluginDeclaration['kind']>('all');
   const [selected, setSelected] = useState(PLUGINS[0]!.id);
   const [error, setError] = useState<string>();
   const plugin = editor?.plugin ?? PLUGINS.find(item => item.id === selected)!;
   const record = pluginConfig(draft, plugin);
   const refs = draft.bindings.filter(binding => binding.pluginId === plugin.id);
   const compatible = record.version === plugin.uiVersion;
-  const matches = PLUGINS.filter(item => `${item.title} ${item.id} ${item.category}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const health = pluginHealth(plugin, record);
+  const matches = PLUGINS.filter(item => (kind === 'all' || item.kind === kind) && `${item.title} ${item.id} ${item.category}`.toLowerCase().includes(search.trim().toLowerCase()));
   function openEditor(instance: PluginInstance) {
     setError(undefined);
     setEditor({ plugin, instance });
@@ -128,21 +158,24 @@ function PluginManager({ draft, update, editor, setEditor }: {
     setEditor(null);
   }
   return <div className="afk-settings-stack">
-    <input type="search" aria-label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={event => setSearch(event.target.value)} />
+    <label className="afk-settings-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={event => setSearch(event.target.value)} /></label>
+    <div className="afk-settings-filter" aria-label="插件类型筛选">{([['all', '全部'], ['provider', 'Provider'], ['capability', '能力']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)} disabled={!!editor}>{label}</button>)}</div>
     <div className="afk-settings-catalog" aria-label="内置插件">
-      {matches.map(item => <button type="button" key={item.id} aria-pressed={plugin.id === item.id} disabled={!!editor} onClick={() => setSelected(item.id)}>
-        <span>{item.title}</span><small>{item.kind === 'provider' ? 'Provider 插件' : pluginConfig(draft, item).enabled ? '已启用' : '已停用'}</small>
-      </button>)}
+      {matches.map(item => { const itemHealth = pluginHealth(item, pluginConfig(draft, item)); return <button type="button" key={item.id} aria-pressed={plugin.id === item.id} disabled={!!editor} onClick={() => setSelected(item.id)}>
+        <span className="afk-settings-catalog-title"><span>{item.title}</span><StatusBadge tone={itemHealth.tone}>{itemHealth.label}</StatusBadge></span><small>{pluginKindLabel(item.kind)} · {item.category}</small>
+      </button>; })}
       {!matches.length && <p>没有匹配的插件。</p>}
     </div>
     <section className="afk-settings-card" aria-label={plugin.title}>
       <div className="afk-settings-card-heading">
-        <div><h4>{plugin.title}</h4><small>控制台内置 · {plugin.category} · {plugin.id}</small></div>
+        <div><h4>{plugin.title}</h4><small>控制台内置 · {pluginKindLabel(plugin.kind)} · {plugin.category} · {plugin.id}</small></div>
+        <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
         <label className="afk-settings-check"><input type="checkbox" checked={record.enabled} disabled={!compatible || !!editor}
           onChange={event => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled: event.target.checked } } })} />启用插件</label>
       </div>
-      <p>{plugin.kind === 'provider' ? '连接器类型 · 可创建多个数据源连接' : `使用位置 · ${plugin.slots.map(slot => SLOT_LABELS[slot]).join('、')}`}</p>
-      <p>{compatible ? record.enabled ? (availableInstances(record, plugin).length ? '本地配置已填写 · 运行状态未检测' : '已启用 · 待配置') : '已停用 · 已有绑定保留' : '该配置版本不兼容，原值已保留。'}</p>
+      <p>{plugin.kind === 'provider' ? '连接器类型 · 支持多个独立实例和数据源并存' : '能力插件 · 可绑定到任务、工作流步骤或仓库'}</p>
+      <div className="afk-settings-plugin-meta"><span><Database size={14} />作用域</span>{pluginScopeLabels(plugin).map(scope => <span className="afk-scope-pill" key={scope}>{scope}</span>)}</div>
+      <p className="afk-settings-diagnostic"><CircleAlert size={14} />{health.detail}{compatible && record.enabled ? ' · 运行状态由连接器接入后检测' : ''}</p>
       {refs.length > 0 && <details><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
         {SLOT_LABELS[binding.slot]} · {binding.slot === 'personal' ? '当前个人配置' : binding.scope}
       </li>)}</ul></details>}
@@ -157,7 +190,7 @@ function PluginManager({ draft, update, editor, setEditor }: {
         {record.instances.map(instance => {
           const count = instanceReferences(draft, plugin.id, instance.id).length;
           return <div className="afk-settings-instance afk-settings-card-heading" key={instance.id}>
-            <div><strong>{instanceLabel(plugin, instance)}</strong><small> · {count} 处绑定</small></div>
+            <div><strong>{instanceLabel(plugin, instance)}</strong><small>{instanceDetail(instance) ? ` · ${instanceDetail(instance)}` : ''} · {count} 处绑定</small></div>
             <div className="afk-settings-actions">
               <button type="button" onClick={() => openEditor(instance)}>编辑</button>
               <button type="button" onClick={() => update(deleteInstance(draft, plugin, instance.id))} disabled={count > 0}
@@ -194,6 +227,7 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   const [draftTheme, setDraftTheme] = useState<Theme>();
   const [editor, setEditor] = useState<Editor | null>(null);
   const [page, setPage] = useState<Page>('profile');
+  const [connectorSearch, setConnectorSearch] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
@@ -272,16 +306,30 @@ export function Settings({ snapshot, theme, onTheme, close }: {
           onChange={event => update({ ...draft, reviewBeforeRun: event.target.checked })} />执行前需要人工确认</label>
         <p>此偏好保存在浏览器，执行服务尚未读取该设置。新对话的默认值在<button type="button" className="afk-settings-link" onClick={() => setPage('agents')}>Agent 配置</button>中设置。</p>
       </>;
-      case 'connectors': return <>
-        <p>连接器是数据源边界。一个 Provider 插件可以同时创建多个账号或实例，任务与仓库会保留来源。</p>
-        {snapshot.warning && <p role="status">{snapshot.warning}</p>}
-        {snapshot.connectors?.length ? <div className="afk-settings-connector-list">{snapshot.connectors.map(connector => <article className="afk-settings-card" key={connector.id}>
-          <div className="afk-settings-card-heading"><div><h4>{connector.label}</h4><small>{connector.providerPluginId ?? connector.provider} · {connector.host ?? '本地镜像'} · {connector.id.slice(0, 12)}</small></div><span className="afk-connector-status" data-status={connector.status}>{connector.status === 'ready' ? '已连接' : '部分同步'}</span></div>
-          <p>{connector.projectCount} 个仓库 · {connector.taskCount} 个任务 · 最近同步 {connector.lastSyncAt ? connector.lastSyncAt : '暂无'}</p>
-          {connector.sources.map(source => <small key={`${source.provider}:${source.host ?? ''}`}>{source.providerPluginId ?? source.provider} · {source.host ?? '本地'} · {source.projectCount} 仓库 · {source.taskCount} 任务</small>)}
-        </article>)}</div> : <p>当前没有可用连接器。</p>}
-        <p>需要新增或编辑数据源时，在“插件管理”中选择 Provider 插件。凭据只保存为引用。</p>
-      </>;
+      case 'connectors': {
+        const connectors = snapshot.connectors ?? [];
+        const matches = filterConnectors(connectors, connectorSearch);
+        const ready = connectors.filter(connector => connector.status === 'ready').length;
+        const partial = connectors.filter(connector => connector.status === 'partial').length;
+        const errors = connectors.filter(connector => connector.status === 'error').length;
+        const statusLabel = (status: typeof connectors[number]['status']) => status === 'ready' ? '已连接' : status === 'partial' ? '部分同步' : '连接异常';
+        return <>
+          <p>连接器是数据源边界。一个 Provider 插件可以同时创建多个账号或实例，任务与仓库会保留来源。</p>
+          {snapshot.warning && <p className="afk-settings-warning" role="status"><CircleAlert size={14} />{snapshot.warning}</p>}
+          <div className="afk-settings-connector-summary" aria-label="连接器状态汇总">
+            <div><strong>{connectors.length}</strong><small>数据源实例</small></div><div data-tone="good"><strong>{ready}</strong><small>已连接</small></div><div data-tone="warn"><strong>{partial}</strong><small>部分同步</small></div><div data-tone="bad"><strong>{errors}</strong><small>异常</small></div>
+          </div>
+          <label className="afk-settings-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label="搜索连接器" placeholder="搜索名称、Provider、地址或命名空间" value={connectorSearch} onChange={event => setConnectorSearch(event.target.value)} /></label>
+          {matches.length ? <div className="afk-settings-connector-list">{matches.map(connector => <article className="afk-settings-card afk-connector-card" key={connector.id}>
+            <div className="afk-settings-card-heading"><div className="afk-connector-heading"><span className="afk-connector-icon"><GitBranch size={15} /></span><div><h4>{connector.label}</h4><small>{connector.providerPluginId ?? connector.provider} · {connector.host ?? '本地镜像'}</small></div></div><StatusBadge tone={connector.status === 'ready' ? 'good' : connector.status === 'partial' ? 'warn' : 'bad'}>{statusLabel(connector.status)}</StatusBadge></div>
+            <div className="afk-connector-identifiers"><span title={connector.namespace}>命名空间 · {connector.namespace}</span><span title={connector.id}>实例 ID · {connector.id}</span></div>
+            <p>{connector.projectCount} 个仓库 · {connector.taskCount} 个任务 · 最近同步 {connector.lastSyncAt || '暂无'}</p>
+            {connector.sources.length > 0 && <details><summary>{connector.sources.length} 个来源分片</summary><ul className="afk-settings-source-list">{connector.sources.map((source, index) => <li key={`${source.provider}:${source.host ?? ''}:${index}`}><span>{source.providerPluginId ?? source.provider} · {source.host ?? '本地'}</span><small>{source.projectCount} 个仓库 · {source.taskCount} 个任务</small></li>)}</ul></details>}
+          </article>)}</div> : <p role="status">{connectors.length ? '没有匹配的连接器。' : '当前没有可用连接器。'}</p>}
+          {snapshot.providers?.length ? <section className="afk-settings-card afk-settings-provider-panel"><div className="afk-settings-card-heading"><h4>Provider 能力</h4><small>{snapshot.providers.length} 个已发现 Provider</small></div><div className="afk-settings-provider-list">{snapshot.providers.map(provider => <div key={`${provider.id}:${provider.connectorId ?? ''}`}><span>{provider.label}</span><StatusBadge tone={provider.configured ? 'good' : 'warn'}>{provider.configured ? '已配置' : '待配置'}</StatusBadge><small>{provider.capabilities.join(' · ') || '暂无能力声明'}</small></div>)}</div></section> : null}
+          <p>需要新增或编辑数据源时，在“插件管理”中选择 Provider 插件。凭据只保存为引用。</p>
+        </>;
+      }
       case 'service': return <>
         <div className="afk-settings-card"><h4>服务状态</h4><p>启动方式、监听地址及认证状态未检测。</p></div>
         <p>浏览器配置不会更改 Web 服务。远程访问配置尚未接入。</p>

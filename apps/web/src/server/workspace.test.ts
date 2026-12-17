@@ -65,6 +65,7 @@ beforeEach(() => {
   runtime = {
     runId, backlogId: '18', providerRef: taskId, status: 'running', phase: 'implementing',
     sandboxProvider: 'local', executionMode: 'interactive', agentProvider: 'codex',
+    agentTransport: 'app-server', agentModelProvider: 'openai', agentAuth: 'api',
     branch: 'feat/work', worktree, session: taskId,
     startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(),
   };
@@ -121,7 +122,7 @@ it('retains archived output for the selected run only', async () => {
   await expect(readWorkspace(taskId, runId)).resolves.toMatchObject({ available: false, output: 'retained output' });
 });
 
-it('only uses canonical diagnostics for Docker without an associated terminal', async () => {
+it('shows a registered Docker container as a read-only workspace and ignores unrelated diagnostics', async () => {
   runtime.sandboxProvider = 'docker';
   registerResource({ kind: 'container' });
   registerResource();
@@ -130,7 +131,34 @@ it('only uses canonical diagnostics for Docker without an associated terminal', 
   mkdirSync(dirname(logPath()), { recursive: true });
   symlinkSync(join(temp, 'output.log'), logPath());
   await expect(readWorkspace(taskId, runId)).resolves.toMatchObject({
-    available: false, reason: expect.stringContaining('没有已登记'), target: 'abcd1234abcd1234', output: undefined,
+    available: true, agent: 'codex · app-server · openai · api', environment: 'docker · interactive',
+    target: 'docker · abcd1234abcd1234', directory: worktree, output: undefined,
+  });
+});
+
+it('exposes the registered container as a read-only live workspace', async () => {
+  runtime.sandboxProvider = 'podman';
+  registerResource({ kind: 'container' });
+  const container = new DatabaseSync(join(temp, 'resources.sqlite'));
+  try { container.prepare('UPDATE afk_resources SET engine = ? WHERE run_id = ? AND kind = ?').run('podman', runId, 'container'); } finally { container.close(); }
+  const result = await readWorkspace(taskId, runId);
+  expect(result).toMatchObject({
+    available: true,
+    agent: 'codex · app-server · openai · api',
+    environment: 'podman · interactive',
+    target: 'podman · abcd1234abcd1234',
+    directory: worktree,
+  });
+});
+
+it('includes the runtime failure in a retained read-only workspace response', async () => {
+  runtime.status = 'failed';
+  runtime.errorSummary = 'secret=synthetic-value';
+  fixture.getActive.mockResolvedValue(undefined);
+  fixture.listArchive.mockResolvedValue([runtime]);
+  await expect(readWorkspace(taskId, runId)).resolves.toMatchObject({
+    available: false,
+    reason: '运行已结束：secret=[redacted]',
   });
 });
 

@@ -15,8 +15,19 @@ const exec = promisify(execFile);
 const maxOutputBytes = 256 * 1024;
 // AFK names can contain an issue number (#42), but tmux expands shortcuts such as #S.
 const tmuxLiteralName = /^(?:[A-Za-z0-9_./-]|#(?=\d))+$/;
+const resourceId = /^[a-f0-9]{12,64}$/;
 
-function readResources(root: string, runId: string) {
+type WorkspaceResource = {
+  kind: string;
+  name: string;
+  engine?: string;
+  external_id?: string;
+  worktree_path?: string;
+  metadata_json?: string;
+  detail?: string;
+};
+
+function readResources(root: string, runId: string): WorkspaceResource[] {
   // The runtime registry opener initializes the schema. The console opens only the existing DB.
   const path = join(root, '..', 'resources.sqlite');
   if (!lstatSync(path).isFile()) throw new Error('Resource registry is not a regular file');
@@ -29,7 +40,7 @@ function readResources(root: string, runId: string) {
         (kind = 'tmux' AND origin = 'local-sandbox') OR
         (kind = 'container' AND origin = 'container-sandbox')
       )
-    `).all(runId);
+    `).all(runId) as WorkspaceResource[];
   } finally {
     db.close();
   }
@@ -57,7 +68,25 @@ async function historicalOutput(store: TaskRuntimeStore, runId: string): Promise
 }
 
 function safeText(value: unknown): string | undefined {
-  return typeof value === 'string' ? redact(value) : undefined;
+  return typeof value === 'string' && value.length > 0 ? redact(value) : undefined;
+}
+
+function agentLabel(runtime: { agentProvider: string; agentTransport?: string; agentModelProvider?: string; agentAuth?: string }) {
+  return [runtime.agentProvider, runtime.agentTransport, runtime.agentModelProvider, runtime.agentAuth]
+    .map(safeText).filter(Boolean).join(' · ') || undefined;
+}
+
+function environmentLabel(runtime: { sandboxProvider: string; executionMode: string }) {
+  return [safeText(runtime.sandboxProvider), safeText(runtime.executionMode)].filter(Boolean).join(' · ') || undefined;
+}
+
+function metadata(resource: WorkspaceResource): Record<string, unknown> {
+  try {
+    const value = JSON.parse(resource.metadata_json ?? '{}');
+    return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
 }
 
 export async function readWorkspace(taskId: string, runId: string): Promise<Workspace | undefined> {
@@ -81,8 +110,8 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
     }
 
     const details = {
-      agent: safeText(runtime.agentProvider),
-      environment: safeText(runtime.sandboxProvider),
+      agent: agentLabel(runtime),
+      environment: environmentLabel(runtime),
       branch: safeText(runtime.branch ?? run.workingBranch),
       directory: safeText(runtime.worktree),
       lastActivity: safeText(runtime.heartbeatAt),
@@ -90,11 +119,14 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
     const unavailable = async (reason: string, target?: string): Promise<Workspace> => ({
       ...details, available: false, reason, target, output: await historicalOutput(store, runId),
     });
-    if (!active || run.status === 'completed' || run.status === 'failed') return unavailable('所选运行已结束。');
+    if (!active || run.status === 'completed' || run.status === 'failed') {
+      const errorSummary = safeText(runtime.errorSummary);
+      return unavailable(errorSummary ? `运行已结束：${errorSummary}` : '所选运行已结束。');
+    }
     const health = projectRuntimeHealth(runId, { ...runtime, observedAt: new Date().toISOString() });
     if (health.state !== 'live') return unavailable('所选运行已过期或无法确认仍在运行。');
 
-    let resources;
+    let resources: WorkspaceResource[];
     try {
       resources = readResources(store.root, runId);
     } catch {
@@ -102,9 +134,22 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
     }
     if (runtime.sandboxProvider === 'docker' || runtime.sandboxProvider === 'podman') {
       const containers = resources.filter(row => row.kind === 'container' && row.engine === runtime.sandboxProvider);
-      const id = containers.length === 1 ? containers[0]?.external_id : undefined;
-      const target = typeof id === 'string' && /^[a-f0-9]{12,64}$/.test(id) ? safeText(id) : undefined;
-      return unavailable(target ? '容器没有已登记的关联终端。' : '无法核验已登记的容器与关联终端。', target);
+      const container = containers.length === 1 ? containers[0] : undefined;
+      const id = container?.external_id;
+      if (!container || typeof id !== 'string' || !resourceId.test(id)) {
+        return unavailable('无法核验已登记的容器与关联工作区。');
+      }
+      if (typeof container.worktree_path !== 'string' ||
+        (runtime.worktree !== undefined && resolve(runtime.worktree) !== resolve(container.worktree_path))) {
+        return unavailable('容器登记的工作目录与所选运行不匹配。', id);
+      }
+      return {
+        ...details,
+        available: true,
+        target: safeText(`${runtime.sandboxProvider} · ${id}`),
+        directory: safeText(container.worktree_path),
+        output: await historicalOutput(store, runId),
+      };
     }
     const panes = resources.filter(row => row.kind === 'tmux');
     const pane = panes.length === 1 ? panes[0] : undefined;
@@ -113,15 +158,14 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
     }
 
     try {
-      const { tmuxSession: session, tmuxWindowName: window, tmuxPaneId: paneId, processOwner: owner } =
-        JSON.parse(String(pane.metadata_json)) as Record<string, unknown>;
+      const { tmuxSession: session, tmuxWindowName: window, tmuxPaneId: paneId, processOwner: owner } = metadata(pane);
       if (typeof session !== 'string' || !tmuxLiteralName.test(session) || session !== pane.name ||
         typeof window !== 'string' || !tmuxLiteralName.test(window) ||
         typeof paneId !== 'string' || !/^%\d+$/.test(paneId) ||
         typeof owner !== 'string' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(owner) ||
         (runtime.session !== undefined && runtime.session.replaceAll(':', '_') !== session) ||
         typeof pane.worktree_path !== 'string' ||
-        (runtime.worktree !== undefined && resolve(runtime.worktree) !== pane.worktree_path)) {
+        (runtime.worktree !== undefined && resolve(runtime.worktree) !== resolve(pane.worktree_path))) {
         return unavailable('终端登记缺少精确目标或与所选运行不匹配。');
       }
 

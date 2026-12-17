@@ -281,7 +281,13 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   }
   function renderPage(): ReactNode {
     switch (page) {
-      case 'profile': return <label>显示名称<input maxLength={80} value={draft.displayName} placeholder="输入显示名称" onChange={event => update({ ...draft, displayName: event.target.value })} /></label>;
+      case 'profile': return <div className="afk-settings-profile">
+        <div className="afk-profile-row afk-profile-identity"><div><strong>Shenggang Shu</strong><small>@shenggangshu · 当前用户</small></div><span className="afk-profile-avatar">SS</span></div>
+        <label className="afk-profile-row"><span><strong>显示名称</strong><small>用于任务、通知和运行记录中的署名。</small></span><input maxLength={80} value={draft.displayName} placeholder="输入显示名称" onChange={event => update({ ...draft, displayName: event.target.value })} /></label>
+        <div className="afk-profile-row"><span><strong>显示时区</strong><small>用于查看运行记录和通知时间。</small></span><select aria-label="显示时区" defaultValue="Asia/Shanghai"><option>Asia/Shanghai</option><option>UTC</option><option>America/New_York</option></select></div>
+        <div className="afk-profile-row"><span><strong>当前设备</strong><small>Desktop · 此设备</small></span></div>
+        <label className="afk-profile-row afk-profile-device"><span><strong>移动端</strong><small>示例配对设备 · 手机</small></span><input type="checkbox" defaultChecked aria-label="移动端配对" /></label>
+      </div>;
       case 'appearance': return <SettingsPicker label="主题" value={draftTheme ?? theme} options={THEME_OPTIONS} onChange={value => {
         const selected = THEME_OPTIONS.find(option => option.value === value);
         if (selected) setDraftTheme(selected.value === theme ? undefined : selected.value);

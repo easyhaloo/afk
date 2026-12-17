@@ -41,12 +41,13 @@
 .afk-wf-graph { background: radial-gradient(var(--edge) .75px, transparent .75px) 0 0 / 16px 16px var(--low); }
 .afk-wf-graph-scroll { max-height: 55vh; min-width: 0; overflow: auto; overscroll-behavior: contain; }
 .afk-wf-layout { position: relative; }
-.afk-wf-layout svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.afk-wf-layout > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .afk-wf-edge { fill: none; stroke: var(--wire); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .afk-wf-edge[data-selected='true'] { stroke: var(--run); stroke-width: 2; }
 .afk-wf-graph marker path { fill: var(--wire); }
+.afk-wf-node svg { width: 14px; height: 14px; flex: none; }
 .afk-wf-node {
-  display: grid; align-content: center; gap: 4px; min-width: 0; min-height: 78px; padding: 7px;
+  display: grid; align-content: center; gap: 4px; min-width: 0; min-height: 78px; padding: 9px 11px;
   border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); color: var(--txt);
   box-shadow: 0 1px 3px var(--shade); text-align: start;
 }

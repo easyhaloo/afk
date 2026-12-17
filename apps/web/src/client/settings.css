@@ -77,6 +77,18 @@
 .afk-settings-actions { justify-content: flex-end; }
 .afk-settings-confirm, .afk-settings-card-heading { justify-content: space-between; }
 .afk-settings-confirm { margin-bottom: 6px; }
+
+.afk-settings-profile { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.afk-profile-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; padding: 13px 14px; border-bottom: 1px solid var(--line); }
+.afk-profile-row:last-child { border-bottom: 0; }
+.afk-profile-row > span:first-child, .afk-profile-row > div { display: grid; gap: 3px; min-width: 0; }
+.afk-profile-row strong { font-size: 13px; color: var(--txt); }
+.afk-profile-row small { color: var(--sub); font-size: 12px; }
+.afk-profile-identity { min-height: 70px; }
+.afk-profile-avatar { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--hover); color: var(--body); font-size: 11px; font-weight: 700; }
+.afk-profile-row input:not([type='checkbox']), .afk-profile-row select { width: min(100%, 250px); min-height: 34px; }
+.afk-profile-device input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--brand); }
+
 .afk-settings-card, .afk-settings-slot-row { border: 1px solid var(--line); border-radius: 9px; padding: 10px 13px; min-width: 0; }
 .afk-settings-card { display: grid; gap: 8px; margin: 0; }
 .afk-settings-instance { border-top: 1px solid var(--line); padding-top: 9px; }

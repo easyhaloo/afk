@@ -50,12 +50,16 @@ function Canvas({ steps, selected, select }: { steps: Step[]; selected: string; 
   const marker = useId();
   if (error) return <p role="alert">{error}</p>;
   const ordered = columns.flat();
-  const width = columns.length * 136 + 20;
-  const height = Math.max(...columns.map(column => column.length), 1) * 104 + 68;
-  const size = 112;
+  const size = 198;
+  const levelHeight = 106;
+  const rowWidth = 218;
+  const width = Math.max(720, Math.max(...columns.map(column => column.length), 1) * rowWidth + 48);
+  const height = Math.max(430, columns.length * levelHeight + 74);
   const rowHeight = 82;
-  const positions = new Map(columns.flatMap((column, col) => column.map((step, row) => [step.id, {
-    x: 17 + col * 136, col, y: height / 2 + (row - (column.length - 1) / 2) * 104,
+  const positions = new Map(columns.flatMap((column, level) => column.map((step, row) => [step.id, {
+    x: width / 2 + (row - (column.length - 1) / 2) * rowWidth,
+    level,
+    y: 48 + level * levelHeight,
   }] as const)));
   const labels = new Map(steps.map(step => [step.id, step.name]));
   const edges = ordered.flatMap(step => step.dependsOn.map(dep => ({ from: dep, to: step.id })));
@@ -74,7 +78,7 @@ function Canvas({ steps, selected, select }: { steps: Step[]; selected: string; 
     const position = positions.get(step.id)!;
     const dependencies = step.dependsOn.map(id => labels.get(id)).join('、');
     return <button type="button" key={step.id} className="afk-wf-node" aria-pressed={selected === step.id} data-role={step.role}
-      style={desktop ? { left: `${position.x / width * 100}%`, top: position.y, width: `${size / width * 100}%` } : undefined}
+      style={desktop ? { left: `${(position.x - size / 2) / width * 100}%`, top: position.y, width: `${size / width * 100}%` } : undefined}
       title={dependencies ? `${step.name} · 前置：${dependencies}` : step.name} onClick={() => select(step.id)}>
       <span className="afk-wf-node-role"><Icon size={14} />{roles[step.role]}</span>
       <strong>{step.name || '未命名步骤'}</strong>
@@ -82,18 +86,17 @@ function Canvas({ steps, selected, select }: { steps: Step[]; selected: string; 
     </button>;
   }
   return <div className="afk-wf-graph" aria-label="步骤依赖图">
-    <div className="afk-wf-graph-scroll" tabIndex={0} aria-label="横向编排画布">
+    <div className="afk-wf-graph-scroll" tabIndex={0} aria-label="依赖编排画布">
       <div className="afk-wf-layout" style={{ minWidth: width, height }}>
         <svg aria-hidden="true" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
           <defs><marker id={marker} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 z" /></marker></defs>
           {edges.map(({ from, to }) => {
             const a = positions.get(from)!;
             const b = positions.get(to)!;
-            const x = a.x + size;
-            const middle = (x + b.x) / 2;
-            const path = b.col - a.col === 1
-              ? `M ${x},${a.y} C ${middle},${a.y} ${middle},${b.y} ${b.x - 2},${b.y}`
-              : `M ${x},${a.y} H ${x + 9} V 22 H ${b.x - 10} V ${b.y} H ${b.x - 2}`;
+            const start = a.y + 40;
+            const end = b.y - 40;
+            const middle = (start + end) / 2;
+            const path = `M ${a.x},${start} C ${a.x},${middle} ${b.x},${middle} ${b.x},${end}`;
             return <path key={JSON.stringify([from, to])} className="afk-wf-edge" data-selected={selected === from || selected === to}
               d={path} markerEnd={`url(#${marker})`} />;
           })}

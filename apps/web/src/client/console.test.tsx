@@ -62,15 +62,15 @@ describe('task list density and feedback', () => {
     const independent = task(3, '独立任务', { state: 'completed' });
     const html = render({ ...snapshot, tasks: [parent, child, independent] });
 
-    expect(html).toContain('任务组 <small>父子任务 · 2 项</small>');
-    expect(html).toContain('独立任务 <small>1 项</small>');
+    expect(html).toContain('关联 Backlog <small>父子任务 · 2 项</small>');
+    expect(html).toContain('独立 Backlog <small>1 项</small>');
     expect(html).toMatch(/data-role="parent" data-depth="0" data-context="group"/);
     expect(html).toMatch(/data-role="child" data-depth="1" data-context="group"/);
     expect(html).toMatch(/data-role="standalone" data-depth="0" data-context="standalone"/);
     expect(html).toContain('共 ');
     expect(html).toContain('3');
-    expect(html).toContain('任务组 1 个');
-    expect(html).toContain('独立任务 1 项');
+    expect(html).toContain('关联 1 组');
+    expect(html).toContain('独立 1 项');
   });
 
   it('caps the initial task DOM and offers progressive rendering for large lists', () => {

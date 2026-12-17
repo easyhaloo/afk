@@ -176,7 +176,9 @@
 .afk-chat-start-links .afk-text-button {
   min-height: 34px;
   padding: 8px 14px;
+  border: 1px solid var(--line);
   border-radius: 22px;
+  background: var(--panel);
   color: var(--sub);
   font-weight: 400;
 }

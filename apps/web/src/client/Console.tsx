@@ -339,11 +339,11 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       const shownStandalone = shown.filter(row => row.context === 'standalone');
       return <div className="afk-task-groups">
         {shownGroups.length > 0 && <section className="afk-section afk-task-group">
-          <h2>任务组 <small>父子任务 · {groupRows.length} 项</small></h2>
+          <h2>关联 Backlog <small>父子任务 · {groupRows.length} 项</small></h2>
           {card(shownGroups)}
         </section>}
         {shownStandalone.length > 0 && <section className="afk-section afk-task-group">
-          <h2>独立任务 <small>{standaloneRows.length} 项</small></h2>
+          <h2>独立 Backlog <small>{standaloneRows.length} 项</small></h2>
           {card(shownStandalone)}
         </section>}
         {more}
@@ -400,7 +400,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     const summary = <p className="afk-subtle afk-result-summary afk-visually-hidden" role="status" aria-live="polite">
       {inReview ? <>待评审 <strong>{items.length}</strong> 项{term && <> · 搜索“{query.trim()}”</>}</>
         : filtering ? <>筛选结果 <strong>{items.length}</strong> 项{items.length !== total && <> / 共 {total} 项</>}{filter !== 'all' && <> · {activeFilterLabel}</>}{term && <> · 搜索“{query.trim()}”</>}</>
-          : <>共 <strong>{tasks.size}</strong> 项任务{groupCount > 0 && <> · 任务组 {groupCount} 个</>}{standaloneCount > 0 && <> · 独立任务 {standaloneCount} 项</>}</>}
+          : <>共 <strong>{tasks.size}</strong> 项 Backlog{groupCount > 0 && <> · 关联 {groupCount} 组</>}{standaloneCount > 0 && <> · 独立 {standaloneCount} 项</>}</>}
     </p>;
     content = <>
       <div className="afk-toolbar afk-task-toolbar">

@@ -10,6 +10,7 @@ export type Field = { key: string; label: string; required?: boolean } & (
 );
 export interface PluginDeclaration {
   id: string;
+  kind: 'provider' | 'capability';
   title: string;
   category: string;
   uiVersion: number;
@@ -25,7 +26,31 @@ const name = (label: string): Field => ({ key: 'name', label, type: 'text', requ
 // These bundled UI declarations contain only data and never execute plugin code.
 export const PLUGINS: readonly PluginDeclaration[] = [
   {
-    id: 'host.ssh', title: 'SSH 主机', category: '执行环境', testLabel: '测试连接',
+    id: 'tracker.github', kind: 'provider', title: 'GitHub', category: '数据源',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
+    fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['GITHUB_TOKEN'] }],
+  },
+  {
+    id: 'tracker.gitlab', kind: 'provider', title: 'GitLab', category: '数据源',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
+    fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['GITLAB_TOKEN'] }],
+  },
+  {
+    id: 'tracker.linear', kind: 'provider', title: 'Linear', category: '数据源',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
+    fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['LINEAR_API_KEY'] }],
+  },
+  {
+    id: 'tracker.jira', kind: 'provider', title: 'Jira', category: '数据源',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
+    fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['JIRA_API_TOKEN'] }],
+  },
+  {
+    id: 'host.ssh', kind: 'capability', title: 'SSH 主机', category: '执行环境', testLabel: '测试连接',
     uiVersion: 1, view: 'collection', unit: '主机', slots: ['task', 'step'],
     fields: [name('主机别名'), { key: 'host', label: '主机地址', type: 'text', required: true },
       { key: 'port', label: '端口', type: 'number', initial: 22, min: 1, max: 65535 },
@@ -33,29 +58,29 @@ export const PLUGINS: readonly PluginDeclaration[] = [
       { key: 'credential', label: 'SSH 凭据引用', type: 'credentialRef', required: true, options: ['SSH_BUILD', 'SSH_STAGING'] }],
   },
   {
-    id: 'notification.feishu', title: '飞书通知', category: '通知', testLabel: '测试通知',
+    id: 'notification.feishu', kind: 'capability', title: '飞书通知', category: '通知', testLabel: '测试通知',
     uiVersion: 1, view: 'collection', unit: '渠道', slots: ['personal', 'step'],
     fields: [name('群聊名称'),
       { key: 'webhook', label: 'Webhook 凭据引用', type: 'credentialRef', required: true, options: ['FEISHU_WEBHOOK'] },
       { key: 'format', label: '消息格式', type: 'enum', options: ['任务摘要', '仅标题'] }],
   },
   {
-    id: 'verification.test-runner', title: '测试执行器', category: '验证',
+    id: 'verification.test-runner', kind: 'capability', title: '测试执行器', category: '验证',
     uiVersion: 1, view: 'collection', unit: '验证配置', slots: ['task', 'step'],
     fields: [name('配置名称'), { key: 'timeout', label: '超时（秒）', type: 'number', initial: 300, min: 1, max: 3600 }],
   },
   {
-    id: 'policy.secret-scan', title: '敏感信息扫描', category: '策略',
+    id: 'policy.secret-scan', kind: 'capability', title: '敏感信息扫描', category: '策略',
     uiVersion: 1, view: 'settings', unit: '策略', slots: ['repository'],
     fields: [{ key: 'block', label: '发现敏感信息时阻止后续流程', type: 'boolean', initial: true }],
   },
   {
-    id: 'artifact.team-report', title: '团队报告', category: '产物',
+    id: 'artifact.team-report', kind: 'capability', title: '团队报告', category: '产物',
     uiVersion: 1, view: 'collection', unit: '模板', slots: ['step', 'repository'],
     fields: [name('模板名称'), { key: 'includeEvidence', label: '包含验证证据', type: 'boolean', initial: true }],
   },
   {
-    id: 'trigger.issue-event', title: 'Issue 事件', category: '触发器',
+    id: 'trigger.issue-event', kind: 'capability', title: 'Issue 事件', category: '触发器',
     uiVersion: 1, view: 'collection', unit: '规则', slots: ['repository'],
     fields: [name('规则名称'), { key: 'event', label: '事件', type: 'enum', options: ['新建', '更新'] }],
   },

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanItem } from '../planning.js';
 import { syncManifest } from './manifest.js';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), catalogs: vi.fn(), resolveIdentities: vi.fn(), directory: '' }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), catalogs: vi.fn(), resolveIdentities: vi.fn(), listPluginInventory: vi.fn(), directory: '' }));
 vi.mock('node:child_process', async () => ({
   execFile: Object.assign(() => { throw new Error('Unmocked CLI invocation'); }, { [promisify.custom]: mocks.invoke }),
 }));
@@ -16,6 +16,7 @@ vi.mock('@afk/runtime/infrastructure/provider/tracker-provider-factory', () => (
   createGlobalWorkItemCatalogs: mocks.catalogs,
   resolveProviderAccountIdentities: mocks.resolveIdentities,
 }));
+vi.mock('@afk/runtime/plugin-sdk', () => ({ listPluginInventory: mocks.listPluginInventory }));
 vi.mock('@afk/runtime/storage', async importOriginal => ({
   ...await importOriginal<typeof import('@afk/runtime/storage')>(),
   localStoragePaths: () => ({ inventory: mocks.directory }),
@@ -27,12 +28,13 @@ const key = 'operation.12';
 const github = { platform: 'github' as const, host: 'github.com', accountId: '100' };
 const gitlab = { platform: 'gitlab' as const, host: 'gitlab.example.test', accountId: '200' };
 const namespace = inventoryNamespace([github, gitlab]);
+const connectorNamespace = inventoryNamespace([{ ...github, providerPluginId: 'tracker.github', connectorId: 'github-work' }]);
 const secret = 'an-unstructured-provider-secret';
 
 const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
 
-function mirror(kind = 'authenticated', identity = namespace) {
-  const db = new DatabaseSync(join(mocks.directory, `${namespace}.sqlite`));
+function mirror(kind = 'authenticated', identity = namespace, databaseNamespace = namespace) {
+  const db = new DatabaseSync(join(mocks.directory, `${databaseNamespace}.sqlite`));
   try {
     db.exec('CREATE TABLE inventory_meta (singleton INTEGER, namespace_key TEXT, namespace_kind TEXT)');
     db.prepare('INSERT INTO inventory_meta VALUES (1, ?, ?)').run(identity, kind);
@@ -55,6 +57,7 @@ beforeEach(async () => {
   mocks.directory = await mkdtemp(join(tmpdir(), 'afk-web-manifest-test-'));
   mocks.catalogs.mockReturnValue([]);
   mocks.resolveIdentities.mockResolvedValue({ identities: [github, gitlab], failures: [] });
+  mocks.listPluginInventory.mockResolvedValue([]);
 });
 
 afterEach(async () => {
@@ -101,6 +104,44 @@ describe('syncManifest', () => {
     const result = await syncManifest([parent], key, false);
     expect(result).toMatchObject({ status: 'created', entries: [{ ref: 'P', id: 'github:org/api#43', status: 'created' }] });
     expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it('passes the selected connector to the CLI and lets the plugin runtime resolve its credential', async () => {
+    mirror('authenticated', connectorNamespace, connectorNamespace);
+    vi.stubEnv('GITHUB_TOKEN', '');
+    mocks.listPluginInventory.mockResolvedValueOnce([{
+      id: 'github-work', connectorId: 'github-work', providerPluginId: 'tracker.github', providerHost: 'github.com',
+      builtin: true, enabled: true, configuration: 'valid', capabilities: ['tracker.provider', 'backlog.provider'],
+      credentialDependencies: ['credential.work'], externalTools: [], diagnostics: [],
+    }]);
+    mocks.catalogs.mockReturnValueOnce([{
+      platform: 'github', providerPluginId: 'tracker.github', connectorId: 'github-work', scopeKey: 'github.com',
+      getAccountIdentity: async () => github,
+    }]);
+    mocks.resolveIdentities.mockResolvedValueOnce({ identities: [{ ...github, providerPluginId: 'tracker.github', connectorId: 'github-work' }], failures: [] });
+    mocks.invoke.mockImplementationOnce(async (_binary, args, options) => {
+      expect(args.slice(5)).toEqual(['--idempotency-key', key, '--json', '--connector', 'github-work']);
+      expect(options.env).not.toHaveProperty('NODE_OPTIONS');
+      expect(options.env).not.toHaveProperty('NODE_PATH');
+      expect(options.env).toMatchObject({ AFK_INVENTORY_NAMESPACE: connectorNamespace });
+      expect(options.env.GITHUB_TOKEN).toBe('');
+      return reply([{ item: parent, project: parent.project, id: 'github:org/api#43' }]);
+    });
+    await expect(syncManifest([parent], key, false, connectorNamespace, 'github-work', [{
+      platform: 'github', providerPluginId: 'tracker.github', connectorId: 'github-work', scopeKey: 'github.com',
+      getAccountIdentity: async () => github,
+      listProjects: async () => [], listIssues: async () => [],
+    }])).resolves.toMatchObject({
+      status: 'created', entries: [{ ref: 'P', id: 'github:org/api#43', status: 'created' }],
+    });
+    expect(mocks.catalogs).toHaveBeenCalledWith('github', undefined, expect.any(Array));
+    expect(mocks.resolveIdentities).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an unavailable connector before launching the CLI', async () => {
+    mirror();
+    await expect(syncManifest([parent], key, false, namespace, 'github-missing')).resolves.toMatchObject({ status: 'failed' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
   it('uses the verified GitLab host across repositories', async () => {

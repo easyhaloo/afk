@@ -5,15 +5,15 @@ CREATE TABLE inventory_meta (
  singleton INTEGER PRIMARY KEY CHECK (singleton = 1), namespace_key TEXT NOT NULL CHECK (length(namespace_key) = 64), namespace_kind TEXT NOT NULL CHECK (namespace_kind IN ('authenticated','legacy_unverified')), revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0), created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
 ) STRICT;
 CREATE TABLE sync_scopes (
- id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), host_key TEXT NOT NULL, scope_kind TEXT NOT NULL CHECK (scope_kind IN ('catalog','issues')), project_key TEXT NOT NULL DEFAULT '', attempt_seq INTEGER NOT NULL DEFAULT 0 CHECK (attempt_seq >= 0), published_seq INTEGER NOT NULL DEFAULT 0 CHECK (published_seq <= attempt_seq), last_attempt_at_ms INTEGER, last_success_at_ms INTEGER, last_status TEXT NOT NULL DEFAULT 'never' CHECK (last_status IN ('never','running','success','partial','failed','interrupted')), CHECK ((scope_kind='catalog' AND project_key='') OR (scope_kind='issues' AND project_key <> '')), UNIQUE(platform,host_key,scope_kind,project_key)
+ id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', host_key TEXT NOT NULL, scope_kind TEXT NOT NULL CHECK (scope_kind IN ('catalog','issues')), project_key TEXT NOT NULL DEFAULT '', attempt_seq INTEGER NOT NULL DEFAULT 0 CHECK (attempt_seq >= 0), published_seq INTEGER NOT NULL DEFAULT 0 CHECK (published_seq <= attempt_seq), last_attempt_at_ms INTEGER, last_success_at_ms INTEGER, last_status TEXT NOT NULL DEFAULT 'never' CHECK (last_status IN ('never','running','success','partial','failed','interrupted')), CHECK ((scope_kind='catalog' AND project_key='') OR (scope_kind='issues' AND project_key <> '')), UNIQUE(provider_plugin_id,connector_id,platform,host_key,scope_kind,project_key)
 ) STRICT;
 CREATE TABLE repositories (
- id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), project_key TEXT NOT NULL, host_key TEXT NOT NULL, provider_host TEXT, provider_project_id TEXT, name TEXT NOT NULL, default_branch TEXT, web_url TEXT, catalog_scope_id INTEGER NOT NULL REFERENCES sync_scopes(id) ON DELETE RESTRICT, catalog_listed INTEGER NOT NULL DEFAULT 0 CHECK (catalog_listed IN (0,1)), last_listed_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL, UNIQUE(platform,project_key)
+ id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT NOT NULL, host_key TEXT NOT NULL, provider_host TEXT, provider_project_id TEXT, name TEXT NOT NULL, default_branch TEXT, web_url TEXT, catalog_scope_id INTEGER NOT NULL REFERENCES sync_scopes(id) ON DELETE RESTRICT, catalog_listed INTEGER NOT NULL DEFAULT 0 CHECK (catalog_listed IN (0,1)), last_listed_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL, UNIQUE(provider_plugin_id,connector_id,platform,project_key)
 ) STRICT;
 CREATE TABLE work_items (
  row_id INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, owner_repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE RESTRICT, issue_number INTEGER NOT NULL CHECK (issue_number > 0), origin_scope_id INTEGER NOT NULL REFERENCES sync_scopes(id) ON DELETE RESTRICT, title TEXT NOT NULL CHECK (length(title)>0), description TEXT, managed INTEGER NOT NULL CHECK (managed IN (0,1)), execution_eligible INTEGER NOT NULL CHECK (execution_eligible IN (0,1) AND execution_eligible <= managed), state TEXT NOT NULL, kind TEXT, execution_mode TEXT NOT NULL, parent_id TEXT, branch_name TEXT NOT NULL, provider_ref TEXT NOT NULL, web_url TEXT, owner TEXT, priority TEXT, provider_updated_at TEXT, sort_updated_at TEXT GENERATED ALWAYS AS (coalesce(provider_updated_at,'')) STORED, sources_present INTEGER NOT NULL DEFAULT 0, repositories_present INTEGER NOT NULL DEFAULT 0, execution_plan_present INTEGER NOT NULL DEFAULT 0, runs_present INTEGER NOT NULL DEFAULT 0, is_present INTEGER NOT NULL DEFAULT 1, last_seen_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL
 ) STRICT;
-CREATE TABLE work_item_sources (work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE, position INTEGER NOT NULL, source_id TEXT NOT NULL, source_type TEXT NOT NULL, title TEXT NOT NULL, reference TEXT NOT NULL, role TEXT, platform TEXT, project_key TEXT, issue_number INTEGER, web_url TEXT, PRIMARY KEY(work_item_id,position)) STRICT;
+CREATE TABLE work_item_sources (work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE, position INTEGER NOT NULL, source_id TEXT NOT NULL, source_type TEXT NOT NULL, title TEXT NOT NULL, reference TEXT NOT NULL, role TEXT, platform TEXT, provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT, issue_number INTEGER, web_url TEXT, PRIMARY KEY(work_item_id,position)) STRICT;
 CREATE TABLE work_item_repositories (work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE, position INTEGER NOT NULL, repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE RESTRICT, association_id TEXT, role TEXT, checkout_path TEXT, base_branch TEXT NOT NULL, PRIMARY KEY(work_item_id,position)) STRICT;
 CREATE TABLE work_item_dependencies (work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE, position INTEGER NOT NULL, depends_on_id TEXT NOT NULL, PRIMARY KEY(work_item_id,position)) STRICT;
 CREATE TABLE work_item_tags (work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE, position INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(work_item_id,position)) STRICT;
@@ -47,7 +47,7 @@ CREATE TRIGGER repositories_search_delete AFTER DELETE ON repositories BEGIN DEL
  * lifecycle position, so the mirror stores it with an empty state and the
  * role in its own column.
  */
-export const INVENTORY_SCHEMA_VERSION = 3;
+export const INVENTORY_SCHEMA_VERSION = 5;
 
 /**
  * The steps that bring an older mirror up to the current version.
@@ -84,13 +84,44 @@ export const INVENTORY_MIGRATIONS = [
         CREATE TABLE repositories_v3 (
           id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), project_key TEXT NOT NULL, host_key TEXT NOT NULL, provider_host TEXT, provider_project_id TEXT, name TEXT NOT NULL, default_branch TEXT, web_url TEXT, catalog_scope_id INTEGER NOT NULL REFERENCES sync_scopes_v3(id) ON DELETE RESTRICT, catalog_listed INTEGER NOT NULL DEFAULT 0 CHECK (catalog_listed IN (0,1)), last_listed_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL, UNIQUE(platform,project_key)
         ) STRICT;
-        INSERT INTO sync_scopes_v3 SELECT * FROM sync_scopes;
-        INSERT INTO repositories_v3 SELECT * FROM repositories;
+        INSERT INTO sync_scopes_v3(id,platform,host_key,scope_kind,project_key,attempt_seq,published_seq,last_attempt_at_ms,last_success_at_ms,last_status) SELECT id,platform,host_key,scope_kind,project_key,attempt_seq,published_seq,last_attempt_at_ms,last_success_at_ms,last_status FROM sync_scopes;
+        INSERT INTO repositories_v3(id,platform,project_key,host_key,provider_host,provider_project_id,name,default_branch,web_url,catalog_scope_id,catalog_listed,last_listed_seq,observed_at_ms) SELECT id,platform,project_key,host_key,provider_host,provider_project_id,name,default_branch,web_url,catalog_scope_id,catalog_listed,last_listed_seq,observed_at_ms FROM repositories;
         DROP TABLE repositories;
         DROP TABLE sync_scopes;
         ALTER TABLE sync_scopes_v3 RENAME TO sync_scopes;
         ALTER TABLE repositories_v3 RENAME TO repositories;
       `);
+    },
+  },
+  {
+    /** Store provider implementation and configured connector identity with each mirror scope. */
+    from: 3,
+    to: 4,
+    foreignKeys: 'off',
+    migrate: (database: SqliteDatabase): void => {
+      database.exec(`
+        CREATE TABLE sync_scopes_v4 (
+          id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', host_key TEXT NOT NULL, scope_kind TEXT NOT NULL CHECK (scope_kind IN ('catalog','issues')), project_key TEXT NOT NULL DEFAULT '', attempt_seq INTEGER NOT NULL DEFAULT 0 CHECK (attempt_seq >= 0), published_seq INTEGER NOT NULL DEFAULT 0 CHECK (published_seq <= attempt_seq), last_attempt_at_ms INTEGER, last_success_at_ms INTEGER, last_status TEXT NOT NULL DEFAULT 'never' CHECK (last_status IN ('never','running','success','partial','failed','interrupted')), CHECK ((scope_kind='catalog' AND project_key='') OR (scope_kind='issues' AND project_key <> '')), UNIQUE(provider_plugin_id,connector_id,platform,host_key,scope_kind,project_key)
+        ) STRICT;
+        CREATE TABLE repositories_v4 (
+          id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT NOT NULL, host_key TEXT NOT NULL, provider_host TEXT, provider_project_id TEXT, name TEXT NOT NULL, default_branch TEXT, web_url TEXT, catalog_scope_id INTEGER NOT NULL REFERENCES sync_scopes_v4(id) ON DELETE RESTRICT, catalog_listed INTEGER NOT NULL DEFAULT 0 CHECK (catalog_listed IN (0,1)), last_listed_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL, UNIQUE(provider_plugin_id,connector_id,platform,project_key)
+        ) STRICT;
+        INSERT INTO sync_scopes_v4 SELECT id, platform, '', '', host_key, scope_kind, project_key, attempt_seq, published_seq, last_attempt_at_ms, last_success_at_ms, last_status FROM sync_scopes;
+        INSERT INTO repositories_v4 SELECT id, platform, '', '', project_key, host_key, provider_host, provider_project_id, name, default_branch, web_url, catalog_scope_id, catalog_listed, last_listed_seq, observed_at_ms FROM repositories;
+        DROP TABLE repositories;
+        DROP TABLE sync_scopes;
+        ALTER TABLE sync_scopes_v4 RENAME TO sync_scopes;
+        ALTER TABLE repositories_v4 RENAME TO repositories;
+      `);
+    },
+  },
+  {
+    /** Preserve the provider and connector identity of every external source. */
+    from: 4,
+    to: 5,
+    migrate: (database: SqliteDatabase): void => {
+      database.exec("ALTER TABLE work_item_sources ADD COLUMN provider_plugin_id TEXT NOT NULL DEFAULT ''");
+      database.exec("ALTER TABLE work_item_sources ADD COLUMN connector_id TEXT NOT NULL DEFAULT ''");
     },
   },
 ] as const satisfies readonly SqliteMigration[];

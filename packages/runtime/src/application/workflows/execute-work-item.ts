@@ -20,7 +20,7 @@ import { prdBaselineForParent, resolveParentPrdBaseline, resolvePrdExecutionPlan
 import { evaluateBaselineAutoMerge, type BaselineAutoMergeInput } from '../../domain/backlog/prd-auto-merge.js';
 import { createExecutionQueryPorts } from '../../observability/query-service.js';
 import { BACKLOG_METADATA } from '../../domain/backlog/initialization.js';
-import type { GlobalWorkItem } from '../../domain/work-item/types.js';
+import type { GlobalWorkItem, ProviderIdentity } from '../../domain/work-item/types.js';
 import { AgentProviderRegistry, defaultAgentProviderRegistry, ensureBuiltinAgentProviders, prepareAgentRuntime } from '../../domain/agents/index.js';
 import { getWorkflowConfig, repositoryExecutionDefaults, type WorkflowConfig } from '../../infrastructure/config/manager.js';
 import type { ObservationContext, RunEventData } from '@afk/core';
@@ -294,23 +294,38 @@ export interface ExecuteWorkItemDependencies {
   lockProbe?: LockProbe;
 }
 
-async function lookupWorkItem(id: string): Promise<GlobalWorkItem> {
-  return readWorkItemById(id, createGlobalWorkItemCatalogs(parseWorkItemId(id).platform));
+async function lookupWorkItem(id: string, plugins?: PluginRuntime, identity?: ProviderIdentity): Promise<GlobalWorkItem> {
+  const catalogs = createGlobalWorkItemCatalogs(
+    parseWorkItemId(id).platform,
+    undefined,
+    plugins?.listProviderCatalogs() ?? [],
+  );
+  return readWorkItemById(id, catalogs, identity);
 }
 
 async function resolveManifest(input: ExecuteWorkItemInput, dependencies: ExecuteWorkItemDependencies, create = true): Promise<ResolvedExecutionManifest> {
   const identity = parseWorkItemId(input.workItemId);
   const workItemId = identity.id;
-  const manifestPath = input.manifestPath ?? executionManifestPath(workItemId);
+  const requestedIdentity: ProviderIdentity = {
+    ...(input.runOptions?.providerPluginId ? { providerPluginId: input.runOptions.providerPluginId } : {}),
+    ...(input.runOptions?.connectorId ? { connectorId: input.runOptions.connectorId } : {}),
+  };
+  let manifestPath = input.manifestPath ?? executionManifestPath(workItemId, requestedIdentity);
   if (create && !input.manifestPath && !dependencies.readManifest) {
     try {
       await lstat(manifestPath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      const lookup = dependencies.lookupWorkItem ?? lookupWorkItem;
+      const lookup = dependencies.lookupWorkItem ?? ((id: string) => lookupWorkItem(id, dependencies.plugins, requestedIdentity));
       const item = await lookup(workItemId);
       if (item.id !== workItemId || !item.managed || !item.executionEligible) throw new Error(`work item ${workItemId} is not executable`);
       const project = item.project;
+      const providerIdentity: ProviderIdentity = {
+        providerPluginId: project.providerPluginId ?? requestedIdentity.providerPluginId,
+        connectorId: project.connectorId ?? requestedIdentity.connectorId,
+      };
+      manifestPath = input.manifestPath ?? executionManifestPath(workItemId, providerIdentity);
+      const workspaceRoot = executionWorkspacePath(workItemId, undefined, providerIdentity);
       const name = project.projectKey.split('/').at(-1)!;
       // The work item body declares the ref the work starts from. The
       // repository's default branch is a setting of the repository and says
@@ -318,7 +333,7 @@ async function resolveManifest(input: ExecuteWorkItemInput, dependencies: Execut
       // `master` while the work starts from a release ref.
       const declaredPlan = parseExecutionPlan(item.description);
       const fallback = repositoryExecutionDefaults(getWorkflowConfig(), project.projectKey,
-        join(executionWorkspacePath(workItemId), 'repositories', name), project.defaultBranch);
+        join(workspaceRoot, 'repositories', name), project.defaultBranch);
       // A slice of a PRD is written on, and merges into, that PRD's own
       // accumulation branch. Only a slice that declares its own plan keeps
       // another base.
@@ -339,6 +354,8 @@ async function resolveManifest(input: ExecuteWorkItemInput, dependencies: Execut
       const manifest = parseExecutionManifest({
         schemaVersion: 1, workItemId, providerBacklogId: String(item.issueNumber),
         tracker: { platform: project.platform, projectKey: project.projectKey,
+          ...(project.providerPluginId ? { providerPluginId: project.providerPluginId } : {}),
+          ...(project.connectorId ? { connectorId: project.connectorId } : {}),
           ...(project.providerHost ? { providerHost: project.providerHost } : {}),
           ...(project.providerProjectId ? { providerProjectId: project.providerProjectId } : {}) },
         workingBranch,
@@ -353,7 +370,7 @@ async function resolveManifest(input: ExecuteWorkItemInput, dependencies: Execut
           ...(prdBaseline && plan.baseRef === prdBaseline ? { prdBaseline: true } : {}),
           workingBranch, primary: true }],
       }, { manifestPath, backlogId: workItemId });
-      await mkdir(workspaceDataDirectory(executionWorkspacePath(workItemId)), { recursive: true });
+      await mkdir(workspaceDataDirectory(workspaceRoot), { recursive: true });
       const temporaryPath = `${manifestPath}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporaryPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
@@ -364,8 +381,9 @@ async function resolveManifest(input: ExecuteWorkItemInput, dependencies: Execut
       }
     }
   }
-  if (create) await mkdir(executionWorkspacePath(workItemId), { recursive: true });
-  return (dependencies.readManifest ?? readExecutionManifest)(manifestPath, workItemId);
+  const resolved = await (dependencies.readManifest ?? readExecutionManifest)(manifestPath, workItemId);
+  if (create) await mkdir(workspaceDataDirectory(resolved.workspaceRoot), { recursive: true });
+  return resolved;
 }
 
 function resolveAgentRegistry(dependencies: ExecuteWorkItemDependencies): AgentProviderRegistry {
@@ -391,7 +409,7 @@ async function createContext(manifest: ResolvedExecutionManifest | undefined, in
   const { providers } = await assembleProviders({
     workItemId: input.workItemId,
     projectId: request.trackerProjectId ?? request.projectName, projectKey: request.trackerProjectKey,
-    cwd: request.repoRoot, platform: request.trackerPlatform, providerHost: request.trackerHost, plugins,
+    cwd: request.repoRoot, platform: request.trackerPlatform, providerHost: request.trackerHost, providerPluginId: request.providerPluginId, providerName: request.connectorId, plugins,
     // Hybrid assembly: a geelib item's backlog lives on geelib, but its
     // change requests live on the git platform that hosts the repository.
     // The change channel is therefore resolved from the repository's remote;
@@ -437,6 +455,7 @@ async function resolvePrdParentForSlice(
   parentId: string | undefined,
   providers: ProviderBundle,
   dependencies: ExecuteWorkItemDependencies,
+  providerIdentity?: ProviderIdentity,
 ): Promise<BaselineAutoMergeInput['prd'] | undefined> {
   if (!parentId) return undefined;
   try {
@@ -452,7 +471,7 @@ async function resolvePrdParentForSlice(
   } catch (error) {
     logger.warn({ parentId, error }, 'failed to read parent backlog item via provider');
   }
-  const lookup = dependencies.lookupWorkItem ?? lookupWorkItem;
+  const lookup = dependencies.lookupWorkItem ?? ((id: string) => lookupWorkItem(id, dependencies.plugins, providerIdentity));
   try {
     const parent = await lookup(parentId);
     if (parent.id === parentId && parent.kind === 'prd') {
@@ -572,7 +591,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
             : createContext(manifest, input, config, agentProviderRegistry, dependencies.plugins, dependencies.createChangesTracker));
           if (request.backlogId !== manifest.providerBacklogId) throw new Error('resolved request backlog identity mismatch');
           const item = await providers.backlog.get(request.backlogId);
-          const inventoryItem = await (dependencies.lookupWorkItem ?? lookupWorkItem)(workItemId);
+          const inventoryItem = await (dependencies.lookupWorkItem ?? ((id: string) => lookupWorkItem(id, dependencies.plugins, manifest?.tracker)))(workItemId);
           validateItem(item, inventoryItem, manifest, workItemId);
           const declared = parseExecutionPlan(item.description);
           if (declared && request.executionPlan && (declared.baseRef !== request.executionPlan.baseRef
@@ -723,7 +742,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           if (status === 'merge_ready') {
             await audit({ kind: 'change.published', changeId: String(change!.id), url: change!.url! });
             const prdParent = input.baselineAutoMerge?.prd
-              ?? await resolvePrdParentForSlice(finalItem!.parentId, providers, dependencies);
+              ?? await resolvePrdParentForSlice(finalItem!.parentId, providers, dependencies, manifest?.tracker);
             if (input.baselineAutoMerge !== undefined || prdParent !== undefined) {
               const decision = evaluateBaselineAutoMerge({
                 slice: {
@@ -932,7 +951,7 @@ export async function reconcileWorkItemMerge(input: ExecuteWorkItemInput, depend
     if (request.backlogId !== (manifest?.providerBacklogId ?? String(issueNumber))) throw new Error('resolved request backlog identity mismatch');
     const item = await providers.backlog.get(request.backlogId);
     const prdParent = item.parentId
-      ? await resolvePrdParentForSlice(item.parentId, providers, dependencies)
+      ? await resolvePrdParentForSlice(item.parentId, providers, dependencies, manifest?.tracker)
       : undefined;
     const isPrdSlice = Boolean(item.parentId && prdParent?.kind === 'prd');
     if ((item.parentId && !isPrdSlice) || item.id !== workItemId

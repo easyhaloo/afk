@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
+import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
 import type { Command, Conversation, PlanItem, Receipt } from '../planning.js';
 import { readInventory } from './inventory.js';
@@ -41,10 +42,40 @@ function validate(items: PlanItem[], projects: string[], references: string[]) {
 
 const initial: Conversation = { revision: 0, items: [], agent: 'codex', projects: [], references: [], history: [] };
 const conflict = '方案已更新，请重新打开对话，核对最新版本。';
+const sourceIdPattern = /^([a-f\d]{64}):(.*)$/;
+
+function canonicalSourceId(value: string): { namespace?: string; id: string } {
+  const match = value.match(sourceIdPattern);
+  return match ? { namespace: match[1], id: match[2] } : { id: value };
+}
+
+function canonicalItems(items: PlanItem[]): { items: PlanItem[]; namespace?: string } {
+  const namespaces = new Set<string>();
+  const map = (value: string) => {
+    const parsed = canonicalSourceId(value);
+    if (parsed.namespace) namespaces.add(parsed.namespace);
+    return parsed.id;
+  };
+  const normalized = items.map(item => ({ ...item, project: map(item.project), dependsOn: item.dependsOn.map(dependency => /^T[1-9]\d*$/.test(dependency) ? dependency : map(dependency)) }));
+  check(namespaces.size <= 1, '当前方案跨越多个账号连接器，暂不支持在一次写入中混合创建。');
+  return { items: normalized, namespace: [...namespaces][0] };
+}
+
+function selectedConnectorId(projectIds: string[], snapshot: Awaited<ReturnType<typeof readInventory>>): string | undefined {
+  const selected = projectIds.map(id => snapshot.projects.find(project => project.id === id)).filter((project): project is NonNullable<typeof snapshot.projects[number]> => Boolean(project));
+  const connectorIds = new Set(selected.map(project => {
+    const connector = project.connectorId;
+    return connector && snapshot.providers?.some(provider => provider.connectorId === connector
+      && provider.providerPluginId === project.providerPluginId
+      && (!provider.providerHost || provider.providerHost === project.providerHost)) ? connector : undefined;
+  }).filter((id): id is string => Boolean(id)));
+  check(connectorIds.size <= 1, '当前方案跨越多个连接器，请分别创建。');
+  return [...connectorIds][0];
+}
 
 // One local conversation per inventory. Immutable revisions double as a compare-and-swap
 // across separate console processes. Persist the write intent before starting the CLI.
-export function openConversation(namespace: string) {
+export function openConversation(namespace: string, options: { listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
   const root = join(localStoragePaths().root, 'web');
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
@@ -80,6 +111,7 @@ export function openConversation(namespace: string) {
     const references = command.action === 'send' ? ids(command.references) : state.references;
     const snapshot = await readInventory();
     check(projects.every(id => snapshot.projects.some(p => p.id === id && ['github', 'gitlab'].includes(p.platform))), '仓库不可用，请刷新并选择 GitHub 或 GitLab 仓库。');
+    const connectorId = selectedConnectorId(projects, snapshot);
     const selected = references.map(id => {
       const task = snapshot.tasks.find(t => t.id === id && projects.includes(t.projectId));
       check(task, '引用的工作项不在所选仓库中。');
@@ -95,14 +127,24 @@ export function openConversation(namespace: string) {
       signal.throwIfAborted();
       check(string(reply.text, 32000), '没有收到有效的规划答复。');
       const items = reply.items ? validate(reply.items, projects, references) : state.items;
-      return save({ revision, agent, projects, references, items, history: [...(changedScope ? [] : history),
+      return save({ revision, agent, projects, references, connectorId, items, history: [...(changedScope ? [] : history),
         { role: 'user', text: message }, { role: 'assistant', text: reply.text }] });
     }
     const items = validate(command.action === 'edit' ? command.items : state.items, projects, references);
     if (command.action === 'edit') return save({ ...next, items });
+    const catalogs = options.listProviderCatalogs?.() ?? [];
+    const sync = (manifest: PlanItem[], key: string, dryRun: boolean, targetNamespace?: string) => catalogs.length
+      ? syncManifest(manifest, key, dryRun, targetNamespace, state.connectorId, catalogs)
+      : syncManifest(manifest, key, dryRun, targetNamespace, ...(state.connectorId ? [state.connectorId] : []));
     if (command.action === 'preview') {
-      const digest = createHash('sha256').update(JSON.stringify([namespace, revision, items])).digest('hex');
-      const receipt = await syncManifest(items, digest, true);
+      const digest = createHash('sha256').update(JSON.stringify([
+        state.connectorId,
+        state.connectorId ? catalogs.find(catalog => catalog.connectorId === state.connectorId)?.providerPluginId : undefined,
+        state.connectorId ? catalogs.find(catalog => catalog.connectorId === state.connectorId)?.scopeKey : undefined,
+        namespace, revision, items,
+      ])).digest('hex');
+      const normalized = canonicalItems(items);
+      const receipt = await sync(normalized.items, digest, true, normalized.namespace);
       signal.throwIfAborted();
       return save({ ...next, items, receipt, digest: receipt.status === 'preview' ? digest : undefined });
     }
@@ -113,7 +155,8 @@ export function openConversation(namespace: string) {
     if (latest.digest === digest && latest.receipt?.status !== 'preview') return latest;
     const locked = save({ ...state, receipt: pending });
     // A browser disconnect must not interrupt a confirmed operation or lose its receipt.
-    const receipt = await syncManifest(items, digest, false).catch(() => pending);
+    const normalized = canonicalItems(items);
+    const receipt = await sync(normalized.items, digest, false, normalized.namespace).catch(() => pending);
     return save({ ...locked, receipt });
   }
   return { current, change, close: () => db.close() };

@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
+import { localStoragePaths } from '@afk/runtime/storage';
 import type { Command, Conversation } from '../planning.js';
 import type { ContentTab, RunContent, Snapshot, TaskDetails, Workspace } from '../model.js';
 
@@ -24,12 +27,45 @@ interface Queries {
 }
 
 const token = () => randomBytes(32).toString('base64url');
+const sessionLifetime = 60 * 60_000;
 
-export async function startConsole(queries: Queries, port = 0) {
+type PersistedSession = { session: string; csrf: string; expiresAt: number };
+
+function readSession(path: string): PersistedSession | undefined {
+  try {
+    const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<PersistedSession>;
+    const expiresAt = value.expiresAt;
+    return typeof value.session === 'string' && typeof value.csrf === 'string'
+      && typeof expiresAt === 'number' && Number.isSafeInteger(expiresAt) && expiresAt > Date.now()
+      ? { session: value.session, csrf: value.csrf, expiresAt }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeSession(path: string, value: PersistedSession) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value), { encoding: 'utf8', mode: 0o600 });
+  renameSync(temporary, path);
+}
+
+export interface ConsoleOptions {
+  sessionFile?: string;
+  skipAuth?: boolean;
+}
+
+export async function startConsole(queries: Queries, port = 0, options: ConsoleOptions = {}) {
+  const skipAuth = options.skipAuth ?? false;
   let invitation = token();
-  let expires = Date.now() + 5 * 60_000;
-  const session = token();
-  const csrf = token();
+  const invitationExpiresAt = Date.now() + 5 * 60_000;
+  const sessionFile = options.sessionFile ?? join(localStoragePaths().root, 'web', 'console-session.json');
+  const persisted = readSession(sessionFile);
+  const session = persisted?.session ?? token();
+  const csrf = persisted?.csrf ?? token();
+  let sessionExpiresAt = persisted?.expiresAt ?? 0;
+  let sessionActive = skipAuth || Boolean(persisted);
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -43,15 +79,17 @@ export async function startConsole(queries: Queries, port = 0) {
     try {
       const host = `127.0.0.1:${req.socket.localPort}`;
       const origin = `http://${host}`;
-      if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== origin)
-        || !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])) return reply(403);
+      if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== origin)) return reply(403);
       const url = new URL(req.url!, origin);
       if (url.origin !== origin) return reply(403);
       if (url.pathname === '/api/session' && req.method === 'POST') {
-        if (!invitation || Date.now() >= expires || req.headers.origin !== origin
-          || req.headers.authorization !== `Bearer ${invitation}`) return reply(401);
-        invitation = '';
-        expires = Date.now() + 60 * 60_000;
+        const validInvitation = invitation && Date.now() < invitationExpiresAt
+          && req.headers.authorization === `Bearer ${invitation}`;
+        if ((!skipAuth && !validInvitation) || req.headers.origin !== origin) return reply(401);
+        if (validInvitation) invitation = '';
+        sessionExpiresAt = Date.now() + sessionLifetime;
+        sessionActive = true;
+        writeSession(sessionFile, { session, csrf, expiresAt: sessionExpiresAt });
         return reply(200, { session, csrf, namespace: queries.namespace });
       }
       const changes = url.pathname === '/api/conversation' && req.method === 'POST';
@@ -66,7 +104,7 @@ export async function startConsole(queries: Queries, port = 0) {
         return res.end(asset);
       }
       if (!url.pathname.startsWith('/api/')) return reply(404);
-      if (invitation || Date.now() >= expires || req.headers.authorization !== `Bearer ${session}`) return reply(401);
+      if (!skipAuth && (!sessionActive || Date.now() >= sessionExpiresAt || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/conversation') {
         if (!queries.conversation) throw new InputError('请配置 AFK_INVENTORY_NAMESPACE 并重新启动控制台。');
         if (!changes) return reply(200, queries.conversation.current());
@@ -113,5 +151,6 @@ export async function startConsole(queries: Queries, port = 0) {
   });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No loopback port');
-  return { server, url: `http://127.0.0.1:${address.port}/#${invitation}` };
+  const baseUrl = `http://127.0.0.1:${address.port}/`;
+  return { server, url: skipAuth ? baseUrl : `${baseUrl}#${invitation}` };
 }

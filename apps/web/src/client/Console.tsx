@@ -115,6 +115,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
 
   const tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
   const projects = new Map(snapshot.projects.map(project => [project.id, project]));
+  const connectors = new Map((snapshot.connectors ?? []).map(connector => [connector.id, connector]));
   const children = new Map<string, Task[]>();
   for (const task of tasks.values()) {
     if (task.parentId) {
@@ -204,6 +205,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
 
   const projectLabel = (id: string) => projects.get(id)?.name ?? id;
   const issueLabel = (item: Task) => `${projectLabel(item.projectId)} #${item.issueNumber}`;
+  const connectorLabel = (id?: string) => id ? connectors.get(id)?.label ?? `连接器 ${id.slice(0, 8)}` : '来源未知';
   const activeRun = (id: string) => [...(runsByTask.get(id) ?? [])].reverse().find(run => ['starting', 'running', 'awaiting_human'].includes(run.status));
   const emptyTasks = (filtered: boolean, clear: () => void) => <Empty title={filtered ? '没有匹配的任务' : '暂无任务'}>
     {filtered && <button className="afk-button" onClick={clear}>清除筛选</button>}
@@ -236,7 +238,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
         </div>
         <button className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
           <span className="afk-task-title"><span>{item.title}</span><small>{isParent(item) ? '父任务' : item.parentId ? '子任务' : '独立任务'}</small></span>
-          <span className="afk-issue" title={item.id}>{issueLabel(item)}</span>
+          <span className="afk-issue" title={item.id}>{issueLabel(item)}<small>{connectorLabel(item.connectorId)}</small></span>
           <Status state={item.state} />
           <span className="afk-row-end">{itemsBelow.length > 0 ? `${itemsBelow.filter(child => child.state === 'done').length}/${itemsBelow.length} 已完成` : <ChevronRight size={16} />}</span>
         </button>
@@ -321,7 +323,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
       </div><SearchBox label="搜索仓库" value={repoQuery} onChange={setRepoQuery} /></div>
       {items.length > 0 ? <ul className="afk-list afk-card">{items.map(project => <li className="afk-record-row" key={project.id}>
         <button className="afk-record-link" onClick={() => navigate([...trail, { kind: 'project', id: project.id }])}>
-          <FolderGit2 size={19} /><span className="afk-row-text"><strong>{project.name}</strong><small>{project.platform} · {project.id}</small></span>
+          <FolderGit2 size={19} /><span className="afk-row-text"><strong>{project.name}</strong><small>{project.platform} · {connectorLabel(project.connectorId)} · {project.id}</small></span>
           <span className="afk-subtle">{[...tasks.values()].filter(task => task.projectId === project.id).length} 项任务</span><ChevronRight size={16} />
         </button>
       </li>)}</ul> : <Empty title={term || platform ? '没有匹配的仓库' : '暂无仓库'}>
@@ -364,6 +366,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
     content = <>
       <section className="afk-section"><h2>任务信息</h2><dl className="afk-card afk-facts">
         <div><dt>工作项</dt><dd className="afk-code">{task.id}</dd></div>
+        <div><dt>数据源</dt><dd>{connectorLabel(task.connectorId)}{task.providerRef && <span className="afk-subtle"> · {task.providerRef}</span>}</dd></div>
         <div><dt>仓库</dt><dd>{projects.has(task.projectId) ? <button className="afk-text-button" onClick={() => navigate([...trail, { kind: 'project', id: task.projectId }])}>{projectLabel(task.projectId)} <ArrowUpRight size={14} /></button> : task.projectId}</dd></div>
         <div><dt>类型</dt><dd>{isParent(task) ? '父任务' : task.parentId ? '子任务' : '独立任务'}</dd></div>
         <TaskDescription key={task.id} task={task} parent={isParent(task)} />

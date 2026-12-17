@@ -101,6 +101,65 @@ describe('loadInstalledPlugins', () => {
     }
   });
 
+  it('binds installed provider registrations to the configured connector', async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'plugin-connector-'));
+    const entryDir = join(homeDir, '.afk', 'plugins', 'tracker.github', 'dist');
+    mkdirSync(entryDir, { recursive: true });
+    writeFileSync(join(homeDir, '.afk', 'plugins.yml'), 'plugins:\n  - id: tracker.github\n    connectorId: github-work\n');
+    writeFileSync(join(entryDir, 'index.mjs'), [
+      "export default { manifest: { id: 'tracker.github', version: '1.0.0', apiVersion: 1, provides: ['tracker.provider'], trusted: true },",
+      "  activate(ctx) { ctx.registerTrackerProvider('github', { platform: 'github', projectId: 'acme/project' }); }",
+      " };",
+    ].join('\n'));
+    const runtime = new PluginRuntime();
+
+    try {
+      await expect(loadInstalledPlugins(runtime, {
+        homeDir,
+        resolveEntry: (_home, id) => join(homeDir, '.afk', 'plugins', id, 'dist', 'index.mjs'),
+      })).resolves.toEqual(['tracker.github']);
+      expect(runtime.listProviders('tracker.provider')).toEqual(['github-work']);
+      expect(runtime.getProvider('tracker.provider', 'github-work')).toMatchObject({ platform: 'github', projectId: 'acme/project' });
+      expect(runtime.getProvider('tracker.provider', 'github')).toBeUndefined();
+    } finally {
+      await runtime.dispose();
+      rmSync(homeDir, { recursive: true, force: true });
+    }
+  });
+
+  it('binds catalog connectors without losing class methods', async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'plugin-catalog-'));
+    const entryDir = join(homeDir, '.afk', 'plugins', 'tracker.linear', 'dist');
+    mkdirSync(entryDir, { recursive: true });
+    writeFileSync(join(homeDir, '.afk', 'plugins.yml'), 'plugins:\n  - id: tracker.linear\n    connectorId: linear-work\n');
+    writeFileSync(join(entryDir, 'index.mjs'), [
+      "class LinearCatalog {",
+      "  platform = 'github'; scopeKey = 'linear.example';",
+      "  async listProjects() { return [{ platform: this.platform, projectKey: 'team/project', name: 'Project' }]; }",
+      "  async listIssues() { return [{ issueNumber: 1, title: 'Issue', labels: [], state: 'opened' }]; }",
+      "}",
+      "export default { manifest: { id: 'tracker.linear', version: '1.0.0', apiVersion: 1, provides: ['tracker.catalog'], trusted: true }, activate(ctx) { ctx.registerProviderCatalog('linear', new LinearCatalog()); } };",
+    ].join('\n'));
+    const runtime = new PluginRuntime();
+
+    try {
+      await expect(loadInstalledPlugins(runtime, {
+        homeDir,
+        resolveEntry: (_home, id) => join(homeDir, '.afk', 'plugins', id, 'dist', 'index.mjs'),
+      })).resolves.toEqual(['tracker.linear']);
+      const catalog = runtime.getProviderCatalog('linear-work');
+      expect(catalog).toBeDefined();
+      expect(catalog).toMatchObject({ connectorId: 'linear-work', providerPluginId: 'tracker.linear' });
+      await expect(catalog!.listProjects()).resolves.toEqual([{ platform: 'github', projectKey: 'team/project', name: 'Project' }]);
+      await expect(catalog!.listIssues({ platform: 'github', projectKey: 'team/project', name: 'Project' })).resolves.toEqual([
+        { issueNumber: 1, title: 'Issue', labels: [], state: 'opened' },
+      ]);
+    } finally {
+      await runtime.dispose();
+      rmSync(homeDir, { recursive: true, force: true });
+    }
+  });
+
   it('records diagnostics for missing and duplicate entries', async () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'plugin-diagnostics-'));
     mkdirSync(join(homeDir, '.afk'), { recursive: true });

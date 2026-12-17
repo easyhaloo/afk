@@ -3,6 +3,10 @@ export type InventoryState = 'ready' | 'rework' | 'in_progress' | 'verification'
 
 export interface InventoryProject {
   platform: InventoryPlatform;
+  /** Stable plugin implementation identity for this source. */
+  providerPluginId?: string;
+  /** Stable configured connector identity for this source. */
+  connectorId?: string;
   projectKey: string;
   providerHost?: string;
   providerProjectId?: string;
@@ -13,6 +17,8 @@ export interface InventoryProject {
 
 export interface InventorySource {
   id: string;
+  providerPluginId?: string;
+  connectorId?: string;
   type: 'github_issue' | 'gitlab_issue' | 'external' | 'local';
   title: string;
   reference: string;
@@ -91,6 +97,8 @@ export interface InventoryItem {
 
 export interface InventoryDiagnostic {
   platform: InventoryPlatform;
+  providerPluginId?: string;
+  connectorId?: string;
   projectKey?: string;
   code: string;
   message: string;
@@ -130,6 +138,8 @@ export interface InventoryPage<Item> {
 
 export interface InventoryScope {
   platform: InventoryPlatform;
+  providerPluginId?: string;
+  connectorId?: string;
   host: string;
   kind: 'catalog' | 'issues';
   projectKey?: string;

@@ -251,3 +251,5 @@ button.afk-node-main:hover { background: var(--hover); }
 @media (pointer: coarse) {
   .afk-icon.afk-row-action, .afk-icon.afk-node-action, .afk-topline .afk-icon { width: 44px; min-height: 44px; }
 }
+.afk-issue { display: inline-grid; gap: 2px; }
+.afk-issue small { color: var(--muted); font-size: 11px; }

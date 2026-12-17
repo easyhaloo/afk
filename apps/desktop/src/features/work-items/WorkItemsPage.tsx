@@ -467,6 +467,8 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
     const repositories = selectedRepositories.map((repository, index) => {
       const key = repositoryDraftKey(repository);
       return {
+        ...(repository.providerPluginId === undefined ? {} : { providerPluginId: repository.providerPluginId }),
+        ...(repository.connectorId === undefined ? {} : { connectorId: repository.connectorId }),
         platform: repository.platform,
         projectKey: repository.projectKey,
         ...(repository.providerHost === undefined ? {} : { providerHost: repository.providerHost }),

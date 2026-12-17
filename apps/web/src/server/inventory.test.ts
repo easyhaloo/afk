@@ -113,15 +113,15 @@ describe('local inventory adapter', () => {
     expect(snapshot.updatedAt).toBe(new Date(lastSuccessAt!).toISOString());
     expect(snapshot.projects).toHaveLength(203);
     expect(snapshot.tasks).toHaveLength(203);
-    expect(snapshot.projects).toContainEqual({ id: 'github:group/repo', name: projects.github.name, platform: 'github' });
-    expect(snapshot.tasks).toContainEqual({ id: parent.id, title: parent.title, projectId: 'github:group/repo', issueNumber: 1, state: '', dependsOn: [], kind: 'prd' });
-    expect(snapshot.tasks).toContainEqual({ id: child.id, title: child.title, projectId: 'gitlab:group/repo', issueNumber: 7, state: 'ready', dependsOn: [parent.id], parentId: parent.id });
-    expect(snapshot.runs).toEqual([{ id: 'receipt', taskId: child.id, startedAt, completedAt, status: 'completed', branch: 'afk/7' }]);
+    expect(snapshot.projects).toContainEqual({ id: `${namespace}:github:group/repo`, name: projects.github.name, platform: 'github', connectorId: namespace, providerPluginId: 'tracker.github', providerHost: undefined });
+    expect(snapshot.tasks).toContainEqual({ id: `${namespace}:${parent.id}`, title: parent.title, projectId: `${namespace}:github:group/repo`, issueNumber: 1, state: '', dependsOn: [], connectorId: namespace, providerPluginId: 'tracker.github', providerRef: parent.providerRef, kind: 'prd' });
+    expect(snapshot.tasks).toContainEqual({ id: `${namespace}:${child.id}`, title: child.title, projectId: `${namespace}:gitlab:group/repo`, issueNumber: 7, state: 'ready', dependsOn: [`${namespace}:${parent.id}`], connectorId: namespace, providerPluginId: 'tracker.gitlab', providerRef: child.providerRef, parentId: `${namespace}:${parent.id}` });
+    expect(snapshot.runs).toEqual([{ id: 'receipt', taskId: `${namespace}:${child.id}`, startedAt, completedAt, status: 'completed', branch: 'afk/7' }]);
     expect(JSON.stringify(snapshot)).not.toContain('private-');
-    expect(await taskDetails(child.id)).toEqual({ description: 'private-task password=[redacted]', executionMode: 'afk', eligible: true });
-    expect(await taskDetails(parent.id)).toMatchObject({ eligible: false });
-    expect(await resolveRun(child.id, receipt.id)).toMatchObject({ item: { id: child.id }, run: receipt });
-    expect(await resolveRun(parent.id, receipt.id)).toBeUndefined();
+    expect(await taskDetails(`${namespace}:${child.id}`)).toEqual({ description: 'private-task password=[redacted]', executionMode: 'afk', eligible: true, connectorId: namespace, providerPluginId: 'tracker.gitlab', provider: 'gitlab', providerRef: child.providerRef });
+    expect(await taskDetails(`${namespace}:${parent.id}`)).toMatchObject({ eligible: false, connectorId: namespace, providerPluginId: 'tracker.github' });
+    expect(await resolveRun(`${namespace}:${child.id}`, receipt.id)).toMatchObject({ item: { id: child.id }, run: receipt });
+    expect(await resolveRun(`${namespace}:${parent.id}`, receipt.id)).toBeUndefined();
     expect(await readFile(path)).toEqual(before);
   });
 
@@ -144,15 +144,34 @@ describe('local inventory adapter', () => {
 
     const { runs } = await readInventory();
     expect(runs).toHaveLength(4);
-    expect(runs).toContainEqual({ id: 'canonical', taskId: owner.id, startedAt, status: 'running' });
-    expect(runs).toContainEqual({ id: 'legacy', taskId: owner.id, startedAt, status: 'completed', completedAt, branch: 'actual-run-branch' });
-    expect(runs).toContainEqual({ id: 'desktop', taskId: owner.id, startedAt, status: 'running' });
-    expect((await resolveRun(owner.id, 'legacy'))?.run).toEqual({ id: 'legacy', status: 'completed', startedAt, completedAt, workingBranch: 'actual-run-branch' });
-    expect(runs).toContainEqual({ id: 'blocked', taskId: owner.id, startedAt, status: 'blocked', completedAt });
-    expect((await resolveRun(owner.id, 'blocked'))?.run).toEqual({ id: 'blocked', status: 'failed', startedAt, completedAt });
-    expect(await resolveRun(owner.id, 'desktop')).toMatchObject({ item: { id: owner.id }, run: { id: 'desktop', workspacePath: executionWorkspacePath(owner.id) } });
-    for (const id of ['canonical', 'legacy', 'desktop']) expect(await resolveRun(sameNumber.id, id)).toBeUndefined();
-    for (const id of ['foreign', 'mismatched', 'unscoped', 'foreign-workspace', 'conflict', 'wrong-number']) expect(await resolveRun(owner.id, id)).toBeUndefined();
+    expect(runs).toContainEqual({ id: 'canonical', taskId: `${namespace}:${owner.id}`, startedAt, status: 'running' });
+    expect(runs).toContainEqual({ id: 'legacy', taskId: `${namespace}:${owner.id}`, startedAt, status: 'completed', completedAt, branch: 'actual-run-branch' });
+    expect(runs).toContainEqual({ id: 'desktop', taskId: `${namespace}:${owner.id}`, startedAt, status: 'running' });
+    expect((await resolveRun(`${namespace}:${owner.id}`, 'legacy'))?.run).toEqual({ id: 'legacy', status: 'completed', startedAt, completedAt, workingBranch: 'actual-run-branch' });
+    expect(runs).toContainEqual({ id: 'blocked', taskId: `${namespace}:${owner.id}`, startedAt, status: 'blocked', completedAt });
+    expect((await resolveRun(`${namespace}:${owner.id}`, 'blocked'))?.run).toEqual({ id: 'blocked', status: 'failed', startedAt, completedAt });
+    expect(await resolveRun(`${namespace}:${owner.id}`, 'desktop')).toMatchObject({ item: { id: owner.id }, run: { id: 'desktop', workspacePath: executionWorkspacePath(owner.id) } });
+    for (const id of ['canonical', 'legacy', 'desktop']) expect(await resolveRun(`${namespace}:${sameNumber.id}`, id)).toBeUndefined();
+    for (const id of ['foreign', 'mismatched', 'unscoped', 'foreign-workspace', 'conflict', 'wrong-number']) expect(await resolveRun(`${namespace}:${owner.id}`, id)).toBeUndefined();
+  });
+
+  it('keeps runtime records isolated when connectors expose the same canonical item id', async () => {
+    const workProject = { ...projects.github, providerPluginId: 'tracker.github', connectorId: 'github-work' };
+    const personalProject = { ...projects.github, providerPluginId: 'tracker.github', connectorId: 'github-personal' };
+    const workItem = task(workProject, 7);
+    const personalItem = task(personalProject, 7);
+    await publish(namespace, [workProject], [workItem]);
+    await publish(otherNamespace, [personalProject], [personalItem]);
+    await runtime({ runId: 'work-run', backlogId: workItem.id, providerRef: workItem.providerRef, providerPluginId: 'tracker.github', connectorId: 'github-work' });
+    await runtime({ runId: 'personal-run', backlogId: personalItem.id, providerRef: personalItem.providerRef, providerPluginId: 'tracker.github', connectorId: 'github-personal' });
+
+    const snapshot = await readInventory();
+    expect(snapshot.runs).toEqual(expect.arrayContaining([
+      { id: 'work-run', taskId: `${namespace}:${workItem.id}`, startedAt, status: 'completed' },
+      { id: 'personal-run', taskId: `${otherNamespace}:${personalItem.id}`, startedAt, status: 'completed' },
+    ]));
+    expect(await resolveRun(`${namespace}:${workItem.id}`, 'personal-run')).toBeUndefined();
+    expect(await resolveRun(`${otherNamespace}:${personalItem.id}`, 'work-run')).toBeUndefined();
   });
 
   it('returns a warning without creating a mirror or reading another account', async () => {
@@ -163,10 +182,16 @@ describe('local inventory adapter', () => {
     await publish(namespace, [projects.github], [selected]);
     await publish(otherNamespace, [projects.gitlab], [excluded]);
     await runtime({ runId: 'other-account', backlogId: excluded.id });
-    expect(await readInventory()).toMatchObject({ tasks: [], warning: expect.stringContaining('AFK_INVENTORY_NAMESPACE') });
+    expect(await readInventory()).toMatchObject({
+      connectors: expect.arrayContaining([expect.objectContaining({ id: namespace }), expect.objectContaining({ id: otherNamespace })]),
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ id: `${namespace}:${selected.id}`, connectorId: namespace }),
+        expect.objectContaining({ id: `${otherNamespace}:${excluded.id}`, connectorId: otherNamespace }),
+      ]),
+    });
+    expect(await resolveRun(`${otherNamespace}:${excluded.id}`, 'other-account')).toMatchObject({ item: { id: excluded.id } });
     vi.stubEnv('AFK_INVENTORY_NAMESPACE', namespace);
-    expect(await readInventory()).toMatchObject({ tasks: [{ id: selected.id }], runs: [] });
-    expect(await resolveRun(excluded.id, 'other-account')).toBeUndefined();
+    expect(await readInventory()).toMatchObject({ connectors: [expect.objectContaining({ id: namespace })], tasks: [{ id: `${namespace}:${selected.id}` }], runs: [] });
     vi.stubEnv('AFK_INVENTORY_NAMESPACE', '../local-config');
     expect(await readInventory()).toMatchObject({ tasks: [], warning: expect.stringContaining('64') });
     expect((await readdir(localStoragePaths().inventory)).filter(name => name.endsWith('.sqlite'))).toHaveLength(2);

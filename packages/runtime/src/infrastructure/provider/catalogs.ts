@@ -29,6 +29,7 @@ export interface GitHubCatalogPageClient {
 
 export class GitHubProviderCatalog implements ProviderCatalog {
   readonly platform = 'github' as const;
+  readonly providerPluginId = 'tracker.github' as const;
   readonly scopeKey = 'github.com';
 
   constructor(
@@ -92,6 +93,7 @@ export interface GitLabCatalogPageClient {
 
 export class GitLabProviderCatalog implements ProviderCatalog {
   readonly platform = 'gitlab' as const;
+  readonly providerPluginId = 'tracker.gitlab' as const;
   readonly scopeKey: string;
 
   constructor(
@@ -193,6 +195,7 @@ export interface GeelibCatalogClient {
  */
 export class GeelibProviderCatalog implements ProviderCatalog {
   readonly platform = 'geelib' as const;
+  readonly providerPluginId = 'tracker.geelib' as const;
   readonly scopeKey: string;
 
   constructor(

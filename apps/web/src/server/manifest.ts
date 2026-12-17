@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { canonicalProjectKey, parseCanonicalProject, parseWorkItemId } from '@afk/runtime/domain/work-item/identity';
 import { createGlobalWorkItemCatalogs, resolveProviderAccountIdentities } from '@afk/runtime/infrastructure/provider/tracker-provider-factory';
+import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
+import { listPluginInventory } from '@afk/runtime/plugin-sdk';
 import { localStoragePaths, providerHost, requireNodeSqlite, verifiedInventoryNamespace } from '@afk/runtime/storage';
 import type { PlanItem, Receipt } from '../planning.js';
 import { redact } from './redact.js';
@@ -76,7 +78,16 @@ async function ownsInventory(namespace: string): Promise<boolean> {
   }
 }
 
-function cliEnvironment(): NodeJS.ProcessEnv {
+function cliEnvironment(inheritConfiguredCredentials = false): NodeJS.ProcessEnv {
+  if (inheritConfiguredCredentials) {
+    const env = { ...process.env };
+    // Never allow the child process to load arbitrary Node code or alter module
+    // resolution. Provider credentials may still be referenced by plugins via
+    // environment references and are intentionally kept out of argv/files.
+    delete env.NODE_OPTIONS;
+    delete env.NODE_PATH;
+    return env;
+  }
   const env: NodeJS.ProcessEnv = {};
   for (const name of ['HOME', 'USERPROFILE', 'PATH', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'SystemRoot', 'AFK_INVENTORY_NAMESPACE']) {
     if (process.env[name] !== undefined) env[name] = process.env[name];
@@ -84,14 +95,44 @@ function cliEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
-async function verifiedWriteEnvironment(scope: Scope): Promise<NodeJS.ProcessEnv | undefined> {
-  const namespace = process.env.AFK_INVENTORY_NAMESPACE;
+async function verifiedWriteEnvironment(
+  scope: Scope,
+  requestedNamespace?: string,
+  requestedConnectorId?: string,
+  pluginCatalogs: readonly ProviderCatalog[] = [],
+): Promise<NodeJS.ProcessEnv | undefined> {
+  const namespace = requestedNamespace ?? process.env.AFK_INVENTORY_NAMESPACE;
   if (!namespace || !namespacePattern.test(namespace) || !await ownsInventory(namespace)) return undefined;
 
+  if (requestedConnectorId) {
+    const configured = await listPluginInventory().catch(() => []);
+    const providerId = `tracker.${scope.platform}`;
+    // An explicit connector is the safe multi-account path. The CLI receives
+    // only this stable id and resolves its configured credential itself.
+    const connector = configured.find(row => row.enabled && row.configuration !== 'invalid'
+      && row.connectorId === requestedConnectorId && row.providerPluginId === providerId
+      && (!row.providerHost || row.providerHost === scope.host));
+    if (!connector) return undefined;
+    const catalogs = createGlobalWorkItemCatalogs(scope.platform, undefined, pluginCatalogs)
+      .filter(catalog => catalog.providerPluginId === providerId
+        && catalog.connectorId === requestedConnectorId);
+    if (catalogs.length !== 1 || !catalogs[0].getAccountIdentity) return undefined;
+    const resolution = await resolveProviderAccountIdentities(catalogs);
+    const identity = resolution.identities[0];
+    if (resolution.failures.length || !identity
+      || identity.platform !== scope.platform
+      || providerHost(identity.host) !== scope.host
+      || verifiedInventoryNamespace([identity]) !== namespace) return undefined;
+    const env = cliEnvironment(true);
+    env.AFK_INVENTORY_NAMESPACE = namespace;
+    return env.AFK_INVENTORY_NAMESPACE === namespace ? env : undefined;
+  }
+
+  // Keep the legacy environment-based path for older callers. It remains
+  // account-verified and never applies when a connector was explicitly chosen.
   const env = cliEnvironment();
+  env.AFK_INVENTORY_NAMESPACE = namespace;
   if (env.AFK_INVENTORY_NAMESPACE !== namespace) return undefined;
-  // Pin the credential used by the identity check into the write process. A
-  // fresh gh/glab lookup in that process could select another account.
   if (scope.platform === 'github') {
     const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
     if (!token?.trim()) return undefined;
@@ -104,9 +145,7 @@ async function verifiedWriteEnvironment(scope: Scope): Promise<NodeJS.ProcessEnv
     env.GITLAB_URL = `https://${scope.host}`;
   }
 
-  // The mirror namespace covers the entire account set, including providers
-  // outside this plan. Do not substitute a subset or a different mirror.
-  const catalogs = createGlobalWorkItemCatalogs();
+  const catalogs = createGlobalWorkItemCatalogs('all', undefined, pluginCatalogs);
   let timer: number | NodeJS.Timeout | undefined;
   try {
     const resolution = await Promise.race([
@@ -185,7 +224,14 @@ function launchRefused(error: unknown): boolean {
 }
 
 /** Only the API's explicit confirmation path may call this with dryRun: false. */
-export async function syncManifest(items: PlanItem[], key: string, dryRun: boolean): Promise<Receipt> {
+export async function syncManifest(
+  items: PlanItem[],
+  key: string,
+  dryRun: boolean,
+  namespace?: string,
+  connectorId?: string,
+  pluginCatalogs: readonly ProviderCatalog[] = [],
+): Promise<Receipt> {
   let prepared: ReturnType<typeof prepare>;
   try {
     if (typeof dryRun !== 'boolean' || typeof key !== 'string' || !keyPattern.test(key)) throw new Error('Invalid operation');
@@ -196,7 +242,7 @@ export async function syncManifest(items: PlanItem[], key: string, dryRun: boole
   const { manifest, scope } = prepared;
   let env: NodeJS.ProcessEnv | undefined;
   try {
-    env = dryRun ? cliEnvironment() : await verifiedWriteEnvironment(scope);
+    env = dryRun ? cliEnvironment() : await verifiedWriteEnvironment(scope, namespace, connectorId, pluginCatalogs);
   } catch {
     // Provider/config errors can include credentials. Use a fixed diagnostic.
   }
@@ -210,7 +256,7 @@ export async function syncManifest(items: PlanItem[], key: string, dryRun: boole
     await writeFile(path, JSON.stringify(manifest), { mode: 0o600, flag: 'wx' });
     try {
       const { stdout } = await invoke(process.execPath, [cli, 'backlog', 'sync', 'manifest', path,
-        '--idempotency-key', key, '--json', ...(dryRun ? ['--dry-run'] : [])], {
+        '--idempotency-key', key, '--json', ...(connectorId ? ['--connector', connectorId] : []), ...(dryRun ? ['--dry-run'] : [])], {
         cwd: directory, env, encoding: 'utf8', timeout: dryRun ? 15_000 : 120_000,
         killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
       });

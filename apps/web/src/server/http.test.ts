@@ -1,4 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Conversation } from '../planning.js';
 import { InputError, startConsole } from './http.js';
@@ -11,20 +14,41 @@ const content = vi.fn(async () => ({ lines: ['ok'], cursor: 2 }));
 let app: Awaited<ReturnType<typeof startConsole>>;
 let origin: string;
 let invite: string;
+let sessionDirectory: string;
 beforeEach(async () => {
-  app = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content, conversation: { current, change } });
+  sessionDirectory = mkdtempSync(join(tmpdir(), 'afk-web-session-'));
+  app = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content, conversation: { current, change } }, 0, { sessionFile: join(sessionDirectory, 'session.json') });
   const url = new URL(app.url);
   origin = url.origin;
   invite = `Bearer ${url.hash.slice(1)}`;
 });
 afterEach(() => {
   app.server.close();
+  rmSync(sessionDirectory, { recursive: true, force: true });
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 function exchange() {
   return fetch(`${origin}/api/session`, { method: 'POST', headers: { origin, authorization: invite } });
 }
+
+it('can skip the one-time invitation for local development', async () => {
+  const skipped = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content }, 0, {
+    sessionFile: join(sessionDirectory, 'skip-session.json'), skipAuth: true,
+  });
+  try {
+    const base = new URL(skipped.url);
+    expect(base.hash).toBe('');
+    const login = await fetch(`${base.origin}/api/session`, { method: 'POST', headers: { origin: base.origin } });
+    expect(login.status).toBe(200);
+    const { session } = await login.json() as { session: string };
+    expect((await fetch(`${base.origin}/api/snapshot`, {
+      headers: { authorization: `Bearer ${session}` },
+    })).status).toBe(200);
+  } finally {
+    skipped.server.close();
+  }
+});
 
 it('requires a matching host, origin, unused invitation and an unexpired session', async () => {
   const endpoint = `${origin}/api/snapshot`;
@@ -38,11 +62,26 @@ it('requires a matching host, origin, unused invitation and an unexpired session
   const authorization = `Bearer ${session}`;
   expect((await fetch(endpoint, { headers: { authorization, origin: 'https://example.org' } })).status).toBe(403);
   expect(snapshot).not.toHaveBeenCalled();
-  const response = await fetch(endpoint, { headers: { authorization } });
+  const response = await fetch(endpoint, { headers: { authorization, 'sec-fetch-site': 'cross-site' } });
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3600_001);
   expect((await fetch(endpoint, { headers: { authorization } })).status).toBe(401);
+});
+
+it('keeps an exchanged session valid when the console process restarts', async () => {
+  const first = await (await exchange()).json();
+  const restarted = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content }, 0, {
+    sessionFile: join(sessionDirectory, 'session.json'),
+  });
+  try {
+    const response = await fetch(`${new URL(restarted.url).origin}/api/snapshot`, {
+      headers: { authorization: `Bearer ${first.session}` },
+    });
+    expect(response.status).toBe(200);
+  } finally {
+    restarted.server.close();
+  }
 });
 
 it('rejects expired invitations', async () => {

@@ -102,3 +102,6 @@
   .afk-settings-nav h3 { display: none; }
   .afk-settings .afk-settings-nav button { width: auto; }
 }
+.afk-settings-connector-list { display: grid; gap: 10px; }
+.afk-connector-status { color: var(--good); font-size: 12px; font-weight: 650; }
+.afk-connector-status[data-status='partial'] { color: var(--warn); }

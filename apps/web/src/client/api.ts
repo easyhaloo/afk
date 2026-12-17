@@ -4,15 +4,15 @@ const expired = '请重启 pnpm web 并打开新的授权链接。链接只能�
 
 export async function authorize() {
   const invitation = location.hash.slice(1);
-  if (invitation) {
-    history.replaceState(null, '', '/');
-    const response = await fetch('/api/session', { method: 'POST', headers: { Authorization: `Bearer ${invitation}` } });
-    if (!response.ok) throw new Error(expired);
-    const { session, csrf, namespace } = await response.json();
-    sessionStorage.setItem('afk-namespace', namespace ?? '');
-    sessionStorage.setItem(key, session);
-    sessionStorage.setItem('afk-csrf', csrf);
-  }
+  if (!invitation && sessionStorage.getItem(key)) return;
+  if (invitation) history.replaceState(null, '', '/');
+  const headers = invitation ? { Authorization: `Bearer ${invitation}` } : undefined;
+  const response = await fetch('/api/session', { method: 'POST', ...(headers ? { headers } : {}) });
+  if (!response.ok) throw new Error(expired);
+  const { session, csrf, namespace } = await response.json();
+  sessionStorage.setItem('afk-namespace', namespace ?? '');
+  sessionStorage.setItem(key, session);
+  sessionStorage.setItem('afk-csrf', csrf);
 }
 
 // Local preferences belong to the inventory selected when this tab was authorized.

@@ -18,6 +18,7 @@ export interface Conversation {
   projects: string[];
   references: string[];
   agent: 'claude' | 'codex';
+  connectorId?: string;
   receipt?: Receipt;
   digest?: string;
 }

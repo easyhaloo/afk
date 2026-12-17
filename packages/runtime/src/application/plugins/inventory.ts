@@ -1,14 +1,20 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { validateManifest, validatePluginId, type PluginManifest, type ExternalToolDependency } from '../../plugin-sdk/profile.js';
+import { validateManifest, validatePluginId, type PluginManifest, type ExternalToolDependency, type PluginConfigValue } from '../../plugin-sdk/profile.js';
 import { readPluginConfiguration, validatePluginConfig, type PluginConfiguration } from './configuration.js';
 import { readInstalledPlugin } from './manager.js';
 import { builtinPluginManifests, builtinExternalTools, configuredExternalTools, type UnsupportedToolBinding } from './builtin-manifests.js';
-import { inspectConfiguredPlugins } from './configured.js';
+import { configuredPluginDefinitionId, inspectConfiguredPlugins } from './configured.js';
 import { diagnoseExternalTools, listExternalTools, type ExternalToolDiagnostic, type ExternalToolDiagnosticOptions } from './external-tools.js';
 
 export interface PluginInventoryEntry {
   readonly id: string;
+  /** Stable identity of a configured provider instance. */
+  readonly connectorId?: string;
+  /** Builtin or installed provider definition backing the instance. */
+  readonly providerPluginId?: string;
+  readonly providerHost?: string;
+  readonly providerRef?: string;
   readonly builtin: boolean;
   readonly enabled: boolean;
   readonly configuration: 'default' | 'valid' | 'invalid' | 'unavailable';
@@ -17,6 +23,21 @@ export interface PluginInventoryEntry {
   readonly credentialDependencies: readonly string[];
   readonly externalTools: readonly (ExternalToolDependency | UnsupportedToolBinding)[];
   readonly diagnostics: readonly { readonly pluginId: string; readonly severity: 'error'; readonly code: string; readonly message: string }[];
+}
+
+function providerIdentity(config: { readonly [key: string]: PluginConfigValue } | undefined): { providerHost?: string; providerRef?: string } {
+  if (!config) return {};
+  const hostValue = typeof config.url === 'string' ? config.url : typeof config.baseUrl === 'string' ? config.baseUrl : undefined;
+  let providerHost: string | undefined;
+  if (hostValue) {
+    try { providerHost = new URL(hostValue).host; } catch { /* validation reports malformed URLs elsewhere */ }
+  } else if (typeof config.repo === 'string') providerHost = 'github.com';
+  const providerRef = typeof config.repo === 'string' ? config.repo
+    : config.projectId !== undefined && (typeof config.projectId === 'string' || typeof config.projectId === 'number') ? String(config.projectId)
+    : typeof config.teamId === 'string' ? config.teamId
+    : typeof config.projectKey === 'string' ? config.projectKey
+    : undefined;
+  return { ...(providerHost ? { providerHost } : {}), ...(providerRef ? { providerRef } : {}) };
 }
 
 export async function listPluginInventory(options: { readonly homeDir?: string; readonly configuration?: PluginConfiguration } = {}): Promise<readonly PluginInventoryEntry[]> {
@@ -32,6 +53,10 @@ export async function listPluginInventory(options: { readonly homeDir?: string; 
     if (seen.has(entry.id)) throw new Error('Duplicate plugin configuration');
     seen.add(entry.id);
     let manifest: PluginManifest | undefined;
+    let providerPluginId: string | undefined;
+    let connectorId: string | undefined;
+    let providerHost: string | undefined;
+    let providerRef: string | undefined;
     let credentialDependencies: readonly string[] = [];
     let tools: PluginInventoryEntry['externalTools'] = [];
     let state: PluginInventoryEntry['configuration'] = 'valid';
@@ -43,9 +68,12 @@ export async function listPluginInventory(options: { readonly homeDir?: string; 
           const [metadata] = inspectConfiguredPlugins({ configurations: [entry] });
           manifest = metadata.manifest;
           credentialDependencies = metadata.credentialDependencies;
+          providerPluginId = metadata.providerPluginId;
+          connectorId = metadata.connectorId;
+          ({ providerHost, providerRef } = providerIdentity(entry.config));
         }
         if (!manifest) throw new Error('Unknown builtin');
-        const projection = configuredExternalTools(entry.id, entry.config);
+        const projection = configuredExternalTools(configuredPluginDefinitionId(entry.id), entry.config);
         manifest = { ...manifest, externalTools: projection.declarations };
         tools = [...projection.declarations, ...projection.unsupported];
       } else {
@@ -56,12 +84,17 @@ export async function listPluginInventory(options: { readonly homeDir?: string; 
         manifest = record.manifest;
         validatePluginConfig(manifest.configSchema, entry.config ?? {});
         tools = manifest.externalTools ?? [];
+        if (manifest.provides.some(capability => ['tracker.issue', 'tracker.provider', 'backlog.provider'].includes(capability))) {
+          providerPluginId = manifest.id;
+          connectorId = entry.connectorId ?? entry.id;
+          ({ providerHost, providerRef } = providerIdentity(entry.config));
+        }
       }
     } catch {
       if (state !== 'unavailable') state = 'invalid';
       manifest = undefined; tools = []; credentialDependencies = [];
     }
-    rows.set(entry.id, { id: entry.id, builtin: entry.builtin === true, enabled: entry.enabled !== false, configuration: state,
+    rows.set(entry.id, { id: entry.id, ...(connectorId ? { connectorId } : {}), ...(providerPluginId ? { providerPluginId } : {}), ...(providerHost ? { providerHost } : {}), ...(providerRef ? { providerRef } : {}), builtin: entry.builtin === true, enabled: entry.enabled !== false, configuration: state,
       manifest, capabilities: manifest?.provides ?? [], credentialDependencies, externalTools: tools,
       diagnostics: state === 'valid' ? [] : [{ pluginId: entry.id, severity: 'error', code, message: 'Plugin metadata or configuration shape is invalid or unavailable' }] });
   }

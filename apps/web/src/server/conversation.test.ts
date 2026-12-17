@@ -36,7 +36,7 @@ it('requires explicit approval of the current preview and preserves one receipt 
   await expect(store.change({ action: 'confirm', digest: 'fake', revision: 1 }, signal)).rejects.toThrow('预检');
   const preview = await store.change({ action: 'preview', revision: 1 }, signal);
   const confirm = { action: 'confirm', revision: preview.revision, digest: preview.digest! } as const;
-  expect(syncManifest).toHaveBeenCalledWith(items, preview.digest, true);
+  expect(syncManifest).toHaveBeenCalledWith(items, preview.digest, true, undefined);
   const concurrent = await Promise.allSettled([store.change(confirm, signal), store.change(confirm, signal)]);
   expect(concurrent.every(r => r.status === 'fulfilled')).toBe(true);
   store.close();

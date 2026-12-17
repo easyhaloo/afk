@@ -16,7 +16,7 @@ import './settings.css';
 const NAV = [
   { group: '个人设置', items: [{ id: 'profile', label: '个人资料', icon: UserRound }, { id: 'appearance', label: '界面偏好', icon: Monitor }, { id: 'notifications', label: '通知设置', icon: Bell }] },
   { group: '智能体', items: [{ id: 'agents', label: 'Agent 配置', icon: Bot }] },
-  { group: '系统设置', items: [{ id: 'execution', label: '执行与规划', icon: Settings2 }, { id: 'repos', label: '仓库连接', icon: GitBranch }, { id: 'service', label: 'Web 服务', icon: Server }, { id: 'plugins', label: '插件管理', icon: Plug }] },
+  { group: '系统设置', items: [{ id: 'execution', label: '执行与规划', icon: Settings2 }, { id: 'connectors', label: '连接器', icon: GitBranch }, { id: 'service', label: 'Web 服务', icon: Server }, { id: 'plugins', label: '插件管理', icon: Plug }] },
 ] as const;
 type NavItem = (typeof NAV)[number]['items'][number];
 type Page = NavItem['id'];
@@ -131,7 +131,7 @@ function PluginManager({ draft, update, editor, setEditor }: {
     <input type="search" aria-label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={event => setSearch(event.target.value)} />
     <div className="afk-settings-catalog" aria-label="内置插件">
       {matches.map(item => <button type="button" key={item.id} aria-pressed={plugin.id === item.id} disabled={!!editor} onClick={() => setSelected(item.id)}>
-        <span>{item.title}</span><small>{pluginConfig(draft, item).enabled ? '已启用' : '已停用'}</small>
+        <span>{item.title}</span><small>{item.kind === 'provider' ? 'Provider 插件' : pluginConfig(draft, item).enabled ? '已启用' : '已停用'}</small>
       </button>)}
       {!matches.length && <p>没有匹配的插件。</p>}
     </div>
@@ -141,7 +141,7 @@ function PluginManager({ draft, update, editor, setEditor }: {
         <label className="afk-settings-check"><input type="checkbox" checked={record.enabled} disabled={!compatible || !!editor}
           onChange={event => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled: event.target.checked } } })} />启用插件</label>
       </div>
-      <p>使用位置 · {plugin.slots.map(slot => SLOT_LABELS[slot]).join('、')}</p>
+      <p>{plugin.kind === 'provider' ? '连接器类型 · 可创建多个数据源连接' : `使用位置 · ${plugin.slots.map(slot => SLOT_LABELS[slot]).join('、')}`}</p>
       <p>{compatible ? record.enabled ? (availableInstances(record, plugin).length ? '本地配置已填写 · 运行状态未检测' : '已启用 · 待配置') : '已停用 · 已有绑定保留' : '该配置版本不兼容，原值已保留。'}</p>
       {refs.length > 0 && <details><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
         {SLOT_LABELS[binding.slot]} · {binding.slot === 'personal' ? '当前个人配置' : binding.scope}
@@ -272,10 +272,15 @@ export function Settings({ snapshot, theme, onTheme, close }: {
           onChange={event => update({ ...draft, reviewBeforeRun: event.target.checked })} />执行前需要人工确认</label>
         <p>此偏好保存在浏览器，执行服务尚未读取该设置。新对话的默认值在<button type="button" className="afk-settings-link" onClick={() => setPage('agents')}>Agent 配置</button>中设置。</p>
       </>;
-      case 'repos': return <>
-        <p>来自控制台快照的只读仓库列表。</p>
+      case 'connectors': return <>
+        <p>连接器是数据源边界。一个 Provider 插件可以同时创建多个账号或实例，任务与仓库会保留来源。</p>
         {snapshot.warning && <p role="status">{snapshot.warning}</p>}
-        {snapshot.projects.length ? <ul className="afk-settings-repos">{snapshot.projects.map(project => <li key={project.id}><strong>{project.name}</strong><small>{project.platform} · {project.id}</small></li>)}</ul> : <p>当前快照没有仓库。</p>}
+        {snapshot.connectors?.length ? <div className="afk-settings-connector-list">{snapshot.connectors.map(connector => <article className="afk-settings-card" key={connector.id}>
+          <div className="afk-settings-card-heading"><div><h4>{connector.label}</h4><small>{connector.providerPluginId ?? connector.provider} · {connector.host ?? '本地镜像'} · {connector.id.slice(0, 12)}</small></div><span className="afk-connector-status" data-status={connector.status}>{connector.status === 'ready' ? '已连接' : '部分同步'}</span></div>
+          <p>{connector.projectCount} 个仓库 · {connector.taskCount} 个任务 · 最近同步 {connector.lastSyncAt ? connector.lastSyncAt : '暂无'}</p>
+          {connector.sources.map(source => <small key={`${source.provider}:${source.host ?? ''}`}>{source.providerPluginId ?? source.provider} · {source.host ?? '本地'} · {source.projectCount} 仓库 · {source.taskCount} 任务</small>)}
+        </article>)}</div> : <p>当前没有可用连接器。</p>}
+        <p>需要新增或编辑数据源时，在“插件管理”中选择 Provider 插件。凭据只保存为引用。</p>
       </>;
       case 'service': return <>
         <div className="afk-settings-card"><h4>服务状态</h4><p>启动方式、监听地址及认证状态未检测。</p></div>

@@ -23,8 +23,9 @@ export function validateCheckoutPath(value: unknown): string {
   return value;
 }
 
-export function repositorySelectionKey(value: Pick<WorkItemRunRepositorySelection, "platform" | "projectKey">): string {
-  return `${value.platform}:${value.projectKey}`;
+export function repositorySelectionKey(value: Pick<WorkItemRunRepositorySelection, "platform" | "projectKey" | "providerPluginId" | "connectorId">): string {
+  const identity = [value.providerPluginId, value.connectorId].filter(Boolean).join("/");
+  return identity ? `${value.platform}:${identity}:${value.projectKey}` : `${value.platform}:${value.projectKey}`;
 }
 
 export function defaultBaseBranch(repository: Pick<ProviderProjectRef, "defaultBranch">): string {

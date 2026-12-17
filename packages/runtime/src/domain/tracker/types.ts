@@ -188,6 +188,10 @@ export interface TrackerProvider {
   readonly platform: Platform;
   readonly projectId: string | number;
   readonly providerHost?: string;
+  /** Stable provider plugin identity, such as tracker.github. */
+  readonly providerPluginId?: string;
+  /** Stable configured connector registration name when supplied by the plugin runtime. */
+  readonly registrationName?: string;
 
   // Issues
   getIssue(id: number): Promise<TrackedIssue>;

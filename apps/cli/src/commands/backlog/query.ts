@@ -24,6 +24,7 @@ import {
   validateFilterOptions,
   withProviderJsonOptions,
   type JsonMode,
+  type BacklogPluginRuntime,
 } from './shared.js';
 
 export interface BacklogInventoryOptions extends JsonMode {
@@ -171,7 +172,7 @@ export async function runBacklogShow(
 }
 
 /** Register `list` and `show` subcommands on `backlog`. */
-export function registerQueryCommands(backlog: Command, argv: readonly string[]): void {
+export function registerQueryCommands(backlog: Command, argv: readonly string[], pluginRuntime?: BacklogPluginRuntime): void {
   const list = withProviderJsonOptions(
     backlog.command('list')
       .description('List backlog items (single project by default, or across all accessible projects with --global)')
@@ -188,7 +189,7 @@ export function registerQueryCommands(backlog: Command, argv: readonly string[])
       await executeBacklogCommand('backlog.list', options, async () => {
         if (options.global || options.allProjects) {
           await runBacklogInventory(
-            createGlobalWorkItemCatalogs,
+            platform => createGlobalWorkItemCatalogs(platform, undefined, pluginRuntime?.listProviderCatalogs?.() ?? []),
             {
               platform: options.platform ?? 'all',
               state: options.state,
@@ -208,7 +209,7 @@ export function registerQueryCommands(backlog: Command, argv: readonly string[])
         if (options.platform === 'all') {
           throw new Error('invalid option: --platform all must be used with --global or --all-projects');
         }
-        await runBacklogList(await backlogProviderFor(options.project, options.platform), options);
+        await runBacklogList(await backlogProviderFor(options.project, options.platform, undefined, pluginRuntime), options);
       });
     });
 
@@ -219,7 +220,7 @@ export function registerQueryCommands(backlog: Command, argv: readonly string[])
   )
     .action(async options => {
       await executeBacklogCommand('backlog.show', options, async () => {
-        await runBacklogShow(await backlogProviderFor(options.project, options.platform, options.id), options.id, options);
+        await runBacklogShow(await backlogProviderFor(options.project, options.platform, options.id, pluginRuntime), options.id, options);
       });
     });
 

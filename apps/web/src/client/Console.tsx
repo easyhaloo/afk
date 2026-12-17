@@ -5,7 +5,7 @@ import {
   Settings, ShieldCheck, Sun, Moon, Terminal, X,
 } from 'lucide-react';
 import type { ContentTab, Project, Run, Snapshot, Task, TaskDetails } from '../model.js';
-import { query } from './api.js';
+import { preferenceKey, query } from './api.js';
 import { Chat } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
@@ -33,10 +33,19 @@ type TaskRow = {
 };
 
 const TASK_PAGE_SIZE = 100;
+const recentTasksKey = () => preferenceKey('afk.console.recent-tasks');
+
+function loadRecentTasks() {
+  if (typeof localStorage === 'undefined') return [] as string[];
+  try {
+    const value = JSON.parse(localStorage.getItem(recentTasksKey()) ?? '[]');
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string').slice(0, 6) : [];
+  } catch { return [] as string[]; }
+}
 
 const filters: [Filter, string][] = [
   ['all', '全部'], ['active', '执行中'], ['review', '待评审'],
-  ['standalone', '独立任务'], ['done', '已完成'], ['child', '子任务'],
+  ['standalone', '独立项'], ['done', '已完成'], ['child', '子任务'],
 ];
 const filterHints: Record<Filter, string> = {
   all: '显示全部任务',
@@ -126,7 +135,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const [platform, setPlatform] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [rowLimit, setRowLimit] = useState(TASK_PAGE_SIZE);
-  const [recent, setRecent] = useState<string[]>([]);
+  const [recent, setRecent] = useState<string[]>(loadRecentTasks);
   const [theme, setTheme] = useState(readTheme);
   const [refreshError, setRefreshError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -189,6 +198,14 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   useEffect(() => {
     try { localStorage.setItem('afk.console.theme', theme); } catch { /* The current view still updates. */ }
   }, [theme]);
+  useEffect(() => {
+    try { localStorage.setItem(recentTasksKey(), JSON.stringify(recent)); } catch { /* Recent navigation is optional. */ }
+  }, [recent]);
+  useEffect(() => {
+    if (recent.length || snapshot.runs.length === 0) return;
+    const ids = [...new Set([...allRuns.map(run => run.taskId), ...tasks.keys()])].filter(id => tasks.has(id)).slice(0, 6);
+    if (ids.length) setRecent(ids);
+  }, [allRuns, recent.length, snapshot.runs.length, tasks]);
   useEffect(() => { setRowLimit(TASK_PAGE_SIZE); }, [scrollKey, taskQuery, reviewQuery, filter]);
 
   function navigate(nextTrail: Page[], focus = true) {

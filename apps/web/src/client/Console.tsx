@@ -21,11 +21,32 @@ type Page = { kind: 'chat'; template?: WorkflowTemplateSelection } | { kind: 'wo
   | { kind: 'task'; id: string; tab?: Tab; runId?: string };
 type Theme = 'system' | 'light' | 'dark';
 type Filter = 'all' | 'active' | 'review' | 'standalone' | 'done' | 'child';
+type TaskRole = 'parent' | 'child' | 'standalone';
+type TaskRow = {
+  item: Task;
+  depth: number;
+  role: TaskRole;
+  context: 'group' | 'standalone';
+  open: boolean;
+  matchingChildren: Task[];
+  itemsBelow: Task[];
+};
+
+const TASK_PAGE_SIZE = 100;
 
 const filters: [Filter, string][] = [
   ['all', '全部'], ['active', '执行中'], ['review', '待评审'],
   ['standalone', '独立任务'], ['done', '已完成'], ['child', '子任务'],
 ];
+const filterHints: Record<Filter, string> = {
+  all: '显示全部任务',
+  active: '执行中、启动中、验证中或运行中',
+  review: '等待人工评审的任务',
+  standalone: '没有父任务的独立任务',
+  done: '已完成的任务（包含 completed 状态）',
+  child: '带有父任务的子任务',
+};
+const isDoneState = (state?: string) => state === 'done' || state === 'completed';
 const runTabs: [RunTab, string][] = [['logs', '运行日志'], ['diff', '代码差异'], ['review', '人工评审'], ['workspace', '工作区']];
 const labels: Record<string, [string, string]> = {
   ready: ['就绪', 'neutral'], queued: ['排队中', 'neutral'], pending: ['等待开始', 'neutral'], starting: ['启动中', 'run'],
@@ -57,7 +78,7 @@ function TaskDescription({ task, parent }: { task: Task; parent: boolean }) {
   if (failed) return <div><dt>任务说明</dt><dd>无法读取，刷新后重试。</dd></div>;
   if (!details) return null;
   return <>
-    {!parent && <div><dt>执行方式</dt><dd>{details.executionMode === 'hitl' ? '人工参与' : '自动执行'}{!details.eligible && ' · 当前不满足执行条件'}</dd></div>}
+    {!parent && <div><dt>执行方式</dt><dd className="afk-eligibility" data-eligible={details.eligible}>{details.executionMode === 'hitl' ? '人工参与' : '自动执行'}{!details.eligible && ' · 当前不满足执行条件'}</dd></div>}
     {details.description && <div><dt>任务说明</dt><dd><details><summary>查看描述与验收条件</summary>
       <p className="afk-description">{details.description}</p></details></dd></div>}
   </>;
@@ -102,6 +123,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
   const [repoQuery, setRepoQuery] = useState('');
   const [platform, setPlatform] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [rowLimit, setRowLimit] = useState(TASK_PAGE_SIZE);
   const [recent, setRecent] = useState<string[]>([]);
   const [theme, setTheme] = useState(readTheme);
   const [refreshError, setRefreshError] = useState('');
@@ -165,6 +187,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
   useEffect(() => {
     try { localStorage.setItem('afk.console.theme', theme); } catch { /* The current view still updates. */ }
   }, [theme]);
+  useEffect(() => { setRowLimit(TASK_PAGE_SIZE); }, [scrollKey, taskQuery, reviewQuery, filter]);
 
   function navigate(nextTrail: Page[], focus = true) {
     if (body.current) scrollPositions.current.set(scrollKey, [body.current.scrollLeft, body.current.scrollTop]);
@@ -223,28 +246,16 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
       }
     }
     const seen = new Set<string>();
-    const rows: ReactNode[] = [];
-    function visit(item: Task, depth: number) {
+    function visit(item: Task, depth: number, sink: TaskRow[]) {
       if (seen.has(item.id)) return;
       seen.add(item.id);
       const itemsBelow = children.get(item.id) ?? [];
       const matchingChildren = grouped ? itemsBelow.filter(child => visible.has(child.id)) : [];
       const open = expand || !collapsed.has(item.id);
-      rows.push(<li className="afk-task-row" key={item.id}>
-        <div className="afk-tree-control" style={{ flexBasis: `${40 + Math.min(depth, 4) * 14}px` }}>
-          {!expand && matchingChildren.length > 0 && <button className="afk-icon" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
-            const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
-          })}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
-        </div>
-        <button className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
-          <span className="afk-task-title"><span>{item.title}</span><small>{isParent(item) ? '父任务' : item.parentId ? '子任务' : '独立任务'}</small></span>
-          <span className="afk-issue" title={item.id}>{issueLabel(item)}<small>{connectorLabel(item.connectorId)}</small></span>
-          <Status state={item.state} />
-          <span className="afk-row-end">{itemsBelow.length > 0 ? `${itemsBelow.filter(child => child.state === 'done').length}/${itemsBelow.length} 已完成` : <ChevronRight size={16} />}</span>
-        </button>
-      </li>);
+      const role: TaskRole = isParent(item) ? 'parent' : item.parentId ? 'child' : 'standalone';
+      sink.push({ item, depth, role, context: role === 'standalone' ? 'standalone' : 'group', open, matchingChildren, itemsBelow });
       for (const child of matchingChildren) {
-        if (open) visit(child, depth + 1);
+        if (open) visit(child, depth + 1, sink);
         else {
           const hidden = [child];
           for (const child of hidden) {
@@ -255,11 +266,75 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
         }
       }
     }
+    const groupRows: TaskRow[] = [];
+    const standaloneRows: TaskRow[] = [];
+    const flatRows: TaskRow[] = [];
+    function add(item: Task, depth: number) {
+      if (!grouped) { visit(item, depth, flatRows); return; }
+      const role: TaskRole = isParent(item) ? 'parent' : item.parentId ? 'child' : 'standalone';
+      visit(item, depth, role === 'standalone' ? standaloneRows : groupRows);
+    }
     if (grouped) {
-      for (const item of tasks.values()) if (visible.has(item.id) && (!item.parentId || !visible.has(item.parentId))) visit(item, 0);
-      for (const item of tasks.values()) if (visible.has(item.id)) visit(item, 0);
-    } else for (const item of items) visit(item, 0);
-    return <div className="afk-card"><div className="afk-task-columns" aria-hidden="true"><span>任务</span><span>仓库 / Issue</span><span>状态</span><span>进度</span></div><ul className="afk-list">{rows}</ul></div>;
+      for (const item of tasks.values()) if (visible.has(item.id) && (!item.parentId || !visible.has(item.parentId))) add(item, 0);
+      for (const item of tasks.values()) if (visible.has(item.id)) add(item, 0);
+    } else for (const item of items) add(item, 0);
+
+    const ordered = grouped ? [...groupRows, ...standaloneRows] : flatRows;
+    const shown = ordered.slice(0, rowLimit);
+    const remaining = ordered.length - shown.length;
+    const uniformProject = ordered.length > 0 && ordered.every(row => row.item.projectId === ordered[0].item.projectId);
+    const compactIssue = uniformProject && projects.has(ordered[0]?.item.projectId ?? '');
+    const showSource = (item: Task) => {
+      if (!item.connectorId) return false;
+      const projectConnector = projects.get(item.projectId)?.connectorId;
+      if (connectors.size > 1) return true;
+      return projectConnector ? item.connectorId !== projectConnector : connectors.has(item.connectorId);
+    };
+    const renderRow = (row: TaskRow) => {
+      const { item, depth, role, context, open, matchingChildren, itemsBelow } = row;
+      const doneChildren = itemsBelow.filter(child => isDoneState(child.state)).length;
+      return <li className="afk-task-row" key={item.id} data-role={role} data-depth={depth} data-context={context}>
+        <div className="afk-tree-control" style={{ flexBasis: `${40 + Math.min(depth, 4) * 14}px` }}>
+          {!expand && matchingChildren.length > 0 && <button type="button" className="afk-icon" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
+            const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
+          })}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
+        </div>
+        <button type="button" className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
+          <span className="afk-task-title"><span>{item.title}</span></span>
+          <span className="afk-issue" title={`${item.id} · ${connectorLabel(item.connectorId)}`}>
+            {compactIssue ? `#${item.issueNumber}` : issueLabel(item)}
+            {showSource(item) && <small>{connectorLabel(item.connectorId)}</small>}
+          </span>
+          <Status state={item.state} />
+          <span className="afk-row-end">{itemsBelow.length > 0 ? `${doneChildren}/${itemsBelow.length} 已完成` : <ChevronRight size={16} />}</span>
+        </button>
+      </li>;
+    };
+    const card = (rows: TaskRow[]) => <div className="afk-card">
+      <div className="afk-task-columns" aria-hidden="true"><span>任务</span><span>仓库 / Issue</span><span>状态</span><span>进度</span></div>
+      <ul className="afk-list">{rows.map(renderRow)}</ul>
+    </div>;
+    const more = remaining > 0 && <div className="afk-row-more">
+      <button type="button" className="afk-button" onClick={() => setRowLimit(limit => limit + TASK_PAGE_SIZE)}>
+        显示更多（剩余 {remaining} 项）
+      </button>
+    </div>;
+    if (grouped && groupRows.length > 0 && standaloneRows.length > 0) {
+      const shownGroups = shown.filter(row => row.context === 'group');
+      const shownStandalone = shown.filter(row => row.context === 'standalone');
+      return <div className="afk-task-groups">
+        {shownGroups.length > 0 && <section className="afk-section afk-task-group">
+          <h2>任务组 <small>父子任务 · {groupRows.length} 项</small></h2>
+          {card(shownGroups)}
+        </section>}
+        {shownStandalone.length > 0 && <section className="afk-section afk-task-group">
+          <h2>独立任务 <small>{standaloneRows.length} 项</small></h2>
+          {card(shownStandalone)}
+        </section>}
+        {more}
+      </div>;
+    }
+    return <>{card(shown)}{more}</>;
   }
 
   function runRows(runs: Run[], inDetail = false) {
@@ -294,7 +369,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
         case 'active': return ['in_progress', 'verification', 'running', 'starting'].includes(item.state);
         case 'review': return item.state === 'merge_ready';
         case 'standalone': return !item.parentId && !isParent(item);
-        case 'done': return item.state === 'done';
+        case 'done': return isDoneState(item.state);
         case 'child': return Boolean(item.parentId);
         default: return true;
       }
@@ -302,15 +377,26 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
     const items = (inReview ? review : [...tasks.values()].filter(item => matches(item, filter))).filter(item =>
       [item.title, item.id, issueLabel(item), item.projectId, projects.get(item.projectId)?.platform ?? '', String(item.issueNumber)]
         .some(field => field.toLocaleLowerCase().includes(term)));
+    const filtering = Boolean(term) || (!inReview && filter !== 'all');
+    const total = inReview ? review.length : tasks.size;
+    const activeFilterLabel = filters.find(([key]) => key === filter)?.[1] ?? '';
+    const groupCount = [...tasks.values()].filter(item => isParent(item)).length;
+    const standaloneCount = [...tasks.values()].filter(item => !item.parentId && !isParent(item)).length;
+    const summary = <p className="afk-subtle afk-result-summary" role="status" aria-live="polite">
+      {inReview ? <>待评审 <strong>{items.length}</strong> 项{term && <> · 搜索“{query.trim()}”</>}</>
+        : filtering ? <>筛选结果 <strong>{items.length}</strong> 项{items.length !== total && <> / 共 {total} 项</>}{filter !== 'all' && <> · {activeFilterLabel}</>}{term && <> · 搜索“{query.trim()}”</>}</>
+          : <>共 <strong>{tasks.size}</strong> 项任务{groupCount > 0 && <> · 任务组 {groupCount} 个</>}{standaloneCount > 0 && <> · 独立任务 {standaloneCount} 项</>}</>}
+    </p>;
     content = <>
       <div className="afk-toolbar">
         {!inReview && <div className="afk-filter"><span>状态</span><SearchSelect label="任务筛选" value={filter} onChange={value => setFilter(value as Filter)}
-          options={filters.map(([key, label]) => ({ value: key, label: `${label} (${[...tasks.values()].filter(item => matches(item, key)).length})`, keywords: key }))} />
+          options={filters.map(([key, label]) => ({ value: key, label: `${label} (${[...tasks.values()].filter(item => matches(item, key)).length})`, keywords: `${key} ${label}`, detail: filterHints[key] }))} />
         </div>}
         <SearchBox value={query} onChange={setQuery} label="搜索任务" />
       </div>
-      {items.length > 0 ? taskRows(items, !inReview, Boolean(term) || filter !== 'all')
-        : emptyTasks(Boolean(term) || (!inReview && filter !== 'all'), () => { setQuery(''); if (!inReview) setFilter('all'); })}
+      {summary}
+      {items.length > 0 ? taskRows(items, !inReview, filtering)
+        : emptyTasks(filtering, () => { setQuery(''); if (!inReview) setFilter('all'); })}
     </>;
   } else if (page.kind === 'projects') {
     const platforms = [...new Set(snapshot.projects.map(project => project.platform))].sort();
@@ -362,7 +448,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
     const directChildren = children.get(task.id) ?? [];
     const parent = task.parentId ? tasks.get(task.parentId) : undefined;
     const deps = [...new Set(task.dependsOn)];
-    const waiting = deps.filter(id => tasks.get(id)?.state !== 'done');
+    const waiting = deps.filter(id => !isDoneState(tasks.get(id)?.state));
     content = <>
       <section className="afk-section"><h2>任务信息</h2><dl className="afk-card afk-facts">
         <div><dt>工作项</dt><dd className="afk-code">{task.id}</dd></div>
@@ -373,7 +459,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
         {task.parentId && <div><dt>父任务</dt><dd>{parent ? <button className="afk-text-button" onClick={() => openTask(parent.id)}>{issueLabel(parent)} · {parent.title}</button> : <>{task.parentId} · 无法核实</>}</dd></div>}
         {deps.length > 0 && <div><dt>前置依赖</dt><dd>{deps.length - waiting.length}/{deps.length} 已完成{waiting.length > 0 && <span className="afk-subtle"> · 等待 {waiting.length} 项</span>}</dd></div>}
       </dl></section>
-      {directChildren.length > 0 && <section className="afk-section"><h2>子任务 <small>{directChildren.filter(child => child.state === 'done').length}/{directChildren.length} 已完成</small></h2>{taskRows(directChildren, false, false)}</section>}
+      {directChildren.length > 0 && <section className="afk-section"><h2>子任务 <small>{directChildren.filter(child => isDoneState(child.state)).length}/{directChildren.length} 已完成</small></h2>{taskRows(directChildren, false, false)}</section>}
       {(!isParent(task) || relatedRuns.length > 0) && <section className="afk-section"><h2>运行记录</h2>{relatedRuns.length > 0 ? runRows(relatedRuns, true) : <Empty title="该任务暂无运行记录" />}</section>}
     </>;
   }
@@ -397,7 +483,7 @@ export function Console({ snapshot, refresh, refreshing }: { snapshot: Snapshot;
         <div className="afk-topline">
           {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([, key]) => key === trail.at(-2)?.kind)?.[2]}</span></button>
             : <span className="afk-eyebrow">AFK 控制台</span>}
-          <div className="afk-refresh"><span aria-live="polite">{refreshing ? '正在刷新' : snapshot.updatedAt ? <>更新于 <Timestamp value={snapshot.updatedAt} /></> : '尚未同步'}</span>
+          <div className="afk-refresh" data-refreshing={refreshing || undefined} aria-busy={refreshing}><span aria-live="polite">{refreshing ? '正在刷新' : snapshot.updatedAt ? <>更新于 <Timestamp value={snapshot.updatedAt} /></> : '尚未同步'}</span>
             <button className="afk-icon" title="刷新数据" aria-label="刷新数据" disabled={refreshing} onClick={() => void reload()}><RefreshCw size={16} /></button>
           </div>
         </div>

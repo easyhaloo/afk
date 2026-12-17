@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
@@ -51,6 +52,47 @@ describe('Console shell and runs', () => {
     expect(resolveRun([newer, older], older.id)).toBe(older);
     expect(resolveRun([newer], older.id)).toBeUndefined();
     expect(resolveRun([], older.id)).toBeUndefined();
+  });
+});
+
+describe('task list density and feedback', () => {
+  it('separates task groups from standalone tasks and exposes hierarchy metadata', () => {
+    const parent = task(1, '任务组', { kind: 'prd' });
+    const child = task(2, '子任务', { parentId: parent.id, state: 'running' });
+    const independent = task(3, '独立任务', { state: 'completed' });
+    const html = render({ ...snapshot, tasks: [parent, child, independent] });
+
+    expect(html).toContain('任务组 <small>父子任务 · 2 项</small>');
+    expect(html).toContain('独立任务 <small>1 项</small>');
+    expect(html).toMatch(/data-role="parent" data-depth="0" data-context="group"/);
+    expect(html).toMatch(/data-role="child" data-depth="1" data-context="group"/);
+    expect(html).toMatch(/data-role="standalone" data-depth="0" data-context="standalone"/);
+    expect(html).toContain('共 ');
+    expect(html).toContain('3');
+    expect(html).toContain('任务组 1 个');
+    expect(html).toContain('独立任务 1 项');
+  });
+
+  it('caps the initial task DOM and offers progressive rendering for large lists', () => {
+    const tasks = Array.from({ length: 105 }, (_, index) => task(index + 1, `任务 ${index + 1}`));
+    const html = render({ ...snapshot, tasks });
+
+    expect((html.match(/data-role="standalone"/g) ?? []).length).toBe(100);
+    expect(html).toContain('显示更多（剩余 5 项）');
+  });
+
+  it('exposes syncing and running state for animated feedback', () => {
+    const html = render({ ...snapshot, tasks: [task(1, '执行中', { state: 'running' })] }, true);
+    expect(html).toContain('data-refreshing="true"');
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain('data-tone="run"');
+  });
+
+  it('keeps task motion opt-out rules alongside the console styles', () => {
+    const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(css).toContain(".afk-status[data-tone='run'] i");
+    expect(css).toContain(".afk-refresh[data-refreshing='true'] button svg");
   });
 });
 

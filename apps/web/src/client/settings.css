@@ -19,6 +19,7 @@
 .afk-settings-footer { border-top: 1px solid var(--line); }
 .afk-settings-main { min-height: 0; display: grid; grid-template-columns: 172px minmax(0, 1fr); }
 .afk-settings-nav { overflow: auto; border-right: 1px solid var(--line); padding: 14px 10px; background: var(--low); }
+.afk-settings-mobile-nav { display: none; }
 .afk-settings-nav h3 { color: var(--sub); margin: 8px 9px 3px; font-size: 12px; font-weight: 500; }
 .afk-settings-nav > div + div { margin-top: 16px; }
 .afk-settings-page { overflow: auto; min-height: 0; padding: 18px 22px; align-content: start; }
@@ -89,18 +90,16 @@
 @media (max-width: 610px) {
   .afk-settings-header, .afk-settings-footer, .afk-settings-page { padding: 12px; }
   .afk-settings-main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .afk-settings-nav {
-    display: flex;
-    gap: 8px;
-    border: 0;
+  .afk-settings-nav { display: none; }
+  .afk-settings-mobile-nav {
+    display: grid;
+    gap: 4px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--line);
-    padding: 6px 10px;
-    overflow-x: auto;
+    color: var(--sub);
+    font-size: 12px;
   }
-  .afk-settings-nav > div { display: flex; flex-shrink: 0; gap: 4px; }
-  .afk-settings-nav > div + div { margin-top: 0; border-left: 1px solid var(--line); padding-left: 8px; }
-  .afk-settings-nav h3 { display: none; }
-  .afk-settings .afk-settings-nav button { width: auto; }
+  .afk-settings .afk-settings-mobile-nav select { width: 100%; min-height: 34px; }
 }
 .afk-settings-connector-list { display: grid; gap: 10px; }
 .afk-connector-status { color: var(--good); font-size: 12px; font-weight: 650; }

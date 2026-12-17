@@ -347,6 +347,9 @@ export function Settings({ snapshot, theme, onTheme, close }: {
         <h3>{group.group}</h3>{group.items.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={page === id ? 'page' : undefined}
           onClick={() => setPage(id)}><Icon size={16} />{label}</button>)}
       </div>)}</nav>
+      <label className="afk-settings-mobile-nav">设置分类<select aria-label="设置分类" value={page} onChange={event => setPage(event.target.value as Page)}>
+        {NAV.map(group => <optgroup key={group.group} label={group.group}>{group.items.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
+      </select></label>
       <section className="afk-settings-page afk-settings-stack" aria-labelledby="afk-settings-page-title">
         <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
         {renderPage()}

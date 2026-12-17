@@ -117,3 +117,10 @@
 .afk-chat-digest .afk-chat-actions { justify-content: space-between; }
 .afk-chat-digest code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
 .afk-chat-digest [role='status']:empty { display: none; }
+
+.afk-chat-notice { color: var(--warn); font-size: 12px; }
+
+/* Keep the landing composer at the prototype's visual weight. */
+.afk-chat-composer { border-radius: 23px; box-shadow: 0 3px 12px var(--shade), 0 12px 36px color-mix(in srgb, var(--shade) 42%, transparent); }
+.afk-chat-composer > form { padding: 14px; }
+.afk-chat-composer > form > textarea { min-height: 91px; padding: 5px 6px; resize: none; font-size: 16px; line-height: 1.65; }

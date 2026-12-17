@@ -52,7 +52,8 @@ describe('browser settings', () => {
     expect(html).toContain('配置仅保存在当前浏览器');
     expect(html).toContain('Agent 配置');
     expect(html).toContain('插件管理');
-    expect(html).not.toMatch(/<select\b/);
+    expect(html).toContain('class="afk-settings-mobile-nav"');
+    expect(html).toContain('aria-label="设置分类"');
     expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
   });
 

@@ -13,7 +13,7 @@ const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Tas
 const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
 
 function render(data: Snapshot, refreshing = false) {
-  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} />);
+  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} initialPage="tasks" />);
 }
 
 describe('Console shell and runs', () => {
@@ -40,7 +40,7 @@ describe('Console shell and runs', () => {
   it('uses the searchable trigger and localizes starting and completed states', () => {
     const html = render({ ...snapshot, tasks: [task(1, '启动', { state: 'starting' }), task(2, '完成', { state: 'completed' })] });
     expect(html).toContain('aria-label="任务筛选：全部 (2)"');
-    expect(html).not.toContain('<select');
+    expect(html).toContain('class="afk-filter afk-filter-chips"');
     expect(html).toContain('启动中');
     expect(html).toContain('已完成</span>');
   });

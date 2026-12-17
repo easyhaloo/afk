@@ -44,7 +44,7 @@ describe('Chat', () => {
   it('renders the conversation landing page without an initial creation control', () => {
     const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
     const html = renderToStaticMarkup(<Chat snapshot={snapshot} template={template} />);
-    expect(html).toContain('今天想做什么？');
+    expect(html).toContain('今天想完成什么任务？');
     expect(html).not.toContain('确认创建');
   });
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   ArrowLeft, ArrowUpRight, Boxes, ChevronDown, ChevronRight, CircleHelp, ClipboardList,
   FolderGit2, GitBranch, History, Inbox, ListTree, SquarePen, Workflow as WorkflowIcon, RefreshCw, Search,
-  Settings, ShieldCheck, Terminal, X,
+  Settings, ShieldCheck, Sun, Moon, Terminal, X,
 } from 'lucide-react';
 import type { ContentTab, Project, Run, Snapshot, Task, TaskDetails } from '../model.js';
 import { query } from './api.js';
@@ -471,7 +471,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     </>;
   }
 
-  const navItems = [[SquarePen, 'chat', '新建任务'], [ClipboardList, 'tasks', '任务列表'], [ShieldCheck, 'review', '待评审'], [History, 'runs', '运行记录'], [FolderGit2, 'projects', '仓库列表'], [WorkflowIcon, 'workflow', '工作流编排']] as const;
+  const navItems = [[SquarePen, 'chat', 'AI 新建任务'], [ClipboardList, 'tasks', '任务列表'], [ShieldCheck, 'review', '待评审'], [History, 'runs', '运行记录'], [FolderGit2, 'projects', '仓库列表'], [WorkflowIcon, 'workflow', '工作流编排']] as const;
   const chatHome = page.kind === 'chat';
   const primaryNav = navItems.slice(0, 4);
   const managementNav = navItems.slice(4);
@@ -502,6 +502,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   return <div className="afk-console" data-theme={theme}>
     <aside className="afk-rail">
       <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div></div>
+      <button className="afk-theme-toggle" type="button" title="切换深浅外观" aria-label="切换深浅外观" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
       {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
         const item = tasks.get(id);

@@ -516,7 +516,7 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
   return <section className="afk-chat" data-landing={landing} aria-label="对话创建任务">
     <div className="afk-chat-scroll">
       <div className="afk-chat-width afk-chat-thread">
-        {landing && <header className="afk-chat-welcome"><h1>今天想做什么？</h1></header>}
+        {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
         {conversation?.history.map((entry, index) => <article key={index} className="afk-chat-entry" data-role={entry.role}>
           <span className="afk-chat-sr">{entry.role === 'user' ? '你' : '规划 Agent'}</span>
           <p className="afk-chat-text">{entry.text}</p>

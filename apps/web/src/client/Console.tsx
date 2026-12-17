@@ -231,6 +231,15 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const projectLabel = (id: string) => projects.get(id)?.name ?? id;
   const issueLabel = (item: Task) => `${projectLabel(item.projectId)} #${item.issueNumber}`;
   const connectorLabel = (id?: string) => id ? connectors.get(id)?.label ?? `连接器 ${id.slice(0, 8)}` : '来源未知';
+  const platformLabel = (item: Task) => {
+    const platform = projects.get(item.projectId)?.platform;
+    return platform === 'github' ? 'GitHub' : platform === 'gitlab' ? 'GitLab' : platform ?? '来源未知';
+  };
+  const shortConnectorLabel = (item: Task) => {
+    const connector = item.connectorId ? connectors.get(item.connectorId) : undefined;
+    if (!connector) return platformLabel(item);
+    return connector.label.split(/[·/@]/, 1)[0].trim() || platformLabel(item);
+  };
   const activeRun = (id: string) => [...(runsByTask.get(id) ?? [])].reverse().find(run => ['starting', 'running', 'awaiting_human'].includes(run.status));
   const emptyTasks = (filtered: boolean, clear: () => void) => <Empty title={filtered ? '没有匹配的任务' : '暂无任务'}>
     {filtered && <button className="afk-button" onClick={clear}>清除筛选</button>}
@@ -295,6 +304,10 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     const renderRow = (row: TaskRow) => {
       const { item, depth, role, context, open, matchingChildren, itemsBelow } = row;
       const doneChildren = itemsBelow.filter(child => isDoneState(child.state)).length;
+      const waitingOn = item.dependsOn.find(id => !isDoneState(tasks.get(id)?.state));
+      const executionInfo = itemsBelow.length > 0 ? `${doneChildren}/${itemsBelow.length} 已完成`
+        : waitingOn ? `等待 ${issueLabel(tasks.get(waitingOn) ?? item)}`
+          : activeRun(item.id) ? '执行中' : isDoneState(item.state) ? '已完成' : '可执行';
       return <li className="afk-task-row" key={item.id} data-role={role} data-depth={depth} data-context={context}>
         <div className="afk-tree-control" style={{ flexBasis: `${40 + Math.min(depth, 4) * 14}px` }}>
           {!expand && matchingChildren.length > 0 && <button type="button" className="afk-icon" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
@@ -303,17 +316,17 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         </div>
         <button type="button" className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
           <span className="afk-task-title"><span>{item.title}</span></span>
-          <span className="afk-issue" title={`${item.id} · ${connectorLabel(item.connectorId)}`}>
-            {compactIssue ? `#${item.issueNumber}` : issueLabel(item)}
-            {showSource(item) && <small>{connectorLabel(item.connectorId)}</small>}
+          <span className="afk-issue" title={`${item.id} · ${issueLabel(item)} · ${connectorLabel(item.connectorId)}`}>
+            <span>{compactIssue ? `#${item.issueNumber}` : issueLabel(item)}</span>
+            {showSource(item) && <small>{platformLabel(item)} · {shortConnectorLabel(item)}</small>}
           </span>
           <Status state={item.state} />
-          <span className="afk-row-end">{itemsBelow.length > 0 ? `${doneChildren}/${itemsBelow.length} 已完成` : <ChevronRight size={16} />}</span>
+          <span className="afk-row-end"><span>{executionInfo}</span><ChevronRight size={16} /></span>
         </button>
       </li>;
     };
     const card = (rows: TaskRow[]) => <div className="afk-card">
-      <div className="afk-task-columns" aria-hidden="true"><span>任务</span><span>仓库 / Issue</span><span>状态</span><span>进度</span></div>
+      <div className="afk-task-columns" aria-hidden="true"><span>任务</span><span>仓库 / Issue</span><span>状态</span><span>进度 / 执行信息</span></div>
       <ul className="afk-list">{rows.map(renderRow)}</ul>
     </div>;
     const more = remaining > 0 && <div className="afk-row-more">
@@ -358,7 +371,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
 
   let content: ReactNode;
   if (page.kind === 'chat') {
-    content = <Chat snapshot={snapshot} template={page.template} />;
+    content = <Chat snapshot={snapshot} template={page.template} onNavigate={kind => navigate([{ kind }])} />;
   } else if (page.kind === 'workflow') {
     content = <Workflow snapshot={snapshot} />;
   } else if (page.kind === 'tasks' || page.kind === 'review') {
@@ -501,8 +514,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   }}><Icon size={18} /><span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
   return <div className="afk-console" data-theme={theme}>
     <aside className="afk-rail">
-      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div></div>
-      <button className="afk-theme-toggle" type="button" title="切换深浅外观" aria-label="切换深浅外观" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
+      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title="切换深浅外观" aria-label="切换深浅外观" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
       {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
         const item = tasks.get(id);

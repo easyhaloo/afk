@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, CircleStop, Copy, ListChecks, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, CircleStop, Copy, Github, Gitlab, Library, ListChecks, Plus, Search, SlidersHorizontal, Workflow as WorkflowIcon, X } from 'lucide-react';
 import type { Project, Snapshot, Task } from '../model.js';
 import type { Command, Conversation, PlanItem } from '../planning.js';
 import { post, query } from './api.js';
@@ -18,6 +18,13 @@ const receiptStatus = new Map([
 const childRef = /^T[1-9]\d*$/;
 const sameSelection = (left: string[], right: string[]) =>
   left.length === right.length && left.every(value => right.includes(value));
+
+export function defaultLandingProjects(projects: readonly Project[]): string[] {
+  const find = (platform: string, name: string) => projects.find(project => project.platform === platform &&
+    (project.name.toLocaleLowerCase() === name || project.name.toLocaleLowerCase().endsWith(`/${name}`))) ??
+    projects.find(project => project.platform === platform);
+  return [...new Set([find('github', 'web'), find('gitlab', 'api')].filter((project): project is Project => Boolean(project)).map(project => project.id))];
+}
 
 export function referenceId(input: string, tasks: readonly Task[]): string | undefined {
   let id = input.trim();
@@ -215,7 +222,11 @@ export function templateDraft(template: WorkflowTemplateSelection): string {
   return [`规划参考：${template.name} · v${template.version}`, ...steps].join('\n');
 }
 
-export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: WorkflowTemplateSelection }) {
+function ProviderIcon({ platform }: { platform: string }) {
+  return platform === 'github' ? <Github size={14} aria-hidden="true" /> : <Gitlab size={14} aria-hidden="true" />;
+}
+
+export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; template?: WorkflowTemplateSelection; onNavigate?: (page: 'tasks' | 'projects' | 'workflow') => void }) {
   const defaultPlannerAgent = useDefaultPlannerAgent(snapshot);
   const [conversation, setConversation] = useState<Conversation>();
   const [selection, setSelection] = useState<Selection>();
@@ -266,6 +277,9 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
   const canSend = canPlan && !shrinkingScope && Boolean(draft.trim()) && draft.trim().length <= 16000;
   const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
+  const landingProjects = defaultLandingProjects(projects).map(id => projects.find(project => project.id === id)).filter((project): project is Project => Boolean(project));
+  const landingPrimary = landingProjects[0];
+  const landingOptional = landingProjects.slice(1);
 
   function begin(action: Request['action']) {
     if (active.current) return;
@@ -290,7 +304,10 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
       const next = await query<Conversation>('conversation', operation.controller.signal);
       if (active.current !== operation) return;
       setConversation(next);
-      if (initial) setSelection(selectionOf(next));
+      if (initial) {
+        const initialSelection = selectionOf(next);
+        setSelection({ ...initialSelection, projects: initialSelection.projects.length ? initialSelection.projects : defaultLandingProjects(projects) });
+      }
       else if (conversation) {
         setSelection(previous => previous && {
           projects: sameSelection(previous.projects, conversation.projects) ? next.projects : previous.projects,
@@ -440,11 +457,11 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
   const matchingIssues = issueSearch ? scopedTasks.filter(task => !references.includes(task.id) &&
     `${task.id} ${task.title}`.toLowerCase().includes(issueSearch)).slice(0, 8) : [];
 
-  const composer = conversation && selection && !writeFinished && receipt?.status !== 'uncertain' && <div className="afk-chat-composer">
+  const composer = conversation && selection && !writeFinished && receipt?.status !== 'uncertain' && <div className={landing ? 'afk-chat-composer afk-chat-landing-composer' : 'afk-chat-composer'}>
     <form onSubmit={event => { event.preventDefault(); send(); }}>
-      <label className="afk-chat-sr" htmlFor={messageId}>对话消息</label>
-      <textarea ref={input} id={messageId} rows={2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
-        placeholder={items.length ? '继续讨论，或描述要修改的地方…' : '问一个问题，或描述你想创建的任务…'}
+      <label className="afk-chat-sr" htmlFor={messageId}>{landing ? '需求描述' : '对话消息'}</label>
+      <textarea ref={input} id={messageId} rows={landing ? 3 : 2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
+        placeholder={landing ? '描述你的任务，AI 将为你拆分工作…' : items.length ? '继续讨论，或描述要修改的地方…' : '问一个问题，或描述你想创建的任务…'}
         readOnly={busy || checkingOutcome} onKeyDown={event => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -452,20 +469,30 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
           }
         }} />
       <div className="afk-chat-tools">
+        {landing && landingPrimary && <span className="afk-chat-repo-chip"><ProviderIcon platform={landingPrimary.platform} />{landingPrimary.name}</span>}
+        {landingOptional.map(project => <label className="afk-chat-repo-chip afk-chat-repo-toggle" key={project.id}>
+          <input type="checkbox" checked={chosen.includes(project.id)} onChange={event => changeProject(project.id, event.target.checked)} />
+          <ProviderIcon platform={project.platform} />{project.name}
+        </label>)}
         <fieldset className="afk-chat-agent" disabled={locked}>
-          <SearchSelect label="规划 Agent" options={agentOptions} value={agent} disabled={locked} onChange={agent => {
+          <SearchSelect label={landing ? '配置规划 Agent' : '规划 Agent'} options={agentOptions} value={agent} disabled={locked} onChange={agent => {
             if (!locked && (agent === 'claude' || agent === 'codex')) setSelection({ ...selection, agentOverride: agent });
           }} />
         </fieldset>
-        <button type="button" className="afk-text-button afk-chat-tool" aria-controls={settings ? settingsId : undefined}
+        {!landing && <button type="button" className="afk-text-button afk-chat-tool" aria-controls={settings ? settingsId : undefined}
           aria-expanded={settings} disabled={locked} onClick={() => { if (!settings) setProjectSearch(''); setSettings(!settings); }}>
           <SlidersHorizontal size={15} aria-hidden="true" /> 范围与引用{chosen.length > 0 && ` · ${chosen.length}`}
-        </button>
+        </button>}
         {request === 'send'
           ? <button type="button" className="afk-chat-send" aria-label="停止生成" title="停止生成" onClick={stop}><CircleStop size={18} aria-hidden="true" /></button>
           : <button type="submit" className="afk-chat-send" aria-label="发送" title="发送 (Ctrl/⌘ + Enter)" disabled={!canSend}><ArrowUp size={19} aria-hidden="true" /></button>}
       </div>
     </form>
+    {landing && <div className="afk-chat-start-links">
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('tasks')}><ListChecks size={15} aria-hidden="true" />查看任务</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('projects')}><Library size={15} aria-hidden="true" />浏览仓库</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('workflow')}><WorkflowIcon size={15} aria-hidden="true" />编排工作流</button>
+    </div>}
     {settings && <div id={settingsId} className="afk-chat-settings">
       <fieldset disabled={locked}>
         <legend>仓库范围</legend>
@@ -612,8 +639,8 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
           <button className="afk-button" disabled={busy} onClick={() => void submit({ action: 'reset', revision: conversation.revision })}>确认开始</button>
         </> : <button className="afk-text-button" disabled={busy} onClick={() => setResetPrompt(true)}>开始新对话</button>}
       </div>}
-      {composer && !editor && !chosen.length && <p className="afk-chat-scope-note">可直接提问。选中仓库后可生成可创建的任务方案。</p>}
-      {composer && !editor && landing && <div className="afk-chat-suggestions" aria-label="对话灵感">
+      {composer && !landing && !editor && !chosen.length && <p className="afk-chat-scope-note">可直接提问。选中仓库后可生成可创建的任务方案。</p>}
+      {composer && !landing && !editor && landing && <div className="afk-chat-suggestions" aria-label="对话灵感">
         {suggestions.map(suggestion => <button key={suggestion} type="button" className="afk-button" disabled={locked}
           onClick={() => { setDraft(suggestion); input.current?.focus(); }}>{suggestion}</button>)}
       </div>}

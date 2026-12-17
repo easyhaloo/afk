@@ -19,7 +19,7 @@
 .afk-settings-footer { border-top: 1px solid var(--line); }
 .afk-settings-main { min-height: 0; display: grid; grid-template-columns: 172px minmax(0, 1fr); }
 .afk-settings-nav { overflow: auto; border-right: 1px solid var(--line); padding: 14px 10px; background: var(--low); }
-.afk-settings-mobile-nav { display: none; }
+.afk-settings label.afk-settings-mobile-nav { display: none; }
 .afk-settings-nav h3 { color: var(--sub); margin: 8px 9px 3px; font-size: 12px; font-weight: 500; }
 .afk-settings-nav > div + div { margin-top: 16px; }
 .afk-settings-page { overflow: auto; min-height: 0; padding: 18px 22px; align-content: start; }
@@ -91,7 +91,7 @@
   .afk-settings-header, .afk-settings-footer, .afk-settings-page { padding: 12px; }
   .afk-settings-main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .afk-settings-nav { display: none; }
-  .afk-settings-mobile-nav {
+  .afk-settings label.afk-settings-mobile-nav {
     display: grid;
     gap: 4px;
     padding: 8px 12px;

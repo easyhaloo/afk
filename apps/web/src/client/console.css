@@ -24,7 +24,7 @@ body:has(.afk-console) { margin: 0; }
   --bad: light-dark(#af4037, #fa978e);
   --coral: light-dark(#b74c2e, #ef997a);
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --rail-width: 64px;
+  --rail-width: 190px;
   --room: clamp(18px, 4.5vw, 52px);
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
@@ -49,15 +49,15 @@ body:has(.afk-console) { margin: 0; }
 .afk-subtle { color: var(--sub); font-size: 13px; }
 .afk-code { font-family: var(--mono); overflow-wrap: anywhere; }
 
-.afk-rail { overflow-y: auto; display: flex; flex-direction: column; min-height: 0; align-items: center; padding: 20px 6px 10px; gap: 20px; background: var(--rail); border-inline-end: 1px solid var(--line); }
-.afk-brand { display: flex; align-items: center; justify-content: center; gap: 9px; width: 42px; padding: 2px 0; }
+.afk-rail { overflow-y: auto; display: flex; flex-direction: column; min-height: 0; align-items: stretch; padding: 20px 12px 10px; gap: 4px; background: var(--rail); border-inline-end: 1px solid var(--line); }
+.afk-brand { display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; padding: 0 9px 17px; }
 .afk-brand > span { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 9px; color: var(--onbrand); background: var(--brand); }
 .afk-brand strong, .afk-brand small { display: block; line-height: 1.2; }
 .afk-brand strong { font-size: 17px; letter-spacing: .025em; }
 .afk-brand small { margin-top: 3px; color: var(--sub); font-size: 11px; }
 .afk-nav, .afk-recent { display: grid; gap: 3px; width: 100%; }
-.afk-rail-label, .afk-recent { display: none; }
-.afk-rail button { position: relative; display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; min-height: 40px; border: 0; border-radius: 8px; padding: 7px 10px; text-align: start; background: transparent; color: var(--body); }
+.afk-rail-label, .afk-recent { display: block; }
+.afk-rail button { position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 9px; min-width: 0; min-height: 40px; border: 0; border-radius: 8px; padding: 7px 10px; text-align: start; background: transparent; color: var(--body); }
 .afk-rail button:hover, .afk-rail button[aria-current] { background: var(--hover); color: var(--txt); }
 .afk-rail button[aria-current] { font-weight: 650; }
 .afk-nav-count { position: absolute; top: 3px; right: 4px; min-width: 14px; padding: 0 3px; border-radius: 8px; background: var(--warn); color: var(--onbrand); font-size: 9px; line-height: 14px; text-align: center; }
@@ -65,7 +65,8 @@ body:has(.afk-console) { margin: 0; }
 .afk-recent h2 { color: var(--muted); font-size: 11px; font-weight: 550; margin: 0 10px 3px; }
 .afk-recent button { min-height: 32px; font-size: 12px; }
 .afk-recent button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.afk-theme-toggle { width: 100%; }
+.afk-theme-toggle { width: auto; min-height: 28px; margin-inline-start: auto; padding: 5px; border: 0; border-radius: 7px; color: var(--sub); background: transparent; }
+.afk-theme-toggle:hover { color: var(--txt); background: var(--hover); }
 .afk-settings-trigger { width: 100%; margin-top: auto; flex-shrink: 0; }
 
 .afk-desk { container: afk-desk / inline-size; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
@@ -239,7 +240,9 @@ button.afk-node-main:hover { background: var(--hover); }
 @media (max-width: 870px) {
   .afk-console { --rail-width: 58px; }
   .afk-rail { padding-inline: 5px; }
+  .afk-brand { flex-direction: column; gap: 8px; padding-bottom: 6px; }
   .afk-brand, .afk-rail button { padding-inline: 0; justify-content: center; }
+  .afk-theme-toggle { margin: 0; min-width: 42px; min-height: 35px; }
   .afk-rail-label, .afk-recent { display: none; }
 }
 @media (max-width: 500px) {

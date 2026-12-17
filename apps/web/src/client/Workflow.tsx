@@ -14,6 +14,7 @@ import './workflow.css';
 const roleIcons = { implementation: Code2, test: FlaskConical, review: ShieldCheck, publish: GitPullRequest, human: LockKeyhole, other: Layers };
 export const workflowUseTemplateEvent = 'afk:workflow-use-template';
 export type WorkflowTemplateSelection = Draft & { projectId: string; templateId: string; version: number };
+type StudioTab = 'library' | 'designer' | 'settings';
 const localId = () => Array.from(window.crypto.getRandomValues(new Uint32Array(4)), part => part.toString(16).padStart(8, '0')).join('');
 const workflowNavigateEvent = 'afk:workflow-navigate';
 
@@ -155,6 +156,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
   const [deleting, setDeleting] = useState<Step>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [studioTab, setStudioTab] = useState<StudioTab>('designer');
   const root = useRef<HTMLDivElement>(null);
   const isBuiltin = templateId === builtin.id;
   const template = isBuiltin ? builtin : library.templates.find(item => item.id === templateId);
@@ -284,30 +286,53 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
   })) : [];
   const roleOptions = Object.entries(roles).filter(([role]) => role !== 'human' || step?.role === 'human')
     .map(([value, label]) => ({ value, label }));
+  function chooseTemplate(id: string) {
+    if (id === templateId) return;
+    const next = templates.find(item => item.id === id);
+    if (next) request(() => selectTemplate(next));
+  }
+  function chooseVersion(id: string) {
+    const version = template?.versions.find(item => String(item.number) === id);
+    if (template && version && version !== viewed) request(() => selectTemplate(template, version));
+  }
+  function openSettings() {
+    setStudioTab('settings');
+    setError('');
+    setSettings({ ...library.settings });
+  }
   return <div ref={root}>
     {initial.error && <p className="afk-wf-error" role="alert">{initial.error}</p>}
-    <div className="afk-wf-toolbar">
-      <div className="afk-wf-actions">
-        <div className="afk-wf-picker-field">
-          <span>模板库</span>
-          <SearchSelect label="模板库" value={templateId} options={libraryOptions} onChange={id => {
-            if (id === templateId) return;
-            const next = templates.find(item => item.id === id);
-            if (next) request(() => selectTemplate(next));
-          }} />
-        </div>
-        <div className="afk-wf-picker-field">
-          <span>版本</span>
-          <SearchSelect label="版本" value={viewed ? String(viewed.number) : ''} options={versionOptions}
-            disabled={versionOptions.length < 2} missingLabel="未保存" onChange={id => {
-              const version = template?.versions.find(item => String(item.number) === id);
-              if (template && version && version !== viewed) request(() => selectTemplate(template, version));
-            }} />
-        </div>
+    <div className="afk-wf-toolbar afk-wf-studio-head">
+      <div className="afk-wf-studio-tabs" role="tablist" aria-label="工作流编排">
+        <button type="button" role="tab" aria-selected={studioTab === 'library'} className={studioTab === 'library' ? 'is-active' : ''} onClick={() => setStudioTab('library')}>模板库</button>
+        <button type="button" role="tab" aria-selected={studioTab === 'designer'} className={studioTab === 'designer' ? 'is-active' : ''} onClick={() => setStudioTab('designer')}>模板设计器</button>
+        <button type="button" role="tab" aria-selected={studioTab === 'settings'} className={studioTab === 'settings' ? 'is-active' : ''} onClick={openSettings}>运行设置</button>
       </div>
-      <button className="afk-button" type="button" onClick={() => { setError(''); setSettings({ ...library.settings }); }}><Settings2 size={15} />运行设置</button>
+      <button className="afk-button afk-wf-primary" type="button" disabled={!canEdit && !isBuiltin && historicalNumber === undefined} onClick={() => canEdit ? saveDraft() : copyTemplate()}><Save size={15} />保存模板</button>
     </div>
-    {current && <>
+    <div className="afk-wf-toolbar afk-wf-template-toolbar">
+      <div className="afk-wf-picker-field">
+        <span>模板</span>
+        <SearchSelect label="模板库" value={templateId} options={libraryOptions} onChange={chooseTemplate} />
+      </div>
+      <div className="afk-wf-picker-field">
+        <span>版本</span>
+        <SearchSelect label="版本" value={viewed ? String(viewed.number) : ''} options={versionOptions}
+          disabled={versionOptions.length < 2} missingLabel="未保存" onChange={chooseVersion} />
+      </div>
+      <span className="afk-wf-template-meta">{current?.steps.length ?? 0} 个步骤</span>
+      <div className="afk-wf-actions">
+        {(isBuiltin || historicalNumber !== undefined) && <button type="button" className="afk-button" onClick={copyTemplate} disabled={!projectId || Boolean(initial.error)}><Copy size={15} />复制到项目</button>}
+        {canEdit && <button type="button" className="afk-button" onClick={saveDraft} disabled={!dirty}><Save size={15} />保存新版本</button>}
+      </div>
+    </div>
+    {studioTab === 'library' && <section className="afk-wf-library" aria-label="模板库">
+      <div className="afk-wf-library-head"><div><h2>模板库</h2><p>从内置模板开始，复制后在当前项目中维护版本。</p></div><span>{templates.length} 个模板</span></div>
+      <div className="afk-wf-library-grid">{templates.map(item => <button type="button" key={item.id} className={item.id === templateId ? 'afk-wf-library-item is-active' : 'afk-wf-library-item'} onClick={() => { chooseTemplate(item.id); setStudioTab('designer'); }}>
+        <strong>{latest(item).name}</strong><small>{item.id === builtin.id ? '内置模板' : '项目模板'} · v{latest(item).number}</small><span>{latest(item).steps.length} 个步骤</span>
+      </button>)}</div>
+    </section>}
+    {studioTab === 'designer' && current && <>
       <div className="afk-wf-summary">
         <div>
           <h2>{current.name || '未命名模板'}</h2>
@@ -382,11 +407,11 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
         if (saveDraft()) { setPending(undefined); pending.proceed(); }
       }}>保存并切换</button></footer>
     </Modal>}
-    {settings && <Modal title="项目运行设置" close={() => { setSettings(undefined); setError(''); }}>
+    {settings && <Modal title="项目运行设置" close={() => { setSettings(undefined); setStudioTab('designer'); setError(''); }}>
       <p className="afk-wf-help">仅保存在此浏览器。步骤指定的 Agent 优先于项目默认值，重试与超时只描述执行步骤。</p>
       <form className="afk-wf-fields" onSubmit={event => {
         event.preventDefault();
-        if (persist(fresh => ({ ...fresh, settings }))) { setSettings(undefined); setMessage('运行设置已保存到此浏览器。'); }
+        if (persist(fresh => ({ ...fresh, settings }))) { setSettings(undefined); setStudioTab('designer'); setMessage('运行设置已保存到此浏览器。'); }
       }}>
         <div className="afk-wf-picker-field">
           <span>新任务默认模板</span>
@@ -407,7 +432,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
         </div>
         <p className="afk-wf-help"><LockKeyhole size={14} />合并权限 · 项目人工评审者（只读）</p>
         {error && <p className="afk-wf-error" role="alert">{error}</p>}
-        <footer><button type="button" className="afk-button" onClick={() => { setSettings(undefined); setError(''); }}>取消</button><button className="afk-button afk-wf-primary" disabled={!projectId || Boolean(initial.error)}>保存设置</button></footer>
+        <footer><button type="button" className="afk-button" onClick={() => { setSettings(undefined); setStudioTab('designer'); setError(''); }}>取消</button><button className="afk-button afk-wf-primary" disabled={!projectId || Boolean(initial.error)}>保存设置</button></footer>
       </form>
     </Modal>}
   </div>;

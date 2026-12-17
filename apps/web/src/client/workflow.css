@@ -104,3 +104,44 @@
   .afk-wf-intro .afk-wf-picker-field, .afk-wf-toolbar .afk-wf-picker-field { grid-template-columns: minmax(0, 1fr); width: 100%; }
   :is(.afk-wf-intro, .afk-wf-toolbar) .afk-wf-picker-field > .afk-picker { max-width: none; }
 }
+
+/* Manus-style studio chrome keeps the canvas primary and moves metadata into a quiet rail. */
+.afk-wf-studio-head { padding: 2px 0 0; border-bottom: 0; }
+.afk-wf-studio-tabs { display: flex; align-items: center; gap: 4px; min-height: 38px; }
+.afk-wf-studio-tabs button {
+  min-height: 34px; padding: 6px 11px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--sub); font: inherit; font-size: 13px; cursor: pointer;
+}
+.afk-wf-studio-tabs button:hover { background: var(--hover); color: var(--txt); }
+.afk-wf-studio-tabs button[aria-selected='true'] { background: var(--low); color: var(--txt); font-weight: 650; }
+.afk-wf-template-toolbar { justify-content: start; padding: 9px 0 11px; border-bottom: 1px solid var(--line); }
+.afk-wf-template-toolbar .afk-wf-picker-field { grid-template-columns: auto minmax(150px, 225px); align-items: center; }
+.afk-wf-template-toolbar .afk-wf-picker-field > .afk-picker { max-width: 225px; }
+.afk-wf-template-meta { margin-inline-start: auto; color: var(--sub); font-size: 12px; }
+.afk-wf-summary { margin-block: 14px 10px; }
+.afk-wf-summary h2 { font-size: clamp(19px, 2.6cqw, 24px); }
+.afk-wf-editor { grid-template-columns: minmax(0, 1fr) minmax(270px, 300px); gap: 14px; }
+.afk-wf-card { border-radius: 9px; }
+.afk-wf-card-head { padding: 10px 12px; }
+.afk-wf-graph-scroll { min-height: 370px; max-height: min(62vh, 620px); }
+.afk-wf-inspector { position: sticky; top: 10px; }
+.afk-wf-library { display: grid; gap: 15px; padding-top: 20px; }
+.afk-wf-library-head { display: flex; align-items: end; justify-content: space-between; gap: 12px; }
+.afk-wf-library-head h2 { font-size: 20px; }
+.afk-wf-library-head p { margin-top: 5px; color: var(--sub); font-size: 13px; }
+.afk-wf-library-head > span { color: var(--sub); font-size: 12px; }
+.afk-wf-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.afk-wf-library-item {
+  display: grid; gap: 6px; min-height: 112px; padding: 14px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--panel); color: var(--body); text-align: start; cursor: pointer;
+}
+.afk-wf-library-item:hover { border-color: var(--edge); background: var(--hover); }
+.afk-wf-library-item.is-active { border-color: var(--run); box-shadow: inset 0 0 0 1px var(--run); }
+.afk-wf-library-item strong { overflow: hidden; color: var(--txt); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.afk-wf-library-item small, .afk-wf-library-item span { color: var(--sub); font-size: 12px; }
+
+@container afk-wf (max-width: 700px) {
+  .afk-wf-template-meta { margin-inline-start: 0; }
+  .afk-wf-template-toolbar .afk-wf-picker-field { grid-template-columns: auto minmax(0, 1fr); flex: 1 1 220px; }
+  .afk-wf-inspector { position: static; }
+}

@@ -327,13 +327,13 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         : waitingOn ? `等待 ${issueLabel(tasks.get(waitingOn) ?? item)}`
           : activeRun(item.id) ? '执行中' : isDoneState(item.state) ? '已完成' : '可执行';
       return <li className="afk-task-row" key={item.id} data-role={role} data-depth={depth} data-context={context}>
-        <div className="afk-tree-control" style={{ flexBasis: `${40 + Math.min(depth, 4) * 14}px` }}>
+        <div className="afk-tree-control">
           {!expand && matchingChildren.length > 0 && <button type="button" className="afk-icon" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
             const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
           })}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
         </div>
         <button type="button" className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
-          <span className="afk-task-title"><span>{item.title}</span></span>
+          <span className="afk-task-title" style={{ paddingInlineStart: Math.min(depth, 4) * 14 }}><span>{item.title}</span></span>
           <span className="afk-issue" title={`${item.id} · ${issueLabel(item)} · ${connectorLabel(item.connectorId)}`}>
             <span>{compactIssue ? `#${item.issueNumber}` : issueLabel(item)}</span>
             {showSource(item) && <small>{platformLabel(item)} · {shortConnectorLabel(item)}</small>}

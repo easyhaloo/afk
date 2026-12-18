@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
-import { filterConnectors, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { filterConnectors, filterPlugins, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
 import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
@@ -55,6 +55,40 @@ describe('browser settings', () => {
     expect(html).toContain('class="afk-settings-mobile-nav"');
     expect(html).toContain('aria-label="设置分类"');
     expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
+  });
+
+  it('uses the shared search and a single list of plugin buttons without a preselected configuration', () => {
+    const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="dark" onTheme={vi.fn()} close={vi.fn()} />);
+    expect(html).toMatch(/<div class="afk-search"><svg[^>]*aria-hidden="true".*?<\/svg><input[^>]*aria-label="搜索插件"/);
+    expect(html).toContain('role="group" aria-label="插件类型筛选"');
+    const list = html.match(/<ul[^>]*aria-label="内置插件">(.*?)<\/ul>/)?.[1];
+    expect(list?.match(/<li><button type="button">/g)).toHaveLength(PLUGINS.length);
+    expect(list).toContain(ssh.title);
+    expect(html).not.toContain('启用插件');
+  });
+
+  it('combines plugin name, ID, category and type searches with the active filter', () => {
+    expect(filterPlugins('  HoSt.SsH ', 'all')).toEqual([ssh]);
+    expect(filterPlugins('主机', 'capability')).toEqual([ssh]);
+    expect(filterPlugins('执行环境', 'provider')).toEqual([]);
+    expect(filterPlugins('执行环境', 'all')).toEqual([ssh]);
+    expect(filterPlugins('provider', 'all')).toEqual(PLUGINS.filter(item => item.kind === 'provider'));
+    expect(filterPlugins(' ', 'all')).toEqual(PLUGINS);
+  });
+
+  it('shows the selected configuration and guards navigation while editing an instance', () => {
+    const props = { plugin: ssh, draft: updateInstance(DEFAULT_SETTINGS, ssh, host), back: vi.fn(), update: vi.fn(), setEditor: vi.fn() };
+    const detail = renderToStaticMarkup(<PluginDetails {...props} editor={null} />);
+    expect(detail).toContain('返回插件列表');
+    expect(detail).toContain('启用插件');
+    expect(detail).toContain('构建机');
+    expect(detail).toContain('新增主机');
+    expect(detail).not.toContain('搜索插件');
+    const editor = renderToStaticMarkup(<PluginDetails {...props} editor={host} />);
+    expect(editor).toMatch(/<button[^>]*disabled[^>]*>.*?返回插件列表/);
+    expect(editor).toContain('主机地址');
+    expect(editor).toContain('取消编辑');
+    expect(editor).toContain('完成');
   });
 
   it('renders a disabled picker when an enabled plugin has no bindable instances', () => {

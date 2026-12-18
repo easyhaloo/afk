@@ -11,7 +11,7 @@ const updateDeps = (data: Draft, id: string, dependsOn: string[]) => {
 };
 const snapshot: Snapshot = { projects: [{ id: 'repo', name: '示例仓库', platform: 'github' }], tasks: [], runs: [], updatedAt: '' };
 
-function pickerTrigger(html: string, name: string) {
+function labeledButton(html: string, name: string) {
   return html.match(/<button[^>]*>/g)?.find(tag => tag.includes(`aria-label="${name}"`));
 }
 
@@ -20,21 +20,40 @@ it('renders the builtin canvas in read-only mode with local storage disclosure',
   expect(html).toContain('浏览器本地编排');
   expect(html).toContain('示例仓库');
   expect(html).toContain('内置模板 · 只读');
-  expect(html).toContain('复制到项目');
+  expect(html).toContain('不会改变执行器或启动运行');
+  expect(html.match(/复制到项目/g)).toHaveLength(1);
+  expect(html).not.toContain('保存模板');
+  expect(html).not.toContain('保存新版本');
+  expect(html).toContain('在对话中使用');
+  expect(html).toContain('aria-haspopup="dialog"');
+  expect(labeledButton(html, '收起步骤属性')).toContain('aria-expanded="true"');
   expect(html).toContain('前置：运行回归测试、审查代码');
   expect(html).not.toContain('添加步骤');
   expect(html).not.toContain('步骤插件');
   expect(html).not.toContain('<select');
-  expect(pickerTrigger(html, '模板库：开发与并行验证')).toContain('aria-haspopup="listbox"');
-  expect(pickerTrigger(html, '项目：示例仓库 · github')).not.toContain(' disabled=""');
-  expect(pickerTrigger(html, '版本：v1 · 最新')).toContain(' disabled=""');
-  expect(pickerTrigger(html, '角色：实现')).toContain(' disabled=""');
-  expect(pickerTrigger(html, '执行 Agent：继承默认值')).toContain(' disabled=""');
+  expect(labeledButton(html, '模板库：开发与并行验证')).toContain('aria-haspopup="listbox"');
+  expect(labeledButton(html, '项目：示例仓库 · github')).not.toContain(' disabled=""');
+  expect(labeledButton(html, '版本：v1 · 最新')).toContain(' disabled=""');
+  expect(html).toContain('<dt>角色</dt><dd>实现</dd>');
+  expect(html).toContain('<dt>执行 Agent</dt>');
+  expect(html).toContain('无前置步骤');
+  expect(html).toContain(latest(builtin).steps[0].prompt);
+  expect(html).not.toContain('<textarea');
+  for (const layout of ['afk-wf-layout', 'afk-wf-graph-list']) {
+    const graph = html.split(`class="${layout}"`)[1].split(/<\/(?:div|ol)>/)[0];
+    expect(graph.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(graph).toContain('实现代码');
+  }
 });
 
 it('disables project selection when the snapshot has no projects', () => {
   const html = renderToStaticMarkup(<Workflow snapshot={{ ...snapshot, projects: [] }} />);
-  expect(pickerTrigger(html, '项目：暂无项目')).toContain(' disabled=""');
+  expect(labeledButton(html, '项目：暂无项目')).toContain(' disabled=""');
+  const buttons = html.match(/<button\b.*?<\/button>/gs) ?? [];
+  for (const action of ['复制到项目', '在对话中使用']) {
+    expect(buttons.find(button => button.includes(action))).toContain(' disabled=""');
+  }
+  expect(html).toContain('选择项目后可复制模板并保存编排');
 });
 
 describe('workflow dependency and review rules', () => {
@@ -80,6 +99,25 @@ describe('workflow dependency and review rules', () => {
 
 describe('project templates', () => {
   const timestamp = '2026-12-15T01:00:00.000Z';
+  it('offers version selection and a single save action for an editable project template', () => {
+    const first = saveVersion(emptyLibrary(), 'copy', draft(), timestamp);
+    const library = saveVersion(first, 'copy', { ...draft(), name: '项目流程' }, timestamp);
+    library.settings.defaultTemplateId = 'copy';
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => key === storageKey('repo') ? JSON.stringify(library) : null } });
+    try {
+      const html = renderToStaticMarkup(<Workflow snapshot={snapshot} />);
+      expect(labeledButton(html, '模板库：项目流程')).toBeDefined();
+      expect(labeledButton(html, '版本：v2 · 最新')).not.toContain(' disabled=""');
+      expect(html.match(/保存新版本/g)).toHaveLength(1);
+      expect(html).not.toContain('复制到项目');
+      expect(html).toContain('在对话中使用');
+      expect(html).toContain('添加步骤');
+      expect(html).toContain('模板名称');
+      expect(labeledButton(html, '角色：实现')).not.toContain(' disabled=""');
+      expect(labeledButton(html, '执行 Agent：继承默认值')).not.toContain(' disabled=""');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('copies a built-in template and saves edits as separate versions', () => {
     const copy = draft();
     const first = saveVersion(emptyLibrary(), 'copy', copy, timestamp);

@@ -29,11 +29,19 @@
 @keyframes afk-chat-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .afk-chat-thinking > span { animation: none; } }
 
-.afk-chat-composer { border: 1px solid var(--edge); border-radius: 20px; background: var(--panel); box-shadow: 0 4px 16px var(--shade); }
-.afk-chat-composer > form { padding: 12px 13px 9px; }
+.afk-chat-composer:not(.afk-chat-landing-composer), .afk-chat-landing-composer > form {
+  border: 1px solid var(--edge);
+  border-radius: 23px;
+  background: var(--panel);
+  box-shadow: 0 3px 12px var(--shade), 0 12px 36px color-mix(in srgb, var(--shade) 42%, transparent);
+  transition: border-color .15s ease;
+}
+.afk-chat-composer:not(.afk-chat-landing-composer):has(> form > textarea:focus),
+.afk-chat-landing-composer > form:has(> textarea:focus) { border-color: var(--wire); outline: 1px solid var(--wire); }
+.afk-chat-composer > form { padding: 14px; }
 .afk-chat textarea { font: inherit; color: inherit; }
-.afk-chat textarea:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
-.afk-chat-composer > form > textarea { display: block; resize: vertical; width: 100%; min-height: 48px; max-height: 23vh; padding: 4px 3px; border: 0; border-radius: 6px; background: transparent; }
+.afk-chat-editor textarea:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.afk-chat-composer > form > textarea { display: block; resize: none; width: 100%; min-height: 91px; max-height: 23vh; padding: 5px 6px; border: 0; outline: none; background: transparent; font-size: 16px; line-height: 1.65; }
 .afk-chat-composer > form > textarea::placeholder { color: var(--muted); }
 .afk-chat-tools, .afk-chat-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .afk-chat-tools { margin-top: 7px; }
@@ -130,24 +138,6 @@
 
 .afk-chat-notice { color: var(--warn); font-size: 12px; }
 
-/* Keep the landing composer at the prototype's visual weight. */
-.afk-chat-composer { border-radius: 23px; box-shadow: 0 3px 12px var(--shade), 0 12px 36px color-mix(in srgb, var(--shade) 42%, transparent); }
-.afk-chat-composer > form { padding: 14px; }
-.afk-chat-composer > form > textarea { min-height: 91px; padding: 5px 6px; resize: none; font-size: 16px; line-height: 1.65; }
-
-/* Prototype landing state keeps the first task action visually separate from the chat composer. */
-.afk-chat-landing-composer {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  overflow: visible;
-}
-.afk-chat-landing-composer > form {
-  border: 1px solid var(--edge);
-  border-radius: 23px;
-  background: var(--panel);
-  box-shadow: 0 3px 12px var(--shade), 0 12px 36px color-mix(in srgb, var(--shade) 42%, transparent);
-}
 .afk-chat-landing-composer .afk-chat-tools { gap: 7px; }
 .afk-chat-repo-chip {
   display: inline-flex;

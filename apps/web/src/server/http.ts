@@ -13,6 +13,7 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <body><div id="app"></div></body></html>`;
 
 export class InputError extends Error {}
+export class RetryablePlanningError extends InputError {}
 
 interface Queries {
   namespace?: string;
@@ -141,6 +142,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       const data = tab === 'workspace' ? await queries.workspace(task, run) : await queries.content(task, run, tab, after);
       return data ? reply(200, data) : reply(404);
     } catch (error) {
+      if (error instanceof RetryablePlanningError) return reply(400, { message: error.message, retryable: true });
       if (error instanceof InputError) return reply(400, { message: error.message });
       reply(503);
     }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Conversation } from '../planning.js';
-import { InputError, startConsole } from './http.js';
+import { InputError, RetryablePlanningError, startConsole } from './http.js';
 
 const current = (): Conversation => ({ revision: 0, agent: 'codex', projects: [], references: [], history: [], items: [] });
 const change = vi.fn(async () => current());
@@ -125,6 +125,10 @@ it('requires a same-origin JSON write with session and CSRF proof, and limits th
   expect(change).not.toHaveBeenCalled();
   expect(await (await send()).json()).toEqual(current());
   expect(change).toHaveBeenCalledWith(command, expect.any(AbortSignal));
+  change.mockRejectedValueOnce(new RetryablePlanningError('planner unavailable'));
+  const rejected = await send({}, JSON.stringify({ action: 'send', revision: 0 }));
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toEqual({ message: 'planner unavailable', retryable: true });
   change.mockRejectedValueOnce(new InputError('stale'));
   expect(await (await send()).json()).toEqual({ message: 'stale' });
 });

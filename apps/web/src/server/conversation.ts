@@ -5,11 +5,11 @@ import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
-import type { Command, Conversation, PlanItem, Receipt } from '../planning.js';
+import type { Command, Conversation, PlanItem, PlanReply, Receipt } from '../planning.js';
 import { readInventory } from './inventory.js';
 import { syncManifest } from './manifest.js';
 import { plan } from './planner.js';
-import { InputError } from './http.js';
+import { InputError, RetryablePlanningError } from './http.js';
 
 function check(valid: unknown, message: string): asserts valid {
   if (!valid) throw new InputError(message);
@@ -35,7 +35,8 @@ function validate(items: PlanItem[], projects: string[], references: string[]) {
     return { ref, project, title: title.trim(), description: description.trim(), dependsOn, ...(parentId && { parentId }) };
   });
   check(safe.some(item => item.ref === 'P'), '方案缺少主任务。');
-  try { planBacklogManifest({ items: safe.map(item => ({ ...item, tags: [] })) }); }
+  const normalized = canonicalItems(safe);
+  try { planBacklogManifest({ items: normalized.items.map(item => ({ ...item, tags: [] })) }); }
   catch { throw new InputError('请检查重复编号、缺失的前置或循环依赖。'); }
   return safe;
 }
@@ -111,7 +112,6 @@ export function openConversation(namespace: string, options: { listProviderCatal
     const references = command.action === 'send' ? ids(command.references) : state.references;
     const snapshot = await readInventory();
     check(projects.every(id => snapshot.projects.some(p => p.id === id && ['github', 'gitlab'].includes(p.platform))), '仓库不可用，请刷新并选择 GitHub 或 GitLab 仓库。');
-    const connectorId = selectedConnectorId(projects, snapshot);
     const selected = references.map(id => {
       const task = snapshot.tasks.find(t => t.id === id && projects.includes(t.projectId));
       check(task, '引用的工作项不在所选仓库中。');
@@ -123,13 +123,25 @@ export function openConversation(namespace: string, options: { listProviderCatal
       check((agent === 'claude' || agent === 'codex') && string(message, 16000), '请选择规划 Agent 并输入有效消息。');
       const changedScope = state.projects.some(id => !projects.includes(id)) || state.references.some(id => !references.includes(id));
       check(!changedScope || !state.items.length, '当前方案已使用所选范围。缩小授权范围前请新建对话。');
-      const reply = await plan({ agent, message, projects, references: selected, history: changedScope ? [] : history, items: state.items }, signal);
-      signal.throwIfAborted();
-      check(string(reply.text, 32000), '没有收到有效的规划答复。');
-      const items = reply.items ? validate(reply.items, projects, references) : state.items;
+      let reply: PlanReply;
+      let items: PlanItem[];
+      let connectorId: string | undefined;
+      try {
+        reply = await plan({ agent, message, projects, references: selected, history: changedScope ? [] : history, items: state.items }, signal);
+        signal.throwIfAborted();
+        check(string(reply.text, 32000), '没有收到有效的规划答复。');
+        items = reply.items ? validate(reply.items, projects, references) : state.items;
+        // Plain answers have no write target, even when several sources are selected.
+        if (items.length) connectorId = selectedConnectorId(projects, snapshot);
+      } catch (error) {
+        if (!(error instanceof InputError)) throw error;
+        check(current().revision === revision, conflict);
+        throw new RetryablePlanningError(error.message);
+      }
       return save({ revision, agent, projects, references, connectorId, items, history: [...(changedScope ? [] : history),
         { role: 'user', text: message }, { role: 'assistant', text: reply.text }] });
     }
+    selectedConnectorId(projects, snapshot);
     const items = validate(command.action === 'edit' ? command.items : state.items, projects, references);
     if (command.action === 'edit') return save({ ...next, items });
     const catalogs = options.listProviderCatalogs?.() ?? [];

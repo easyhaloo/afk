@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
-import { Chat, ComposerAction, Receipt, confirmationDigest, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { post, RetryablePlanningError } from './api.js';
+import { Chat, ComposerAction, Receipt, canRetryPlanning, confirmationDigest, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -27,6 +28,15 @@ const proposal: Conversation = {
 };
 
 describe('ComposerAction', () => {
+  it('prevents the stop click from submitting the restored draft', () => {
+    const preventDefault = vi.fn();
+    const onStop = vi.fn();
+    const button = ComposerAction({ canSend: false, onStop });
+    button.props.onClick({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
   it('keeps the arrow when disabled and replaces it with an enabled stop control during generation', () => {
     const disabled = renderToStaticMarkup(<ComposerAction canSend={false} />);
     expect(disabled).toContain('lucide-arrow-up');
@@ -61,6 +71,32 @@ describe('Chat', () => {
     expect(resolvePlannerAgent('claude', empty)).toBe('claude');
     expect(resolvePlannerAgent('codex', { ...empty, revision: 5, agent: 'claude' })).toBe('codex');
     expect(resolvePlannerAgent('claude', empty, 'codex')).toBe('codex');
+  });
+
+  it.each([
+    { status: 400, retryable: true, allowed: true },
+    { status: 400, retryable: undefined, allowed: false },
+    { status: 400, retryable: 'true', allowed: false },
+    { status: 503, retryable: true, allowed: false },
+  ])('maps HTTP $status with retryable=$retryable to retry permission $allowed', async ({ status, retryable, allowed }) => {
+    const message = 'planner unavailable';
+    vi.stubGlobal('sessionStorage', { getItem: () => 'test' });
+    vi.stubGlobal('fetch', async () => Response.json({ message, retryable }, { status }));
+    try {
+      const error = await post('conversation', { action: 'send', revision: 4 }).catch(error => error);
+      expect(error).toBeInstanceOf(Error);
+      if (status === 400) expect(error).toMatchObject({ message });
+      expect(canRetryPlanning('send', error)).toBe(allowed);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps other actions and unknown send outcomes locked', () => {
+    for (const action of ['edit', 'preview', 'confirm', 'reset'] as const) {
+      expect(canRetryPlanning(action, new RetryablePlanningError())).toBe(false);
+    }
+    expect(canRetryPlanning('send', new TypeError('Failed to fetch'))).toBe(false);
   });
 
   it('keeps the saved planner for an existing conversation unless manually overridden', () => {

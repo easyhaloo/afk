@@ -3,7 +3,7 @@ import { ArrowUp, Check, ChevronRight, Copy, GitBranch, ListChecks, Plus, Search
 import type { Project, Snapshot, Task } from '../model.js';
 import type { Command, Conversation, PlanItem } from '../planning.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
-import { post, query } from './api.js';
+import { post, query, RetryablePlanningError } from './api.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { useDefaultPlannerAgent } from './Settings.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
@@ -214,6 +214,10 @@ export function resolvePlannerAgent(defaultAgent: PlannerAgent, conversation?: C
   return conversation && hasConversationContent(conversation) ? conversation.agent : defaultAgent;
 }
 
+export function canRetryPlanning(action: Command['action'], error: unknown): boolean {
+  return action === 'send' && error instanceof RetryablePlanningError;
+}
+
 export function templateDraft(template: WorkflowTemplateSelection): string {
   const names = new Map(template.steps.map(step => [step.id, step.name]));
   const steps = template.steps.map((step, index) => {
@@ -231,7 +235,11 @@ function ProviderIcon({ platform }: { platform: string }) {
 export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?: () => void }) {
   const state = onStop ? 'running' : canSend ? 'ready' : 'disabled';
   return onStop
-    ? <button type="button" className="afk-chat-send" data-state={state} aria-busy="true" aria-label="停止生成" title="停止生成" onClick={onStop}>
+    ? <button type="button" className="afk-chat-send" data-state={state} aria-busy="true" aria-label="停止生成" title="停止生成" onClick={event => {
+        // React reuses this node as a submit button before the click's default action.
+        event.preventDefault();
+        onStop();
+      }}>
         <Square size={14} fill="currentColor" aria-hidden="true" />
       </button>
     : <button type="submit" className="afk-chat-send" data-state={state} aria-label="发送" title="发送 (Ctrl/⌘ + Enter)" disabled={!canSend}>
@@ -406,7 +414,7 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
         setVerifyConfirm(command);
         setMessage({ text: `创建结果待核实。请刷新回执。${detail}`, error: true });
       } else {
-        setNeedsSync(true);
+        setNeedsSync(!canRetryPlanning(command.action, error));
         setMessage({ text: detail, error: true });
       }
     } finally {
@@ -483,7 +491,7 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
         }} />
       <div className="afk-chat-tools">
         {landing && landingPrimary && <span className="afk-chat-repo-chip"><ProviderIcon platform={landingPrimary.platform} />{landingPrimary.name}</span>}
-        {landingOptional.map(project => <label className="afk-chat-repo-chip afk-chat-repo-toggle" key={project.id}>
+        {landing && landingOptional.map(project => <label className="afk-chat-repo-chip afk-chat-repo-toggle" key={project.id}>
           <input type="checkbox" checked={chosen.includes(project.id)} onChange={event => changeProject(project.id, event.target.checked)} />
           <ProviderIcon platform={project.platform} />{project.name}
         </label>)}

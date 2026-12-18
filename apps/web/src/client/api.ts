@@ -21,7 +21,8 @@ export function preferenceKey(key: string) {
   return namespace ? `${namespace}:${key}` : key;
 }
 
-export class RetryablePlanningError extends Error {}
+export class RequestError extends Error {}
+export class RetryablePlanningError extends RequestError {}
 
 export function post<T>(path: string, body: unknown, signal?: AbortSignal) {
   return query<T>(path, signal, JSON.stringify(body));
@@ -29,7 +30,7 @@ export function post<T>(path: string, body: unknown, signal?: AbortSignal) {
 
 export async function query<T>(path: string, signal?: AbortSignal, body?: string): Promise<T> {
   const token = sessionStorage.getItem(key);
-  if (!token) throw new Error(expired);
+  if (!token) throw new RequestError(expired);
   const headers = new Headers({ Authorization: `Bearer ${token}` });
   if (body) {
     headers.set('Content-Type', 'application/json');
@@ -40,15 +41,15 @@ export async function query<T>(path: string, signal?: AbortSignal, body?: string
     sessionStorage.removeItem(key);
     sessionStorage.removeItem('afk-csrf');
     window.dispatchEvent(new Event('afk-expired'));
-    throw new Error(expired);
+    throw new RequestError(expired);
   }
   if (response.status === 400) {
     const error = await response.json().catch(() => null);
     const message = error?.message || '无效请求';
     if (error?.retryable === true) throw new RetryablePlanningError(message);
-    throw new Error(message);
+    throw new RequestError(message);
   }
-  if (response.status === 413) throw new Error('输入过长，请缩短后重试。');
+  if (response.status === 413) throw new RequestError('输入过长，请缩短后重试。');
   if (response.status === 404) throw new Error('无法核实所选运行，请刷新任务后重试。');
   if (!response.ok) throw new Error('读取失败，请检查本机 AFK 服务和账户配置。');
   return response.json();

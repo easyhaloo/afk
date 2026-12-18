@@ -107,6 +107,10 @@
 .afk-chat-receipt[data-status='uncertain'] > strong { color: var(--warn); }
 .afk-chat-receipt li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; padding-block: 3px; }
 .afk-chat-error { font-size: 13px; }
+.afk-chat-feedback { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 13px; border-radius: 12px; color: var(--body); background: color-mix(in srgb, var(--warn) 6%, var(--canvas)); font-size: 13px; }
+.afk-chat-feedback > svg { color: var(--warn); }
+.afk-chat-feedback p { flex: 1; min-width: 0; padding-block: 5px; }
+.afk-chat-feedback .afk-text-button { padding-inline: 8px; white-space: nowrap; color: var(--body); font-weight: 500; }
 .afk-chat-editor { padding: 12px 6px 14px; }
 .afk-chat-plan > .afk-chat-editor { padding-inline: 16px; }
 .afk-chat-editor > fieldset { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 11px; }

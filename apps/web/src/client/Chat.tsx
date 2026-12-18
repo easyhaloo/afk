@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, Copy, GitBranch, ListChecks, Plus, Search, SlidersHorizontal, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Plus, RotateCw, Search, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { Project, Snapshot, Task } from '../model.js';
 import type { Command, Conversation, PlanItem } from '../planning.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
-import { post, query, RetryablePlanningError } from './api.js';
+import { post, query, RequestError, RetryablePlanningError } from './api.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { useDefaultPlannerAgent } from './Settings.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
@@ -218,6 +218,17 @@ export function canRetryPlanning(action: Command['action'], error: unknown): boo
   return action === 'send' && error instanceof RetryablePlanningError;
 }
 
+export function conversationError(action: Request['action'] | 'receipt', error: unknown): string {
+  if (error instanceof RequestError) return error.message;
+  switch (action) {
+    case 'read': return '暂时无法加载对话。';
+    case 'send': return '暂时无法确认消息是否送达，草稿已保留。';
+    case 'confirm': return '尚未确认任务是否创建成功，请勿重复提交。';
+    case 'receipt': return '暂时无法获取创建结果，请稍后再试。';
+    default: return '暂时无法确认操作结果，请先同步对话。';
+  }
+}
+
 export function templateDraft(template: WorkflowTemplateSelection): string {
   const names = new Map(template.steps.map(step => [step.id, step.name]));
   const steps = template.steps.map((step, index) => {
@@ -351,7 +362,7 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
         }
       }
     } catch (error) {
-      if (active.current === operation) setMessage({ text: error instanceof Error ? error.message : '读取对话失败。', error: true });
+      if (active.current === operation) setMessage({ text: conversationError(checkingOutcome ? 'receipt' : 'read', error), error: true });
     } finally {
       finish(operation);
     }
@@ -409,13 +420,11 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
     } catch (error) {
       if (active.current !== operation) return;
-      const detail = error instanceof Error ? error.message : '请求失败。';
+      setMessage({ text: conversationError(command.action, error), error: true });
       if (command.action === 'confirm') {
         setVerifyConfirm(command);
-        setMessage({ text: `创建结果待核实。请刷新回执。${detail}`, error: true });
       } else {
         setNeedsSync(!canRetryPlanning(command.action, error));
-        setMessage({ text: detail, error: true });
       }
     } finally {
       finish(operation);
@@ -478,6 +487,7 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
   const matchingIssues = issueSearch ? scopedTasks.filter(task => !references.includes(task.id) &&
     `${task.id} ${task.title}`.toLowerCase().includes(issueSearch)).slice(0, 8) : [];
 
+  const reloadLabel = checkingOutcome ? '刷新回执' : needsSync ? '同步对话' : !conversation && !busy ? '重新加载' : undefined;
   const composer = conversation && selection && !writeFinished && receipt?.status !== 'uncertain' && <div className={landing ? 'afk-chat-composer afk-chat-landing-composer' : 'afk-chat-composer'}>
     <form onSubmit={event => { event.preventDefault(); send(); }}>
       <label className="afk-chat-sr" htmlFor={messageId}>{landing ? '需求描述' : '对话消息'}</label>
@@ -628,15 +638,19 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
       </div>
     </div>
     <div className="afk-chat-footer"><div className="afk-chat-width">
-      {message && <p className={message.error ? 'afk-chat-error' : 'afk-subtle'} role={message.error ? 'alert' : 'status'}>{message.text}</p>}
-      {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在读取对话…</p>}
+      {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在加载对话…</p>}
+      {message?.error || reloadLabel ? <div className="afk-chat-feedback">
+        {request !== 'read' && <CircleAlert size={16} aria-hidden="true" />}
+        <p role={message?.error ? 'alert' : 'status'}>{request === 'read'
+          ? (checkingOutcome ? '正在查询创建结果…' : '正在同步对话…')
+          : message?.text ?? '任务创建结果待确认，请勿重复提交。'}</p>
+        {reloadLabel && <button type="button" className="afk-text-button" disabled={busy} onClick={() => void load(!conversation)}>
+          <RotateCw size={14} aria-hidden="true" />{reloadLabel}
+        </button>}
+      </div> : message && <p className="afk-subtle" role="status">{message.text}</p>}
       {template && composer && !editor && <p className="afk-subtle">{templateProject
         ? '模板内容作为可编辑的规划参考。' : '模板所属仓库当前不可用，请在发送前核对范围。'}</p>}
       {draft.trim().length > 16000 && <p className="afk-chat-error">消息超过 16000 字符，请缩短后发送。</p>}
-      {(needsSync || checkingOutcome || !conversation && !busy) && <div className="afk-chat-actions">
-        <button className="afk-button" disabled={busy} onClick={() => void load(!conversation)}>{checkingOutcome ? '刷新回执' : '重新读取对话'}</button>
-        {checkingOutcome && <p className="afk-subtle">核实创建结果后可继续操作。</p>}
-      </div>}
       {editor ? <div className="afk-chat-edit-actions" onKeyDown={event => {
         if (event.key === 'Escape' && !busy) { event.stopPropagation(); closeEditor(); }
       }}>

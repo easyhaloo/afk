@@ -4,7 +4,7 @@ import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, Receipt, canRetryPlanning, confirmationDigest, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -85,11 +85,17 @@ describe('Chat', () => {
     try {
       const error = await post('conversation', { action: 'send', revision: 4 }).catch(error => error);
       expect(error).toBeInstanceOf(Error);
-      if (status === 400) expect(error).toMatchObject({ message });
+      expect(conversationError('send', error)).toBe(status === 400 ? message : '暂时无法确认消息是否送达，草稿已保留。');
       expect(canRetryPlanning('send', error)).toBe(allowed);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('distinguishes loading, submission and receipt failures without exposing transport errors', () => {
+    expect(conversationError('read', new TypeError('Failed to fetch'))).toBe('暂时无法加载对话。');
+    expect(conversationError('confirm', new SyntaxError())).toContain('请勿重复提交');
+    expect(conversationError('receipt', new Error())).toContain('暂时无法获取创建结果');
   });
 
   it('keeps other actions and unknown send outcomes locked', () => {

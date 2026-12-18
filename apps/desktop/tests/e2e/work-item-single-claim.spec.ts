@@ -59,8 +59,16 @@ exec "$HOME/bin/claude-success" "$@"
         cliOwner = run('cli-owner').then(() => ({ code: 0 }), error => ({ code: error.code }));
         await expect.poll(async () => (await launches().catch(() => [])).length).toBe(1);
       }
-      const start = await page.evaluate(input => window.afkDesktop.workItems.start(input), { workItemId, workflow: 'held-task',
-        repositories: [{ platform: 'gitlab' as const, projectKey: `${host}/acme/api`, name: 'api', checkoutPath: 'repositories/api', baseBranch: 'main' }] });
+      const inventory = await page.evaluate(() => window.afkDesktop.workItems.list());
+      const item = inventory.items.find(candidate => candidate.id === workItemId);
+      expect(item).toBeDefined();
+      const associated = item!.repositories ?? [item!.project];
+      const repositories = associated.map((repository, index) => ({
+        ...repository,
+        checkoutPath: `repositories/${index + 1}-${repository.name.replace(/[^A-Za-z0-9._-]+/g, '-')}`,
+        baseBranch: repository.defaultBranch ?? 'main',
+      }));
+      const start = await page.evaluate(input => window.afkDesktop.workItems.start(input), { workItemId, workflow: 'held-task', repositories });
       const system = join(root, '.afk/workspaces', createHash('sha256').update(start.workspace.root).digest('hex'));
       const runs = async () => JSON.parse(await readFile(join(system, 'work-item-runs.json'), 'utf8'));
       const journal = async (id: string) => (await readFile(join(system, 'executions', `${id}.jsonl`), 'utf8')).trim().split('\n').map(line => JSON.parse(line));

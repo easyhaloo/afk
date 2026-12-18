@@ -289,12 +289,12 @@ button.afk-node-main:hover { background: var(--hover); }
 .afk-body[data-page='chat'] > .afk-chat { flex: 1; min-height: 0; }
 
 /* Prototype canvas and shell alignment. */
-body:has(.afk-console) { margin: 8px; }
+body:has(.afk-console) { margin: 0; }
 .afk-console {
-  height: calc(100dvh - 16px);
+  height: 100dvh;
   min-height: 640px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  border: 0;
+  border-radius: 0;
   overflow: clip;
 }
 .afk-rail { gap: 4px; padding: 20px 12px 14px; }

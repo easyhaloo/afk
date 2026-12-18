@@ -13,7 +13,7 @@ const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Tas
 const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
 
 function render(data: Snapshot, refreshing = false) {
-  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} />);
+  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} initialPage="tasks" />);
 }
 
 describe('Console shell and runs', () => {
@@ -34,13 +34,46 @@ describe('Console shell and runs', () => {
     expect(html).toContain('2 项任务');
     expect(html.indexOf('发布控制台</span>')).toBeLessThan(html.indexOf('写接入说明</span>'));
     expect(html).toContain('gitlab:acme/docs#2');
-    expect(html).toContain('1/1 已完成');
+    expect(html).toContain('1/1<span class="afk-visually-hidden"> 已完成');
+    expect(html).toContain('class="afk-task-repos" title="acme/docs"');
+    expect(html).toContain('data-state="done"');
+  });
+
+  it('renders linked issues and merge requests as compact external references', () => {
+    const merge = task(395, '合并变更', {
+      id: 'github:acme/afk#395', projectId: 'github:acme/afk',
+      webUrl: 'https://github.com/acme/afk/pull/395',
+    });
+    const issue = task(21, '跟进问题', {
+      id: 'github:acme/afk#21', projectId: 'github:acme/afk',
+      webUrl: 'https://github.com/acme/afk/issues/21',
+    });
+    const html = render({ ...snapshot, tasks: [merge, issue], projects: [{ id: 'github:acme/afk', name: 'afk', platform: 'github' }] });
+
+    expect(html).toContain('data-kind="merge"');
+    expect(html).toContain('href="https://github.com/acme/afk/pull/395"');
+    expect(html).toContain('afk#395');
+    expect(html).toContain('data-kind="issue"');
+    expect(html).toContain('href="https://github.com/acme/afk/issues/21"');
+    expect(html).not.toContain(' · github');
+  });
+
+  it('normalizes hosted GitLab project IDs when deriving issue links', () => {
+    const item = task(28, '企业 Issue', {
+      id: 'namespace:gitlab:w.src.corp.qihoo.net/fang/services/llm-wiki#28',
+      projectId: 'namespace:gitlab:w.src.corp.qihoo.net/fang/services/llm-wiki',
+    });
+    const html = render({ ...snapshot, tasks: [item], projects: [{ id: item.projectId, name: 'llm-wiki', platform: 'gitlab', providerHost: 'w.src.corp.qihoo.net' }] });
+
+    expect(html).toContain('href="https://w.src.corp.qihoo.net/fang/services/llm-wiki/-/issues/28"');
+    expect(html).not.toContain('https://w.src.corp.qihoo.net/w.src.corp.qihoo.net/');
   });
 
   it('uses the searchable trigger and localizes starting and completed states', () => {
     const html = render({ ...snapshot, tasks: [task(1, '启动', { state: 'starting' }), task(2, '完成', { state: 'completed' })] });
     expect(html).toContain('aria-label="任务筛选：全部 (2)"');
-    expect(html).not.toContain('<select');
+    expect(html).toContain('aria-label="任务筛选：独立项 (2)"');
+    expect(html).toContain('class="afk-filter afk-filter-chips"');
     expect(html).toContain('启动中');
     expect(html).toContain('已完成</span>');
   });
@@ -62,15 +95,45 @@ describe('task list density and feedback', () => {
     const independent = task(3, '独立任务', { state: 'completed' });
     const html = render({ ...snapshot, tasks: [parent, child, independent] });
 
-    expect(html).toContain('任务组 <small>父子任务 · 2 项</small>');
-    expect(html).toContain('独立任务 <small>1 项</small>');
+    expect(html.match(/afk-task-columns/g)).toHaveLength(1);
+    expect(html).toContain('<span>任务</span><span>仓库</span>');
+    expect(html).not.toContain('任务 / Backlog');
+    expect(html).not.toContain('仓库 / Issue');
+    expect(html).not.toContain('收起子项');
+    expect(html).toContain('aria-label="折叠 任务组"');
+    expect(html).toContain('data-state="active"');
+    expect(html).toContain('独立 Backlog <small>1</small>');
     expect(html).toMatch(/data-role="parent" data-depth="0" data-context="group"/);
     expect(html).toMatch(/data-role="child" data-depth="1" data-context="group"/);
     expect(html).toMatch(/data-role="standalone" data-depth="0" data-context="standalone"/);
     expect(html).toContain('共 ');
     expect(html).toContain('3');
-    expect(html).toContain('任务组 1 个');
-    expect(html).toContain('独立任务 1 项');
+    expect(html).toContain('关联 1 组');
+    expect(html).toContain('独立 1 项');
+  });
+
+  it('counts executable rows only and distinguishes dependencies from agent assignments', () => {
+    const parent = task(1, '父任务', { kind: 'prd', state: 'in_progress' });
+    const child = task(2, '执行项', { parentId: parent.id, state: 'running' });
+    const blocked = task(3, '阻塞项', { state: 'blocked', dependsOn: [child.id] });
+    const html = render({ ...snapshot, tasks: [parent, child, blocked], runs: [
+      { id: 'r', taskId: child.id, agent: 'codex', status: 'running', startedAt: '2026-12-01' },
+    ] });
+    expect(html).toContain('任务筛选：执行中 (1)');
+    expect(html).toContain('Codex');
+    expect(html).toContain('等 github:acme/console #2');
+    expect(html).not.toContain('可执行');
+  });
+
+  it('keeps progress bounded and counts all children beyond the visible page', () => {
+    const parent = task(1, '发布', { kind: 'prd', state: '' });
+    const children = Array.from({ length: 120 }, (_, i) => task(i + 2, `子项 ${i}`, {
+      parentId: parent.id, state: i === 0 ? 'running' : 'done',
+    }));
+    const html = render({ ...snapshot, tasks: [parent, ...children] });
+    expect(html).toContain('119/120');
+    expect(html.match(/data-state="done"/g)).toHaveLength(1);
+    expect(html).toContain('flex-grow:119');
   });
 
   it('caps the initial task DOM and offers progressive rendering for large lists', () => {

@@ -497,8 +497,17 @@ describe('invokeCapability', () => {
       await expect(invokeCapability(runtime, { capability: 'tracker.provider', provider: 'github', operation, input: { id: 7 } })).rejects.toThrow('unsupported');
     }
     expect(merge).not.toHaveBeenCalled();
-    Object.defineProperty(tracker, 'updateMR', { value: undefined });
-    await expect(invokeCapability(runtime, {
+    // Provider registration snapshots own property descriptors. Exercise the
+    // unsupported contract with a provider that lacks updateMR at registration,
+    // rather than mutating the source object after it has been registered.
+    const unsupportedTracker = Object.create(tracker) as typeof tracker;
+    Object.defineProperty(unsupportedTracker, 'updateMR', { value: undefined });
+    const unsupportedRuntime = new PluginRuntime();
+    await unsupportedRuntime.activate({
+      manifest: { id: 'test.tracker-without-update-mr', version: '1.0.0', apiVersion: 1, provides: ['tracker.provider'], trusted: true },
+      activate: setup => setup.registerTrackerProvider('github', unsupportedTracker),
+    });
+    await expect(invokeCapability(unsupportedRuntime, {
       capability: 'tracker.provider', provider: 'github', operation: 'updateMR', input: { id: 7, updates: { description: '' } },
     })).rejects.toThrow('does not support updateMR');
   });

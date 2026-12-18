@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
-import { Chat, Receipt, confirmationDigest, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { post, RetryablePlanningError } from './api.js';
+import { Chat, ComposerAction, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -26,12 +27,118 @@ const proposal: Conversation = {
   revision: 4, history: [], items: [parent], projects: [repo], references: [], agent: 'codex',
 };
 
+describe('ComposerAction', () => {
+  it('prevents the stop click from submitting the restored draft', () => {
+    const preventDefault = vi.fn();
+    const onStop = vi.fn();
+    const button = ComposerAction({ canSend: false, onStop });
+    button.props.onClick({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the arrow when disabled and replaces it with an enabled stop control during generation', () => {
+    const disabled = renderToStaticMarkup(<ComposerAction canSend={false} />);
+    expect(disabled).toContain('lucide-arrow-up');
+    expect(disabled).toContain('data-state="disabled"');
+    const ready = renderToStaticMarkup(<ComposerAction canSend />);
+    expect(ready).toContain('type="submit"');
+    expect(ready).toContain('lucide-arrow-up');
+    expect(ready).not.toContain('disabled');
+    const running = renderToStaticMarkup(<ComposerAction canSend={false} onStop={() => {}} />);
+    expect(running).toContain('data-state="running"');
+    expect(running).toContain('type="button"');
+    expect(running).toContain('aria-label="停止生成"');
+    expect(running).toContain('lucide-square');
+    expect(running).not.toContain('disabled');
+  });
+});
+
+describe('composer keyboard handling', () => {
+  const event = (overrides: Partial<{ key: string; shiftKey: boolean; altKey: boolean; repeat: boolean; composing: boolean; keyCode: number }> = {}) => ({
+    key: 'Enter', shiftKey: false, altKey: false, repeat: false,
+    ...overrides,
+    nativeEvent: { isComposing: overrides.composing ?? false, keyCode: overrides.keyCode ?? 13 },
+  });
+
+  it('sends on Enter, keeps Shift+Enter for newlines, and protects IME composition', () => {
+    expect(shouldSubmitOnEnter(event())).toBe(true);
+    expect(shouldSubmitOnEnter(event({ shiftKey: true }))).toBe(false);
+    expect(shouldSubmitOnEnter(event({ composing: true }))).toBe(false);
+    expect(shouldSubmitOnEnter(event({ keyCode: 229 }))).toBe(false);
+    expect(shouldSubmitOnEnter(event({ repeat: true }))).toBe(false);
+  });
+});
+
 describe('Chat', () => {
+  it('prefers prototype repositories and falls back to the first connected project per platform', () => {
+    const projects = [
+      { id: 'gh:other', name: 'other', platform: 'github' },
+      { id: 'gh:web', name: 'web', platform: 'github' },
+      { id: 'gl:api', name: 'api', platform: 'gitlab' },
+      { id: 'gl:other', name: 'other', platform: 'gitlab' },
+    ];
+    expect(defaultLandingProjects(projects)).toEqual(['gh:web', 'gl:api']);
+    expect(defaultLandingProjects(projects.slice(0, 1))).toEqual(['gh:other']);
+  });
+
   it('uses the configured planner for new and reset conversations', () => {
     const empty: Conversation = { revision: 0, history: [], items: [], projects: [], references: [], agent: 'codex' };
     expect(resolvePlannerAgent('claude', empty)).toBe('claude');
     expect(resolvePlannerAgent('codex', { ...empty, revision: 5, agent: 'claude' })).toBe('codex');
     expect(resolvePlannerAgent('claude', empty, 'codex')).toBe('codex');
+  });
+
+  it('renews a stale local session and replays the send once', async () => {
+    const storage = new Map([['afk-session', 'old'], ['afk-csrf', 'old']]);
+    vi.stubGlobal('sessionStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init: init ? { ...init, headers: new Headers(init.headers) } : init });
+      if (url === '/api/session') return new Response(JSON.stringify({ session: 'new', csrf: 'fresh', namespace: 'test' }), { status: 200 });
+      if (url === '/api/conversation' && calls.filter(call => call.url === url).length === 1) return new Response(JSON.stringify({ code: 'stale_local_session' }), { status: 403 });
+      return new Response(JSON.stringify({ revision: 1, agent: 'codex', projects: [], references: [], history: [], items: [] }), { status: 200 });
+    }));
+    try {
+      await expect(post('conversation', { action: 'send', revision: 0, message: 'test' })).resolves.toMatchObject({ revision: 1 });
+      expect(calls).toHaveLength(3);
+      expect((calls[0].init?.headers as Headers).get('x-afk-csrf')).toBe('old');
+      expect((calls[2].init?.headers as Headers).get('x-afk-csrf')).toBe('fresh');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { status: 400, retryable: true, allowed: true },
+    { status: 400, retryable: undefined, allowed: false },
+    { status: 400, retryable: 'true', allowed: false },
+    { status: 503, retryable: true, allowed: false },
+  ])('maps HTTP $status with retryable=$retryable to retry permission $allowed', async ({ status, retryable, allowed }) => {
+    const message = 'planner unavailable';
+    vi.stubGlobal('sessionStorage', { getItem: () => 'test' });
+    vi.stubGlobal('fetch', async () => Response.json({ message, retryable }, { status }));
+    try {
+      const error = await post('conversation', { action: 'send', revision: 4 }).catch(error => error);
+      expect(error).toBeInstanceOf(Error);
+      expect(conversationError('send', error)).toBe(status === 400 ? message : '暂时无法确认消息是否送达，草稿已保留。');
+      expect(canRetryPlanning('send', error)).toBe(allowed);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('distinguishes loading, submission and receipt failures without exposing transport errors', () => {
+    expect(conversationError('read', new TypeError('Failed to fetch'))).toBe('暂时无法加载对话。');
+    expect(conversationError('confirm', new SyntaxError())).toContain('请勿重复提交');
+    expect(conversationError('receipt', new Error())).toContain('暂时无法获取创建结果');
+  });
+
+  it('keeps other actions and unknown send outcomes locked', () => {
+    for (const action of ['edit', 'preview', 'confirm', 'reset'] as const) {
+      expect(canRetryPlanning(action, new RetryablePlanningError())).toBe(false);
+    }
+    expect(canRetryPlanning('send', new TypeError('Failed to fetch'))).toBe(false);
   });
 
   it('keeps the saved planner for an existing conversation unless manually overridden', () => {
@@ -44,7 +151,7 @@ describe('Chat', () => {
   it('renders the conversation landing page without an initial creation control', () => {
     const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
     const html = renderToStaticMarkup(<Chat snapshot={snapshot} template={template} />);
-    expect(html).toContain('今天想做什么？');
+    expect(html).toContain('今天想完成什么任务？');
     expect(html).not.toContain('确认创建');
   });
 

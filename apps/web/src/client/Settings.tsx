@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Activity, Bell, Bot, CheckCircle2, CircleAlert, Database, GitBranch, Monitor, Plug, Plus, Search, Server, Settings2, UserRound, X } from 'lucide-react';
+import { Activity, ArrowLeft, Bell, Bot, CheckCircle2, ChevronRight, CircleAlert, Database, GitBranch, Monitor, Plug, Plus, Search, Server, Settings2, UserRound, X } from 'lucide-react';
 import type { Connector, Snapshot } from '../model.js';
 import { initialFields, PLUGINS, pluginKindLabel, pluginScopeLabels, SLOT_LABELS, validateFields } from './pluginDeclarations.js';
 import type { Field, FieldValue, PluginDeclaration, Slot } from './pluginDeclarations.js';
@@ -114,7 +114,6 @@ export function PluginSlot({ slot, scope }: SlotProps) {
   </section>;
 }
 
-interface Editor { plugin: PluginDeclaration; instance: PluginInstance }
 function FieldControl({ field, value, change }: { field: Field; value: FieldValue | undefined; change: (value: FieldValue) => void }) {
   if (field.type === 'boolean') return <label className="afk-settings-check"><input type="checkbox" checked={value === true} onChange={event => change(event.target.checked)} />{field.label}</label>;
   if (field.type === 'credentialRef' || field.type === 'enum') {
@@ -132,80 +131,125 @@ function FieldControl({ field, value, change }: { field: Field; value: FieldValu
   return <label>{field.label}{control}</label>;
 }
 
-function PluginManager({ draft, update, editor, setEditor }: {
-  draft: BrowserSettings; update: (settings: BrowserSettings) => void;
-  editor: Editor | null; setEditor: (editor: Editor | null) => void;
+function SettingsSearch({ label, placeholder, value, onChange }: {
+  label: string; placeholder: string; value: string; onChange: (value: string) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return <div className="afk-search">
+    <Search size={16} aria-hidden="true" />
+    <input ref={input} type="search" aria-label={label} placeholder={placeholder} value={value} onChange={event => onChange(event.target.value)} />
+    {value && <button type="button" className="afk-icon" aria-label={`清空${label}`} onClick={() => { onChange(''); input.current?.focus(); }}><X size={14} /></button>}
+  </div>;
+}
+
+type PluginKind = 'all' | PluginDeclaration['kind'];
+export function filterPlugins(query: string, kind: PluginKind) {
+  const normalized = query.trim().toLowerCase();
+  return PLUGINS.filter(item => (kind === 'all' || item.kind === kind) &&
+    `${item.title} ${item.id} ${item.category} ${pluginKindLabel(item.kind)}`.toLowerCase().includes(normalized));
+}
+
+function PluginCatalog({ draft, selected, select }: {
+  draft: BrowserSettings; selected?: PluginDeclaration; select: (plugin: PluginDeclaration) => void;
 }) {
   const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<'all' | PluginDeclaration['kind']>('all');
-  const [selected, setSelected] = useState(PLUGINS[0]!.id);
+  const [kind, setKind] = useState<PluginKind>('all');
+  const opener = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!selected) opener.current?.focus();
+  }, [selected]);
+  const matches = filterPlugins(search, kind);
+  return <div hidden={!!selected}>
+    <div className="afk-settings-toolbar">
+      <SettingsSearch label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={setSearch} />
+      <div className="afk-settings-filter" role="group" aria-label="插件类型筛选">
+        {([['all', '全部'], ['provider', 'Provider'], ['capability', '能力']] as const).map(([value, label]) =>
+          <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>)}
+      </div>
+    </div>
+    <ul className="afk-list afk-settings-catalog" aria-label="内置插件">
+      {matches.map(item => {
+        const health = pluginHealth(item, pluginConfig(draft, item));
+        return <li key={item.id}><button type="button" onClick={event => { opener.current = event.currentTarget; select(item); }}>
+          <span><strong>{item.title}</strong><small>{pluginKindLabel(item.kind)} · {item.category}</small></span>
+          <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button></li>;
+      })}
+    </ul>
+    {!matches.length && <p role="status">没有匹配的插件。</p>}
+  </div>;
+}
+
+export function PluginDetails({ plugin, back, draft, update, editor, setEditor }: {
+  plugin: PluginDeclaration; back: () => void;
+  draft: BrowserSettings; update: (settings: BrowserSettings) => void;
+  editor: PluginInstance | null; setEditor: (editor: PluginInstance | null) => void;
+}) {
   const [error, setError] = useState<string>();
-  const plugin = editor?.plugin ?? PLUGINS.find(item => item.id === selected)!;
+  const backButton = useRef<HTMLButtonElement>(null);
+  const editorTitle = useRef<HTMLHeadingElement>(null);
+  const editing = !!editor;
+  useLayoutEffect(() => {
+    (editing ? editorTitle : backButton).current?.focus();
+  }, [editing]);
   const record = pluginConfig(draft, plugin);
   const refs = draft.bindings.filter(binding => binding.pluginId === plugin.id);
   const compatible = record.version === plugin.uiVersion;
   const health = pluginHealth(plugin, record);
-  const matches = PLUGINS.filter(item => (kind === 'all' || item.kind === kind) && `${item.title} ${item.id} ${item.category}`.toLowerCase().includes(search.trim().toLowerCase()));
   function openEditor(instance: PluginInstance) {
     setError(undefined);
-    setEditor({ plugin, instance });
+    setEditor(instance);
   }
   function finish() {
     if (!editor) return;
-    const problem = validateFields(plugin, editor.instance.values);
+    const problem = validateFields(plugin, editor.values);
     if (problem) { setError(problem); return; }
-    update(updateInstance(draft, plugin, editor.instance));
+    update(updateInstance(draft, plugin, editor));
     setEditor(null);
   }
-  return <div className="afk-settings-stack">
-    <label className="afk-settings-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={event => setSearch(event.target.value)} /></label>
-    <div className="afk-settings-filter" aria-label="插件类型筛选">{([['all', '全部'], ['provider', 'Provider'], ['capability', '能力']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)} disabled={!!editor}>{label}</button>)}</div>
-    <div className="afk-settings-catalog" aria-label="内置插件">
-      {matches.map(item => { const itemHealth = pluginHealth(item, pluginConfig(draft, item)); return <button type="button" key={item.id} aria-pressed={plugin.id === item.id} disabled={!!editor} onClick={() => setSelected(item.id)}>
-        <span className="afk-settings-catalog-title"><span>{item.title}</span><StatusBadge tone={itemHealth.tone}>{itemHealth.label}</StatusBadge></span><small>{pluginKindLabel(item.kind)} · {item.category}</small>
-      </button>; })}
-      {!matches.length && <p>没有匹配的插件。</p>}
+  return <section className="afk-settings-stack" aria-label={plugin.title}>
+    <button type="button" className="afk-settings-back" ref={backButton} disabled={editing} onClick={back}>
+      <ArrowLeft size={15} aria-hidden="true" />返回插件列表
+    </button>
+    <div className="afk-settings-card-heading">
+      <div><h4>{plugin.title}</h4><small>控制台内置 · {pluginKindLabel(plugin.kind)} · {plugin.category} · {plugin.id}</small></div>
+      <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
+      <label className="afk-settings-check"><input type="checkbox" checked={record.enabled} disabled={!compatible || editing}
+        onChange={event => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled: event.target.checked } } })} />启用插件</label>
     </div>
-    <section className="afk-settings-card" aria-label={plugin.title}>
-      <div className="afk-settings-card-heading">
-        <div><h4>{plugin.title}</h4><small>控制台内置 · {pluginKindLabel(plugin.kind)} · {plugin.category} · {plugin.id}</small></div>
-        <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
-        <label className="afk-settings-check"><input type="checkbox" checked={record.enabled} disabled={!compatible || !!editor}
-          onChange={event => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled: event.target.checked } } })} />启用插件</label>
-      </div>
-      <p>{plugin.kind === 'provider' ? '连接器类型 · 支持多个独立实例和数据源并存' : '能力插件 · 可绑定到任务、工作流步骤或仓库'}</p>
-      <div className="afk-settings-plugin-meta"><span><Database size={14} />作用域</span>{pluginScopeLabels(plugin).map(scope => <span className="afk-scope-pill" key={scope}>{scope}</span>)}</div>
-      <p className="afk-settings-diagnostic"><CircleAlert size={14} />{health.detail}{compatible && record.enabled ? ' · 运行状态由连接器接入后检测' : ''}</p>
-      {refs.length > 0 && <details><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
-        {SLOT_LABELS[binding.slot]} · {binding.slot === 'personal' ? '当前个人配置' : binding.scope}
-      </li>)}</ul></details>}
-      {compatible && (editor ? <div className="afk-settings-instance afk-settings-stack">
-        <h4>编辑{plugin.unit}</h4>
-        {plugin.fields.map(field => <FieldControl key={field.key} field={field} value={editor.instance.values[field.key]}
-          change={value => setEditor({ ...editor, instance: { ...editor.instance, values: { ...editor.instance.values, [field.key]: value } } })} />)}
-        {plugin.fields.some(field => field.type === 'credentialRef') && <small>凭据字段仅接受预定义引用。实际凭据状态未检测。</small>}
-        {error && <p role="alert">{error}</p>}
-        <div className="afk-settings-actions"><button type="button" onClick={() => setEditor(null)}>取消编辑</button><button type="button" onClick={finish}>完成</button></div>
-      </div> : <>
-        {record.instances.map(instance => {
-          const count = instanceReferences(draft, plugin.id, instance.id).length;
-          return <div className="afk-settings-instance afk-settings-card-heading" key={instance.id}>
-            <div><strong>{instanceLabel(plugin, instance)}</strong><small>{instanceDetail(instance) ? ` · ${instanceDetail(instance)}` : ''} · {count} 处绑定</small></div>
-            <div className="afk-settings-actions">
-              <button type="button" onClick={() => openEditor(instance)}>编辑</button>
-              <button type="button" onClick={() => update(deleteInstance(draft, plugin, instance.id))} disabled={count > 0}
-                title={count ? '请先解除全部绑定' : undefined}>删除</button>
-            </div>
-          </div>;
-        })}
-        {(plugin.view === 'collection' || !record.instances.length) && <button type="button" className="afk-settings-inline"
-          onClick={() => openEditor({ id: plugin.view === 'settings' ? 'settings' : crypto.getRandomValues(new Uint32Array(4)).join('-'), values: initialFields(plugin) })}><Plus size={15} />
-          {plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}
-        </button>}
-      </>)}
-      {plugin.testLabel && <div className="afk-settings-actions"><button type="button" disabled>{plugin.testLabel}</button><small>测试服务未接入</small></div>}
-    </section>
-  </div>;
+    <p>{plugin.kind === 'provider' ? '连接器类型 · 支持多个独立实例和数据源并存' : '能力插件 · 可绑定到任务、工作流步骤或仓库'}</p>
+    <div className="afk-settings-plugin-meta"><span><Database size={14} />作用域</span>{pluginScopeLabels(plugin).join(' · ')}</div>
+    <p className="afk-settings-diagnostic"><CircleAlert size={14} />{health.detail}{compatible && record.enabled ? ' · 运行状态由连接器接入后检测' : ''}</p>
+    {refs.length > 0 && <details><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
+      {SLOT_LABELS[binding.slot]} · {binding.slot === 'personal' ? '当前个人配置' : binding.scope}
+    </li>)}</ul></details>}
+    {compatible && (editor ? <div className="afk-settings-instance afk-settings-stack">
+      <h4 ref={editorTitle} tabIndex={-1}>编辑{plugin.unit}</h4>
+      {plugin.fields.map(field => <FieldControl key={field.key} field={field} value={editor.values[field.key]}
+        change={value => setEditor({ ...editor, values: { ...editor.values, [field.key]: value } })} />)}
+      {plugin.fields.some(field => field.type === 'credentialRef') && <small>凭据字段仅接受预定义引用。实际凭据状态未检测。</small>}
+      {error && <p role="alert">{error}</p>}
+      <div className="afk-settings-actions"><button type="button" onClick={() => setEditor(null)}>取消编辑</button><button type="button" onClick={finish}>完成</button></div>
+    </div> : <>
+      {record.instances.map(instance => {
+        const count = instanceReferences(draft, plugin.id, instance.id).length;
+        return <div className="afk-settings-instance afk-settings-card-heading" key={instance.id}>
+          <div><strong>{instanceLabel(plugin, instance)}</strong><small>{instanceDetail(instance) ? ` · ${instanceDetail(instance)}` : ''} · {count} 处绑定</small></div>
+          <div className="afk-settings-actions">
+            <button type="button" onClick={() => openEditor(instance)}>编辑</button>
+            <button type="button" onClick={() => update(deleteInstance(draft, plugin, instance.id))} disabled={count > 0}
+              title={count ? '请先解除全部绑定' : undefined}>删除</button>
+          </div>
+        </div>;
+      })}
+      {(plugin.view === 'collection' || !record.instances.length) && <button type="button" className="afk-settings-inline"
+        onClick={() => openEditor({ id: plugin.view === 'settings' ? 'settings' : crypto.getRandomValues(new Uint32Array(4)).join('-'), values: initialFields(plugin) })}><Plus size={15} />
+        {plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}
+      </button>}
+    </>)}
+    {plugin.testLabel && <div className="afk-settings-actions"><button type="button" disabled>{plugin.testLabel}</button><small>测试服务未接入</small></div>}
+  </section>;
 }
 
 function SettingsPicker(props: Parameters<typeof SearchSelect>[0]) {
@@ -225,7 +269,8 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   const raw = useSettingsRaw();
   const [editing, setEditing] = useState<{ base: string | null; draft: BrowserSettings }>();
   const [draftTheme, setDraftTheme] = useState<Theme>();
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<PluginInstance | null>(null);
+  const [selectedPlugin, setSelectedPlugin] = useState<PluginDeclaration>();
   const [page, setPage] = useState<Page>('profile');
   const [connectorSearch, setConnectorSearch] = useState('');
   const [confirm, setConfirm] = useState(false);
@@ -254,11 +299,16 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   useEffect(() => {
     const dialog = root.current?.closest('dialog');
     if (!dialog) return;
-    const cancel = (event: Event) => { event.preventDefault(); closeRequested(); };
+    const cancel = (event: Event) => {
+      event.preventDefault();
+      if (confirm) setConfirm(false);
+      else if (page === 'plugins' && selectedPlugin && !editor) setSelectedPlugin(undefined);
+      else closeRequested();
+    };
     const backdrop = (event: MouseEvent) => {
       if (event.target === dialog) { event.stopPropagation(); closeRequested(); }
     };
-    const closed = () => { reset(); setPage('profile'); };
+    const closed = () => { reset(); setSelectedPlugin(undefined); setPage('profile'); };
     dialog.addEventListener('cancel', cancel);
     dialog.addEventListener('click', backdrop, true);
     dialog.addEventListener('close', closed);
@@ -281,7 +331,13 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   }
   function renderPage(): ReactNode {
     switch (page) {
-      case 'profile': return <label>显示名称<input maxLength={80} value={draft.displayName} placeholder="输入显示名称" onChange={event => update({ ...draft, displayName: event.target.value })} /></label>;
+      case 'profile': return <div className="afk-settings-profile">
+        <div className="afk-profile-row afk-profile-identity"><div><strong>Shenggang Shu</strong><small>@shenggangshu · 当前用户</small></div><span className="afk-profile-avatar">SS</span></div>
+        <label className="afk-profile-row"><span><strong>显示名称</strong><small>用于任务、通知和运行记录中的署名。</small></span><input maxLength={80} value={draft.displayName} placeholder="输入显示名称" onChange={event => update({ ...draft, displayName: event.target.value })} /></label>
+        <div className="afk-profile-row"><span><strong>显示时区</strong><small>用于查看运行记录和通知时间。</small></span><select aria-label="显示时区" defaultValue="Asia/Shanghai"><option>Asia/Shanghai</option><option>UTC</option><option>America/New_York</option></select></div>
+        <div className="afk-profile-row"><span><strong>当前设备</strong><small>Desktop · 此设备</small></span></div>
+        <label className="afk-profile-row afk-profile-device"><span><strong>移动端</strong><small>示例配对设备 · 手机</small></span><input type="checkbox" defaultChecked aria-label="移动端配对" /></label>
+      </div>;
       case 'appearance': return <SettingsPicker label="主题" value={draftTheme ?? theme} options={THEME_OPTIONS} onChange={value => {
         const selected = THEME_OPTIONS.find(option => option.value === value);
         if (selected) setDraftTheme(selected.value === theme ? undefined : selected.value);
@@ -319,7 +375,7 @@ export function Settings({ snapshot, theme, onTheme, close }: {
           <div className="afk-settings-connector-summary" aria-label="连接器状态汇总">
             <div><strong>{connectors.length}</strong><small>数据源实例</small></div><div data-tone="good"><strong>{ready}</strong><small>已连接</small></div><div data-tone="warn"><strong>{partial}</strong><small>部分同步</small></div><div data-tone="bad"><strong>{errors}</strong><small>异常</small></div>
           </div>
-          <label className="afk-settings-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label="搜索连接器" placeholder="搜索名称、Provider、地址或命名空间" value={connectorSearch} onChange={event => setConnectorSearch(event.target.value)} /></label>
+          <SettingsSearch label="搜索连接器" placeholder="搜索名称、Provider、地址或命名空间" value={connectorSearch} onChange={setConnectorSearch} />
           {matches.length ? <div className="afk-settings-connector-list">{matches.map(connector => <article className="afk-settings-card afk-connector-card" key={connector.id}>
             <div className="afk-settings-card-heading"><div className="afk-connector-heading"><span className="afk-connector-icon"><GitBranch size={15} /></span><div><h4>{connector.label}</h4><small>{connector.providerPluginId ?? connector.provider} · {connector.host ?? '本地镜像'}</small></div></div><StatusBadge tone={connector.status === 'ready' ? 'good' : connector.status === 'partial' ? 'warn' : 'bad'}>{statusLabel(connector.status)}</StatusBadge></div>
             <div className="afk-connector-identifiers"><span title={connector.namespace}>命名空间 · {connector.namespace}</span><span title={connector.id}>实例 ID · {connector.id}</span></div>
@@ -347,10 +403,17 @@ export function Settings({ snapshot, theme, onTheme, close }: {
         <h3>{group.group}</h3>{group.items.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={page === id ? 'page' : undefined}
           onClick={() => setPage(id)}><Icon size={16} />{label}</button>)}
       </div>)}</nav>
+      <label className="afk-settings-mobile-nav">设置分类<select aria-label="设置分类" value={page} onChange={event => setPage(event.target.value as Page)}>
+        {NAV.map(group => <optgroup key={group.group} label={group.group}>{group.items.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
+      </select></label>
       <section className="afk-settings-page afk-settings-stack" aria-labelledby="afk-settings-page-title">
         <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
         {renderPage()}
-        <div hidden={page !== 'plugins'}><PluginManager draft={draft} update={update} editor={editor} setEditor={setEditor} /></div>
+        <div hidden={page !== 'plugins'}>
+          <PluginCatalog draft={draft} selected={selectedPlugin} select={setSelectedPlugin} />
+          {selectedPlugin && <PluginDetails plugin={selectedPlugin} back={() => setSelectedPlugin(undefined)}
+            draft={draft} update={update} editor={editor} setEditor={setEditor} />}
+        </div>
       </section>
     </div>
     <footer className="afk-settings-footer">

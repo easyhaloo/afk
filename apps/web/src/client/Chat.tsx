@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, CircleStop, Copy, ListChecks, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Plus, RotateCw, Search, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { Project, Snapshot, Task } from '../model.js';
 import type { Command, Conversation, PlanItem } from '../planning.js';
-import { post, query } from './api.js';
+import { ConsoleIcon } from './ConsoleIcon.js';
+import { post, query, RequestError, RetryablePlanningError } from './api.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { useDefaultPlannerAgent } from './Settings.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
@@ -18,6 +19,13 @@ const receiptStatus = new Map([
 const childRef = /^T[1-9]\d*$/;
 const sameSelection = (left: string[], right: string[]) =>
   left.length === right.length && left.every(value => right.includes(value));
+
+export function defaultLandingProjects(projects: readonly Project[]): string[] {
+  const find = (platform: string, name: string) => projects.find(project => project.platform === platform &&
+    (project.name.toLocaleLowerCase() === name || project.name.toLocaleLowerCase().endsWith(`/${name}`))) ??
+    projects.find(project => project.platform === platform);
+  return [...new Set([find('github', 'web'), find('gitlab', 'api')].filter((project): project is Project => Boolean(project)).map(project => project.id))];
+}
 
 export function referenceId(input: string, tasks: readonly Task[]): string | undefined {
   let id = input.trim();
@@ -206,6 +214,21 @@ export function resolvePlannerAgent(defaultAgent: PlannerAgent, conversation?: C
   return conversation && hasConversationContent(conversation) ? conversation.agent : defaultAgent;
 }
 
+export function canRetryPlanning(action: Command['action'], error: unknown): boolean {
+  return action === 'send' && error instanceof RetryablePlanningError;
+}
+
+export function conversationError(action: Request['action'] | 'receipt', error: unknown): string {
+  if (error instanceof RequestError) return error.message;
+  switch (action) {
+    case 'read': return '暂时无法加载对话。';
+    case 'send': return '暂时无法确认消息是否送达，草稿已保留。';
+    case 'confirm': return '尚未确认任务是否创建成功，请勿重复提交。';
+    case 'receipt': return '暂时无法获取创建结果，请稍后再试。';
+    default: return '暂时无法确认操作结果，请先同步对话。';
+  }
+}
+
 export function templateDraft(template: WorkflowTemplateSelection): string {
   const names = new Map(template.steps.map(step => [step.id, step.name]));
   const steps = template.steps.map((step, index) => {
@@ -215,7 +238,35 @@ export function templateDraft(template: WorkflowTemplateSelection): string {
   return [`规划参考：${template.name} · v${template.version}`, ...steps].join('\n');
 }
 
-export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: WorkflowTemplateSelection }) {
+function ProviderIcon({ platform }: { platform: string }) {
+  return platform === 'github' || platform === 'gitlab'
+    ? <ConsoleIcon name={platform} size={15} /> : <GitBranch size={15} aria-hidden="true" />;
+}
+
+type EnterKeyEvent = Pick<ReactKeyboardEvent<HTMLTextAreaElement>, 'key' | 'shiftKey' | 'altKey' | 'repeat'> &
+  { nativeEvent: Pick<ReactKeyboardEvent<HTMLTextAreaElement>['nativeEvent'], 'isComposing' | 'keyCode'> };
+
+export function shouldSubmitOnEnter(event: EnterKeyEvent) {
+  return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.repeat
+    && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
+}
+
+export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?: () => void }) {
+  const state = onStop ? 'running' : canSend ? 'ready' : 'disabled';
+  return onStop
+    ? <button type="button" className="afk-chat-send" data-state={state} aria-busy="true" aria-label="停止生成" title="停止生成" onClick={event => {
+        // React reuses this node as a submit button before the click's default action.
+        event.preventDefault();
+        onStop();
+      }}>
+        <Square size={14} fill="currentColor" aria-hidden="true" />
+      </button>
+    : <button type="submit" className="afk-chat-send" data-state={state} aria-label="发送" title="Enter 发送，Shift + Enter 换行" disabled={!canSend}>
+        <ArrowUp size={21} aria-hidden="true" />
+      </button>;
+}
+
+export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; template?: WorkflowTemplateSelection; onNavigate?: (page: 'tasks' | 'projects' | 'workflow') => void }) {
   const defaultPlannerAgent = useDefaultPlannerAgent(snapshot);
   const [conversation, setConversation] = useState<Conversation>();
   const [selection, setSelection] = useState<Selection>();
@@ -266,6 +317,9 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
   const canSend = canPlan && !shrinkingScope && Boolean(draft.trim()) && draft.trim().length <= 16000;
   const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
+  const landingProjects = defaultLandingProjects(projects).map(id => projects.find(project => project.id === id)).filter((project): project is Project => Boolean(project));
+  const landingPrimary = landingProjects[0];
+  const landingOptional = landingProjects.slice(1);
 
   function begin(action: Request['action']) {
     if (active.current) return;
@@ -290,7 +344,10 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
       const next = await query<Conversation>('conversation', operation.controller.signal);
       if (active.current !== operation) return;
       setConversation(next);
-      if (initial) setSelection(selectionOf(next));
+      if (initial) {
+        const initialSelection = selectionOf(next);
+        setSelection({ ...initialSelection, projects: initialSelection.projects.length ? initialSelection.projects : defaultLandingProjects(projects) });
+      }
       else if (conversation) {
         setSelection(previous => previous && {
           projects: sameSelection(previous.projects, conversation.projects) ? next.projects : previous.projects,
@@ -313,7 +370,7 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
         }
       }
     } catch (error) {
-      if (active.current === operation) setMessage({ text: error instanceof Error ? error.message : '读取对话失败。', error: true });
+      if (active.current === operation) setMessage({ text: conversationError(checkingOutcome ? 'receipt' : 'read', error), error: true });
     } finally {
       finish(operation);
     }
@@ -371,13 +428,11 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
     } catch (error) {
       if (active.current !== operation) return;
-      const detail = error instanceof Error ? error.message : '请求失败。';
+      setMessage({ text: conversationError(command.action, error), error: true });
       if (command.action === 'confirm') {
         setVerifyConfirm(command);
-        setMessage({ text: `创建结果待核实。请刷新回执。${detail}`, error: true });
       } else {
-        setNeedsSync(true);
-        setMessage({ text: detail, error: true });
+        setNeedsSync(!canRetryPlanning(command.action, error));
       }
     } finally {
       finish(operation);
@@ -440,32 +495,41 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
   const matchingIssues = issueSearch ? scopedTasks.filter(task => !references.includes(task.id) &&
     `${task.id} ${task.title}`.toLowerCase().includes(issueSearch)).slice(0, 8) : [];
 
-  const composer = conversation && selection && !writeFinished && receipt?.status !== 'uncertain' && <div className="afk-chat-composer">
+  const reloadLabel = checkingOutcome ? '刷新回执' : needsSync ? '同步对话' : !conversation && !busy ? '重新加载' : undefined;
+  const composer = conversation && selection && !writeFinished && receipt?.status !== 'uncertain' && <div className={landing ? 'afk-chat-composer afk-chat-landing-composer' : 'afk-chat-composer'}>
     <form onSubmit={event => { event.preventDefault(); send(); }}>
-      <label className="afk-chat-sr" htmlFor={messageId}>对话消息</label>
-      <textarea ref={input} id={messageId} rows={2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
-        placeholder={items.length ? '继续讨论，或描述要修改的地方…' : '问一个问题，或描述你想创建的任务…'}
+      <label className="afk-chat-sr" htmlFor={messageId}>{landing ? '需求描述' : '对话消息'}</label>
+      <textarea ref={input} id={messageId} rows={landing ? 3 : 2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
+        placeholder={landing ? '描述你的任务，AI 将为你拆分工作…' : items.length ? '继续讨论，或描述要修改的地方…' : '问一个问题，或描述你想创建的任务…'}
         readOnly={busy || checkingOutcome} onKeyDown={event => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+          if (shouldSubmitOnEnter(event)) {
             event.preventDefault();
             send();
           }
         }} />
       <div className="afk-chat-tools">
+        {landing && landingPrimary && <span className="afk-chat-repo-chip"><ProviderIcon platform={landingPrimary.platform} />{landingPrimary.name}</span>}
+        {landing && landingOptional.map(project => <label className="afk-chat-repo-chip afk-chat-repo-toggle" key={project.id}>
+          <input type="checkbox" checked={chosen.includes(project.id)} onChange={event => changeProject(project.id, event.target.checked)} />
+          <ProviderIcon platform={project.platform} />{project.name}
+        </label>)}
         <fieldset className="afk-chat-agent" disabled={locked}>
-          <SearchSelect label="规划 Agent" options={agentOptions} value={agent} disabled={locked} onChange={agent => {
+          <SearchSelect label={landing ? '配置规划 Agent' : '规划 Agent'} options={agentOptions} value={agent} disabled={locked} onChange={agent => {
             if (!locked && (agent === 'claude' || agent === 'codex')) setSelection({ ...selection, agentOverride: agent });
           }} />
         </fieldset>
-        <button type="button" className="afk-text-button afk-chat-tool" aria-controls={settings ? settingsId : undefined}
+        {!landing && <button type="button" className="afk-text-button afk-chat-tool" aria-controls={settings ? settingsId : undefined}
           aria-expanded={settings} disabled={locked} onClick={() => { if (!settings) setProjectSearch(''); setSettings(!settings); }}>
           <SlidersHorizontal size={15} aria-hidden="true" /> 范围与引用{chosen.length > 0 && ` · ${chosen.length}`}
-        </button>
-        {request === 'send'
-          ? <button type="button" className="afk-chat-send" aria-label="停止生成" title="停止生成" onClick={stop}><CircleStop size={18} aria-hidden="true" /></button>
-          : <button type="submit" className="afk-chat-send" aria-label="发送" title="发送 (Ctrl/⌘ + Enter)" disabled={!canSend}><ArrowUp size={19} aria-hidden="true" /></button>}
+        </button>}
+        <ComposerAction canSend={canSend} onStop={request === 'send' ? stop : undefined} />
       </div>
     </form>
+    {landing && <div className="afk-chat-start-links">
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('tasks')}><ConsoleIcon name="tasks" />查看任务</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('projects')}><ConsoleIcon name="projects" />浏览仓库</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('workflow')}><ConsoleIcon name="workflow" />编排工作流</button>
+    </div>}
     {settings && <div id={settingsId} className="afk-chat-settings">
       <fieldset disabled={locked}>
         <legend>仓库范围</legend>
@@ -516,7 +580,7 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
   return <section className="afk-chat" data-landing={landing} aria-label="对话创建任务">
     <div className="afk-chat-scroll">
       <div className="afk-chat-width afk-chat-thread">
-        {landing && <header className="afk-chat-welcome"><h1>今天想做什么？</h1></header>}
+        {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
         {conversation?.history.map((entry, index) => <article key={index} className="afk-chat-entry" data-role={entry.role}>
           <span className="afk-chat-sr">{entry.role === 'user' ? '你' : '规划 Agent'}</span>
           <p className="afk-chat-text">{entry.text}</p>
@@ -582,15 +646,19 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
       </div>
     </div>
     <div className="afk-chat-footer"><div className="afk-chat-width">
-      {message && <p className={message.error ? 'afk-chat-error' : 'afk-subtle'} role={message.error ? 'alert' : 'status'}>{message.text}</p>}
-      {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在读取对话…</p>}
+      {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在加载对话…</p>}
+      {message?.error || reloadLabel ? <div className="afk-chat-feedback">
+        {request !== 'read' && <CircleAlert size={16} aria-hidden="true" />}
+        <p role={message?.error ? 'alert' : 'status'}>{request === 'read'
+          ? (checkingOutcome ? '正在查询创建结果…' : '正在同步对话…')
+          : message?.text ?? '任务创建结果待确认，请勿重复提交。'}</p>
+        {reloadLabel && <button type="button" className="afk-text-button" disabled={busy} onClick={() => void load(!conversation)}>
+          <RotateCw size={14} aria-hidden="true" />{reloadLabel}
+        </button>}
+      </div> : message && <p className="afk-subtle" role="status">{message.text}</p>}
       {template && composer && !editor && <p className="afk-subtle">{templateProject
         ? '模板内容作为可编辑的规划参考。' : '模板所属仓库当前不可用，请在发送前核对范围。'}</p>}
       {draft.trim().length > 16000 && <p className="afk-chat-error">消息超过 16000 字符，请缩短后发送。</p>}
-      {(needsSync || checkingOutcome || !conversation && !busy) && <div className="afk-chat-actions">
-        <button className="afk-button" disabled={busy} onClick={() => void load(!conversation)}>{checkingOutcome ? '刷新回执' : '重新读取对话'}</button>
-        {checkingOutcome && <p className="afk-subtle">核实创建结果后可继续操作。</p>}
-      </div>}
       {editor ? <div className="afk-chat-edit-actions" onKeyDown={event => {
         if (event.key === 'Escape' && !busy) { event.stopPropagation(); closeEditor(); }
       }}>
@@ -612,8 +680,8 @@ export function Chat({ snapshot, template }: { snapshot: Snapshot; template?: Wo
           <button className="afk-button" disabled={busy} onClick={() => void submit({ action: 'reset', revision: conversation.revision })}>确认开始</button>
         </> : <button className="afk-text-button" disabled={busy} onClick={() => setResetPrompt(true)}>开始新对话</button>}
       </div>}
-      {composer && !editor && !chosen.length && <p className="afk-chat-scope-note">可直接提问。选中仓库后可生成可创建的任务方案。</p>}
-      {composer && !editor && landing && <div className="afk-chat-suggestions" aria-label="对话灵感">
+      {composer && !landing && !editor && !chosen.length && <p className="afk-chat-scope-note">可直接提问。选中仓库后可生成可创建的任务方案。</p>}
+      {composer && !landing && !editor && landing && <div className="afk-chat-suggestions" aria-label="对话灵感">
         {suggestions.map(suggestion => <button key={suggestion} type="button" className="afk-button" disabled={locked}
           onClick={() => { setDraft(suggestion); input.current?.focus(); }}>{suggestion}</button>)}
       </div>}

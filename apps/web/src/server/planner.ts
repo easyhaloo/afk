@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
+import { parse } from 'smol-toml';
 import type { PlanItem, PlannerInput, PlanReply } from '../planning.js';
 import { InputError } from './http.js';
 
@@ -46,7 +47,7 @@ function prompt({ message, projects, history, items, references }: PlannerInput)
   });
 }
 
-async function cliArgs(agent: PlannerInput['agent'], root: string): Promise<string[]> {
+async function cliArgs(agent: PlannerInput['agent'], root: string, connectionArgs: string[]): Promise<string[]> {
   if (agent === 'claude') {
     return [
       '--print', '--bare', '--setting-sources', '', '--tools', '', '--strict-mcp-config',
@@ -81,19 +82,47 @@ async function cliArgs(agent: PlannerInput['agent'], root: string): Promise<stri
     '--no-daemon', 'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
     '--strict-config', '--json', '--color', 'never', '--output-schema', schemaFile,
     ...disabledFeatures.flatMap(feature => ['--disable', feature]),
-    ...config.flatMap(value => ['--config', value]), '-',
+    ...config.flatMap(value => ['--config', value]), ...connectionArgs, '-',
   ];
 }
 
-function credential(agent: PlannerInput['agent']): [string, string] {
+// Import only the active provider's connection details. The CLI must never load
+// the user's hooks, plugins, MCP servers or permissions into a planning session.
+async function plannerConnection(agent: PlannerInput['agent']) {
   if (agent === 'claude') {
     const key = process.env.ANTHROPIC_API_KEY;
     if (!key?.trim()) throw new InputError('请为 AFK Web 服务配置 Claude Code 的 ANTHROPIC_API_KEY。');
-    return ['ANTHROPIC_API_KEY', key];
+    return { env: { ANTHROPIC_API_KEY: key }, args: [] };
   }
-  const key = process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY;
-  if (!key?.trim()) throw new InputError('请为 AFK Web 服务配置 Codex 的 CODEX_API_KEY 或 OPENAI_API_KEY。');
-  return ['CODEX_API_KEY', key];
+  const home = process.env.CODEX_HOME || join(homedir(), '.codex');
+  let config: Record<string, unknown> = {};
+  try {
+    config = parse(await readFile(join(home, 'config.toml'), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new InputError('无法读取 Codex 的 config.toml，请检查文件权限和格式。');
+  }
+  const name = config.model_provider;
+  if (!name || name === 'openai') {
+    const key = process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY;
+    if (!key?.trim()) throw new InputError('请为 AFK Web 服务配置 Codex 的 CODEX_API_KEY 或 OPENAI_API_KEY。');
+    return { env: { CODEX_API_KEY: key }, args: [] };
+  }
+  const provider = nonempty(name) && object(config.model_providers) && config.model_providers[name];
+  if (!object(provider) || !nonempty(config.model) || (provider.wire_api && provider.wire_api !== 'responses')) {
+    throw new InputError('请检查 Codex 当前模型和 Provider 的 Responses API 配置。');
+  }
+  const url = nonempty(provider.base_url) && URL.canParse(provider.base_url) && new URL(provider.base_url);
+  if (!url || url.username || url.password || url.search || url.hash ||
+      !(url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+    throw new InputError('Codex 服务地址须使用 HTTPS 或本机 HTTP，且不能包含凭据、查询参数或片段。');
+  }
+  const key = nonempty(provider.env_key) ? process.env[provider.env_key] : provider.experimental_bearer_token;
+  if (!nonempty(key)) throw new InputError('请为当前 Codex Provider 配置专用凭据 env_key 或 experimental_bearer_token。');
+  return {
+    env: { CODEX_API_KEY: key },
+    args: ['--model', config.model, '--config', 'model_provider="afk"', '--config',
+      `model_providers.afk={name="AFK",base_url=${JSON.stringify(url.href)},wire_api="responses",env_key="CODEX_API_KEY"}`],
+  };
 }
 
 function runCli(
@@ -232,19 +261,19 @@ export async function plan(input: PlannerInput, signal: AbortSignal): Promise<Pl
   if (agent !== 'codex' && agent !== 'claude') throw new InputError('请选择可用的规划 Agent。');
   const request = prompt(input);
   if (Buffer.byteLength(request) > maxInputBytes) throw new InputError('规划上下文超过限制，请缩小范围或开始新对话。');
-  const [keyName, keyValue] = credential(agent);
+  const connection = await plannerConnection(agent);
   let root: string | undefined;
   try {
     root = await mkdtemp(join(await realpath(tmpdir()), 'afk-planner-'));
     const cwd = join(root, 'workspace');
     const home = join(root, 'home');
     await Promise.all([mkdir(cwd), mkdir(home)]);
-    const args = await cliArgs(agent, root);
+    const args = await cliArgs(agent, root, connection.args);
     const env = {
       PATH: (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).join(delimiter) || '/usr/bin:/bin',
       HOME: home, USERPROFILE: home, TMPDIR: root, CI: '1',
       [agent === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: home,
-      [keyName]: keyValue,
+      ...connection.env,
     };
     const output = await runCli(agent, args, cwd, env, request, signal);
     if (signal.aborted) throw cancelled();

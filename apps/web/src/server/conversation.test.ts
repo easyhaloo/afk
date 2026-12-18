@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { openConversation } from './conversation.js';
+import { InputError, RetryablePlanningError } from './http.js';
 import { plan } from './planner.js';
 import { syncManifest } from './manifest.js';
 import type { PlanItem } from '../planning.js';
@@ -8,8 +9,12 @@ import type { PlanItem } from '../planning.js';
 vi.mock('./planner.js', () => ({ plan: vi.fn() }));
 vi.mock('./manifest.js', () => ({ syncManifest: vi.fn() }));
 vi.mock('./inventory.js', () => ({ readInventory: async () => ({
-  projects: projects.map(id => ({ id, platform: id.split(':')[0] })),
-  tasks: [{ id: existing, title: 'ready', projectId: projects[0] }],
+  projects: projects.flatMap(id => [
+    { id, platform: id.split(':')[0] },
+    { id: `${namespace}:${id}`, platform: id.split(':')[0], connectorId: id },
+  ]),
+  providers: projects.map(connectorId => ({ connectorId })),
+  tasks: ['', `${namespace}:`].map(prefix => ({ id: prefix + existing, title: 'ready', projectId: prefix + projects[0] })),
 }) }));
 const projects = ['github:org/app', 'gitlab:org/api'];
 const existing = `${projects[0]}#17`;
@@ -29,6 +34,29 @@ beforeEach(() => {
 });
 afterEach(() => { store.close(); vi.resetAllMocks(); });
 const start = () => store.change({ ...send, references: [...send.references] }, signal);
+
+it('allows questions across connectors without granting a write target', async () => {
+  vi.mocked(plan).mockResolvedValueOnce({ text: '在的' });
+  const command = { ...send, message: '在吗？', projects: projects.map(id => `${namespace}:${id}`), references: [] };
+  const answer = await store.change(command, signal);
+  expect(answer.connectorId).toBeUndefined();
+  expect(answer.history.at(-1)?.text).toBe('在的');
+  vi.mocked(plan).mockResolvedValueOnce({ text: 'proposal', items: [{ ...items[0], project: command.projects[0] }] });
+  await expect(store.change({ ...command, revision: 1 }, signal)).rejects.toThrow('多个连接器');
+  expect(syncManifest).not.toHaveBeenCalled();
+});
+
+it('validates aggregate project and issue IDs without losing the connector scope before preview', async () => {
+  const project = `${namespace}:${projects[0]}`;
+  const reference = `${namespace}:${existing}`;
+  const proposal = [{ ...items[0], project, dependsOn: [reference] }];
+  vi.mocked(plan).mockResolvedValueOnce({ text: 'proposal', items: proposal });
+  const answer = await store.change({ ...send, projects: [project], references: [reference] }, signal);
+  expect(answer.items).toEqual(proposal);
+  expect(syncManifest).not.toHaveBeenCalled();
+  const preview = await store.change({ action: 'preview', revision: answer.revision }, signal);
+  expect(syncManifest).toHaveBeenCalledWith([{ ...items[0], dependsOn: [existing] }], preview.digest, true, namespace, projects[0]);
+});
 
 it('requires explicit approval of the current preview and preserves one receipt after reopening', async () => {
   expect((await start()).references).toEqual([existing]);
@@ -55,6 +83,36 @@ it('rejects cycles, foreign references, disallowed projects and stale approvals'
   expect((await edit({ title: 'Updated' })).digest).toBeUndefined();
   await expect(store.change({ action: 'confirm', revision: 2, digest: preview.digest! }, signal)).rejects.toThrow('已更新');
   expect(syncManifest).toHaveBeenCalledTimes(1);
+});
+
+it('lets a rejected plan retry the same revision without changing the conversation', async () => {
+  const previous = await start();
+  const retry = () => store.change({ ...send, revision: previous.revision, references: [existing] }, signal);
+  vi.mocked(plan).mockRejectedValueOnce(new InputError('planner unavailable'));
+  await expect(retry()).rejects.toBeInstanceOf(RetryablePlanningError);
+  vi.mocked(plan).mockResolvedValueOnce({ text: 'bad', items: [items[1]] });
+  await expect(retry()).rejects.toBeInstanceOf(RetryablePlanningError);
+  expect(store.current()).toEqual(previous);
+  expect((await retry()).revision).toBe(previous.revision + 1);
+  await expect(retry()).rejects.toThrow('已更新');
+});
+
+it.each(['rejected', 'successful'])('requires a fresh read if another writer wins during a %s plan', async outcome => {
+  vi.mocked(plan).mockImplementationOnce(async () => {
+    await store.change({ action: 'reset', revision: 0 }, signal);
+    if (outcome === 'rejected') throw new InputError('planner unavailable');
+    return { text: 'late', items };
+  });
+  const result = start();
+  await expect(result).rejects.toThrow('已更新');
+  await expect(result).rejects.not.toBeInstanceOf(RetryablePlanningError);
+  expect(store.current()).toMatchObject({ revision: 1, history: [] });
+});
+
+it('does not expose unexpected planner errors as retryable input errors', async () => {
+  const internal = new Error('private');
+  vi.mocked(plan).mockRejectedValueOnce(internal);
+  await expect(start()).rejects.toBe(internal);
 });
 
 it('drops a late model reply after cancellation and does not save a malformed proposal', async () => {

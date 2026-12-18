@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Conversation } from '../planning.js';
-import { InputError, startConsole } from './http.js';
+import { InputError, RetryablePlanningError, startConsole } from './http.js';
 
 const current = (): Conversation => ({ revision: 0, agent: 'codex', projects: [], references: [], history: [], items: [] });
 const change = vi.fn(async () => current());
@@ -45,6 +45,25 @@ it('can skip the one-time invitation for local development', async () => {
     expect((await fetch(`${base.origin}/api/snapshot`, {
       headers: { authorization: `Bearer ${session}` },
     })).status).toBe(200);
+  } finally {
+    skipped.server.close();
+  }
+});
+
+it('marks stale local CSRF separately so the client can renew before dispatch', async () => {
+  const skipped = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content, conversation: { current, change } }, 0, {
+    sessionFile: join(sessionDirectory, 'stale-session.json'), skipAuth: true,
+  });
+  try {
+    const base = new URL(skipped.url);
+    const login = await (await fetch(`${base.origin}/api/session`, { method: 'POST', headers: { origin: base.origin } })).json() as { session: string };
+    const response = await fetch(`${base.origin}/api/conversation`, {
+      method: 'POST', headers: { origin: base.origin, authorization: `Bearer ${login.session}`, 'x-afk-csrf': 'old', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'send', revision: 0, message: 'test' }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: 'stale_local_session' });
+    expect(change).not.toHaveBeenCalled();
   } finally {
     skipped.server.close();
   }
@@ -125,6 +144,10 @@ it('requires a same-origin JSON write with session and CSRF proof, and limits th
   expect(change).not.toHaveBeenCalled();
   expect(await (await send()).json()).toEqual(current());
   expect(change).toHaveBeenCalledWith(command, expect.any(AbortSignal));
+  change.mockRejectedValueOnce(new RetryablePlanningError('planner unavailable'));
+  const rejected = await send({}, JSON.stringify({ action: 'send', revision: 0 }));
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toEqual({ message: 'planner unavailable', retryable: true });
   change.mockRejectedValueOnce(new InputError('stale'));
   expect(await (await send()).json()).toEqual({ message: 'stale' });
 });

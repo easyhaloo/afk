@@ -35,6 +35,7 @@ export interface Task {
   connectorId?: string;
   providerPluginId?: string;
   providerRef?: string;
+  webUrl?: string;
   issueNumber: number;
   state: string;
   parentId?: string;
@@ -53,6 +54,7 @@ export interface TaskDetails {
 export interface Run {
   id: string;
   taskId: string;
+  agent?: string;
   status: string;
   startedAt: string;
   completedAt?: string;

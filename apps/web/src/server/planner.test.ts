@@ -33,7 +33,7 @@ beforeEach(async () => {
   vi.stubEnv('CODEX_API_KEY', 'codex-fixture-key');
   vi.stubEnv('ANTHROPIC_API_KEY', 'claude-fixture-key');
   vi.stubEnv('CLAUDE_CONFIG_DIR', '/unrelated-claude-config');
-  vi.stubEnv('CODEX_HOME', '/unrelated-codex-config');
+  vi.stubEnv('CODEX_HOME', fixtureDir);
   vi.stubEnv('AFK_PROVIDER_TOKEN', 'unrelated-provider-secret');
   vi.stubEnv('ANTHROPIC_BASE_URL', 'https://unrelated.invalid');
 });
@@ -115,6 +115,46 @@ describe('plan', () => {
     expect(call.env).not.toHaveProperty('ANTHROPIC_API_KEY');
     expect(call.env).not.toHaveProperty('AFK_PROVIDER_TOKEN');
     await expectCleaned(call.cwd);
+  });
+
+  it('uses only the active Codex provider and keeps its credential off the command line', async () => {
+    await writeFile(join(fixtureDir, 'config.toml'), `model = "local-model"
+model_provider = "custom"
+[mcp_servers.private]
+command = "unrelated-command"
+[model_providers.custom]
+base_url = "http://127.0.0.1:8181/v1"
+experimental_bearer_token = "local-secret"
+[model_providers.other]
+experimental_bearer_token = "other-secret"`);
+    await fixture('codex', replyWith(codexReply({ text: '在的', items: null })));
+    await expect(plan(request, new AbortController().signal)).resolves.toEqual({ text: '在的' });
+    const call = await invocation();
+    expect(call.argv).toEqual(expect.arrayContaining(['--ignore-user-config', '--model', 'local-model', 'mcp_servers={}']));
+    expect(call.argv.join(' ')).toContain('http://127.0.0.1:8181/v1');
+    expect(call.env.CODEX_API_KEY).toBe('local-secret');
+    expect(JSON.stringify([call.argv, call.input])).not.toContain('local-secret');
+    expect(JSON.stringify(call)).not.toMatch(/other-secret|unrelated-command|codex-fixture-key/);
+    await expectCleaned(call.cwd);
+  });
+
+  it.each(['http://remote.invalid', 'https://user:password@remote.invalid', 'https://remote.invalid/?key=secret'])('rejects unsafe provider URL %s before starting the CLI', async url => {
+    await writeFile(join(fixtureDir, 'config.toml'), `model = "test"
+model_provider = "local"
+[model_providers.local]
+base_url = "${url}"
+experimental_bearer_token = "private-token"`);
+    await expect(plan(request, new AbortController().signal)).rejects.toThrow('服务地址');
+    await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('never forwards the default OpenAI credential to a custom provider without a matching credential', async () => {
+    await writeFile(join(fixtureDir, 'config.toml'), `model = "test"
+model_provider = "local"
+[model_providers.local]
+base_url = "https://example.invalid/v1"`);
+    await expect(plan(request, new AbortController().signal)).rejects.toThrow('专用凭据');
+    await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('uses Claude print mode with no tools and supports a text-only reply', async () => {

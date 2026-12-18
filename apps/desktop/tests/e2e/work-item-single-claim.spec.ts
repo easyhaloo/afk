@@ -66,7 +66,7 @@ exec "$HOME/bin/claude-success" "$@"
       const repositories = associated.map((repository, index) => ({
         ...repository,
         checkoutPath: `repositories/${index + 1}-${repository.name.replace(/[^A-Za-z0-9._-]+/g, '-')}`,
-        baseBranch: repository.defaultBranch ?? 'main',
+        baseBranch: repository.baseBranch ?? 'main',
       }));
       const start = await page.evaluate(input => window.afkDesktop.workItems.start(input), { workItemId, workflow: 'held-task', repositories });
       const system = join(root, '.afk/workspaces', createHash('sha256').update(start.workspace.root).digest('hex'));

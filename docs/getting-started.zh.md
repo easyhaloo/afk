@@ -60,8 +60,7 @@ afk --help
 维护者使用 pnpm（CI 固定 12.5.1）在目标平台构建，用户安装构建后的产物：
 
 ```bash
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm rebuild esbuild
+pnpm install --frozen-lockfile
 pnpm release:cli
 ```
 

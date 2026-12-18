@@ -421,7 +421,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   if (page.kind === 'chat') {
     content = <Chat snapshot={snapshot} template={page.template} onNavigate={kind => navigate([{ kind }])} />;
   } else if (page.kind === 'workflow') {
-    content = <Workflow snapshot={snapshot} />;
+    content = <Workflow snapshot={snapshot} titleRef={titleRef} />;
   } else if (page.kind === 'tasks' || page.kind === 'review') {
     const inReview = page.kind === 'review';
     const query = inReview ? reviewQuery : taskQuery;
@@ -574,7 +574,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       <button className="afk-settings-trigger" ref={settingsButton} title="设置" aria-label="设置" onClick={() => dialog.current?.showModal()}><Settings size={19} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
     </aside>
     <main className={chatHome ? 'afk-desk afk-chat-desk' : 'afk-desk'} data-page={page.kind}>
-      {!chatHome && <header className="afk-header">
+      {!chatHome && page.kind !== 'workflow' && <header className="afk-header">
         <div className="afk-topline">
           {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([key]) => key === trail.at(-2)?.kind)?.[1]}</span></button>
             : <span className="afk-eyebrow">AFK 控制台</span>}

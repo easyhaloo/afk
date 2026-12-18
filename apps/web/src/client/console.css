@@ -348,33 +348,27 @@ body:has(.afk-console) { margin: 0; }
 .afk-desk[data-page='tasks'] .afk-topline,
 .afk-desk[data-page='review'] .afk-topline,
 .afk-desk[data-page='runs'] .afk-topline,
-.afk-desk[data-page='projects'] .afk-topline,
-.afk-desk[data-page='workflow'] .afk-topline { display: none; }
+.afk-desk[data-page='projects'] .afk-topline { display: none; }
 .afk-desk[data-page='tasks'] .afk-context,
 .afk-desk[data-page='review'] .afk-context,
 .afk-desk[data-page='runs'] .afk-context,
-.afk-desk[data-page='projects'] .afk-context,
-.afk-desk[data-page='workflow'] .afk-context { display: none; }
+.afk-desk[data-page='projects'] .afk-context { display: none; }
 .afk-desk[data-page='tasks'] .afk-header,
 .afk-desk[data-page='review'] .afk-header,
 .afk-desk[data-page='runs'] .afk-header,
-.afk-desk[data-page='projects'] .afk-header,
-.afk-desk[data-page='workflow'] .afk-header { border-bottom: 0; }
+.afk-desk[data-page='projects'] .afk-header { border-bottom: 0; }
 .afk-desk[data-page='tasks'] .afk-heading,
 .afk-desk[data-page='review'] .afk-heading,
 .afk-desk[data-page='runs'] .afk-heading,
-.afk-desk[data-page='projects'] .afk-heading,
-.afk-desk[data-page='workflow'] .afk-heading { min-height: 49px; }
+.afk-desk[data-page='projects'] .afk-heading { min-height: 49px; }
 .afk-desk[data-page='tasks'] .afk-heading h1,
 .afk-desk[data-page='review'] .afk-heading h1,
 .afk-desk[data-page='runs'] .afk-heading h1,
-.afk-desk[data-page='projects'] .afk-heading h1,
-.afk-desk[data-page='workflow'] .afk-heading h1 { font-size: 22px; letter-spacing: 0; }
+.afk-desk[data-page='projects'] .afk-heading h1 { font-size: 22px; letter-spacing: 0; }
 .afk-desk[data-page='tasks'] .afk-body,
 .afk-desk[data-page='review'] .afk-body,
 .afk-desk[data-page='runs'] .afk-body,
-.afk-desk[data-page='projects'] .afk-body,
-.afk-desk[data-page='workflow'] .afk-body { padding-top: 0; }
+.afk-desk[data-page='projects'] .afk-body { padding-top: 0; }
 .afk-desk:is([data-page='tasks'], [data-page='review']) .afk-heading { margin-block: 14px 10px; }
 .afk-task-toolbar { margin-bottom: 15px; }
 .afk-task-toolbar .afk-search { min-height: 34px; background: var(--low); border-color: var(--line); }

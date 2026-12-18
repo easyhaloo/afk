@@ -1,3 +1,6 @@
+.afk-desk .afk-body[data-page='workflow'] { display: flex; flex-direction: column; padding-block: 10px 12px; }
+.afk-wf, .afk-wf-root { display: flex; flex-direction: column; flex: 1; }
+.afk-wf-root:fullscreen { padding: 14px 20px; overflow: auto; background: var(--canvas); }
 .afk-wf { container: afk-wf / inline-size; min-width: 0; color: var(--txt); }
 .afk-wf :where(input:not([type="search"]), textarea), .afk-wf-modal :where(input:not([type="search"]), textarea) {
   width: 100%; min-width: 0; min-height: 35px; padding: 6px 8px; border: 1px solid var(--edge);
@@ -13,7 +16,12 @@
 }
 .afk-wf-toolbar { font-size: 13px; color: var(--sub); column-gap: 14px; }
 .afk-wf-toolbar .afk-tabs button { display: inline-flex; align-items: center; gap: 5px; }
-.afk-wf-toolbar .afk-wf-help { flex: 1 1 290px; }
+.afk-wf-top { min-height: 44px; }
+.afk-wf-top h1 { margin: 0 12px 0 0; font-size: 22px; color: var(--txt); outline: none; }
+.afk-wf-local { position: relative; }
+.afk-wf-local summary { display: flex; gap: 5px; align-items: center; padding: 6px; border-radius: 7px; font-size: 12px; }
+.afk-wf-local summary:hover { background: var(--hover); }
+.afk-wf-local p { position: absolute; z-index: 4; top: 100%; right: 0; width: min(280px, 85cqi); padding: 12px; border-radius: 10px; background: var(--panel); box-shadow: 0 2px 15px var(--shade); border: 1px solid var(--line); }
 .afk-wf-project, .afk-wf-actions { margin-inline-start: auto; }
 .afk-wf-project { flex-wrap: nowrap; max-width: 100%; }
 .afk-wf-project span { white-space: nowrap; }
@@ -40,9 +48,10 @@
 .afk-wf-library button:hover { background: var(--hover); }
 .afk-wf-library button[aria-current] { background: var(--low); color: var(--run); }
 
-.afk-wf-editor { display: flex; align-items: start; }
+.afk-wf-editor { position: relative; display: flex; flex: 1; min-height: 390px; --inspector-width: 320px; }
+.afk-wf-editor[data-open] .afk-wf-graph { margin-inline-end: calc(var(--inspector-width) + 18px); }
 .afk-wf-plane {
-  flex: 1; min-width: 0; border-radius: 8px;
+  flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 12px;
   background: radial-gradient(var(--edge) .75px, transparent .75px) 0 0 / 16px 16px var(--low);
 }
 .afk-wf-caption { padding: 8px 12px 0; color: var(--sub); font-size: 12px; }
@@ -52,30 +61,16 @@
 .afk-wf-caption button { padding: 5px 7px; border-radius: 6px; }
 .afk-wf-help { display: flex; align-items: start; gap: 6px; color: var(--sub); font-size: 12px; }
 .afk-wf-help svg { margin-top: 2px; }
-.afk-wf-plane > .afk-wf-help { padding: 4px 12px 12px; }
-.afk-wf-graph-scroll { max-height: 65dvh; overflow: auto; overscroll-behavior: contain; }
-.afk-wf-layout { position: relative; margin-inline: auto; }
-.afk-wf-layout > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.afk-wf-edge { fill: none; stroke: var(--wire); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-.afk-wf-edge[data-selected='true'] { stroke: var(--run); stroke-width: 2; }
-.afk-wf-graph marker path { fill: var(--wire); }
-.afk-wf-node {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 2px 9px;
-  min-width: 0; padding: 6px 11px; border: 1px solid var(--edge); border-radius: 8px;
-  background: var(--panel); color: var(--txt); text-align: start; box-shadow: 0 1px 3px var(--shade);
+.afk-wf-editor[data-open] .afk-wf-plane > .afk-wf-help { max-width: calc(100% - var(--inspector-width) - 240px); }
+.afk-wf-plane > .afk-wf-help { position: absolute; inset: auto auto 19px 16px; max-width: calc(100% - 325px); pointer-events: none; }
+.afk-wf-inspector {
+  position: absolute; z-index: 2; inset: 50px 12px auto auto; width: var(--inspector-width);
+  max-height: calc(100% - 114px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  padding: 10px 16px 16px; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 18px var(--shade); background: var(--panel);
 }
-.afk-wf-layout .afk-wf-node { position: absolute; width: 198px; transform: translate(-50%, -50%); }
-.afk-wf-node:hover { background: var(--hover); }
-.afk-wf-node[aria-pressed='true'] { border-color: var(--run); background: color-mix(in srgb, var(--run) 8%, var(--panel)); }
-.afk-wf-node svg { grid-row: span 2; align-self: center; color: var(--run); }
-.afk-wf-node:is([data-role='test'], [data-role='review']) svg { color: var(--good); }
-.afk-wf-node[data-role='human'] svg { color: var(--warn); }
-.afk-wf-node strong, .afk-wf-node small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.afk-wf-node strong { font-size: 13px; font-weight: 650; }
-.afk-wf-graph-vertical { display: none; }
-
-.afk-wf-inspector { flex: 0 0 268px; min-width: 0; padding: 10px 0 0 16px; overflow-wrap: anywhere; }
-.afk-wf-inspector h2 { font-size: 14px; margin-bottom: 12px; }
+.afk-wf-inspector header { display: flex; align-items: center; margin-bottom: 10px; }
+.afk-wf-inspector h2 { flex: 1; font-size: 14px; }
+.afk-wf-inspector .afk-icon[aria-pressed='true'] { background: var(--low); color: var(--run); }
 .afk-wf-inspector dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; font-size: 13px; }
 .afk-wf-inspector dt { color: var(--sub); }
 .afk-wf-inspector dd { white-space: pre-wrap; }
@@ -100,17 +95,25 @@
 .afk-wf-modal > .afk-wf-error { margin-top: 10px; }
 .afk-wf-setting-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
+@container afk-wf (max-width: 950px) {
+  .afk-wf-editor[data-open] .afk-wf-graph { margin-inline-end: 0; }
+  .afk-wf-editor[data-open] .afk-wf-plane > .afk-wf-help { max-width: calc(100% - 240px); }
+  .afk-wf-editor[data-open] { flex-direction: column; }
+  .afk-wf-editor[data-open] .afk-wf-plane { min-height: 380px; position: relative; }
+  .afk-wf-inspector { position: static; width: 100%; max-height: none; margin-top: 10px; }
+  .afk-wf-project .afk-picker { max-width: 175px; }
+}
 @container afk-wf (max-width: 740px) {
-  .afk-wf-toolbar .afk-wf-help { order: 1; flex-basis: 100%; }
-  .afk-wf-editor { display: block; }
-  .afk-wf-inspector { padding: 14px 0 0; }
+  .afk-wf-project { margin-inline-start: 0; }
+  .afk-wf-local { margin-inline-start: auto; }
+  .afk-wf-top .afk-tabs { order: 1; flex-basis: 100%; }
+  .afk-wf-root .afk-wf-editor .afk-wf-plane > .afk-wf-help { position: static; max-width: none; padding: 10px 12px; }
 }
 @container afk-wf (max-width: 584px) {
-  .afk-wf-graph-scroll { display: none; }
-  .afk-wf-graph-vertical { position: relative; display: block; padding: 7px 9px 7px 46px; }
-  .afk-wf-graph-vertical > svg { position: absolute; top: 7px; left: 4px; width: 42px; height: calc(100% - 14px); pointer-events: none; }
-  .afk-wf-graph-list { display: grid; list-style: none; margin: 0; padding: 0; }
-  .afk-wf-graph-list li { display: grid; align-items: center; min-width: 0; }
+  .afk-wf-editor { display: block; }
+  .afk-wf-top h1 { font-size: 18px; margin: 0; }
+  .afk-wf-top .afk-wf-project { order: 1; flex-basis: 100%; }
+  .afk-wf-project .afk-picker { max-width: calc(100% - 45px); }
   .afk-wf .afk-button, .afk-wf .afk-text-button, .afk-wf .afk-picker > .afk-picker-trigger, .afk-wf input:not([type='checkbox'], [type='search']) { min-height: 40px; }
   .afk-wf-deps label { min-height: 34px; }
   .afk-wf-project { margin-inline-start: 0; }

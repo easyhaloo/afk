@@ -26,7 +26,9 @@ it('renders the builtin canvas in read-only mode with local storage disclosure',
   expect(html).not.toContain('保存新版本');
   expect(html).toContain('在对话中使用');
   expect(html).toContain('aria-haspopup="dialog"');
-  expect(labeledButton(html, '收起步骤属性')).toContain('aria-expanded="true"');
+  expect(labeledButton(html, '展开步骤属性')).toContain('aria-expanded="false"');
+  expect(labeledButton(html, '全屏')).toBeDefined();
+  expect(html).toContain('5 个步骤 · 4 个阶段');
   expect(html).toContain('前置：运行回归测试、审查代码');
   expect(html).not.toContain('添加步骤');
   expect(html).not.toContain('步骤插件');
@@ -41,7 +43,7 @@ it('renders the builtin canvas in read-only mode with local storage disclosure',
   expect(html).not.toContain('<textarea');
   for (const layout of ['afk-wf-layout', 'afk-wf-graph-list']) {
     const graph = html.split(`class="${layout}"`)[1].split(/<\/(?:div|ol)>/)[0];
-    expect(graph.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(graph).not.toContain('aria-pressed="true"');
     expect(graph).toContain('实现代码');
   }
 });

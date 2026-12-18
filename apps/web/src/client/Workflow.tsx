@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Bot, Check, Code2, Copy, FlaskConical, GitFork, GitPullRequest, HardDrive, Layers, LockKeyhole, PanelRight, Plus, Save, Settings2, ShieldCheck, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { ArrowRight, Bot, Check, Copy, GitFork, HardDrive, LockKeyhole, Maximize, Minimize, PanelRight, Pin, Plus, Save, Settings2, Trash2, X } from 'lucide-react';
 import type { Snapshot } from '../model.js';
 import { PluginSlot } from './Settings.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
@@ -9,9 +9,9 @@ import {
   agents, builtin, emptyLibrary, inspectGraph, latest, readLibrary, removeStep, roles, saveVersion, storageKey, toDraft,
   type Draft, type Library, type Settings, type Step, type Template, type Version, type WorkflowRole,
 } from './workflowModel.js';
+import { WorkflowGraph } from './WorkflowGraph.js';
 import './workflow.css';
 
-const roleIcons = { implementation: Code2, test: FlaskConical, review: ShieldCheck, publish: GitPullRequest, human: LockKeyhole, other: Layers };
 export const workflowUseTemplateEvent = 'afk:workflow-use-template';
 export type WorkflowTemplateSelection = Draft & { projectId: string; templateId: string; version: number };
 const localId = () => Array.from(window.crypto.getRandomValues(new Uint32Array(4)), part => part.toString(16).padStart(8, '0')).join('');
@@ -44,88 +44,11 @@ function StepPlugins({ projectId, templateId, step }: { projectId: string; templ
   return <PluginSlot slot="step" scope={JSON.stringify([projectId, templateId, step.id])} />;
 }
 
-function Canvas({ steps, selected, select }: { steps: Step[]; selected: string; select: (id: string) => void }) {
-  const { columns, error } = inspectGraph(steps);
-  const marker = useId();
-  if (error) return <p role="alert">{error}</p>;
-  const ordered = columns.flat();
-  const nodeHeight = 60;
-  const levelHeight = nodeHeight + 34;
-  const rowWidth = 216;
-  const width = Math.max(...columns.map(column => column.length), 1) * rowWidth + 16;
-  const height = columns.length * levelHeight;
-  const rowHeight = nodeHeight + 14;
-  const positions = new Map(columns.flatMap((column, level) => column.map((step, row) => [step.id, {
-    x: width / 2 + (row - (column.length - 1) / 2) * rowWidth,
-    y: (level + 0.5) * levelHeight,
-  }] as const)));
-  const labels = new Map(steps.map(step => [step.id, step.name || '未命名步骤']));
-  const edges = ordered.flatMap(step => step.dependsOn.map(dep => ({ from: dep, to: step.id })));
-  const rows = new Map(ordered.map((step, index) => [step.id, index]));
-  const lanes: number[] = [];
-  const verticalEdges = [...edges].sort((a, b) => rows.get(a.from)! - rows.get(b.from)!).map(edge => {
-    const start = rows.get(edge.from)!;
-    const end = rows.get(edge.to)!;
-    let lane = lanes.findIndex(last => last < start);
-    if (lane === -1) lane = lanes.length;
-    lanes[lane] = end;
-    return { ...edge, start, end, lane };
-  });
-  function card(step: Step, desktop: boolean) {
-    const Icon = roleIcons[step.role];
-    const position = positions.get(step.id)!;
-    const dependencies = step.dependsOn.map(id => labels.get(id)).join('、');
-    const name = labels.get(step.id)!;
-    const description = `${name} · ${roles[step.role]} · ${dependencies ? `前置：${dependencies}` : '无前置'}`;
-    return <button type="button" key={step.id} className="afk-wf-node" aria-pressed={selected === step.id} data-role={step.role}
-      style={desktop ? { left: position.x, top: position.y, height: nodeHeight } : { height: nodeHeight }}
-      title={description} aria-label={description} onClick={() => select(step.id)}>
-      <Icon size={17} aria-hidden="true" />
-      <strong>{name}</strong><small>{roles[step.role]}</small>
-    </button>;
-  }
-  return <div className="afk-wf-graph">
-    <div className="afk-wf-graph-scroll" role="group" tabIndex={0} aria-label="依赖编排画布">
-      <div className="afk-wf-layout" style={{ width, height }}>
-        <svg aria-hidden="true" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
-          <defs><marker id={marker} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 z" /></marker></defs>
-          {edges.map(({ from, to }) => {
-            const a = positions.get(from)!;
-            const b = positions.get(to)!;
-            const start = a.y + nodeHeight / 2;
-            const end = b.y - nodeHeight / 2;
-            const middle = (start + end) / 2;
-            const path = `M ${a.x},${start} C ${a.x},${middle} ${b.x},${middle} ${b.x},${end}`;
-            return <path key={JSON.stringify([from, to])} className="afk-wf-edge" data-selected={selected === from || selected === to}
-              d={path} markerEnd={`url(#${marker})`} />;
-          })}
-        </svg>
-        {ordered.map(step => card(step, true))}
-      </div>
-    </div>
-    <div className="afk-wf-graph-vertical">
-      <svg aria-hidden="true" viewBox={`0 0 42 ${ordered.length * rowHeight}`}>
-        <defs><marker id={`${marker}-down`} markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 z" /></marker></defs>
-        {verticalEdges.map(({ from, to, start, end, lane }) => {
-          const x = 36 - lane * 30 / Math.max(lanes.length - 1, 4);
-          const y1 = start * rowHeight + rowHeight / 2 + 4;
-          const y2 = end * rowHeight + rowHeight / 2 - 4;
-          return <path key={JSON.stringify([from, to])} className="afk-wf-edge" data-selected={selected === from || selected === to}
-            d={`M 42,${y1} H ${x} V ${y2} H 40`} markerEnd={`url(#${marker}-down)`} />;
-        })}
-      </svg>
-      <ol className="afk-wf-graph-list" aria-label="按依赖排序的步骤" style={{ gridAutoRows: rowHeight }}>
-        {ordered.map(step => <li key={step.id}>{card(step, false)}</li>)}
-      </ol>
-    </div>
-  </div>;
-}
-
-export function Workflow({ snapshot }: { snapshot: Snapshot }) {
+export function Workflow({ snapshot, titleRef }: { snapshot: Snapshot; titleRef?: Ref<HTMLHeadingElement> }) {
   const [projectId, setProjectId] = useState(snapshot.projects[0]?.id ?? '');
   const project = snapshot.projects.find(item => item.id === projectId) ?? snapshot.projects[0];
   return <section className="afk-wf" aria-label="工作流编排">
-    <ProjectWorkflow key={project?.id ?? ''} projectId={project?.id ?? ''}>
+    <ProjectWorkflow titleRef={titleRef} key={project?.id ?? ''} projectId={project?.id ?? ''}>
       <div className="afk-wf-project">
         <span>项目</span>
         <SearchSelect label="项目" value={project?.id ?? ''} disabled={!project} missingLabel="暂无项目" align="end"
@@ -144,7 +67,7 @@ function loadLibrary(projectId: string): { value: Library; error: string } {
   }
 }
 
-function ProjectWorkflow({ projectId, children }: { projectId: string; children: ReactNode }) {
+function ProjectWorkflow({ projectId, titleRef, children }: { projectId: string; titleRef?: Ref<HTMLHeadingElement>; children: ReactNode }) {
   const [initial] = useState(() => loadLibrary(projectId));
   const [library, setLibrary] = useState(initial.value);
   const [templateId, setTemplateId] = useState(initial.value.settings.defaultTemplateId);
@@ -157,7 +80,10 @@ function ProjectWorkflow({ projectId, children }: { projectId: string; children:
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showLibrary, setShowLibrary] = useState(false);
-  const [showInspector, setShowInspector] = useState(true);
+  const [showInspector, setShowInspector] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const inspector = useRef<HTMLElement>(null);
   const inspectorId = useId();
   const root = useRef<HTMLDivElement>(null);
   const isBuiltin = templateId === builtin.id;
@@ -169,7 +95,26 @@ function ProjectWorkflow({ projectId, children }: { projectId: string; children:
   const step = current?.steps.find(item => item.id === selected) ?? current?.steps[0];
   const successors = current?.steps.filter(item => item.dependsOn.includes(deleting?.id ?? '')) ?? [];
 
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === root.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+
+  async function toggleFullscreen() {
+    try {
+      if (fullscreen) await document.exitFullscreen();
+      else await root.current?.requestFullscreen();
+    } catch { setError('当前浏览器无法进入全屏模式。'); }
+  }
+
+  function closeInspector() {
+    setShowInspector(false);
+    setPinned(false);
+  }
+
   function selectTemplate(next: Template, version?: Version) {
+    closeInspector();
     setTemplateId(next.id);
     setHistoricalNumber(version && version !== latest(next) ? version.number : undefined);
     setDraft(undefined);
@@ -263,6 +208,7 @@ function ProjectWorkflow({ projectId, children }: { projectId: string; children:
   function selectStep(id: string) {
     setSelected(id);
     setShowInspector(true);
+    requestAnimationFrame(() => inspector.current?.scrollIntoView({ block: 'nearest' }));
   }
   function addStep() {
     if (!current) return;
@@ -307,16 +253,22 @@ function ProjectWorkflow({ projectId, children }: { projectId: string; children:
   }
   const inheritedAgent = library.settings.agent ? agents[library.settings.agent] : '未设置';
   const inspectorLabel = showInspector ? '收起步骤属性' : '展开步骤属性';
-  return <div ref={root}>
+  const fullscreenLabel = fullscreen ? '退出全屏' : '全屏';
+  const localNotice = '浏览器本地编排 · 模板与设置仅存此浏览器，不会改变执行器或启动运行。';
+  return <div className="afk-wf-root" ref={root}>
     {initial.error && <p className="afk-wf-error" role="alert">{initial.error}</p>}
-    <div className="afk-wf-toolbar">
+    <div className="afk-wf-toolbar afk-wf-top">
+      <h1 ref={titleRef} tabIndex={-1}>工作流编排</h1>
       <div className="afk-tabs" role="group" aria-label="工作流视图">
         <button type="button" aria-current={showLibrary || undefined} onClick={() => setShowLibrary(true)}>模板库</button>
         <button type="button" aria-current={!showLibrary || undefined} onClick={() => setShowLibrary(false)}>模板设计器</button>
         <button type="button" aria-haspopup="dialog" onClick={openSettings}><Settings2 size={14} />运行设置</button>
       </div>
-      <p className="afk-wf-help"><HardDrive size={14} />浏览器本地编排 · 模板与设置仅存此浏览器，不会改变执行器或启动运行。</p>
       {children}
+      <details className="afk-wf-local">
+        <summary title={localNotice}><HardDrive size={15} />仅本地</summary>
+        <p>{localNotice}</p>
+      </details>
     </div>
     {!projectId && <p className="afk-wf-feedback">选择项目后可复制模板并保存编排。</p>}
     {error && !pending && !settings && <p className="afk-wf-error" role="alert">{error}</p>}
@@ -344,20 +296,31 @@ function ProjectWorkflow({ projectId, children }: { projectId: string; children:
             : <button type="button" className="afk-button afk-wf-primary" onClick={copyTemplate} disabled={!projectId || Boolean(initial.error)} title={!projectId ? '请先选择项目' : undefined}><Copy size={15} />复制到项目</button>}
         </div>
       </div>
-      <div className="afk-wf-editor">
+      <div className="afk-wf-editor" data-open={showInspector || undefined}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented && showInspector) closeInspector();
+        }}>
         <section className="afk-wf-plane" aria-label="编排画布">
           <div className="afk-wf-caption">
-            <span><GitFork size={15} />{current.steps.length} 个步骤</span>
+            <span><GitFork size={15} />{current.steps.length} 个步骤 · {inspectGraph(current.steps).columns.length} 个阶段</span>
             {canEdit && <label>模板名称<input value={current.name} maxLength={80} onChange={event => edit({ ...toDraft(current), name: event.target.value })} /></label>}
             {canEdit && <button type="button" className="afk-text-button" onClick={addStep}><Plus size={15} />添加步骤</button>}
             <button type="button" className="afk-text-button" aria-label={inspectorLabel} title={inspectorLabel} aria-expanded={showInspector}
-              aria-controls={inspectorId} onClick={() => setShowInspector(!showInspector)}><PanelRight size={16} /></button>
+              aria-controls={inspectorId} onClick={() => showInspector ? closeInspector() : selectStep(step?.id ?? '')}><PanelRight size={16} /></button>
+            <button type="button" className="afk-text-button" aria-label={fullscreenLabel} title={fullscreenLabel} onClick={toggleFullscreen}>
+              {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+            </button>
           </div>
-          <Canvas steps={current.steps} selected={step?.id ?? ''} select={selectStep} />
-          <p className="afk-wf-help"><LockKeyhole size={14} />每步等待全部前置完成。发布须等待独立验证，合并由人工完成。</p>
+          <WorkflowGraph key={`${templateId}:${historicalNumber ?? 'latest'}`} steps={current.steps} agent={library.settings.agent}
+            selected={showInspector && step ? step.id : ''} select={selectStep} clear={() => { if (!pinned) closeInspector(); }} />
+          <p className="afk-wf-help"><LockKeyhole size={14} />全部前置完成后执行。发布需独立验证，合并由人工完成。</p>
         </section>
-        <section id={inspectorId} hidden={!showInspector} className="afk-wf-inspector" aria-label="步骤属性">
-          <h2>步骤属性</h2>
+        <section ref={inspector} id={inspectorId} hidden={!showInspector} className="afk-wf-inspector" aria-label="步骤属性">
+          <header>
+            <h2>步骤属性</h2>
+            {canEdit && <button type="button" className="afk-icon" aria-label="固定步骤属性" title={pinned ? '取消固定' : '固定步骤属性'} aria-pressed={pinned} onClick={() => setPinned(!pinned)}><Pin size={15} /></button>}
+            <button type="button" className="afk-icon" aria-label="关闭步骤属性" onClick={closeInspector}><X size={16} /></button>
+          </header>
           {step && (!canEdit ? <dl aria-live="polite">
             <dt>步骤名称</dt><dd>{step.name || '未命名步骤'}</dd>
             <dt>角色</dt><dd>{roles[step.role]}</dd>

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node --input-type=module -e \"import { build } from 'esbuild'; await build({ entryPoints: ['src/client/main.tsx'], bundle: true, minify: true, outfile: 'dist/public/app.js' });\"",
+    "build": "tsc -p tsconfig.json && esbuild src/client/main.tsx --bundle --minify --outfile=dist/public/app.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node dist/server/main.js"

@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, Boxes, ChevronDown, ChevronRight, CircleHelp, ClipboardList,
-  FolderGit2, GitBranch, History, Inbox, ListTree, SquarePen, Workflow as WorkflowIcon, RefreshCw, Search,
-  Settings, ShieldCheck, Sun, Moon, Terminal, X,
+  ArrowLeft, ArrowUpRight, Boxes, ChevronDown, ChevronRight, CircleHelp,
+  FolderGit2, GitBranch, History, Inbox, SquarePen, RefreshCw, Search,
+  Settings, Sun, Moon, Terminal, X,
 } from 'lucide-react';
 import type { ContentTab, Project, Run, Snapshot, Task, TaskDetails } from '../model.js';
 import { preferenceKey, query } from './api.js';
+import { ConsoleIcon } from './ConsoleIcon.js';
 import { Chat } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
@@ -501,7 +502,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     </>;
   }
 
-  const navItems = [[SquarePen, 'chat', 'AI 新建任务'], [ClipboardList, 'tasks', '任务列表'], [ShieldCheck, 'review', '待评审'], [History, 'runs', '运行记录'], [FolderGit2, 'projects', '仓库列表'], [WorkflowIcon, 'workflow', '工作流编排']] as const;
+  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流编排']] as const;
   const chatHome = page.kind === 'chat';
   const primaryNav = navItems.slice(0, 4);
   const managementNav = navItems.slice(4);
@@ -525,24 +526,24 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       return !term || `${item.title} ${issueLabel(item)} ${item.projectId}`.toLocaleLowerCase().includes(term);
     }).map(item => ({ item, depth: item.id === root?.id ? 0 : root && isParent(root) ? 1 : 0 }));
   })();
-  const renderNavItem = ([Icon, kind, label]: typeof navItems[number]) => <button key={kind} title={label} aria-label={label} aria-current={section === kind ? 'page' : undefined} onClick={() => {
+  const renderNavItem = ([kind, label]: typeof navItems[number]) => <button key={kind} title={label} aria-label={label} aria-current={section === kind ? 'page' : undefined} onClick={() => {
     if (kind === 'review' && review.length === 1 && (section !== 'review' || task?.id !== review[0].id)) openTask(review[0].id, 'review', undefined, [{ kind }]);
     else navigate([{ kind }]);
-  }}><Icon size={18} /><span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
+  }}>{kind === 'chat' ? <SquarePen size={19} aria-hidden="true" /> : <ConsoleIcon name={kind} size={19} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
   return <div className="afk-console" data-theme={theme}>
     <aside className="afk-rail">
-      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title="切换深浅外观" aria-label="切换深浅外观" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button></div>
+      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title="切换深浅外观" aria-label="切换深浅外观" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
       {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
         const item = tasks.get(id);
-        return item && <button key={id} title={item.title} onClick={() => openTask(id, undefined, undefined, [{ kind: 'tasks' }])}><ListTree size={14} /><span>{item.title}</span></button>;
+        return item && <button key={id} title={item.title} onClick={() => openTask(id, undefined, undefined, [{ kind: 'tasks' }])}><ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /><span>{item.title}</span></button>;
       })}</nav>}
-      <button className="afk-settings-trigger" ref={settingsButton} title="设置" aria-label="设置" onClick={() => dialog.current?.showModal()}><Settings size={18} /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
+      <button className="afk-settings-trigger" ref={settingsButton} title="设置" aria-label="设置" onClick={() => dialog.current?.showModal()}><Settings size={19} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
     </aside>
     <main className={chatHome ? 'afk-desk afk-chat-desk' : 'afk-desk'} data-page={page.kind}>
       {!chatHome && <header className="afk-header">
         <div className="afk-topline">
-          {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([, key]) => key === trail.at(-2)?.kind)?.[2]}</span></button>
+          {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([key]) => key === trail.at(-2)?.kind)?.[1]}</span></button>
             : <span className="afk-eyebrow">AFK 控制台</span>}
           <div className="afk-refresh" data-refreshing={refreshing || undefined} aria-busy={refreshing}><span aria-live="polite">{refreshing ? '正在刷新' : snapshot.updatedAt ? <>更新于 <Timestamp value={snapshot.updatedAt} /></> : '尚未同步'}</span>
             <button className="afk-icon" title="刷新数据" aria-label="刷新数据" disabled={refreshing} onClick={() => void reload()}><RefreshCw size={16} /></button>
@@ -579,7 +580,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
             <SearchBox value={taskQuery} onChange={setTaskQuery} label="搜索任务、Issue 或仓库" placeholder="搜索任务、Issue 或仓库" />
             <nav className="afk-task-context-list">
               {taskContextItems.map(({ item, depth }) => <button key={item.id} className="afk-task-context-row" data-depth={depth} aria-current={item.id === task.id ? 'page' : undefined} onClick={() => openTask(item.id)}>
-                <span className="afk-task-context-title">{depth === 0 ? (isParent(item) ? <FolderGit2 size={15} /> : <ListTree size={15} />) : <ArrowUpRight size={14} />}{item.title}</span>
+                <span className="afk-task-context-title">{depth === 0 ? <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /> : <ArrowUpRight size={14} />}{item.title}</span>
                 <span className="afk-task-context-meta">{issueLabel(item)} · <Status state={item.state} /></span>
               </button>)}
               {taskContextItems.length === 0 && <span className="afk-subtle">没有匹配的任务</span>}

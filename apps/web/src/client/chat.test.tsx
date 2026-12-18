@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
-import { Chat, Receipt, confirmationDigest, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, Receipt, confirmationDigest, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -25,6 +25,24 @@ const template: WorkflowTemplateSelection = {
 const proposal: Conversation = {
   revision: 4, history: [], items: [parent], projects: [repo], references: [], agent: 'codex',
 };
+
+describe('ComposerAction', () => {
+  it('keeps the arrow when disabled and replaces it with an enabled stop control during generation', () => {
+    const disabled = renderToStaticMarkup(<ComposerAction canSend={false} />);
+    expect(disabled).toContain('lucide-arrow-up');
+    expect(disabled).toContain('data-state="disabled"');
+    const ready = renderToStaticMarkup(<ComposerAction canSend />);
+    expect(ready).toContain('type="submit"');
+    expect(ready).toContain('lucide-arrow-up');
+    expect(ready).not.toContain('disabled');
+    const running = renderToStaticMarkup(<ComposerAction canSend={false} onStop={() => {}} />);
+    expect(running).toContain('data-state="running"');
+    expect(running).toContain('type="button"');
+    expect(running).toContain('aria-label="停止生成"');
+    expect(running).toContain('lucide-square');
+    expect(running).not.toContain('disabled');
+  });
+});
 
 describe('Chat', () => {
   it('prefers prototype repositories and falls back to the first connected project per platform', () => {

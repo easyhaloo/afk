@@ -40,8 +40,18 @@
 .afk-chat-tool { padding-inline: 6px; }
 .afk-chat-agent .afk-picker-trigger { min-height: 32px; background: var(--low); }
 .afk-chat-field .afk-picker-trigger { width: 100%; max-width: none; }
-.afk-chat-send { display: grid; place-items: center; width: 36px; height: 36px; margin-inline-start: auto; border: 1px solid var(--brand); border-radius: 50%; padding: 0; background: var(--brand); color: var(--onbrand); }
-.afk-chat-send:not(:disabled):hover, .afk-chat-primary:not(:disabled):hover { opacity: .85; }
+.afk-chat-tools .afk-chat-send { display: grid; place-items: center; flex: none; width: 37px; height: 37px; margin-inline-start: auto; border: 0; border-radius: 50%; padding: 0; background: var(--brand); color: var(--onbrand); transition: background-color .16s ease; }
+.afk-chat-landing-composer .afk-chat-send { margin-inline-start: 0; }
+.afk-chat-send svg { stroke-width: 2; }
+.afk-chat-send[data-state='disabled'] { opacity: .55; }
+.afk-chat-send[data-state='running'] { background: var(--txt); color: var(--panel); }
+.afk-chat-send:not(:disabled):hover { background: color-mix(in srgb, var(--brand) 85%, var(--panel)); }
+.afk-chat-send[data-state='running'] svg { animation: afk-chat-running-pulse 1.4s ease-in-out infinite; }
+@keyframes afk-chat-running-pulse { 0%, 100% { opacity: .72; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .afk-chat-send[type='button'] svg { animation: none; } }
+@media (pointer: coarse) { .afk-chat-send { min-width: 44px; min-height: 44px; } }
+@container afk-desk (max-width: 460px) { .afk-chat-landing-composer .afk-chat-send { margin-inline-start: auto; } }
+.afk-chat-primary:not(:disabled):hover { opacity: .85; }
 .afk-chat-scope-note { color: var(--muted); font-size: 12px; }
 .afk-chat-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
 .afk-chat-suggestions .afk-button { min-height: 32px; border-color: var(--line); border-radius: 14px; color: var(--sub); }

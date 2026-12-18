@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, CircleStop, Copy, Github, Gitlab, Library, ListChecks, Plus, Search, SlidersHorizontal, Workflow as WorkflowIcon, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, Copy, GitBranch, ListChecks, Plus, Search, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { Project, Snapshot, Task } from '../model.js';
 import type { Command, Conversation, PlanItem } from '../planning.js';
+import { ConsoleIcon } from './ConsoleIcon.js';
 import { post, query } from './api.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { useDefaultPlannerAgent } from './Settings.js';
@@ -223,7 +224,19 @@ export function templateDraft(template: WorkflowTemplateSelection): string {
 }
 
 function ProviderIcon({ platform }: { platform: string }) {
-  return platform === 'github' ? <Github size={14} aria-hidden="true" /> : <Gitlab size={14} aria-hidden="true" />;
+  return platform === 'github' || platform === 'gitlab'
+    ? <ConsoleIcon name={platform} size={15} /> : <GitBranch size={15} aria-hidden="true" />;
+}
+
+export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?: () => void }) {
+  const state = onStop ? 'running' : canSend ? 'ready' : 'disabled';
+  return onStop
+    ? <button type="button" className="afk-chat-send" data-state={state} aria-busy="true" aria-label="停止生成" title="停止生成" onClick={onStop}>
+        <Square size={14} fill="currentColor" aria-hidden="true" />
+      </button>
+    : <button type="submit" className="afk-chat-send" data-state={state} aria-label="发送" title="发送 (Ctrl/⌘ + Enter)" disabled={!canSend}>
+        <ArrowUp size={21} aria-hidden="true" />
+      </button>;
 }
 
 export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; template?: WorkflowTemplateSelection; onNavigate?: (page: 'tasks' | 'projects' | 'workflow') => void }) {
@@ -483,15 +496,13 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
           aria-expanded={settings} disabled={locked} onClick={() => { if (!settings) setProjectSearch(''); setSettings(!settings); }}>
           <SlidersHorizontal size={15} aria-hidden="true" /> 范围与引用{chosen.length > 0 && ` · ${chosen.length}`}
         </button>}
-        {request === 'send'
-          ? <button type="button" className="afk-chat-send" aria-label="停止生成" title="停止生成" onClick={stop}><CircleStop size={18} aria-hidden="true" /></button>
-          : <button type="submit" className="afk-chat-send" aria-label="发送" title="发送 (Ctrl/⌘ + Enter)" disabled={!canSend}><ArrowUp size={19} aria-hidden="true" /></button>}
+        <ComposerAction canSend={canSend} onStop={request === 'send' ? stop : undefined} />
       </div>
     </form>
     {landing && <div className="afk-chat-start-links">
-      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('tasks')}><ListChecks size={15} aria-hidden="true" />查看任务</button>
-      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('projects')}><Library size={15} aria-hidden="true" />浏览仓库</button>
-      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('workflow')}><WorkflowIcon size={15} aria-hidden="true" />编排工作流</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('tasks')}><ConsoleIcon name="tasks" />查看任务</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('projects')}><ConsoleIcon name="projects" />浏览仓库</button>
+      <button type="button" className="afk-text-button" onClick={() => onNavigate?.('workflow')}><ConsoleIcon name="workflow" />编排工作流</button>
     </div>}
     {settings && <div id={settingsId} className="afk-chat-settings">
       <fieldset disabled={locked}>

@@ -35,6 +35,7 @@ export interface Task {
   connectorId?: string;
   providerPluginId?: string;
   providerRef?: string;
+  webUrl?: string;
   issueNumber: number;
   state: string;
   parentId?: string;

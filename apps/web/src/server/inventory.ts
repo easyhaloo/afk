@@ -296,7 +296,7 @@ export async function readInventory(): Promise<Snapshot> {
       const publicId = taskId(slice.namespace, item.id);
       const deps = item.dependsOn.map(dep => known.has(dep) ? taskId(slice.namespace, dep) : dep);
       const parentId = item.parentId && known.has(item.parentId) ? taskId(slice.namespace, item.parentId) : item.parentId;
-      tasks.push({ id: publicId, title: item.title, projectId: projectId(slice.namespace, item.project), issueNumber: item.issueNumber, state: item.state ?? '', dependsOn: deps, connectorId: configuredConnectorId(item.project, slice.namespace, providers), ...(item.project.providerPluginId ?? providerPluginId(item.project.platform) ? { providerPluginId: item.project.providerPluginId ?? providerPluginId(item.project.platform) } : {}), providerRef: item.providerRef, ...(parentId === undefined ? {} : { parentId }), ...(item.kind === 'prd' ? { kind: item.kind } : {}) });
+      tasks.push({ id: publicId, title: item.title, projectId: projectId(slice.namespace, item.project), issueNumber: item.issueNumber, state: item.state ?? '', dependsOn: deps, connectorId: configuredConnectorId(item.project, slice.namespace, providers), ...(item.project.providerPluginId ?? providerPluginId(item.project.platform) ? { providerPluginId: item.project.providerPluginId ?? providerPluginId(item.project.platform) } : {}), providerRef: item.providerRef, ...(item.webUrl ? { webUrl: item.webUrl } : {}), ...(parentId === undefined ? {} : { parentId }), ...(item.kind === 'prd' ? { kind: item.kind } : {}) });
       const key = runtimeKeyForItem(item);
       const records = runtimeKeyCounts.get(key) === 1 ? runtime.get(key) : undefined;
       const agents = new Map(records?.map(record => [record.runId, record.agentProvider]));

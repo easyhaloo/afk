@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   ArrowLeft, ArrowUpRight, Boxes, ChevronDown, ChevronRight, CircleHelp, CircleAlert, CircleCheck, CircleDashed,
   CircleDot, Clock3, CornerDownRight, MessageSquareText,
-  FolderGit2, GitBranch, History, Inbox, SquarePen, RefreshCw, Search,
+  FolderGit2, GitBranch, GitPullRequest, History, Inbox, SquarePen, RefreshCw, Search,
   Settings, Sun, Moon, Terminal, X,
 } from 'lucide-react';
 import type { ContentTab, Project, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
@@ -266,16 +266,23 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
 
   const projectLabel = (id: string) => projects.get(id)?.name ?? id;
   const issueLabel = (item: Task) => `${projectLabel(item.projectId)} #${item.issueNumber}`;
+  const issueHref = (item: Task) => {
+    if (item.webUrl && /^https?:\/\//i.test(item.webUrl)) return item.webUrl;
+    const project = projects.get(item.projectId);
+    if (!project) return undefined;
+    const match = project.id.match(/(?:^|:)(github|gitlab):(.+)$/);
+    if (!match) return undefined;
+    const host = project.providerHost ?? (match[1] === 'github' ? 'github.com' : 'gitlab.com');
+    const projectPath = match[2].startsWith(`${host}/`) ? match[2].slice(host.length + 1) : match[2];
+    return match[1] === 'github'
+      ? `https://${host}/${projectPath}/issues/${item.issueNumber}`
+      : `https://${host}/${projectPath}/-/issues/${item.issueNumber}`;
+  };
   const connectorLabel = (id?: string) => id ? connectors.get(id)?.label ?? `连接器 ${id.slice(0, 8)}` : '来源未知';
-  const platformLabel = (item: Task) => {
-    const platform = projects.get(item.projectId)?.platform;
-    return platform === 'github' ? 'GitHub' : platform === 'gitlab' ? 'GitLab' : platform ?? '来源未知';
-  };
-  const shortConnectorLabel = (item: Task) => {
-    const connector = item.connectorId ? connectors.get(item.connectorId) : undefined;
-    if (!connector) return platformLabel(item);
-    return connector.label.split(/[·/@]/, 1)[0].trim() || platformLabel(item);
-  };
+  const isMergeRequest = (item: Task) => /(?:\/pull\/|\/-\/merge_requests\/)[1-9]\d*(?:[/?#]|$)/i.test(item.webUrl ?? '');
+  const workItemLabel = (item: Task) => isMergeRequest(item)
+    ? `${projectLabel(item.projectId)}#${item.issueNumber}`
+    : issueLabel(item);
   const activeRun = (id: string) => [...(runsByTask.get(id) ?? [])].reverse().find(run => ['starting', 'running', 'awaiting_human'].includes(run.status));
   const emptyTasks = (filtered: boolean, clear: () => void) => <Empty title={filtered ? '没有匹配的任务' : '暂无任务'}>
     {filtered && <button className="afk-button" onClick={clear}>清除筛选</button>}
@@ -329,12 +336,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     const ordered = grouped ? [...groupRows, ...standaloneRows] : flatRows;
     const shown = ordered.slice(0, rowLimit);
     const remaining = ordered.length - shown.length;
-    const showSource = (item: Task) => {
-      if (!item.connectorId) return false;
-      const projectConnector = projects.get(item.projectId)?.connectorId;
-      if (connectors.size > 1) return true;
-      return projectConnector ? item.connectorId !== projectConnector : connectors.has(item.connectorId);
-    };
     const renderRow = (row: TaskRow) => {
       const { item, depth, role, context, open, matchingChildren, itemsBelow } = row;
       const doneChildren = itemsBelow.filter(child => isDoneState(child.state)).length;
@@ -342,9 +343,8 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       const dependency = waitingOn && tasks.get(waitingOn);
       const platform = projects.get(item.projectId)?.platform;
       const cover = [...new Set(itemsBelow.map(child => child.projectId))];
-      const source = showSource(item) ? ` · ${shortConnectorLabel(item)}` : '';
       const flat = !grouped && (page.kind !== 'tasks' || filter !== 'standalone') && page.kind !== 'task';
-      const subtitle = role === 'parent' ? `${platformLabel(item)} · ${issueLabel(item)}${source}`
+      const subtitle = role === 'parent' ? '任务组'
         : flat && item.parentId ? tasks.get(item.parentId)?.title ?? item.parentId
         : flat ? '独立 Backlog' : undefined;
       const icon = role === 'child' ? <CornerDownRight size={14} aria-hidden="true" />
@@ -359,7 +359,9 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         {foldable && <button type="button" className="afk-tree-control" style={{ marginInlineStart: Math.min(depth, 4) * 17 }} aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
           const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
         })}>{icon}{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
-        <button type="button" className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
+        <div className="afk-task-main" role="button" tabIndex={0} aria-label={`打开任务 ${item.title}`} onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)} onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(item.id, page.kind === 'review' ? 'review' : undefined); }
+        }}>
           <span className="afk-task-subject" style={{ paddingInlineStart: Math.min(depth, 4) * 17 }}>
             {foldable ? <span className="afk-folder-space" /> : icon}
             <span className="afk-task-title"><span title={item.title}>{item.title}</span>{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
@@ -367,9 +369,11 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
           {cover.length ? <span className="afk-task-repos" title={cover.map(projectLabel).join('、')}>
             {cover.slice(0, 3).map(id => <span key={id}>{projectLabel(id)}</span>)}
             {cover.length > 3 && <small>+{cover.length - 3}</small>}
-          </span> : <span className="afk-issue" title={`${item.id} · ${issueLabel(item)} · ${connectorLabel(item.connectorId)}`}>
-            {(platform === 'github' || platform === 'gitlab') && <ConsoleIcon name={platform} size={14} />}
-            <span>{issueLabel(item)}{source}</span>
+          </span> : <span className="afk-issue" title={`${item.id} · ${workItemLabel(item)} · ${connectorLabel(item.connectorId)}`}>
+            {issueHref(item) ? <a className="afk-issue-link" data-kind={isMergeRequest(item) ? 'merge' : 'issue'} href={issueHref(item)} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>
+              {isMergeRequest(item) ? <GitPullRequest size={14} aria-hidden="true" /> : (platform === 'github' || platform === 'gitlab') && <ConsoleIcon name={platform} size={14} />}
+              <span>{workItemLabel(item)}</span>
+            </a> : <>{(platform === 'github' || platform === 'gitlab') && <ConsoleIcon name={platform} size={14} />}<span>{workItemLabel(item)}</span></>}
           </span>}
           <Status state={state} list />
           <span className="afk-row-end">{itemsBelow.length ? <>
@@ -381,7 +385,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
           </> : waitingOn && !isDoneState(item.state) ? <span title={waitingOn}>等 {dependency ? issueLabel(dependency) : waitingOn}</span>
             : item.state === 'merge_ready' && run ? <ReviewReference key={run.id} run={run} fallback={agent} /> : agent}</span>
           <ChevronRight className="afk-task-open" size={15} aria-hidden="true" />
-        </button>
+        </div>
       </li>;
     };
     const more = remaining > 0 && <div className="afk-row-more">
@@ -391,7 +395,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     </div>;
     const split = grouped && groupRows.length > 0 && groupRows.length < shown.length;
     return <><div className="afk-card afk-task-table">
-      <div className="afk-task-columns" aria-hidden="true"><span>任务 / Backlog</span><span>仓库 / Issue</span><span>状态</span><span>进度 / 执行信息</span></div>
+      <div className="afk-task-columns" aria-hidden="true"><span>任务</span><span>仓库</span><span>状态</span><span>进度 / 执行信息</span></div>
       <ul className="afk-list">{(split ? shown.slice(0, groupRows.length) : shown).map(renderRow)}</ul>
       {split && <>
         <h2 className="afk-task-divider"><ConsoleIcon name="diamond" />独立 Backlog <small>{standaloneRows.length}</small></h2>
@@ -583,12 +587,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
           </div>
         </div>
         <div className="afk-heading"><h1 tabIndex={-1} ref={titleRef} title={title}>{title}</h1>{task && <Status state={task.state} />}
-          {page.kind === 'tasks' && filter === 'all' && !taskQuery.trim() && children.size > 0 && (() => {
-            const groupIds = [...children.keys()].filter(id => tasks.has(id));
-            if (!groupIds.length) return null;
-            const folded = groupIds.every(id => collapsed.has(id));
-            return <button type="button" className="afk-text-button afk-heading-action afk-fold-button" onClick={() => setCollapsed(folded ? new Set() : new Set(groupIds))}>{folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}{folded ? '展开子项' : '收起子项'}</button>;
-          })()}
           {task && selectedRun && !isParent(task) && <button className="afk-button afk-heading-action" onClick={() => switchTab('workspace')}><Terminal size={16} />工作区</button>}
         </div>
         <div className="afk-context">

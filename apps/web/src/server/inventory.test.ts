@@ -125,6 +125,16 @@ describe('local inventory adapter', () => {
     expect(await readFile(path)).toEqual(before);
   });
 
+  it('projects provider web URLs into the web task snapshot', async () => {
+    const item = task(projects.github, 42, { webUrl: 'https://github.com/group/repo/issues/42' });
+    await publish(namespace, [projects.github], [item]);
+
+    expect((await readInventory()).tasks).toContainEqual(expect.objectContaining({
+      id: `${namespace}:${item.id}`,
+      webUrl: item.webUrl,
+    }));
+  });
+
   it('reads desktop receipts and CLI runs when inventory run receipts are empty', async () => {
     const owner = task(projects.github, 7);
     const sameNumber = task(projects.gitlab, 7);

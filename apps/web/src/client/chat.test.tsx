@@ -4,7 +4,7 @@ import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -54,6 +54,22 @@ describe('ComposerAction', () => {
   });
 });
 
+describe('composer keyboard handling', () => {
+  const event = (overrides: Partial<{ key: string; shiftKey: boolean; altKey: boolean; repeat: boolean; composing: boolean; keyCode: number }> = {}) => ({
+    key: 'Enter', shiftKey: false, altKey: false, repeat: false,
+    ...overrides,
+    nativeEvent: { isComposing: overrides.composing ?? false, keyCode: overrides.keyCode ?? 13 },
+  });
+
+  it('sends on Enter, keeps Shift+Enter for newlines, and protects IME composition', () => {
+    expect(shouldSubmitOnEnter(event())).toBe(true);
+    expect(shouldSubmitOnEnter(event({ shiftKey: true }))).toBe(false);
+    expect(shouldSubmitOnEnter(event({ composing: true }))).toBe(false);
+    expect(shouldSubmitOnEnter(event({ keyCode: 229 }))).toBe(false);
+    expect(shouldSubmitOnEnter(event({ repeat: true }))).toBe(false);
+  });
+});
+
 describe('Chat', () => {
   it('prefers prototype repositories and falls back to the first connected project per platform', () => {
     const projects = [
@@ -71,6 +87,26 @@ describe('Chat', () => {
     expect(resolvePlannerAgent('claude', empty)).toBe('claude');
     expect(resolvePlannerAgent('codex', { ...empty, revision: 5, agent: 'claude' })).toBe('codex');
     expect(resolvePlannerAgent('claude', empty, 'codex')).toBe('codex');
+  });
+
+  it('renews a stale local session and replays the send once', async () => {
+    const storage = new Map([['afk-session', 'old'], ['afk-csrf', 'old']]);
+    vi.stubGlobal('sessionStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init: init ? { ...init, headers: new Headers(init.headers) } : init });
+      if (url === '/api/session') return new Response(JSON.stringify({ session: 'new', csrf: 'fresh', namespace: 'test' }), { status: 200 });
+      if (url === '/api/conversation' && calls.filter(call => call.url === url).length === 1) return new Response(JSON.stringify({ code: 'stale_local_session' }), { status: 403 });
+      return new Response(JSON.stringify({ revision: 1, agent: 'codex', projects: [], references: [], history: [], items: [] }), { status: 200 });
+    }));
+    try {
+      await expect(post('conversation', { action: 'send', revision: 0, message: 'test' })).resolves.toMatchObject({ revision: 1 });
+      expect(calls).toHaveLength(3);
+      expect((calls[0].init?.headers as Headers).get('x-afk-csrf')).toBe('old');
+      expect((calls[2].init?.headers as Headers).get('x-afk-csrf')).toBe('fresh');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([

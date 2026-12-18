@@ -46,7 +46,9 @@ export function pickerPlacement(anchor: Bounds, viewport: Bounds, alignRight: bo
 
 export function SearchSelect({ label, options, value, onChange, missingLabel = '所选选项不可用', align = 'start', disabled = false }: Props) {
   const [expanded, setExpanded] = useState(false);
-  const open = expanded && !disabled;
+  const chosen = options.find(option => option.value === value);
+  const fixedChoice = options.length === 1 && chosen?.value === value;
+  const open = expanded && !disabled && !fixedChoice;
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(-1);
   const root = useRef<HTMLDivElement>(null);
@@ -55,14 +57,15 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const listId = useId();
+  // Keep small, closed sets scannable. Search is useful once a picker becomes a list.
+  const searchable = options.length > 8;
   const normalized = query.trim().toLocaleLowerCase();
   const visible = options.filter(option => `${option.label} ${option.keywords ?? ''} ${option.detail ?? ''}`.toLocaleLowerCase().includes(normalized));
   const index = visible[activeIndex] && !visible[activeIndex].disabled ? activeIndex : nextEnabledOption(visible, -1, 1);
-  const chosen = options.find(option => option.value === value);
 
   useEffect(() => {
     if (disabled) setExpanded(false);
-  }, [disabled]);
+  }, [disabled, fixedChoice]);
 
   useLayoutEffect(() => {
     const panel = popover.current;
@@ -105,7 +108,8 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
     position();
     // Keep the popover in the dialog DOM subtree so it participates in modal focus.
     if (!panel.matches(':popover-open')) panel.showPopover();
-    search.current?.focus({ preventScroll: true });
+    if (searchable) search.current?.focus({ preventScroll: true });
+    else list.current?.focus({ preventScroll: true });
     const observer = new ResizeObserver(position);
     observer.observe(button);
     document.addEventListener('pointerdown', outside, true);
@@ -123,7 +127,7 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
       viewport?.removeEventListener('scroll', position);
       ownerDialog?.removeEventListener('close', dismiss);
     };
-  }, [open, align]);
+  }, [open, align, searchable]);
 
   useEffect(() => {
     const option = list.current?.children[index];
@@ -135,7 +139,7 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
   }, [open, index, query, visible.length]);
 
   function show(direction?: 'first' | 'last') {
-    if (disabled) return;
+    if (disabled || fixedChoice) return;
     setQuery('');
     const selected = options.findIndex(option => option.value === value && !option.disabled);
     setActiveIndex(direction || selected < 0 ? nextEnabledOption(options, -1, direction === 'last' ? -1 : 1) : selected);
@@ -153,7 +157,7 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
     onChange(option.value);
   }
 
-  function handleKeys(event: KeyboardEvent<HTMLInputElement>) {
+  function handleKeys(event: KeyboardEvent<HTMLElement>) {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -162,16 +166,17 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setActiveIndex(nextEnabledOption(visible, index, event.key === 'ArrowDown' ? 1 : -1));
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Enter' || (!searchable && event.key === ' ')) {
       event.preventDefault();
       if (index >= 0) choose(visible[index]);
     }
   }
 
+
   return <div ref={root} className="afk-picker" onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
   }}>
-    <button ref={trigger} type="button" disabled={disabled} className="afk-picker-trigger" aria-label={`${label}：${chosen?.label ?? missingLabel}`}
+    <button ref={trigger} type="button" disabled={disabled || fixedChoice} className="afk-picker-trigger" aria-label={`${label}：${chosen?.label ?? missingLabel}`}
       aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined}
       onClick={() => open ? close() : show()} onKeyDown={event => {
         if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -179,18 +184,21 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
           show(event.key === 'ArrowDown' ? 'first' : 'last');
         }
       }}>
-      <span title={chosen?.label ?? missingLabel}>{chosen?.label ?? missingLabel}</span><ChevronDown size={14} />
+      <span title={chosen?.label ?? missingLabel}>{chosen?.label ?? missingLabel}</span>{!fixedChoice && <ChevronDown size={14} />}
     </button>
-    {open && <div ref={popover} popover="manual" className="afk-picker-layer">
-      <div className="afk-picker-search">
+    {open && <div ref={popover} popover="manual" className="afk-picker-layer" data-searchable={searchable}>
+      {searchable && <div className="afk-picker-search">
         <Search size={16} aria-hidden="true" />
         <input ref={search} type="search" role="combobox" aria-label={`搜索${label}`} placeholder={`搜索${label}`} aria-autocomplete="list"
           aria-expanded="true" aria-controls={listId} aria-activedescendant={index >= 0 ? `${listId}-${index}` : undefined}
           value={query} onChange={event => { setQuery(event.target.value); setActiveIndex(-1); }} onKeyDown={handleKeys} />
-      </div>
-      <ul className="afk-picker-list" role="listbox" aria-label={label} id={listId} ref={list}>
+      </div>}
+      <ul className="afk-picker-list" role="listbox" aria-label={label} id={listId} ref={list}
+        tabIndex={searchable ? undefined : -1} aria-activedescendant={!searchable && index >= 0 ? `${listId}-${index}` : undefined}
+        onKeyDown={searchable ? undefined : handleKeys}>
         {visible.map((option, position) => <li key={option.value} id={`${listId}-${position}`} role="option" aria-selected={option.value === value}
-          aria-disabled={option.disabled || undefined} data-active={position === index || undefined} onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>
+          aria-disabled={option.disabled || undefined} data-active={position === index || undefined}
+          onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>
           <span>{option.label}{option.detail && <small>{option.detail}</small>}</span>
           {option.value === value && <Check size={15} aria-hidden="true" />}
         </li>)}

@@ -131,9 +131,11 @@ body:has(.afk-console) { margin: 0; }
 .afk-picker-layer[data-above='true'] { transform: translateY(-100%); }
 .afk-picker-search { flex: none; width: 100%; }
 .afk-picker-list { min-height: 0; max-height: 242px; margin: 6px 0 0; padding: 0; list-style: none; overflow: auto; overscroll-behavior: contain; }
+.afk-picker-layer[data-searchable='false'] .afk-picker-list { margin-top: 0; }
 .afk-picker-list:empty { display: none; }
 .afk-picker-list li { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 33px; padding: 5px 7px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
 .afk-picker-list li:not([aria-disabled='true']):hover, .afk-picker-list li[data-active] { background: var(--hover); }
+.afk-picker-list li:focus-visible { outline: 2px solid var(--wire); outline-offset: -2px; }
 .afk-picker-list li[aria-selected='true'] { color: var(--txt); font-weight: 550; }
 .afk-picker-list li[aria-disabled='true'] { color: var(--muted); opacity: .65; cursor: default; }
 .afk-picker-list small { display: block; font-size: 11px; color: var(--sub); }

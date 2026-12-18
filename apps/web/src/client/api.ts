@@ -6,8 +6,12 @@ export async function authorize() {
   const invitation = location.hash.slice(1);
   if (!invitation && sessionStorage.getItem(key)) return;
   if (invitation) history.replaceState(null, '', '/');
+  await exchangeSession(invitation);
+}
+
+async function exchangeSession(invitation: string, signal?: AbortSignal) {
   const headers = invitation ? { Authorization: `Bearer ${invitation}` } : undefined;
-  const response = await fetch('/api/session', { method: 'POST', ...(headers ? { headers } : {}) });
+  const response = await fetch('/api/session', { method: 'POST', signal, headers });
   if (!response.ok) throw new Error(expired);
   const { session, csrf, namespace } = await response.json();
   sessionStorage.setItem('afk-namespace', namespace ?? '');
@@ -36,7 +40,23 @@ export async function query<T>(path: string, signal?: AbortSignal, body?: string
     headers.set('Content-Type', 'application/json');
     headers.set('X-AFK-CSRF', sessionStorage.getItem('afk-csrf') ?? '');
   }
-  const response = await fetch(`/api/${path}`, { method: body ? 'POST' : 'GET', body, signal, headers });
+  const request = () => fetch(`/api/${path}`, { method: body ? 'POST' : 'GET', body, signal, headers });
+  let response = await request();
+  if (body && path === 'conversation' && response.status === 403) {
+    const error = await response.json().catch(() => null);
+    // Retry once only on an explicit pre-dispatch rejection, never on a lost response.
+    if (error?.code === 'stale_local_session') {
+      try {
+        await exchangeSession('', signal);
+      } catch {
+        throw new RetryablePlanningError('本机连接未恢复，请检查服务后重新发送。');
+      }
+      headers.set('Authorization', `Bearer ${sessionStorage.getItem(key)}`);
+      headers.set('X-AFK-CSRF', sessionStorage.getItem('afk-csrf') ?? '');
+      response = await request();
+    }
+    if (response.status === 403) throw new RequestError('本机会话校验失败，请保留草稿并刷新页面。');
+  }
   if (response.status === 401) {
     sessionStorage.removeItem(key);
     sessionStorage.removeItem('afk-csrf');

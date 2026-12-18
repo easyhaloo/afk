@@ -109,7 +109,9 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       if (url.pathname === '/api/conversation') {
         if (!queries.conversation) throw new InputError('请配置 AFK_INVENTORY_NAMESPACE 并重新启动控制台。');
         if (!changes) return reply(200, queries.conversation.current());
-        if (req.headers.origin !== origin || req.headers['x-afk-csrf'] !== csrf) return reply(403);
+        if (req.headers.origin !== origin) return reply(403);
+        // Only local, invitation-free sessions can be renewed. The command has not been dispatched.
+        if (req.headers['x-afk-csrf'] !== csrf) return reply(403, skipAuth ? { code: 'stale_local_session' } : undefined);
         if (req.headers['content-type'] !== 'application/json') return reply(415);
         const controller = new AbortController();
         res.once('close', () => controller.abort());

@@ -50,6 +50,25 @@ it('can skip the one-time invitation for local development', async () => {
   }
 });
 
+it('marks stale local CSRF separately so the client can renew before dispatch', async () => {
+  const skipped = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content, conversation: { current, change } }, 0, {
+    sessionFile: join(sessionDirectory, 'stale-session.json'), skipAuth: true,
+  });
+  try {
+    const base = new URL(skipped.url);
+    const login = await (await fetch(`${base.origin}/api/session`, { method: 'POST', headers: { origin: base.origin } })).json() as { session: string };
+    const response = await fetch(`${base.origin}/api/conversation`, {
+      method: 'POST', headers: { origin: base.origin, authorization: `Bearer ${login.session}`, 'x-afk-csrf': 'old', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'send', revision: 0, message: 'test' }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: 'stale_local_session' });
+    expect(change).not.toHaveBeenCalled();
+  } finally {
+    skipped.server.close();
+  }
+});
+
 it('requires a matching host, origin, unused invitation and an unexpired session', async () => {
   const endpoint = `${origin}/api/snapshot`;
   expect(await new Promise(resolve => {

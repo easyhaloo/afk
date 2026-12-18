@@ -233,9 +233,14 @@ function ProjectWorkflow({ projectId, titleRef, children }: { projectId: string;
   const libraryOptions = !template && draft
     ? [...templateOptions, { value: templateId, label: `${draft.name || '未命名模板'}（草稿）`, detail: '项目模板' }]
     : templateOptions.map(option => option.value === templateId && viewed ? { ...option, label: viewed.name } : option);
-  const versionOptions = template ? [...template.versions].reverse().map(version => ({
-    value: String(version.number), label: `v${version.number} · ${version === latest(template) ? '最新' : '历史'}`,
-  })) : [];
+  const versionOptions = template ? [...template.versions].reverse().map(version => {
+    const current = version === latest(template);
+    const date = version.savedAt ? new Date(version.savedAt).toLocaleDateString('zh-CN') : '未记录日期';
+    return {
+      value: String(version.number), label: `v${version.number} · ${version.name}`,
+      detail: `${current ? '最新' : '历史'} · ${date}`, keywords: `${version.name} ${current ? '最新' : '历史'} ${date}`,
+    };
+  }) : [];
   const roleOptions = Object.entries(roles).filter(([role]) => role !== 'human' || step?.role === 'human')
     .map(([value, label]) => ({ value, label }));
   function chooseTemplate(id: string) {
@@ -291,6 +296,7 @@ function ProjectWorkflow({ projectId, titleRef, children }: { projectId: string;
           disabled={versionOptions.length < 2} missingLabel="未保存" onChange={chooseVersion} />
         <span>{isBuiltin ? '内置模板 · 只读' : historicalNumber !== undefined ? '历史版本 · 只读' : dirty ? '项目模板 · 未保存更改' : '项目模板'}</span>
         <div className="afk-wf-actions">
+          {historicalNumber !== undefined && <button type="button" className="afk-text-button" onClick={() => chooseVersion(String(latest(template!).number))}>返回最新</button>}
           {viewed && <button type="button" className="afk-button" onClick={useInConversation} disabled={!projectId || dirty} title={dirty ? '请先保存模板' : !projectId ? '请先选择项目' : undefined}>在对话中使用<ArrowRight size={15} /></button>}
           {canEdit ? <button type="button" className="afk-button afk-wf-primary" onClick={saveDraft} disabled={!dirty}><Save size={15} />保存新版本</button>
             : <button type="button" className="afk-button afk-wf-primary" onClick={copyTemplate} disabled={!projectId || Boolean(initial.error)} title={!projectId ? '请先选择项目' : undefined}><Copy size={15} />复制到项目</button>}

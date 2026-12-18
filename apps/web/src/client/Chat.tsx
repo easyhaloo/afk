@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Plus, RotateCw, Search, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { Project, Snapshot, Task } from '../model.js';
 import type { Command, Conversation, PlanItem } from '../planning.js';
@@ -243,6 +243,14 @@ function ProviderIcon({ platform }: { platform: string }) {
     ? <ConsoleIcon name={platform} size={15} /> : <GitBranch size={15} aria-hidden="true" />;
 }
 
+type EnterKeyEvent = Pick<ReactKeyboardEvent<HTMLTextAreaElement>, 'key' | 'shiftKey' | 'altKey' | 'repeat'> &
+  { nativeEvent: Pick<ReactKeyboardEvent<HTMLTextAreaElement>['nativeEvent'], 'isComposing' | 'keyCode'> };
+
+export function shouldSubmitOnEnter(event: EnterKeyEvent) {
+  return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.repeat
+    && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
+}
+
 export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?: () => void }) {
   const state = onStop ? 'running' : canSend ? 'ready' : 'disabled';
   return onStop
@@ -253,7 +261,7 @@ export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?:
       }}>
         <Square size={14} fill="currentColor" aria-hidden="true" />
       </button>
-    : <button type="submit" className="afk-chat-send" data-state={state} aria-label="发送" title="发送 (Ctrl/⌘ + Enter)" disabled={!canSend}>
+    : <button type="submit" className="afk-chat-send" data-state={state} aria-label="发送" title="Enter 发送，Shift + Enter 换行" disabled={!canSend}>
         <ArrowUp size={21} aria-hidden="true" />
       </button>;
 }
@@ -494,7 +502,7 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
       <textarea ref={input} id={messageId} rows={landing ? 3 : 2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={landing ? '描述你的任务，AI 将为你拆分工作…' : items.length ? '继续讨论，或描述要修改的地方…' : '问一个问题，或描述你想创建的任务…'}
         readOnly={busy || checkingOutcome} onKeyDown={event => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+          if (shouldSubmitOnEnter(event)) {
             event.preventDefault();
             send();
           }

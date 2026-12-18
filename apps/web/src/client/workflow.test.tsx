@@ -34,8 +34,8 @@ it('renders the builtin canvas in read-only mode with local storage disclosure',
   expect(html).not.toContain('步骤插件');
   expect(html).not.toContain('<select');
   expect(labeledButton(html, '模板库：开发与并行验证')).toContain('aria-haspopup="listbox"');
-  expect(labeledButton(html, '项目：示例仓库 · github')).not.toContain(' disabled=""');
-  expect(labeledButton(html, '版本：v1 · 最新')).toContain(' disabled=""');
+  expect(labeledButton(html, '项目：示例仓库 · github')).toContain(' disabled=""');
+  expect(labeledButton(html, '版本：v1 · 开发与并行验证')).toContain(' disabled=""');
   expect(html).toContain('<dt>角色</dt><dd>实现</dd>');
   expect(html).toContain('<dt>执行 Agent</dt>');
   expect(html).toContain('无前置步骤');
@@ -109,7 +109,7 @@ describe('project templates', () => {
     try {
       const html = renderToStaticMarkup(<Workflow snapshot={snapshot} />);
       expect(labeledButton(html, '模板库：项目流程')).toBeDefined();
-      expect(labeledButton(html, '版本：v2 · 最新')).not.toContain(' disabled=""');
+      expect(labeledButton(html, '版本：v2 · 项目流程')).not.toContain(' disabled=""');
       expect(html.match(/保存新版本/g)).toHaveLength(1);
       expect(html).not.toContain('复制到项目');
       expect(html).toContain('在对话中使用');

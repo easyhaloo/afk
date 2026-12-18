@@ -10,6 +10,8 @@ const configValue: z.ZodType<PluginConfigValue> = z.lazy(() => z.union([
   z.string(), z.number().finite(), z.boolean(), z.null(), z.array(configValue), z.record(configValue),
 ]));
 
+const connectorId = z.string().trim().min(1).max(128).regex(/^[a-z][a-z0-9._-]*$/i, 'invalid connector ID');
+
 const entrySchema = z.object({
   id: z.string().superRefine((id, context) => {
     try { validatePluginId(id); }
@@ -17,6 +19,7 @@ const entrySchema = z.object({
   }),
   enabled: z.boolean().optional(),
   builtin: z.boolean().optional(),
+  connectorId: connectorId.optional(),
   config: z.record(configValue).optional(),
 }).passthrough();
 
@@ -24,6 +27,8 @@ export interface InstalledPluginEntry {
   readonly id: string;
   readonly enabled?: boolean;
   readonly builtin?: boolean;
+  /** Stable identity of one configured external data source. */
+  readonly connectorId?: string;
   readonly config?: { readonly [key: string]: PluginConfigValue };
   readonly [key: string]: unknown;
 }

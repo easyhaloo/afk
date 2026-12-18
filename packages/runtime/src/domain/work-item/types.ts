@@ -3,7 +3,12 @@ import type { WorkItemId, WorkItemPlatform, WorkItemScope } from './identity.js'
 
 export type { ParsedWorkItemId, WorkItemId, WorkItemIdentityParts, WorkItemPlatform, WorkItemScope } from './identity.js';
 
-export interface ProviderProjectRef {
+export interface ProviderIdentity {
+  providerPluginId?: string;
+  connectorId?: string;
+}
+
+export interface ProviderProjectRef extends ProviderIdentity {
   platform: WorkItemPlatform;
   projectKey: string;
   providerHost?: string;

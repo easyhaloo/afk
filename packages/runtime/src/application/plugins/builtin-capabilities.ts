@@ -57,7 +57,7 @@ function pluginsFor<T extends { readonly id: string; health?: () => Promise<Prov
 
 export function createBuiltinCapabilityPlugins(options: BuiltinCapabilityPluginOptions = {}): Plugin[] {
   return [
-    ...pluginsFor('tracker.issue', 'tracker', options.issueTrackers ?? [], (context, name, provider) => context.registerIssueTrackerProvider(name, provider)),
+    ...pluginsFor('tracker.issue', 'tracker', options.issueTrackers ?? [], (context, name, provider) => context.registerIssueTrackerProvider(provider.registrationName ?? name, provider)),
     ...pluginsFor('verification.provider', 'verification', options.verifications ?? [], (context, name, provider) => context.registerVerificationProvider(name, provider)),
     ...pluginsFor('notification.provider', 'notification', options.notifications ?? [], (context, name, provider) => context.registerNotificationProvider(name, provider)),
     ...pluginsFor('trigger.provider', 'trigger', options.triggers ?? [], (context, name, provider) => context.registerTriggerProvider(name, provider)),

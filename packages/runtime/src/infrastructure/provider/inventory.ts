@@ -1,5 +1,5 @@
 import { parseCanonicalProject, parseWorkItemId } from '../../domain/work-item/identity.js';
-import type { GlobalWorkItem, ProviderProjectRef } from '../../domain/work-item/types.js';
+import type { GlobalWorkItem, ProviderIdentity, ProviderProjectRef } from '../../domain/work-item/types.js';
 import { toGlobalWorkItem } from '../../domain/work-item/metadata.js';
 
 import {
@@ -10,24 +10,42 @@ import {
   type ProviderCatalog,
 } from '../../domain/work-item/provider-types.js';
 
-export async function readWorkItemById(id: string, catalogs: readonly ProviderCatalog[]): Promise<GlobalWorkItem> {
-  const identity = parseWorkItemId(id);
-  const target = parseCanonicalProject(`${identity.platform}:${identity.projectKey}`);
-  const platformCatalogs = catalogs.filter(catalog => catalog.platform === target.platform);
-  const catalog = platformCatalogs.find(catalog => catalog.scopeKey === (target.host ?? (target.platform === 'gitlab' ? 'gitlab.com' : 'github.com')));
+export async function readWorkItemById(id: string, catalogs: readonly ProviderCatalog[], identity?: ProviderIdentity): Promise<GlobalWorkItem> {
+  const parsed = parseWorkItemId(id);
+  const target = parseCanonicalProject(`${parsed.platform}:${parsed.projectKey}`);
+  const available = catalogs.filter(catalog => catalog.platform === target.platform && matchesProviderIdentity(catalog, identity));
+  const scopeKey = target.host ?? (target.platform === 'gitlab' ? 'gitlab.com' : 'github.com');
+  const scoped = available.filter(catalog => catalog.scopeKey === scopeKey);
+  const platformCatalogs = scoped.length ? scoped : available;
+  if (platformCatalogs.length === 0) throw new Error(`no provider connector matches work item ${id}`);
+  const catalog = platformCatalogs.find(catalog => catalog.scopeKey === scopeKey);
+  const identities = new Set(platformCatalogs.map(catalog => `${catalog.providerPluginId ?? ''}\0${catalog.connectorId ?? ''}`));
+  if (!identity?.connectorId && identities.size > 1) {
+    throw new Error(`work item ${id} matched multiple provider connectors; select a connector`);
+  }
   if (catalog?.getWorkItem) {
-    const { project, issue } = await catalog.getWorkItem(target.projectId, identity.issueNumber);
-    const item = toGlobalWorkItem(project, issue);
-    if (item.id !== identity.id) throw new Error(`provider returned a different work item for ${id}`);
+    const { project, issue } = await catalog.getWorkItem(target.projectId, parsed.issueNumber);
+    const item = toGlobalWorkItem({
+      ...project,
+      ...(catalog.providerPluginId && !project.providerPluginId ? { providerPluginId: catalog.providerPluginId } : {}),
+      ...(catalog.connectorId && !project.connectorId ? { connectorId: catalog.connectorId } : {}),
+    }, issue);
+    if (item.id !== parsed.id) throw new Error(`provider returned a different work item for ${id}`);
     return item;
   }
   const inventory = await collectGlobalWorkItemInventory(platformCatalogs.filter(source => !source.getWorkItem));
-  const item = inventory.items.find(candidate => candidate.id === identity.id);
+  const item = inventory.items.find(candidate => candidate.id === parsed.id);
   if (!item) {
     const diagnostics = inventory.diagnostics.map(diagnostic => diagnostic.message).join('; ');
     throw new Error(`work item ${id} could not be read${diagnostics ? ` (${diagnostics})` : ''}`);
   }
   return item;
+}
+
+function matchesProviderIdentity(catalog: ProviderCatalog, identity?: ProviderIdentity): boolean {
+  if (!identity) return true;
+  return (identity.providerPluginId === undefined || catalog.providerPluginId === identity.providerPluginId)
+    && (identity.connectorId === undefined || catalog.connectorId === identity.connectorId);
 }
 
 interface CatalogProject {
@@ -46,18 +64,25 @@ export async function collectGlobalWorkItemInventory(
     try {
       const result = await catalog.listProjects();
       const projects = Array.isArray(result) ? result : result.items;
-      discovered.push(...projects.map(project => ({ catalog, project })));
+      discovered.push(...projects.map(project => ({
+        catalog,
+        project: {
+          ...project,
+          ...(catalog.providerPluginId && !project.providerPluginId ? { providerPluginId: catalog.providerPluginId } : {}),
+          ...(catalog.connectorId && !project.connectorId ? { connectorId: catalog.connectorId } : {}),
+        },
+      })));
       if (!Array.isArray(result)) {
-        diagnostics.push(toDiagnostic(catalog.platform, catalog.scopeKey, 'project_list_failed', result.error));
+        diagnostics.push(toDiagnostic(catalog, catalog.scopeKey, 'project_list_failed', result.error));
       }
     } catch (error) {
-      diagnostics.push(toDiagnostic(catalog.platform, catalog.scopeKey, 'project_list_failed', error));
+      diagnostics.push(toDiagnostic(catalog, catalog.scopeKey, 'project_list_failed', error));
     }
   });
 
   const uniqueProjects = new Map<string, CatalogProject>();
   for (const entry of discovered) {
-    const key = `${entry.project.platform}:${entry.project.projectKey}`;
+    const key = `${entry.project.platform}:${entry.project.providerHost ?? ''}:${entry.project.projectKey}:${entry.project.providerPluginId ?? entry.catalog.providerPluginId ?? ''}:${entry.project.connectorId ?? entry.catalog.connectorId ?? ''}`;
     if (!uniqueProjects.has(key)) uniqueProjects.set(key, entry);
   }
   const projectEntries = [...uniqueProjects.values()].sort((left, right) => compareProjects(left.project, right.project));
@@ -66,11 +91,11 @@ export async function collectGlobalWorkItemInventory(
       const result = await catalog.listIssues(project);
       const issues = Array.isArray(result) ? result : result.items;
       if (!Array.isArray(result)) {
-        diagnostics.push(toDiagnostic(project.platform, project.projectKey, 'issue_list_failed', result.error));
+        diagnostics.push(toDiagnostic(catalog, project.projectKey, 'issue_list_failed', result.error));
       }
       return issues.map(issue => toGlobalWorkItem(project, issue));
     } catch (error) {
-      diagnostics.push(toDiagnostic(project.platform, project.projectKey, 'issue_list_failed', error));
+      diagnostics.push(toDiagnostic(catalog, project.projectKey, 'issue_list_failed', error));
       return [];
     }
   });
@@ -126,17 +151,19 @@ function compareItems(left: GlobalWorkItem, right: GlobalWorkItem): number {
 }
 
 function toDiagnostic(
-  platform: ProviderProjectRef['platform'],
+  catalog: ProviderCatalog,
   projectKey: string,
   fallbackCode: string,
   error: unknown,
 ): InventoryDiagnostic {
   if (error instanceof ProviderCatalogError) {
-    return { platform, projectKey, code: error.code, message: error.message, retryable: error.retryable };
+    return { platform: catalog.platform, providerPluginId: catalog.providerPluginId, connectorId: catalog.connectorId, projectKey, code: error.code, message: error.message, retryable: error.retryable };
   }
   const message = error instanceof Error ? error.message : String(error);
   return {
-    platform,
+    platform: catalog.platform,
+    ...(catalog.providerPluginId ? { providerPluginId: catalog.providerPluginId } : {}),
+    ...(catalog.connectorId ? { connectorId: catalog.connectorId } : {}),
     projectKey,
     code: fallbackCode,
     message,

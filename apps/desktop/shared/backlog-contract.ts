@@ -51,7 +51,12 @@ export const BACKLOG_PLATFORMS = ["github", "gitlab", "geelib"] as const;
 export type BacklogPlatform = typeof BACKLOG_PLATFORMS[number];
 export type WorkItemId = string;
 
-export type ProviderProjectRef = {
+export type ProviderIdentity = {
+  providerPluginId?: string;
+  connectorId?: string;
+};
+
+export type ProviderProjectRef = ProviderIdentity & {
   platform: BacklogPlatform;
   projectKey: string;
   providerHost?: string;
@@ -81,7 +86,7 @@ export type WorkItemRepositoryRef = ProviderProjectRef & {
   baseBranch: string;
 };
 
-export type WorkItemRunRepositorySelection = {
+export type WorkItemRunRepositorySelection = ProviderIdentity & {
   platform: BacklogPlatform;
   projectKey: string;
   providerHost?: string;
@@ -430,8 +435,10 @@ export function parseWorkItemId(input: unknown): WorkItemId {
 export function parseProviderProjectRef(input: unknown): ProviderProjectRef {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("provider project must be an object");
   const candidate = input as Record<string, unknown>;
-  assertExactKeys(candidate, ["platform", "projectKey", "providerHost", "providerProjectId", "name", "defaultBranch", "webUrl"], "provider project");
+  assertExactKeys(candidate, ["providerPluginId", "connectorId", "platform", "projectKey", "providerHost", "providerProjectId", "name", "defaultBranch", "webUrl"], "provider project");
   const project: ProviderProjectRef = {
+    ...(candidate.providerPluginId === undefined ? {} : { providerPluginId: parseRequiredString(candidate.providerPluginId, "provider project: providerPluginId") }),
+    ...(candidate.connectorId === undefined ? {} : { connectorId: parseRequiredString(candidate.connectorId, "provider project: connectorId") }),
     platform: parseRequiredBacklogPlatform(candidate.platform, "provider project"),
     projectKey: parseProjectKey(candidate.projectKey, "provider project"),
     name: parseRequiredString(candidate.name, "provider project: name"),
@@ -523,8 +530,10 @@ function parseWorkItemSource(input: unknown): WorkItemSourceRef {
 function parseWorkItemRepository(input: unknown): WorkItemRepositoryRef {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("work item repository must be an object");
   const candidate = input as Record<string, unknown>;
-  assertExactKeys(candidate, ["id", "platform", "projectKey", "providerHost", "providerProjectId", "name", "defaultBranch", "webUrl", "role", "checkoutPath", "baseBranch"], "work item repository");
+  assertExactKeys(candidate, ["id", "providerPluginId", "connectorId", "platform", "projectKey", "providerHost", "providerProjectId", "name", "defaultBranch", "webUrl", "role", "checkoutPath", "baseBranch"], "work item repository");
   const project = parseProviderProjectRef({
+    providerPluginId: candidate.providerPluginId,
+    connectorId: candidate.connectorId,
     platform: candidate.platform,
     projectKey: candidate.projectKey,
     providerHost: candidate.providerHost,

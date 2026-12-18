@@ -43,7 +43,7 @@ export { configureGoogleAccountPlugins } from '../application/plugins/google-acc
 
 export { listPluginInventory, diagnosePluginInventory } from '../application/plugins/inventory.js';
 export type { PluginInventoryEntry } from '../application/plugins/inventory.js';
-export { inspectConfiguredPlugins, configuredPluginManifests } from '../application/plugins/configured.js';
+export { inspectConfiguredPlugins, configuredPluginDefinitionId, configuredPluginManifests } from '../application/plugins/configured.js';
 export type { ConfiguredPluginMetadata } from '../application/plugins/configured.js';
 export { createManagedPlaywrightPlugin } from '../application/plugins/managed-playwright.js';
 export { PLAYWRIGHT_RECIPE_ID, PLAYWRIGHT_PLUGIN_ID, PLAYWRIGHT_PROVIDER_ID, type ToolInstallOptions } from '../application/plugins/tool-recipes.js';

@@ -1,5 +1,6 @@
 import { Help, type Command } from 'commander';
 import type { CommandRegistrationContext } from '../../command-registry.js';
+import type { BacklogPluginRuntime } from './shared.js';
 import { registerChildrenCommand } from './children.js';
 import { registerCreateCommand } from './create.js';
 import { registerLifecycleCommands } from './lifecycle.js';
@@ -72,12 +73,13 @@ export function registerBacklogCommands(program: Command, context: CommandRegist
 
   const backlog = program.command('backlog').description('Manage and inspect backlog items (read/manage only)');
 
-  registerQueryCommands(backlog, argv);
+  const pluginRuntime = context.pluginRuntime as BacklogPluginRuntime | undefined;
+  registerQueryCommands(backlog, argv, pluginRuntime);
   registerChildrenCommand(backlog, argv);
-  registerCreateCommand(backlog, argv);
-  registerSetCommand(backlog, argv);
-  registerLifecycleCommands(backlog, argv);
-  registerSyncCommands(backlog, argv);
+  registerCreateCommand(backlog, argv, pluginRuntime);
+  registerSetCommand(backlog, argv, pluginRuntime);
+  registerLifecycleCommands(backlog, argv, pluginRuntime);
+  registerSyncCommands(backlog, argv, pluginRuntime);
 
   const helpGroups = {
     'Query commands': ['list', 'show', 'children', 'triage'],

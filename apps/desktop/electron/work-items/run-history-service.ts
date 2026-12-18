@@ -130,7 +130,7 @@ export function createWorkItemRunHistoryService(deps: HistoryDeps) {
     async merge(inventory: WorkItemInventoryResult): Promise<WorkItemInventoryResult> {
       let archivePromise: Promise<RuntimeTerminal[]> | undefined;
       const items = await Promise.all(inventory.items.map(async item => {
-        const workspace = await deps.workspace.read(item.id);
+        const workspace = await deps.workspace.read(item.id, item.project);
         if (!workspace || workspace.cleanupStatus === "cleaned" || workspace.taskId !== item.id) return item;
         const checkedAt = now();
         let runs: WorkItemRunRecord[] = [];
@@ -166,7 +166,7 @@ export function createWorkItemRunHistoryService(deps: HistoryDeps) {
           return changed ? runs : undefined;
         });
         if (workspace.currentRunId && runs.some(run => run.id === workspace.currentRunId && (run.status === "failed" || run.status === "completed"))) {
-          await deps.workspace.updateRun(item.id, undefined, workspace.currentRunId);
+          await deps.workspace.updateRun(item.id, undefined, workspace.currentRunId, item.project);
         }
         const merged = new Map((item.runs ?? []).map(run => [run.id, run]));
         for (const run of runs) merged.set(run.id, run);

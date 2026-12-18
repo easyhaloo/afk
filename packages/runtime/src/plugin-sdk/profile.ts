@@ -28,6 +28,7 @@ export const CORE_CAPABILITIES = [
   'agent.provider',
   'sandbox.provider',
   'tracker.provider',
+  'tracker.catalog',
   'tracker.issue',
   'backlog.provider',
   'host.connection',

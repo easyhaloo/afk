@@ -1,0 +1,33 @@
+import { createDefaultPluginRuntime } from '@afk/runtime/plugin-sdk';
+import { readInventory, taskDetails } from './inventory.js';
+import { readWorkspace } from './workspace.js';
+import { readContent } from './content.js';
+import { openConversation } from './conversation.js';
+import { startConsole } from './http.js';
+
+// The Web console aggregates all local connectors. Conversation state is separate
+// from inventory mirrors, so adding another account does not change the session.
+const pluginRuntime = await createDefaultPluginRuntime().catch(() => {
+  console.warn('插件运行时初始化失败，Connector 元数据不可用。');
+  return undefined;
+});
+const listProviderCatalogs = () => pluginRuntime?.listProviderCatalogs() ?? [];
+const conversation = openConversation('aggregate', { listProviderCatalogs });
+const namespace = process.env.AFK_INVENTORY_NAMESPACE;
+const port = Number(process.env.AFK_WEB_PORT ?? 48731);
+const skipAuth = process.env.AFK_WEB_SKIP_AUTH !== '0';
+const { url, server } = await startConsole({
+  namespace,
+  taskDetails: task => taskDetails(task),
+  snapshot: readInventory,
+  workspace: readWorkspace,
+  content: readContent,
+  conversation,
+}, port, { skipAuth });
+server.on('close', () => {
+  conversation.close();
+  void pluginRuntime?.dispose();
+});
+console.log(skipAuth
+  ? `AFK 本机控制台 · 已跳过本机授权\n${url}`
+  : `AFK 本机控制台 · 请在 5 分钟内打开一次性链接，请勿分享\n${url}`);

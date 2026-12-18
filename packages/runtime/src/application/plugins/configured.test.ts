@@ -257,7 +257,7 @@ describe('configured plugin composition', () => {
     ], { fetch: vi.fn(async () => Response.json({ access_token: 'resolved-access-token', token_type: 'Bearer', expires_in: 60, scope: 'issues:read' })) });
     expect(plugins.map(plugin => plugin.manifest.id)).toEqual(['credential.enterprise', 'credential.oauth', 'tracker.linear']);
     expect(plugins[1].manifest.requires ?? []).not.toContain('credential.provider');
-    expect(runtime.getIssueTrackerProvider('linear')).toBeDefined();
+    expect(runtime.getIssueTrackerProvider('tracker.linear')).toBeDefined();
   });
 
   it.each<Configuration[]>([
@@ -298,7 +298,7 @@ describe('configured plugin composition', () => {
     const network = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>().mockResolvedValue(Response.json({ data: { viewer: { id: 'viewer' } } }));
     const [plugin] = await createConfiguredPlugins({ configurations: [{ id: 'tracker.linear', config: { ...config('tracker.linear').config, token: { provider: 'fixture', name: 'api' } } }], fetch: network });
     await runtime.activate(plugin);
-    const provider = runtime.getIssueTrackerProvider('linear')!;
+    const provider = runtime.getIssueTrackerProvider('tracker.linear')!;
     vi.spyOn(provider, 'health').mockResolvedValue({ status: 'unavailable', message: 'first-private-token' });
     vi.spyOn(provider, 'doctor').mockResolvedValue([{ check: 'first-private-token', ok: false, detail: 'first-private-token' }]);
     await expect(runtime.health('tracker.linear')).resolves.toMatchObject([{ message: '[redacted]' }]);
@@ -306,7 +306,7 @@ describe('configured plugin composition', () => {
     await runtime.dispose('tracker.linear');
     resolve.mockResolvedValue({ secret: 'second-private-token' });
     await runtime.activate(plugin);
-    await runtime.getIssueTrackerProvider('linear')!.health!();
+    await runtime.getIssueTrackerProvider('tracker.linear')!.health!();
     expect(resolve).toHaveBeenCalledTimes(2);
     expect(network.mock.calls[0][1]?.headers).toMatchObject({ authorization: 'second-private-token' });
   });
@@ -332,7 +332,7 @@ describe('configured plugin composition', () => {
     const plugins = await createConfiguredPlugins({ configurations: [config('credential.enterprise'), { id: 'tracker.linear', config: { ...config('tracker.linear').config, token: { provider: 'missing', name: 'api' } } }], environment });
     await runtime.activate(plugins[0]);
     await expect(runtime.activate(plugins[1])).rejects.toThrow(/credential provider.*not active/);
-    expect(runtime.getIssueTrackerProvider('linear')).toBeUndefined();
+    expect(runtime.getIssueTrackerProvider('tracker.linear')).toBeUndefined();
   });
 
   it('declares and activates Gmail after its exact registered Google credential provider', async () => {
@@ -422,16 +422,16 @@ describe('configured plugin composition', () => {
     const network = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>();
     vi.stubGlobal('fetch', network);
     const { runtime, plugins } = await load([config('tracker.github'), config('tracker.gitlab')]);
-    expect(runtime.getTrackerProvider('github')).toBeInstanceOf(GitHubClient);
-    expect(runtime.getTrackerProvider('github')!.projectId).toBe('owner/repository');
-    expect(runtime.getTrackerProvider('gitlab')).toBeInstanceOf(GitLabClient);
-    expect(runtime.getTrackerProvider('gitlab')!.projectId).toBe('group/project');
-    expect(runtime.listBacklogProviders()).toEqual(['github', 'gitlab']);
+    expect(runtime.getTrackerProvider('tracker.github')).toBeInstanceOf(GitHubClient);
+    expect(runtime.getTrackerProvider('tracker.github')!.projectId).toBe('owner/repository');
+    expect(runtime.getTrackerProvider('tracker.gitlab')).toBeInstanceOf(GitLabClient);
+    expect(runtime.getTrackerProvider('tracker.gitlab')!.projectId).toBe('group/project');
+    expect(runtime.listBacklogProviders()).toEqual(['tracker.github', 'tracker.gitlab']);
     for (const plugin of plugins) expect(plugin.manifest.provides).toEqual(['tracker.provider', 'backlog.provider']);
     expect(network).not.toHaveBeenCalled();
     await runtime.close();
-    expect(runtime.getTrackerProvider('github')).toBeUndefined();
-    expect(runtime.getBacklogProvider('gitlab')).toBeUndefined();
+    expect(runtime.getTrackerProvider('tracker.github')).toBeUndefined();
+    expect(runtime.getBacklogProvider('tracker.gitlab')).toBeUndefined();
   });
 
   it.each(['client_secret_basic', 'client_secret_post'])('passes OAuth %s authentication and scope to the concrete provider', async authMethod => {
@@ -558,7 +558,7 @@ describe('configured plugin composition', () => {
     await expect(runtime.diagnostics('tracker.linear')).resolves.toEqual([]);
     expect(network).toHaveBeenCalledTimes(2);
     await expect(plugins[1].health!()).resolves.toMatchObject({ status: 'unknown' });
-    const provider = runtime.getIssueTrackerProvider('linear')!;
+    const provider = runtime.getIssueTrackerProvider('tracker.linear')!;
     vi.spyOn(provider, 'health').mockResolvedValue({ status: 'unavailable', message: `bad ${environment.TOKEN}` });
     vi.spyOn(provider, 'doctor').mockResolvedValue([{ check: 'auth', ok: false, detail: environment.TOKEN }]);
     await expect(plugins[0].health!()).resolves.toMatchObject({ status: 'unhealthy', message: 'bad [redacted]' });
@@ -878,4 +878,27 @@ it('keeps final configured manifests aligned with the actual custom executable b
   expect(execute).not.toHaveBeenCalled();
   const [defaultPlugin] = await createConfiguredPlugins({ configurations: [{ id: 'host.ssh', config: { hosts: selected.config.hosts } }] });
   expect(defaultPlugin.manifest.externalTools?.map(tool => tool.command)).toEqual(['ssh', 'scp']);
+});
+
+
+describe('connector-scoped configured provider instances', () => {
+  it('allows multiple instances of one tracker plugin definition', async () => {
+    const plugins = await createConfiguredPlugins({
+      configurations: [
+        { id: 'tracker.github.personal', config: { repo: 'owner/personal', token: secretRef } },
+        { id: 'tracker.github.work', config: { repo: 'owner/work', token: secretRef } },
+      ],
+      environment,
+    });
+    const runtime = new PluginRuntime();
+    try {
+      for (const plugin of plugins) await runtime.activate(plugin);
+      expect(runtime.listProviders('tracker.provider')).toEqual(['tracker.github.personal', 'tracker.github.work']);
+      expect(runtime.getTrackerProvider('tracker.github.personal')).toMatchObject({ projectId: 'owner/personal', registrationName: 'tracker.github.personal' });
+      expect(runtime.getTrackerProvider('tracker.github.work')).toMatchObject({ projectId: 'owner/work', registrationName: 'tracker.github.work' });
+      expect(runtime.listProviders('backlog.provider')).toEqual(['tracker.github.personal', 'tracker.github.work']);
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });

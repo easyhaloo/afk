@@ -53,6 +53,7 @@ export interface TaskDetails {
 export interface Run {
   id: string;
   taskId: string;
+  agent?: string;
   status: string;
   startedAt: string;
   completedAt?: string;

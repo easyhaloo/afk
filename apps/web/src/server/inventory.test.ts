@@ -144,11 +144,11 @@ describe('local inventory adapter', () => {
 
     const { runs } = await readInventory();
     expect(runs).toHaveLength(4);
-    expect(runs).toContainEqual({ id: 'canonical', taskId: `${namespace}:${owner.id}`, startedAt, status: 'running' });
-    expect(runs).toContainEqual({ id: 'legacy', taskId: `${namespace}:${owner.id}`, startedAt, status: 'completed', completedAt, branch: 'actual-run-branch' });
+    expect(runs).toContainEqual({ id: 'canonical', agent: 'codex', taskId: `${namespace}:${owner.id}`, startedAt, status: 'running' });
+    expect(runs).toContainEqual({ id: 'legacy', agent: 'codex', taskId: `${namespace}:${owner.id}`, startedAt, status: 'completed', completedAt, branch: 'actual-run-branch' });
     expect(runs).toContainEqual({ id: 'desktop', taskId: `${namespace}:${owner.id}`, startedAt, status: 'running' });
     expect((await resolveRun(`${namespace}:${owner.id}`, 'legacy'))?.run).toEqual({ id: 'legacy', status: 'completed', startedAt, completedAt, workingBranch: 'actual-run-branch' });
-    expect(runs).toContainEqual({ id: 'blocked', taskId: `${namespace}:${owner.id}`, startedAt, status: 'blocked', completedAt });
+    expect(runs).toContainEqual({ id: 'blocked', agent: 'codex', taskId: `${namespace}:${owner.id}`, startedAt, status: 'blocked', completedAt });
     expect((await resolveRun(`${namespace}:${owner.id}`, 'blocked'))?.run).toEqual({ id: 'blocked', status: 'failed', startedAt, completedAt });
     expect(await resolveRun(`${namespace}:${owner.id}`, 'desktop')).toMatchObject({ item: { id: owner.id }, run: { id: 'desktop', workspacePath: executionWorkspacePath(owner.id) } });
     for (const id of ['canonical', 'legacy', 'desktop']) expect(await resolveRun(`${namespace}:${sameNumber.id}`, id)).toBeUndefined();
@@ -167,8 +167,8 @@ describe('local inventory adapter', () => {
 
     const snapshot = await readInventory();
     expect(snapshot.runs).toEqual(expect.arrayContaining([
-      { id: 'work-run', taskId: `${namespace}:${workItem.id}`, startedAt, status: 'completed' },
-      { id: 'personal-run', taskId: `${otherNamespace}:${personalItem.id}`, startedAt, status: 'completed' },
+      { id: 'work-run', agent: 'codex', taskId: `${namespace}:${workItem.id}`, startedAt, status: 'completed' },
+      { id: 'personal-run', agent: 'codex', taskId: `${otherNamespace}:${personalItem.id}`, startedAt, status: 'completed' },
     ]));
     expect(await resolveRun(`${namespace}:${workItem.id}`, 'personal-run')).toBeUndefined();
     expect(await resolveRun(`${otherNamespace}:${personalItem.id}`, 'work-run')).toBeUndefined();

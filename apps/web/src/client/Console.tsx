@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, Boxes, ChevronDown, ChevronRight, CircleHelp,
+  ArrowLeft, ArrowUpRight, Boxes, ChevronDown, ChevronRight, CircleHelp, CircleAlert, CircleCheck, CircleDashed,
+  CircleDot, Clock3, CornerDownRight, MessageSquareText,
   FolderGit2, GitBranch, History, Inbox, SquarePen, RefreshCw, Search,
   Settings, Sun, Moon, Terminal, X,
 } from 'lucide-react';
-import type { ContentTab, Project, Run, Snapshot, Task, TaskDetails } from '../model.js';
+import type { ContentTab, Project, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
 import { preferenceKey, query } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { Chat } from './Chat.js';
@@ -21,7 +22,7 @@ type Page = { kind: 'chat'; template?: WorkflowTemplateSelection } | { kind: 'wo
   | { kind: 'project'; id: string }
   | { kind: 'task'; id: string; tab?: Tab; runId?: string };
 type Theme = 'system' | 'light' | 'dark';
-type Filter = 'all' | 'active' | 'review' | 'standalone' | 'done' | 'child';
+type Filter = 'all' | 'active' | 'review' | 'standalone';
 type TaskRole = 'parent' | 'child' | 'standalone';
 type TaskRow = {
   item: Task;
@@ -46,20 +47,13 @@ function loadRecentTasks() {
 
 const filters: [Filter, string][] = [
   ['all', '全部'], ['active', '执行中'], ['review', '待评审'],
-  ['standalone', '独立项'], ['done', '已完成'], ['child', '子任务'],
+  ['standalone', '独立项'],
 ];
-const filterHints: Record<Filter, string> = {
-  all: '显示全部任务',
-  active: '执行中、启动中、验证中或运行中',
-  review: '等待人工评审的任务',
-  standalone: '没有父任务的独立任务',
-  done: '已完成的任务（包含 completed 状态）',
-  child: '带有父任务的子任务',
-};
+const executing = new Set(['in_progress', 'verification', 'running', 'starting']);
 const isDoneState = (state?: string) => state === 'done' || state === 'completed';
 const runTabs: [RunTab, string][] = [['logs', '运行日志'], ['diff', '代码差异'], ['review', '人工评审'], ['workspace', '工作区']];
 const labels: Record<string, [string, string]> = {
-  ready: ['就绪', 'neutral'], queued: ['排队中', 'neutral'], pending: ['等待开始', 'neutral'], starting: ['启动中', 'run'],
+  waiting: ['等依赖', 'neutral'], ready: ['就绪', 'neutral'], queued: ['排队中', 'neutral'], pending: ['等待开始', 'neutral'], starting: ['启动中', 'run'],
   open: ['待处理', 'neutral'], planned: ['待规划', 'neutral'], todo: ['待处理', 'neutral'],
   in_progress: ['执行中', 'run'], running: ['运行中', 'run'], verification: ['验证中', 'run'],
   merge_ready: ['待评审', 'warn'], awaiting_human: ['等待人工处理', 'warn'], rework: ['待返工', 'warn'],
@@ -69,9 +63,31 @@ const labels: Record<string, [string, string]> = {
 
 const statusLabel = (state: string) => Object.hasOwn(labels, state) ? labels[state][0] : state || '未知';
 
-function Status({ state }: { state: string }) {
+function Status({ state, list = false }: { state: string; list?: boolean }) {
   const [label, tone] = Object.hasOwn(labels, state) ? labels[state] : [state || '未知', 'neutral'];
-  return <span className="afk-status" data-tone={tone}><i aria-hidden="true" />{label}</span>;
+  const Icon = tone === 'run' ? CircleDot : tone === 'good' ? CircleCheck : state === 'merge_ready' ? MessageSquareText
+    : state === 'waiting' ? Clock3 : tone === 'bad' || tone === 'warn' ? CircleAlert : CircleDashed;
+  return <span className="afk-status" data-tone={tone}>{list ? <Icon size={14} aria-hidden="true" /> : <i aria-hidden="true" />}{label}</span>;
+}
+
+function ReviewReference({ run, fallback }: { run: Run; fallback: string }) {
+  const [reference, setReference] = useState('');
+  const target = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      const params = new URLSearchParams({ taskId: run.taskId, runId: run.id, after: '0' });
+      query<RunContent>(`review?${params}`, controller.signal).then(({ review }) => {
+        const match = review?.url?.match(/\/(pull|merge_requests)\/([1-9]\d*)$/);
+        if (match) setReference(`${match[1] === 'pull' ? 'PR #' : 'MR !'}${match[2]}`);
+      }).catch(() => { /* Keep the run label when review evidence is unavailable. */ });
+    });
+    observer.observe(target.current!);
+    return () => { observer.disconnect(); controller.abort(); };
+  }, [run.taskId, run.id]);
+  return <span ref={target}>{reference || fallback}</span>;
 }
 
 function TaskDescription({ task, parent }: { task: Task; parent: boolean }) {
@@ -158,7 +174,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       children.set(task.parentId, siblings);
     }
   }
-  const review = [...tasks.values()].filter(task => task.state === 'merge_ready');
+
   const chronological = [...new Map(snapshot.runs.map(run => [JSON.stringify([run.taskId, run.id]), run])).values()].sort((a, b) =>
     (Date.parse(a.startedAt) || 0) - (Date.parse(b.startedAt) || 0) || a.id.localeCompare(b.id));
   const runsByTask = new Map<string, Run[]>();
@@ -178,6 +194,8 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const project = page.kind === 'project' ? projects.get(page.id) : undefined;
   const relatedRuns = task ? [...(runsByTask.get(task.id) ?? [])].reverse() : [];
   const isParent = (item: Task) => item.kind === 'prd' || children.has(item.id);
+  const needsReview = (item: Task) => !isParent(item) && item.state === 'merge_ready';
+  const review = [...tasks.values()].filter(needsReview);
   const selectedRun = resolveRun(relatedRuns, requestedRunId);
   const hasGraph = Boolean(task && (task.dependsOn.length || children.has(task.id)
     || snapshot.tasks.some(item => item.dependsOn.includes(task.id))));
@@ -311,8 +329,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     const ordered = grouped ? [...groupRows, ...standaloneRows] : flatRows;
     const shown = ordered.slice(0, rowLimit);
     const remaining = ordered.length - shown.length;
-    const uniformProject = ordered.length > 0 && ordered.every(row => row.item.projectId === ordered[0].item.projectId);
-    const compactIssue = uniformProject && projects.has(ordered[0]?.item.projectId ?? '');
     const showSource = (item: Task) => {
       if (!item.connectorId) return false;
       const projectConnector = projects.get(item.projectId)?.connectorId;
@@ -323,51 +339,65 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       const { item, depth, role, context, open, matchingChildren, itemsBelow } = row;
       const doneChildren = itemsBelow.filter(child => isDoneState(child.state)).length;
       const waitingOn = item.dependsOn.find(id => !isDoneState(tasks.get(id)?.state));
-      const executionInfo = itemsBelow.length > 0 ? `${doneChildren}/${itemsBelow.length} 已完成`
-        : waitingOn ? `等待 ${issueLabel(tasks.get(waitingOn) ?? item)}`
-          : activeRun(item.id) ? '执行中' : isDoneState(item.state) ? '已完成' : '可执行';
+      const dependency = waitingOn && tasks.get(waitingOn);
+      const platform = projects.get(item.projectId)?.platform;
+      const cover = [...new Set(itemsBelow.map(child => child.projectId))];
+      const source = showSource(item) ? ` · ${shortConnectorLabel(item)}` : '';
+      const flat = !grouped && (page.kind !== 'tasks' || filter !== 'standalone') && page.kind !== 'task';
+      const subtitle = role === 'parent' ? `${platformLabel(item)} · ${issueLabel(item)}${source}`
+        : flat && item.parentId ? tasks.get(item.parentId)?.title ?? item.parentId
+        : flat ? '独立 Backlog' : undefined;
+      const icon = role === 'child' ? <CornerDownRight size={14} aria-hidden="true" />
+        : <ConsoleIcon name={role === 'parent' ? 'folder' : 'diamond'} size={17} />;
+      const run = activeRun(item.id) ?? runsByTask.get(item.id)?.at(-1);
+      const agent = run?.agent === 'codex' ? 'Codex' : run?.agent === 'claude' ? 'Claude' : run?.agent ?? '—';
+      const running = itemsBelow.filter(child => executing.has(child.state)).length;
+      const state = !item.state && itemsBelow.length ? (doneChildren === itemsBelow.length ? 'done' : running ? 'in_progress' : 'pending')
+        : item.state === 'blocked' && waitingOn ? 'waiting' : item.state;
+      const foldable = !expand && matchingChildren.length > 0;
       return <li className="afk-task-row" key={item.id} data-role={role} data-depth={depth} data-context={context}>
-        <div className="afk-tree-control">
-          {!expand && matchingChildren.length > 0 && <button type="button" className="afk-icon" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
-            const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
-          })}>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
-        </div>
+        {foldable && <button type="button" className="afk-tree-control" style={{ marginInlineStart: Math.min(depth, 4) * 17 }} aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
+          const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
+        })}>{icon}{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
         <button type="button" className="afk-task-main" onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)}>
-          <span className="afk-task-title" style={{ paddingInlineStart: Math.min(depth, 4) * 14 }}><span>{item.title}</span></span>
-          <span className="afk-issue" title={`${item.id} · ${issueLabel(item)} · ${connectorLabel(item.connectorId)}`}>
-            <span>{compactIssue ? `#${item.issueNumber}` : issueLabel(item)}</span>
-            {showSource(item) && <small>{platformLabel(item)} · {shortConnectorLabel(item)}</small>}
+          <span className="afk-task-subject" style={{ paddingInlineStart: Math.min(depth, 4) * 17 }}>
+            {foldable ? <span className="afk-folder-space" /> : icon}
+            <span className="afk-task-title"><span title={item.title}>{item.title}</span>{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
           </span>
-          <Status state={item.state} />
-          <span className="afk-row-end"><span>{executionInfo}</span><ChevronRight size={16} /></span>
+          {cover.length ? <span className="afk-task-repos" title={cover.map(projectLabel).join('、')}>
+            {cover.slice(0, 3).map(id => <span key={id}>{projectLabel(id)}</span>)}
+            {cover.length > 3 && <small>+{cover.length - 3}</small>}
+          </span> : <span className="afk-issue" title={`${item.id} · ${issueLabel(item)} · ${connectorLabel(item.connectorId)}`}>
+            {(platform === 'github' || platform === 'gitlab') && <ConsoleIcon name={platform} size={14} />}
+            <span>{issueLabel(item)}{source}</span>
+          </span>}
+          <Status state={state} list />
+          <span className="afk-row-end">{itemsBelow.length ? <>
+            <span className="afk-task-progress" aria-hidden="true">{itemsBelow.length <= 10
+              ? itemsBelow.map(child => <i key={child.id} data-state={isDoneState(child.state) ? 'done' : executing.has(child.state) ? 'active' : undefined} />)
+              : <>{[doneChildren, running, itemsBelow.length - doneChildren - running].map((count, i) => count > 0 &&
+                <i key={i} style={{ flexGrow: count }} data-state={['done', 'active', 'pending'][i]} />)}</>}</span>
+            <span>{doneChildren}/{itemsBelow.length}<span className="afk-visually-hidden"> 已完成</span></span>
+          </> : waitingOn && !isDoneState(item.state) ? <span title={waitingOn}>等 {dependency ? issueLabel(dependency) : waitingOn}</span>
+            : item.state === 'merge_ready' && run ? <ReviewReference key={run.id} run={run} fallback={agent} /> : agent}</span>
+          <ChevronRight className="afk-task-open" size={15} aria-hidden="true" />
         </button>
       </li>;
     };
-    const card = (rows: TaskRow[]) => <div className="afk-card">
-      <div className="afk-task-columns" aria-hidden="true"><span>任务</span><span>仓库 / Issue</span><span>状态</span><span>进度 / 执行信息</span></div>
-      <ul className="afk-list">{rows.map(renderRow)}</ul>
-    </div>;
     const more = remaining > 0 && <div className="afk-row-more">
       <button type="button" className="afk-button" onClick={() => setRowLimit(limit => limit + TASK_PAGE_SIZE)}>
         显示更多（剩余 {remaining} 项）
       </button>
     </div>;
-    if (grouped && groupRows.length > 0 && standaloneRows.length > 0) {
-      const shownGroups = shown.filter(row => row.context === 'group');
-      const shownStandalone = shown.filter(row => row.context === 'standalone');
-      return <div className="afk-task-groups">
-        {shownGroups.length > 0 && <section className="afk-section afk-task-group">
-          <h2>关联 Backlog <small>父子任务 · {groupRows.length} 项</small></h2>
-          {card(shownGroups)}
-        </section>}
-        {shownStandalone.length > 0 && <section className="afk-section afk-task-group">
-          <h2>独立 Backlog <small>{standaloneRows.length} 项</small></h2>
-          {card(shownStandalone)}
-        </section>}
-        {more}
-      </div>;
-    }
-    return <>{card(shown)}{more}</>;
+    const split = grouped && groupRows.length > 0 && groupRows.length < shown.length;
+    return <><div className="afk-card afk-task-table">
+      <div className="afk-task-columns" aria-hidden="true"><span>任务 / Backlog</span><span>仓库 / Issue</span><span>状态</span><span>进度 / 执行信息</span></div>
+      <ul className="afk-list">{(split ? shown.slice(0, groupRows.length) : shown).map(renderRow)}</ul>
+      {split && <>
+        <h2 className="afk-task-divider"><ConsoleIcon name="diamond" />独立 Backlog <small>{standaloneRows.length}</small></h2>
+        <ul className="afk-list">{shown.slice(groupRows.length).map(renderRow)}</ul>
+      </>}
+    </div>{more}</>;
   }
 
   function runRows(runs: Run[], inDetail = false) {
@@ -399,17 +429,20 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     const term = query.trim().toLocaleLowerCase();
     const matches = (item: Task, key: Filter) => {
       switch (key) {
-        case 'active': return ['in_progress', 'verification', 'running', 'starting'].includes(item.state);
-        case 'review': return item.state === 'merge_ready';
+        case 'active': return !isParent(item) && executing.has(item.state);
+        case 'review': return needsReview(item);
         case 'standalone': return !item.parentId && !isParent(item);
-        case 'done': return isDoneState(item.state);
-        case 'child': return Boolean(item.parentId);
         default: return true;
       }
     };
-    const items = (inReview ? review : [...tasks.values()].filter(item => matches(item, filter))).filter(item =>
+    const grouped = !inReview && filter === 'all';
+    const containsTerm = (item: Task) =>
       [item.title, item.id, issueLabel(item), item.projectId, projects.get(item.projectId)?.platform ?? '', String(item.issueNumber)]
-        .some(field => field.toLocaleLowerCase().includes(term)));
+        .some(field => field.toLocaleLowerCase().includes(term));
+    const items = (inReview ? review : [...tasks.values()].filter(item => matches(item, filter))).filter(item => {
+      const parent = grouped && item.parentId ? tasks.get(item.parentId) : undefined;
+      return !term || containsTerm(item) || Boolean(parent && containsTerm(parent));
+    });
     const filtering = Boolean(term) || (!inReview && filter !== 'all');
     const total = inReview ? review.length : tasks.size;
     const activeFilterLabel = filters.find(([key]) => key === filter)?.[1] ?? '';
@@ -423,7 +456,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     content = <>
       <div className="afk-toolbar afk-task-toolbar">
         {!inReview && <div className="afk-filter afk-filter-chips" role="tablist" aria-label="任务筛选">
-          {filters.slice(0, 4).map(([key, label]) => {
+          {filters.map(([key, label]) => {
             const count = [...tasks.values()].filter(item => matches(item, key)).length;
             return <button key={key} type="button" role="tab" aria-selected={filter === key} aria-label={`任务筛选：${label} (${count})`} className={filter === key ? 'afk-filter-chip is-active' : 'afk-filter-chip'} onClick={() => setFilter(key)}>{label}</button>;
           })}
@@ -431,7 +464,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         <SearchBox value={query} onChange={setQuery} label="搜索任务、仓库或 Issue" />
       </div>
       {summary}
-      {items.length > 0 ? taskRows(items, !inReview, filtering)
+      {items.length > 0 ? taskRows(items, grouped, filtering)
         : emptyTasks(filtering, () => { setQuery(''); if (!inReview) setFilter('all'); })}
     </>;
   } else if (page.kind === 'projects') {
@@ -550,9 +583,10 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
           </div>
         </div>
         <div className="afk-heading"><h1 tabIndex={-1} ref={titleRef} title={title}>{title}</h1>{task && <Status state={task.state} />}
-          {page.kind === 'tasks' && (() => {
-            const groupIds = [...children.keys()];
-            const folded = groupIds.length > 0 && groupIds.every(id => collapsed.has(id));
+          {page.kind === 'tasks' && filter === 'all' && !taskQuery.trim() && children.size > 0 && (() => {
+            const groupIds = [...children.keys()].filter(id => tasks.has(id));
+            if (!groupIds.length) return null;
+            const folded = groupIds.every(id => collapsed.has(id));
             return <button type="button" className="afk-text-button afk-heading-action afk-fold-button" onClick={() => setCollapsed(folded ? new Set() : new Set(groupIds))}>{folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}{folded ? '展开子项' : '收起子项'}</button>;
           })()}
           {task && selectedRun && !isParent(task) && <button className="afk-button afk-heading-action" onClick={() => switchTab('workspace')}><Terminal size={16} />工作区</button>}

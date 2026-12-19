@@ -8,7 +8,7 @@ import {
 import type { ContentTab, Project, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
 import { preferenceKey, query } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
-import { Chat } from './Chat.js';
+import { Chat, type SessionSummary } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
 import { Graph } from './Graph.js';
@@ -90,24 +90,30 @@ function ReviewReference({ run, fallback }: { run: Run; fallback: string }) {
   return <span ref={target}>{reference || fallback}</span>;
 }
 
-function TaskDescription({ task, parent }: { task: Task; parent: boolean }) {
+function useTaskDetails(task?: Task) {
   const [details, setDetails] = useState<TaskDetails>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (!task) { setDetails(undefined); setFailed(false); return; }
     const controller = new AbortController();
     const { signal } = controller;
+    setDetails(undefined);
+    setFailed(false);
     query<TaskDetails>(`task?${new URLSearchParams({ taskId: task.id })}`, signal)
-      .then(data => { if (!signal.aborted) { setDetails(data); setFailed(false); } })
+      .then(data => { if (!signal.aborted) setDetails(data); })
       .catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [task]);
-  if (failed) return <div><dt>任务说明</dt><dd>无法读取，刷新后重试。</dd></div>;
-  if (!details) return null;
-  return <>
-    {!parent && <div><dt>执行方式</dt><dd className="afk-eligibility" data-eligible={details.eligible}>{details.executionMode === 'hitl' ? '人工参与' : '自动执行'}{!details.eligible && ' · 当前不满足执行条件'}</dd></div>}
-    {details.description && <div><dt>任务说明</dt><dd><details><summary>查看描述与验收条件</summary>
-      <p className="afk-description">{details.description}</p></details></dd></div>}
-  </>;
+  }, [task?.id]);
+  return { details, failed };
+}
+
+function TaskDescription({ details, failed }: { details?: TaskDetails; failed: boolean }) {
+  if (failed) return <section className="afk-section afk-task-description"><h2>任务说明（描述与验收条件）</h2><p className="afk-subtle">无法读取，刷新后重试。</p></section>;
+  if (!details?.description) return null;
+  return <section className="afk-section afk-task-description">
+    <h2>任务说明（描述与验收条件）</h2>
+    <p className="afk-description">{details.description}</p>
+  </section>;
 }
 
 function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -155,6 +161,9 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const [recent, setRecent] = useState<string[]>(loadRecentTasks);
   const [theme, setTheme] = useState(readTheme);
   const [refreshError, setRefreshError] = useState('');
+  const [chatResetSignal, setChatResetSignal] = useState(0);
+  const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([]);
+  const [restoredSession, setRestoredSession] = useState<SessionSummary>();
   const dialog = useRef<HTMLDialogElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -197,8 +206,15 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const needsReview = (item: Task) => !isParent(item) && item.state === 'merge_ready';
   const review = [...tasks.values()].filter(needsReview);
   const selectedRun = resolveRun(relatedRuns, requestedRunId);
-  const hasGraph = Boolean(task && (task.dependsOn.length || children.has(task.id)
-    || snapshot.tasks.some(item => item.dependsOn.includes(task.id))));
+  const parentTask = task?.parentId ? tasks.get(task.parentId) : undefined;
+  const taskDetails = useTaskDetails(task);
+  const downstreamTasks = task ? snapshot.tasks.filter(item => item.dependsOn.includes(task.id)) : [];
+  const graphRelatedCount = task ? new Set([
+    ...task.dependsOn,
+    ...(children.get(task.id) ?? []).map(item => item.id),
+    ...downstreamTasks.map(item => item.id),
+  ]).size : 0;
+  const hasGraph = Boolean(task && (task.dependsOn.length || children.has(task.id) || downstreamTasks.length));
   const tabs: [Tab, string][] = [['overview', '概览']];
   if (hasGraph) tabs.push(['graph', '依赖图']);
   if (task && (!isParent(task) || relatedRuns.length > 0 || requestedRunId !== undefined)) tabs.push(...runTabs);
@@ -345,9 +361,9 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       const cover = [...new Set(itemsBelow.map(child => child.projectId))];
       const flat = !grouped && (page.kind !== 'tasks' || filter !== 'standalone') && page.kind !== 'task';
       const subtitle = role === 'parent' ? '任务组'
-        : flat && item.parentId ? tasks.get(item.parentId)?.title ?? item.parentId
-        : flat ? '独立 Backlog' : undefined;
-      const icon = role === 'child' ? <CornerDownRight size={14} aria-hidden="true" />
+        : flat && item.parentId ? `↳ ${tasks.get(item.parentId)?.title ?? item.parentId}`
+        : undefined;
+      const icon = !flat && role === 'child' ? <CornerDownRight size={14} aria-hidden="true" />
         : <ConsoleIcon name={role === 'parent' ? 'folder' : 'diamond'} size={17} />;
       const run = activeRun(item.id) ?? runsByTask.get(item.id)?.at(-1);
       const agent = run?.agent === 'codex' ? 'Codex' : run?.agent === 'claude' ? 'Claude' : run?.agent ?? '—';
@@ -355,14 +371,14 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       const state = !item.state && itemsBelow.length ? (doneChildren === itemsBelow.length ? 'done' : running ? 'in_progress' : 'pending')
         : item.state === 'blocked' && waitingOn ? 'waiting' : item.state;
       const foldable = !expand && matchingChildren.length > 0;
-      return <li className="afk-task-row" key={item.id} data-role={role} data-depth={depth} data-context={context}>
+      return <li className="afk-task-row" key={item.id} data-role={role} data-flat={flat || undefined} data-depth={flat ? 0 : depth} data-context={context}>
         {foldable && <button type="button" className="afk-tree-control" style={{ marginInlineStart: Math.min(depth, 4) * 17 }} aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.title}`} onClick={() => setCollapsed(old => {
           const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
         })}>{icon}{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}
         <div className="afk-task-main" role="button" tabIndex={0} aria-label={`打开任务 ${item.title}`} onClick={() => openTask(item.id, page.kind === 'review' ? 'review' : undefined)} onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(item.id, page.kind === 'review' ? 'review' : undefined); }
         }}>
-          <span className="afk-task-subject" style={{ paddingInlineStart: Math.min(depth, 4) * 17 }}>
+          <span className="afk-task-subject" style={{ paddingInlineStart: flat ? 0 : Math.min(depth, 4) * 17 }}>
             {foldable ? <span className="afk-folder-space" /> : icon}
             <span className="afk-task-title"><span title={item.title}>{item.title}</span>{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
           </span>
@@ -423,7 +439,14 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
 
   let content: ReactNode;
   if (page.kind === 'chat') {
-    content = <Chat snapshot={snapshot} template={page.template} onNavigate={kind => navigate([{ kind }])} />;
+    content = <Chat
+      snapshot={snapshot}
+      template={page.template}
+      resetSignal={chatResetSignal}
+      restoredSession={restoredSession}
+      onSessionArchive={session => setRecentSessions(previous => [session, ...previous.filter(item => item.revision !== session.revision)].slice(0, 10))}
+      onNavigate={kind => navigate([{ kind }])}
+    />;
   } else if (page.kind === 'workflow') {
     content = <Workflow snapshot={snapshot} titleRef={titleRef} />;
   } else if (page.kind === 'tasks' || page.kind === 'review') {
@@ -519,23 +542,20 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       : <Empty title={requestedRunId !== undefined ? '所选运行不可用' : '该任务暂无运行记录'} />;
   } else {
     const directChildren = children.get(task.id) ?? [];
-    const parent = task.parentId ? tasks.get(task.parentId) : undefined;
     const deps = [...new Set(task.dependsOn)];
     const waiting = deps.filter(id => !isDoneState(tasks.get(id)?.state));
     content = <>
-      {hasGraph && <Graph task={task} tasks={tasks} childrenByParent={children} label={issueLabel} status={state => <Status state={state} />}
-        openTask={id => openTask(id, 'graph')} activeRun={activeRun} openWorkspace={(id, runId) => openTask(id, 'workspace', runId)} />}
+      <TaskDescription details={taskDetails.details} failed={taskDetails.failed} />
       <section className="afk-section"><h2>任务信息</h2><dl className="afk-card afk-facts">
-        <div><dt>工作项</dt><dd className="afk-code">{task.id}</dd></div>
-        <div><dt>数据源</dt><dd>{connectorLabel(task.connectorId)}{task.providerRef && <span className="afk-subtle"> · {task.providerRef}</span>}</dd></div>
+        <div><dt>数据源</dt><dd>{connectorLabel(task.connectorId)}</dd></div>
         <div><dt>仓库</dt><dd>{projects.has(task.projectId) ? <button className="afk-text-button" onClick={() => navigate([...trail, { kind: 'project', id: task.projectId }])}>{projectLabel(task.projectId)} <ArrowUpRight size={14} /></button> : task.projectId}</dd></div>
-        <div><dt>类型</dt><dd>{isParent(task) ? '父任务' : task.parentId ? '子任务' : '独立任务'}</dd></div>
-        <TaskDescription key={task.id} task={task} parent={isParent(task)} />
-        {task.parentId && <div><dt>父任务</dt><dd>{parent ? <button className="afk-text-button" onClick={() => openTask(parent.id)}>{issueLabel(parent)} · {parent.title}</button> : <>{task.parentId} · 无法核实</>}</dd></div>}
-        {deps.length > 0 && <div><dt>前置依赖</dt><dd>{deps.length - waiting.length}/{deps.length} 已完成{waiting.length > 0 && <span className="afk-subtle"> · 等待 {waiting.length} 项</span>}</dd></div>}
-      </dl></section>
+        {!task.parentId && <div><dt>类型</dt><dd>{isParent(task) ? '父任务' : '独立任务'}</dd></div>}
+        {!isParent(task) && taskDetails.details && <div><dt>执行方式</dt><dd className="afk-eligibility" data-eligible={taskDetails.details.eligible}>{taskDetails.details.executionMode === 'hitl' ? '人工参与' : '自动执行'}{!taskDetails.details.eligible && !isDoneState(task.state) && ' · 当前不满足执行条件'}</dd></div>}
+        {deps.length > 0 && <div><dt>前置依赖</dt><dd><button className="afk-text-button" title="打开依赖图" onClick={() => switchTab('graph')}>{deps.length - waiting.length}/{deps.length} 已完成</button>{waiting.length > 0 && <span className="afk-subtle"> · 等待 {waiting.length} 项</span>}</dd></div>}
+      </dl>
+      <details className="afk-tech-info"><summary>技术信息</summary><code>{task.id}</code></details></section>
       {directChildren.length > 0 && <section className="afk-section"><h2>子任务 <small>{directChildren.filter(child => isDoneState(child.state)).length}/{directChildren.length} 已完成</small></h2>{taskRows(directChildren, false, false)}</section>}
-      {(!isParent(task) || relatedRuns.length > 0) && <section className="afk-section"><h2>运行记录</h2>{relatedRuns.length > 0 ? runRows(relatedRuns, true) : <Empty title="该任务暂无运行记录" />}</section>}
+      {(!isParent(task) || relatedRuns.length > 0) && <section className="afk-section"><h2>运行记录</h2>{relatedRuns.length > 0 ? runRows(relatedRuns, true) : <p className="afk-empty-inline"><Inbox size={16} aria-hidden="true" />该任务暂无运行记录</p>}</section>}
     </>;
   }
 
@@ -564,14 +584,24 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     }).map(item => ({ item, depth: item.id === root?.id ? 0 : root && isParent(root) ? 1 : 0 }));
   })();
   const renderNavItem = ([kind, label]: typeof navItems[number]) => <button key={kind} title={label} aria-label={label} aria-current={section === kind ? 'page' : undefined} onClick={() => {
-    if (kind === 'review' && review.length === 1 && (section !== 'review' || task?.id !== review[0].id)) openTask(review[0].id, 'review', undefined, [{ kind }]);
+    if (kind === 'chat') {
+      setRestoredSession(undefined);
+      setChatResetSignal(value => value + 1);
+      if (section !== 'chat' || page.kind !== 'chat') navigate([{ kind: 'chat' }]);
+    }
+    else if (kind === 'review' && review.length === 1 && (section !== 'review' || task?.id !== review[0].id)) openTask(review[0].id, 'review', undefined, [{ kind }]);
     else navigate([{ kind }]);
   }}>{kind === 'chat' ? <SquarePen size={19} aria-hidden="true" /> : <ConsoleIcon name={kind} size={19} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
   return <div className="afk-console" data-theme={theme}>
     <aside className="afk-rail">
       <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title="切换深浅外观" aria-label="切换深浅外观" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
-      {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
+      {(recentSessions.length > 0 || recent.some(id => tasks.has(id))) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recentSessions.map(session =>
+        <button key={session.id} title={session.title} onClick={() => {
+          setRestoredSession({ ...session });
+          navigate([{ kind: 'chat' }]);
+        }}><SquarePen size={15} aria-hidden="true" /><span>{session.title}</span></button>
+      )}{recent.map(id => {
         const item = tasks.get(id);
         return item && <button key={id} title={item.title} onClick={() => openTask(id, undefined, undefined, [{ kind: 'tasks' }])}><ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /><span>{item.title}</span></button>;
       })}</nav>}
@@ -619,10 +649,9 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
             </nav>
           </aside>
           <section className="afk-task-detail-main">
-            <div className="afk-task-detail-breadcrumb"><button className="afk-text-button" onClick={() => navigate([{ kind: 'tasks' }])}>任务列表</button><ChevronRight size={14} /><span>{task.title}</span><span className="afk-task-detail-actions"><span>{issueLabel(task)}</span>{selectedRun && !isParent(task) && <button className="afk-button" onClick={() => switchTab('workspace')}><Terminal size={15} />工作区</button>}</span></div>
-            <div className="afk-task-detail-heading"><div><div className="afk-eyebrow">{isParent(task) ? 'Task · 仅汇总，不执行' : 'Task · 可执行工作项'}</div><h1>{task.title}</h1><p>{task.providerRef ?? '统一工作项'} · {isParent(task) ? '跨仓任务编排与交付汇总' : '在关联工作区中执行并回传结果'}</p></div><Status state={task.state} /></div>
-            <div className="afk-task-detail-dependency"><span><GitBranch size={15} />{hasGraph ? '跨仓依赖' : '任务来源'}</span><span>{hasGraph ? `${[...new Set([...(children.get(task.id) ?? []), ...snapshot.tasks.filter(item => item.dependsOn.includes(task.id))])].length || 0} 个关联任务` : issueLabel(task)}</span></div>
-            <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{label}</button>)}</nav>{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} /></div>}</div>
+            <div className="afk-task-detail-breadcrumb"><button className="afk-text-button" onClick={() => navigate([{ kind: 'tasks' }])}>任务列表</button><span className="afk-task-detail-actions"><span>{issueLabel(task)}</span>{selectedRun && !isParent(task) && <button className="afk-button" onClick={() => switchTab('workspace')}><Terminal size={15} />工作区</button>}</span></div>
+            <div className="afk-task-detail-heading"><div><div className="afk-task-detail-meta"><span>{issueLabel(task)}</span><span>{projects.get(task.projectId)?.platform ?? '来源未知'}</span></div><h1>{task.title}</h1>{parentTask && <p className="afk-task-parent-context">父任务 · <button className="afk-text-button" onClick={() => openTask(parentTask.id)}>{issueLabel(parentTask)} · {parentTask.title}</button></p>}</div><Status state={task.state} /></div>
+            <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{key === 'graph' && hasGraph ? `${label} ${graphRelatedCount}` : label}</button>)}</nav>{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} /></div>}</div>
             <div className="afk-task-detail-content">{content}{task && tab === 'overview' && <PluginSlot slot="task" scope={task.id} />}</div>
           </section>
         </div> : <>{content}{project && <PluginSlot slot="repository" scope={project.id} />}</>}

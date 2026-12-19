@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
-import { filterConnectors, filterPlugins, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { connectorDisplayTitle, connectorIconKind, filterConnectors, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
 import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
@@ -44,6 +44,17 @@ describe('browser settings', () => {
     expect(filterConnectors(snapshot.connectors, 'acme')).toHaveLength(1);
     expect(filterConnectors(snapshot.connectors, 'linear')).toHaveLength(0);
     expect(filterConnectors(snapshot.connectors, '')).toHaveLength(1);
+  });
+
+  it('derives connector icons, deduplicated titles and compact sync times', () => {
+    expect(connectorIconKind({ provider: 'gitlab', providerPluginId: 'tracker.gitlab', host: 'w.src.corp.qihoo.net' })).toBe('gitlab');
+    expect(connectorIconKind({ provider: 'github', providerPluginId: 'tracker.github', host: 'github.com' })).toBe('github');
+    expect(connectorIconKind({ provider: 'linear', providerPluginId: 'tracker.linear' })).toBe('other');
+    expect(connectorDisplayTitle({ label: 'gitlab · w.src.corp.qihoo.net', provider: 'gitlab', host: 'w.src.corp.qihoo.net' })).toBe('w.src.corp.qihoo.net');
+    expect(connectorDisplayTitle({ label: 'Acme GitHub', provider: 'github', host: 'github.com' })).toBe('Acme GitHub');
+    expect(formatConnectorSyncTime('')).toBe('暂无同步');
+    expect(formatConnectorSyncTime('刚刚')).toBe('刚刚');
+    expect(formatConnectorSyncTime('2026-12-11T03:14:27.648Z')).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
   });
 
   it('renders the stable dialog title and browser-only scope', () => {
@@ -161,5 +172,48 @@ describe('browser settings', () => {
     expect(dispatchEvent).toHaveBeenCalledTimes(1);
     expect(saveSettings(DEFAULT_SETTINGS, null)).toContain('已更新');
     expect(storage.setItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('parses per-agent configuration overrides without restoring apiKey from storage', () => {
+    const parsed = parseSettings(JSON.stringify({
+      version: 1,
+      planner: 'codex',
+      executor: 'claude',
+      agentConfigs: {
+        codex: { model: 'gpt-5-codex', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', command: '/usr/local/bin/codex', args: '--effort low', enabled: true },
+        cursor: { model: '', baseUrl: '', apiKey: '', command: '', args: '', enabled: false },
+        invalid: 'ignored',
+      },
+    }));
+    expect(parsed.agentConfigs?.codex).toEqual({
+      model: 'gpt-5-codex',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: '',
+      command: '/usr/local/bin/codex',
+      args: '--effort low',
+      enabled: true,
+    });
+    expect(parsed.agentConfigs?.cursor?.enabled).toBe(false);
+    expect(parsed.agentConfigs?.invalid).toBeUndefined();
+  });
+
+  it('keeps entered agent apiKeys strictly in page memory and never writes them to localStorage', () => {
+    const { storage } = localStorageMock();
+    const saved = {
+      ...DEFAULT_SETTINGS,
+      agentConfigs: {
+        claude: { model: 'z-ai/glm-5.3-flash', baseUrl: 'https://llm.example.invalid', apiKey: 'mem-only-secret', command: 'claude', args: '', enabled: true },
+      },
+    };
+    expect(saveSettings(saved, null)).toBeUndefined();
+    const persistedRaw = storage.getItem(SETTINGS_KEY);
+    expect(persistedRaw).not.toContain('mem-only-secret');
+    expect(parseSettings(persistedRaw).agentConfigs?.claude?.apiKey).toBe('mem-only-secret');
+    const cleared = {
+      ...saved,
+      agentConfigs: { claude: { ...saved.agentConfigs.claude, apiKey: '' } },
+    };
+    expect(saveSettings(cleared, persistedRaw)).toBeUndefined();
+    expect(parseSettings(storage.getItem(SETTINGS_KEY)).agentConfigs?.claude?.apiKey).toBe('');
   });
 });

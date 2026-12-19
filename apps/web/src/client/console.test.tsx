@@ -157,6 +157,14 @@ describe('task list density and feedback', () => {
     expect(css).toContain(".afk-status[data-tone='run'] i");
     expect(css).toContain(".afk-refresh[data-refreshing='true'] button svg");
   });
+
+  it('keeps task detail facts compact and graph cards readable', () => {
+    const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
+    expect(css).toContain('.afk-facts { display: grid;');
+    expect(css).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    expect(css).toContain('width: 236px; height: 74px;');
+    expect(css).toContain('-webkit-line-clamp: 2');
+  });
 });
 
 describe('dependency graph', () => {
@@ -180,6 +188,18 @@ describe('dependency graph', () => {
     expect(html).toContain(missing);
     expect(html).toContain('打开 文档 的工作区');
     expect(html).not.toContain('打开 控制台 的工作区');
+  });
+
+  it('provides graph viewport controls and highlights the current task', () => {
+    const current = task(8, '当前任务');
+    const prerequisite = task(9, '前置任务', { state: 'done', dependsOn: [current.id] });
+    const html = renderToStaticMarkup(<Graph task={current} tasks={new Map([current, prerequisite].map(item => [item.id, item]))}
+      childrenByParent={new Map()} label={item => item.id} status={state => state} openTask={() => {}}
+      openWorkspace={() => {}} activeRun={() => undefined} />);
+    expect(html).toContain('定位当前');
+    expect(html).toContain('显示全部');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('data-current="true"');
   });
 
   it('preserves the readable part of a graph and reports a closed cycle', () => {

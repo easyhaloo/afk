@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
-import type { Command, Conversation, PlanItem, PlanReply, Receipt } from '../planning.js';
+import type { AgentRuntimeConfig, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, UiCard } from '../planning.js';
 import { readInventory } from './inventory.js';
 import { syncManifest } from './manifest.js';
 import { plan } from './planner.js';
@@ -20,6 +20,32 @@ function string(value: unknown, limit = 1024): value is string {
 function ids(value: unknown): string[] {
   check(Array.isArray(value) && value.length <= 100 && value.every(v => string(v)), '所选范围无效。');
   return [...new Set<string>(value)];
+}
+
+const agentConfigLimits: Readonly<Record<keyof AgentRuntimeConfig, number>> = {
+  model: 160,
+  baseUrl: 300,
+  apiKey: 512,
+  command: 200,
+  args: 400,
+};
+
+function normalizeAgentConfig(value: unknown): AgentRuntimeConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  check(typeof value === 'object' && !Array.isArray(value), 'Agent 运行时配置格式无效。');
+  const source = value as Record<string, unknown>;
+  const result: AgentRuntimeConfig = {};
+  let hasField = false;
+  for (const [key, maxLen] of Object.entries(agentConfigLimits) as Array<[keyof AgentRuntimeConfig, number]>) {
+    const raw = source[key];
+    if (raw === undefined || raw === null) continue;
+    check(typeof raw === 'string' && raw.length <= maxLen && !raw.includes('\0'), 'Agent 运行时配置格式无效。');
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    result[key] = trimmed;
+    hasField = true;
+  }
+  return hasField ? result : undefined;
 }
 
 function validate(items: PlanItem[], projects: string[], references: string[]) {
@@ -74,6 +100,12 @@ function selectedConnectorId(projectIds: string[], snapshot: Awaited<ReturnType<
   return [...connectorIds][0];
 }
 
+function expireInteractiveCards(history: Conversation['history']): Conversation['history'] {
+  return history.map(entry => entry.cards?.length
+    ? { ...entry, cards: entry.cards.map(card => card.state === 'interactive' ? { ...card, state: 'expired' as const } : card) }
+    : entry);
+}
+
 // One local conversation per inventory. Immutable revisions double as a compare-and-swap
 // across separate console processes. Persist the write intent before starting the CLI.
 export function openConversation(namespace: string, options: { listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
@@ -92,7 +124,7 @@ export function openConversation(namespace: string, options: { listProviderCatal
     check(insert.run(next.revision, Date.now(), JSON.stringify(next)).changes === 1, conflict);
     return next;
   }
-  async function change(command: Command, signal: AbortSignal): Promise<Conversation> {
+  async function change(command: Command, signal: AbortSignal, onEvent?: (event: StreamEvent) => void): Promise<Conversation> {
     const state = current();
     check(command && typeof command === 'object', '请求格式错误。');
     if (command.action === 'confirm' && state.digest && command.digest === state.digest && state.receipt?.status !== 'preview') return state;
@@ -121,13 +153,15 @@ export function openConversation(namespace: string, options: { listProviderCatal
     if (command.action === 'send') {
       const { agent, message } = command;
       check((agent === 'claude' || agent === 'codex') && string(message, 16000), '请选择规划 Agent 并输入有效消息。');
+      const agentConfig = normalizeAgentConfig(command.agentConfig);
       const changedScope = state.projects.some(id => !projects.includes(id)) || state.references.some(id => !references.includes(id));
       check(!changedScope || !state.items.length, '当前方案已使用所选范围。缩小授权范围前请新建对话。');
       let reply: PlanReply;
       let items: PlanItem[];
       let connectorId: string | undefined;
       try {
-        reply = await plan({ agent, message, projects, references: selected, history: changedScope ? [] : history, items: state.items }, signal);
+        onEvent?.({ type: 'stage', stage: 'context', message: '正在整理所选仓库与引用…' });
+        reply = await plan({ agent, message, projects, references: selected, history: changedScope ? [] : history, items: state.items, ...(agentConfig && { agentConfig }) }, signal, onEvent);
         signal.throwIfAborted();
         check(string(reply.text, 32000), '没有收到有效的规划答复。');
         items = reply.items ? validate(reply.items, projects, references) : state.items;
@@ -138,12 +172,31 @@ export function openConversation(namespace: string, options: { listProviderCatal
         check(current().revision === revision, conflict);
         throw new RetryablePlanningError(error.message);
       }
-      return save({ revision, agent, projects, references, connectorId, items, history: [...(changedScope ? [] : history),
-        { role: 'user', text: message }, { role: 'assistant', text: reply.text }] });
+      const priorHistory = expireInteractiveCards(changedScope ? [] : history);
+      const cards: UiCard[] = [];
+      if (reply.clarify?.length) {
+        cards.push({
+          id: `card_clarify_r${revision + 1}`,
+          type: 'clarify',
+          version: 1,
+          state: 'interactive',
+          title: '需要确认几个细节',
+          payload: { questions: reply.clarify, submitLabel: '提交选择并继续' },
+        });
+      }
+      return save({
+        revision, agent, projects, references, connectorId, items,
+        history: [
+          ...priorHistory,
+          { role: 'user', text: message },
+          cards.length ? { role: 'assistant', text: reply.text, cards } : { role: 'assistant', text: reply.text },
+        ],
+      });
     }
     selectedConnectorId(projects, snapshot);
     const items = validate(command.action === 'edit' ? command.items : state.items, projects, references);
-    if (command.action === 'edit') return save({ ...next, items });
+    const convergedHistory = expireInteractiveCards(next.history);
+    if (command.action === 'edit') return save({ ...next, history: convergedHistory, items });
     const catalogs = options.listProviderCatalogs?.() ?? [];
     const sync = (manifest: PlanItem[], key: string, dryRun: boolean, targetNamespace?: string) => catalogs.length
       ? syncManifest(manifest, key, dryRun, targetNamespace, state.connectorId, catalogs)
@@ -158,7 +211,7 @@ export function openConversation(namespace: string, options: { listProviderCatal
       const normalized = canonicalItems(items);
       const receipt = await sync(normalized.items, digest, true, normalized.namespace);
       signal.throwIfAborted();
-      return save({ ...next, items, receipt, digest: receipt.status === 'preview' ? digest : undefined });
+      return save({ ...next, history: convergedHistory, items, receipt, digest: receipt.status === 'preview' ? digest : undefined });
     }
     const { digest } = state;
     check(command.action === 'confirm' && state.receipt?.status === 'preview' && digest && command.digest === digest, '请先预检当前方案并核对摘要。');

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Activity, ArrowLeft, Bell, Bot, CheckCircle2, ChevronRight, CircleAlert, Database, GitBranch, Monitor, Plug, Plus, Search, Server, Settings2, UserRound, X } from 'lucide-react';
+import { Activity, ArrowLeft, Bell, Bot, CheckCircle2, ChevronRight, CircleAlert, Database, Eye, EyeOff, GitBranch, Monitor, Plug, Plus, Search, Server, Settings2, UserRound, X } from 'lucide-react';
 import type { Connector, Snapshot } from '../model.js';
 import { initialFields, PLUGINS, pluginKindLabel, pluginScopeLabels, SLOT_LABELS, validateFields } from './pluginDeclarations.js';
 import type { Field, FieldValue, PluginDeclaration, Slot } from './pluginDeclarations.js';
@@ -8,9 +8,10 @@ import {
   availableInstances, bindingFor, bindInstance, deleteInstance, instanceReferences, parseSettings,
   pluginConfig, saveSettings, updateInstance, useSettingsRaw,
 } from './pluginSettings.js';
-import type { Agent, BrowserSettings, PluginInstance, Theme } from './pluginSettings.js';
+import type { Agent, AgentConfig, BrowserSettings, PluginInstance, Theme } from './pluginSettings.js';
 import { SearchSelect } from './SearchSelect.js';
 import type { SelectOption } from './SearchSelect.js';
+import { ConsoleIcon } from './ConsoleIcon.js';
 import './settings.css';
 
 const NAV = [
@@ -23,6 +24,74 @@ type Page = NavItem['id'];
 const PAGE_ITEMS = NAV.flatMap<NavItem>(group => group.items);
 const EVENTS = { review_requested: '待我评审', run_failed: '运行失败', run_completed: '执行完成' } as const;
 const AGENT_OPTIONS = [{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }] as const;
+interface LocalAgentDef {
+  id: string;
+  label: string;
+  command: string;
+  defaultModel?: string;
+  detected: boolean;
+  tone: 'codex' | 'claude' | 'opencode' | 'cursor' | 'pi' | 'copilot';
+}
+export const LOCAL_AGENTS: readonly LocalAgentDef[] = [
+  { id: 'codex', label: 'Codex', command: 'codex', defaultModel: 'gpt-5-codex', detected: true, tone: 'codex' },
+  { id: 'claude', label: 'Claude Code', command: 'claude', defaultModel: 'claude-sonnet-4-5', detected: true, tone: 'claude' },
+  { id: 'opencode', label: 'OpenCode', command: 'opencode', defaultModel: 'open-code-default', detected: true, tone: 'opencode' },
+  { id: 'cursor', label: 'Cursor', command: 'cursor-agent', detected: false, tone: 'cursor' },
+  { id: 'pi', label: 'Pi', command: 'pi', detected: false, tone: 'pi' },
+  { id: 'copilot', label: 'Copilot', command: 'copilot', detected: false, tone: 'copilot' },
+] as const;
+
+export function AgentGlyph({ id }: { id: string }) {
+  switch (id) {
+    case 'codex':
+      return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4z" />
+        <path d="m9.2 9.4 2.6 2.6-2.6 2.6" />
+        <path d="M13 14.6h2.6" />
+      </svg>;
+    case 'claude':
+      return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3 2.1 6.3L20.5 11.4l-6.4 2.1L12 20l-2.1-6.5L3.5 11.4l6.4-2.1z" />
+      </svg>;
+    case 'opencode':
+      return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m8.5 8-4 4 4 4" />
+        <path d="m15.5 8 4 4-4 4" />
+        <path d="m13.5 5.5-3 13" />
+      </svg>;
+    case 'cursor':
+      return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3 7.5 4.3v9.4L12 21l-7.5-4.3V7.3z" />
+        <path d="m12 12 7.5-4.7M12 12v9M12 12 4.5 7.3" />
+      </svg>;
+    case 'pi':
+      return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5 7h14" />
+        <path d="M9 7v11" />
+        <path d="M15 7v8.5a2.5 2.5 0 0 0 2.5 2.5" />
+      </svg>;
+    case 'copilot':
+      return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M7.5 10.5A4.5 4.5 0 0 1 12 6a4.5 4.5 0 0 1 4.5 4.5v1a3.5 3.5 0 0 1 3 3.5 2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 15a3.5 3.5 0 0 1 3-3.5z" />
+        <circle cx="9.8" cy="13.5" r="1" fill="currentColor" stroke="none" />
+        <circle cx="14.2" cy="13.5" r="1" fill="currentColor" stroke="none" />
+      </svg>;
+    default:
+      return null;
+  }
+}
+
+function getAgentConfig(settings: BrowserSettings, agent: LocalAgentDef): AgentConfig {
+  const existing = settings.agentConfigs?.[agent.id];
+  return {
+    model: existing?.model ?? '',
+    baseUrl: existing?.baseUrl ?? '',
+    apiKey: existing?.apiKey ?? '',
+    command: existing?.command ?? '',
+    args: existing?.args ?? '',
+    enabled: existing?.enabled ?? agent.detected,
+  };
+}
 const THEME_OPTIONS = [
   { value: 'system', label: '跟随系统' }, { value: 'light', label: '浅色' }, { value: 'dark', label: '深色' },
 ] as const;
@@ -43,6 +112,36 @@ export function filterConnectors(connectors: readonly Connector[] | undefined, q
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...(connectors ?? [])];
   return (connectors ?? []).filter(connector => [connector.label, connector.id, connector.namespace, connector.provider, connector.providerPluginId, connector.host, ...connector.sources.flatMap(source => [source.provider, source.providerPluginId, source.host])].filter(Boolean).join(' ').toLowerCase().includes(normalized));
+}
+
+export function connectorIconKind(connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host'>): 'github' | 'gitlab' | 'other' {
+  const hint = [connector.provider, connector.providerPluginId, connector.host].filter(Boolean).join(' ').toLowerCase();
+  if (hint.includes('gitlab')) return 'gitlab';
+  if (hint.includes('github')) return 'github';
+  return 'other';
+}
+
+export function connectorDisplayTitle(connector: Pick<Connector, 'label' | 'provider' | 'host'>): string {
+  const host = connector.host?.trim();
+  const label = connector.label.trim();
+  if (host && label.toLowerCase() === `${connector.provider} · ${host}`.toLowerCase()) return host;
+  return label || host || connector.provider;
+}
+
+export function formatConnectorSyncTime(value: string | undefined): string {
+  if (!value) return '暂无同步';
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return value;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+}
+
+function ConnectorGlyph({ connector }: { connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host'> }) {
+  const kind = connectorIconKind(connector);
+  return <span className="afk-connector-icon" data-kind={kind} aria-hidden="true">
+    {kind === 'github' || kind === 'gitlab' ? <ConsoleIcon name={kind} size={17} /> : <GitBranch size={15} />}
+  </span>;
 }
 
 function instanceLabel(plugin: PluginDeclaration, item: PluginInstance) {
@@ -272,7 +371,10 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   const [editor, setEditor] = useState<PluginInstance | null>(null);
   const [selectedPlugin, setSelectedPlugin] = useState<PluginDeclaration>();
   const [page, setPage] = useState<Page>('profile');
+  const [editingAgentId, setEditingAgentId] = useState<string>();
+  const [showApiKey, setShowApiKey] = useState(false);
   const [connectorSearch, setConnectorSearch] = useState('');
+  const [connectorStatus, setConnectorStatus] = useState<'all' | Connector['status']>('all');
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
@@ -284,7 +386,7 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   const before = parseSettings(base);
   const incoming = parseSettings(raw);
   const changedSections = [
-    (before.planner !== incoming.planner || before.executor !== incoming.executor) && 'Agent 配置',
+    (before.planner !== incoming.planner || before.executor !== incoming.executor || JSON.stringify(before.agentConfigs ?? {}) !== JSON.stringify(incoming.agentConfigs ?? {})) && 'Agent 配置',
     before.displayName !== incoming.displayName && '个人资料',
     before.reviewBeforeRun !== incoming.reviewBeforeRun && '执行与规划',
     JSON.stringify(before.events) !== JSON.stringify(incoming.events) && '通知订阅',
@@ -303,12 +405,13 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       event.preventDefault();
       if (confirm) setConfirm(false);
       else if (page === 'plugins' && selectedPlugin && !editor) setSelectedPlugin(undefined);
+      else if (page === 'agents' && editingAgentId) { setEditingAgentId(undefined); setShowApiKey(false); }
       else closeRequested();
     };
     const backdrop = (event: MouseEvent) => {
       if (event.target === dialog) { event.stopPropagation(); closeRequested(); }
     };
-    const closed = () => { reset(); setSelectedPlugin(undefined); setPage('profile'); };
+    const closed = () => { reset(); setSelectedPlugin(undefined); setEditingAgentId(undefined); setPage('profile'); };
     dialog.addEventListener('cancel', cancel);
     dialog.addEventListener('click', backdrop, true);
     dialog.addEventListener('close', closed);
@@ -350,13 +453,164 @@ export function Settings({ snapshot, theme, onTheme, close }: {
           <label className="afk-settings-check" key={event}><input type="checkbox" checked={draft.events.includes(event)}
             onChange={change => update({ ...draft, events: change.target.checked ? [...draft.events, event] : draft.events.filter(item => item !== event) })} />{label}</label>)}</fieldset>
       </>;
-      case 'agents': return <>
-        <AgentPicker label="默认规划 Agent" value={draft.planner} onChange={planner => update({ ...draft, planner })} />
-        <small>新规划对话使用此默认值，已有对话保留自己的选择。</small>
-        <AgentPicker label="默认执行 Agent" value={draft.executor} onChange={executor => update({ ...draft, executor })} />
-        <small>新任务的浏览器偏好，执行端尚未接入。</small>
-        <div className="afk-settings-card"><h4>本机可用性</h4>{AGENT_OPTIONS.map(({ value, label }) => <p key={value}>{label} · 命令与权限未检测</p>)}</div>
-      </>;
+      case 'agents': {
+        const availableCount = LOCAL_AGENTS.filter(item => item.detected).length;
+        const selectedAgent = editingAgentId ? LOCAL_AGENTS.find(item => item.id === editingAgentId) : undefined;
+        const updateAgentConfig = (agent: LocalAgentDef, patch: Partial<AgentConfig>) => {
+          const current = getAgentConfig(draft, agent);
+          update({
+            ...draft,
+            agentConfigs: {
+              ...(draft.agentConfigs ?? {}),
+              [agent.id]: { ...current, ...patch },
+            },
+          });
+        };
+        const resetAgentConfig = (agent: LocalAgentDef) => {
+          const nextConfigs = { ...(draft.agentConfigs ?? {}) };
+          delete nextConfigs[agent.id];
+          update({ ...draft, agentConfigs: nextConfigs });
+        };
+        if (selectedAgent) {
+          const cfg = getAgentConfig(draft, selectedAgent);
+          return <section className="afk-agent-detail" aria-label={`${selectedAgent.label} 配置`}>
+            <button type="button" className="afk-settings-back" onClick={() => { setEditingAgentId(undefined); setShowApiKey(false); }}>
+              <ArrowLeft size={15} aria-hidden="true" />返回 Agent 列表
+            </button>
+            <div className="afk-agent-detail-head">
+              <span className="afk-agent-icon afk-agent-icon-lg" data-tone={selectedAgent.tone} aria-hidden="true">
+                <AgentGlyph id={selectedAgent.id} />
+              </span>
+              <div className="afk-agent-detail-title">
+                <h4>{selectedAgent.label}</h4>
+                <small><code>{cfg.command.trim() || selectedAgent.command}</code> · {cfg.model.trim() || selectedAgent.defaultModel || '使用默认模型'}</small>
+              </div>
+              <span className="afk-agent-status" data-available={selectedAgent.detected || undefined}>
+                <i aria-hidden="true" />
+                {selectedAgent.detected ? '可用' : '未发现'}
+              </span>
+            </div>
+            <div className="afk-agent-detail-card">
+              <div className="afk-agent-config-grid">
+                <label>默认模型
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder={selectedAgent.defaultModel ?? '使用默认模型'}
+                    value={cfg.model}
+                    onChange={event => updateAgentConfig(selectedAgent, { model: event.target.value })}
+                  />
+                </label>
+                <label>CLI 命令路径
+                  <input
+                    type="text"
+                    maxLength={200}
+                    placeholder={selectedAgent.command}
+                    value={cfg.command}
+                    onChange={event => updateAgentConfig(selectedAgent, { command: event.target.value })}
+                  />
+                </label>
+                <label className="afk-agent-config-wide">Base URL
+                  <input
+                    type="url"
+                    maxLength={300}
+                    placeholder="https://api.example.com/v1（留空使用默认端点）"
+                    value={cfg.baseUrl}
+                    onChange={event => updateAgentConfig(selectedAgent, { baseUrl: event.target.value })}
+                  />
+                </label>
+                <label className="afk-agent-config-wide">API Key
+                  <div className="afk-agent-secret-input">
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      autoComplete="off"
+                      maxLength={256}
+                      placeholder="填写 API Key 或环境变量引用（仅保存在当前浏览器）"
+                      value={cfg.apiKey}
+                      onChange={event => updateAgentConfig(selectedAgent, { apiKey: event.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="afk-icon"
+                      aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+                      onClick={() => setShowApiKey(value => !value)}
+                    >
+                      {showApiKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                    </button>
+                  </div>
+                </label>
+                <label className="afk-agent-config-wide">额外启动参数
+                  <input
+                    type="text"
+                    maxLength={400}
+                    placeholder="例如：--model gpt-5-codex"
+                    value={cfg.args}
+                    onChange={event => updateAgentConfig(selectedAgent, { args: event.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="afk-agent-config-foot">
+                <label className="afk-settings-check">
+                  <input
+                    type="checkbox"
+                    checked={cfg.enabled}
+                    onChange={event => updateAgentConfig(selectedAgent, { enabled: event.target.checked })}
+                  />
+                  启用此 Agent
+                </label>
+                <div className="afk-settings-actions">
+                  <button type="button" onClick={() => resetAgentConfig(selectedAgent)}>恢复默认</button>
+                  <button type="button" className="afk-settings-save" onClick={() => { setEditingAgentId(undefined); setShowApiKey(false); }}>完成</button>
+                </div>
+              </div>
+            </div>
+            <small className="afk-agents-note">安全提示：当前配置保存在浏览器本地存储中，生产环境建议通过服务端环境变量注入凭据。修改后请点击底部“保存更改”生效。</small>
+          </section>;
+        }
+        return <div className="afk-agents-view">
+          <div className="afk-agents-defaults">
+            <AgentPicker label="任务规划 Agent" value={draft.planner} onChange={planner => update({ ...draft, planner })} />
+            <AgentPicker label="默认执行 Agent" value={draft.executor} onChange={executor => update({ ...draft, executor })} />
+          </div>
+          <div className="afk-agents-section-head">
+            <div className="afk-agents-section-title">
+              <h4>本机 Agent</h4>
+              <small>{availableCount} / {LOCAL_AGENTS.length} 可用</small>
+            </div>
+            <button type="button" className="afk-agents-text-action" onClick={() => setPage('plugins')}>插件管理</button>
+          </div>
+          <ul className="afk-list afk-agents-list" aria-label="本机 Agent 列表">
+            {LOCAL_AGENTS.map(agent => {
+              const cfg = getAgentConfig(draft, agent);
+              const displayedCommand = cfg.command.trim() || agent.command;
+              const displayedModel = cfg.model.trim() || agent.defaultModel || '使用默认模型';
+              return <li key={agent.id} className="afk-agent-item">
+                <div className="afk-agent-row">
+                  <span className="afk-agent-icon" data-tone={agent.tone} aria-hidden="true">
+                    <AgentGlyph id={agent.id} />
+                  </span>
+                  <div className="afk-agent-info">
+                    <strong>{agent.label}</strong>
+                    <span className="afk-agent-meta"><code>{displayedCommand}</code> · {displayedModel}</span>
+                  </div>
+                  <span className="afk-agent-status" data-available={agent.detected || undefined}>
+                    <i aria-hidden="true" />
+                    {agent.detected ? '可用' : '未发现'}
+                  </span>
+                  <button
+                    type="button"
+                    className="afk-agents-text-action afk-agent-action"
+                    onClick={() => { setShowApiKey(false); setEditingAgentId(agent.id); }}
+                  >
+                    {agent.detected ? '配置' : '详情'}
+                  </button>
+                </div>
+              </li>;
+            })}
+          </ul>
+          <small className="afk-agents-note">浏览器本地偏好，修改后点击“保存更改”生效。</small>
+        </div>;
+      }
       case 'execution': return <>
         <label className="afk-settings-check"><input type="checkbox" checked={draft.reviewBeforeRun}
           onChange={event => update({ ...draft, reviewBeforeRun: event.target.checked })} />执行前需要人工确认</label>
@@ -364,26 +618,67 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       </>;
       case 'connectors': {
         const connectors = snapshot.connectors ?? [];
-        const matches = filterConnectors(connectors, connectorSearch);
+        const searched = filterConnectors(connectors, connectorSearch);
+        const matches = connectorStatus === 'all' ? searched : searched.filter(connector => connector.status === connectorStatus);
         const ready = connectors.filter(connector => connector.status === 'ready').length;
         const partial = connectors.filter(connector => connector.status === 'partial').length;
         const errors = connectors.filter(connector => connector.status === 'error').length;
-        const statusLabel = (status: typeof connectors[number]['status']) => status === 'ready' ? '已连接' : status === 'partial' ? '部分同步' : '连接异常';
+        const statusLabel = (status: Connector['status']) => status === 'ready' ? '已连接' : status === 'partial' ? '部分同步' : '连接异常';
+        const filters: { id: 'all' | Connector['status']; label: string; count: number; tone?: HealthTone }[] = [
+          { id: 'all', label: '全部', count: connectors.length },
+          { id: 'ready', label: '已连接', count: ready, tone: ready > 0 ? 'good' : undefined },
+          { id: 'partial', label: '部分同步', count: partial, tone: partial > 0 ? 'warn' : undefined },
+          { id: 'error', label: '异常', count: errors, tone: errors > 0 ? 'bad' : undefined },
+        ];
         return <>
-          <p>连接器是数据源边界。一个 Provider 插件可以同时创建多个账号或实例，任务与仓库会保留来源。</p>
+          <p>数据源边界，支持同一 Provider 配置多个独立实例。</p>
           {snapshot.warning && <p className="afk-settings-warning" role="status"><CircleAlert size={14} />{snapshot.warning}</p>}
-          <div className="afk-settings-connector-summary" aria-label="连接器状态汇总">
-            <div><strong>{connectors.length}</strong><small>数据源实例</small></div><div data-tone="good"><strong>{ready}</strong><small>已连接</small></div><div data-tone="warn"><strong>{partial}</strong><small>部分同步</small></div><div data-tone="bad"><strong>{errors}</strong><small>异常</small></div>
+          <div className="afk-connector-toolbar">
+            <div className="afk-connector-filters" role="group" aria-label="连接器状态筛选">
+              {filters.map(item => <button
+                key={item.id}
+                type="button"
+                className="afk-connector-filter"
+                data-tone={item.tone}
+                aria-pressed={connectorStatus === item.id}
+                onClick={() => setConnectorStatus(item.id)}
+              >
+                {item.tone && <span className="afk-status-dot" aria-hidden="true" />}
+                <span>{item.label}</span>
+                <strong>{item.count}</strong>
+              </button>)}
+            </div>
+            <SettingsSearch label="搜索连接器" placeholder="搜索名称、Provider 或地址" value={connectorSearch} onChange={setConnectorSearch} />
           </div>
-          <SettingsSearch label="搜索连接器" placeholder="搜索名称、Provider、地址或命名空间" value={connectorSearch} onChange={setConnectorSearch} />
-          {matches.length ? <div className="afk-settings-connector-list">{matches.map(connector => <article className="afk-settings-card afk-connector-card" key={connector.id}>
-            <div className="afk-settings-card-heading"><div className="afk-connector-heading"><span className="afk-connector-icon"><GitBranch size={15} /></span><div><h4>{connector.label}</h4><small>{connector.providerPluginId ?? connector.provider} · {connector.host ?? '本地镜像'}</small></div></div><StatusBadge tone={connector.status === 'ready' ? 'good' : connector.status === 'partial' ? 'warn' : 'bad'}>{statusLabel(connector.status)}</StatusBadge></div>
-            <div className="afk-connector-identifiers"><span title={connector.namespace}>命名空间 · {connector.namespace}</span><span title={connector.id}>实例 ID · {connector.id}</span></div>
-            <p>{connector.projectCount} 个仓库 · {connector.taskCount} 个任务 · 最近同步 {connector.lastSyncAt || '暂无'}</p>
-            {connector.sources.length > 0 && <details><summary>{connector.sources.length} 个来源分片</summary><ul className="afk-settings-source-list">{connector.sources.map((source, index) => <li key={`${source.provider}:${source.host ?? ''}:${index}`}><span>{source.providerPluginId ?? source.provider} · {source.host ?? '本地'}</span><small>{source.projectCount} 个仓库 · {source.taskCount} 个任务</small></li>)}</ul></details>}
-          </article>)}</div> : <p role="status">{connectors.length ? '没有匹配的连接器。' : '当前没有可用连接器。'}</p>}
+          {matches.length ? <div className="afk-connector-list">{matches.map(connector => {
+            const title = connectorDisplayTitle(connector);
+            const providerText = connector.providerPluginId ?? connector.provider;
+            const syncLabel = formatConnectorSyncTime(connector.lastSyncAt);
+            return <article className="afk-connector-row" key={connector.id}>
+              <div className="afk-connector-row-main">
+                <ConnectorGlyph connector={connector} />
+                <div className="afk-connector-body">
+                  <h4>{title}</h4>
+                  <p className="afk-connector-meta" title={connector.lastSyncAt ? `最近同步 ${connector.lastSyncAt}` : undefined}>
+                    <span>{providerText}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{connector.projectCount} 仓库</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{connector.taskCount} 任务</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{syncLabel}</span>
+                  </p>
+                </div>
+                <StatusBadge tone={connector.status === 'ready' ? 'good' : connector.status === 'partial' ? 'warn' : 'bad'}>{statusLabel(connector.status)}</StatusBadge>
+              </div>
+              {connector.sources.length > 1 && <details className="afk-connector-sources">
+                <summary><ChevronRight size={13} aria-hidden="true" />{connector.sources.length} 个来源分片</summary>
+                <ul className="afk-settings-source-list">{connector.sources.map((source, index) => <li key={`${source.provider}:${source.host ?? ''}:${index}`}><span>{source.providerPluginId ?? source.provider} · {source.host ?? '本地'}</span><small>{source.projectCount} 仓库 · {source.taskCount} 任务</small></li>)}</ul>
+              </details>}
+            </article>;
+          })}</div> : <p role="status">{connectors.length ? '没有匹配的连接器。' : '当前没有可用连接器。'}</p>}
           {snapshot.providers?.length ? <section className="afk-settings-card afk-settings-provider-panel"><div className="afk-settings-card-heading"><h4>Provider 能力</h4><small>{snapshot.providers.length} 个已发现 Provider</small></div><div className="afk-settings-provider-list">{snapshot.providers.map(provider => <div key={`${provider.id}:${provider.connectorId ?? ''}`}><span>{provider.label}</span><StatusBadge tone={provider.configured ? 'good' : 'warn'}>{provider.configured ? '已配置' : '待配置'}</StatusBadge><small>{provider.capabilities.join(' · ') || '暂无能力声明'}</small></div>)}</div></section> : null}
-          <p>需要新增或编辑数据源时，在“插件管理”中选择 Provider 插件。凭据只保存为引用。</p>
+          <p className="afk-connector-footnote">如需新增或编辑数据源，请在“插件管理”中配置对应 Provider 插件。</p>
         </>;
       }
       case 'service': return <>
@@ -407,7 +702,10 @@ export function Settings({ snapshot, theme, onTheme, close }: {
         {NAV.map(group => <optgroup key={group.group} label={group.group}>{group.items.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
       </select></label>
       <section className="afk-settings-page afk-settings-stack" aria-labelledby="afk-settings-page-title">
-        <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
+        <div className="afk-settings-page-head">
+          <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
+          {page === 'agents' && <span className="afk-settings-instance-tag">当前 AFK 实例</span>}
+        </div>
         {renderPage()}
         <div hidden={page !== 'plugins'}>
           <PluginCatalog draft={draft} selected={selectedPlugin} select={setSelectedPlugin} />

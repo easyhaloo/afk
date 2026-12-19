@@ -63,7 +63,7 @@ for (const [timeZone, launchTime, auditTime] of [
   expect(shell.detailLeft - shell.sidebarRight).toBeGreaterThanOrEqual(240);
   await expect(history.locator(".work-item-run-card")).toHaveCount(3);
   await expect(history.locator(`.work-item-run-card[data-run-id="${auditedRunId}"]`)).toHaveAttribute("data-selected", "true");
-  await expect(inspector.locator("h4 time")).toHaveText(auditTime);
+  await expect(inspector.locator("h4")).toHaveText("运行详情");
   await expect(inspector).toContainText("运行审计");
   const card = drawer.locator(`.work-item-run-card[data-run-id="${runId}"]`);
   await expect(card.locator("time")).toHaveText(launchTime);
@@ -91,7 +91,8 @@ for (const [timeZone, launchTime, auditTime] of [
   const listBounds = await history.locator(".work-item-run-list").boundingBox();
   await card.getByRole("button").focus();
   await card.getByRole("button").press("Enter");
-  await expect(inspector.locator("h4 time")).toHaveText(launchTime);
+  await expect(card).toHaveAttribute("data-selected", "true");
+  await expect(inspector.locator("h4")).toHaveText("运行详情");
   await expect(inspector.locator(".work-item-run-inspector-meta")).toContainText("失败原因未记录");
   await expect(inspector).toContainText("/isolated/task");
   expect(await history.locator(".work-item-run-list").boundingBox()).toEqual(listBounds);

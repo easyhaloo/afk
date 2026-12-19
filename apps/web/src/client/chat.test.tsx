@@ -4,7 +4,7 @@ import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -233,4 +233,38 @@ it('uses Chinese labels for receipt entry statuses', () => {
   const entries = ['planned', 'created', 'uncertain', 'not_started'].map((status, index) => ({ ref: `T${index + 1}`, status }));
   const html = renderToStaticMarkup(<Receipt receipt={{ status: 'preview', text: '', entries }} />);
   for (const text of ['已通过预检', '已创建', '待核实', '未开始']) expect(html).toContain(`<span>${text}</span>`);
+});
+
+it('recognizes explicit confirmation messages for conversational confirm', () => {
+  expect(isConfirmationMessage('确认')).toBe(true);
+  expect(isConfirmationMessage('确认创建！')).toBe(true);
+  expect(isConfirmationMessage('confirm')).toBe(true);
+  expect(isConfirmationMessage('请把 T2 拆成两项')).toBe(false);
+});
+
+it('strips 64-char namespace prefix from displayed repository IDs', () => {
+  expect(displayRepoId('737c3f403949b39b8adae7bee073569ea17a046b9a44731610ea87969efa315e:gitlab:w.src.corp.qihoo.net/fang/container/test-fangcloud-k8s'))
+    .toBe('gitlab · w.src.corp.qihoo.net/fang/container/test-fangcloud-k8s');
+  expect(displayRepoId('github:acme/web')).toBe('github · acme/web');
+});
+
+it('builds sparse runtime agentConfig from browser settings', () => {
+  const base = { version: 1 as const, displayName: '', planner: 'claude' as const, executor: 'claude' as const, reviewBeforeRun: true, events: [], plugins: {}, bindings: [] };
+  expect(runtimeAgentConfig(base, 'claude')).toBeUndefined();
+  expect(runtimeAgentConfig({
+    ...base,
+    agentConfigs: {
+      claude: { model: ' z-ai/glm-5.3-flash ', baseUrl: ' https://llm.example.invalid ', apiKey: ' temp-key ', command: ' ', args: ' ', enabled: true },
+    },
+  }, 'claude')).toEqual({
+    model: 'z-ai/glm-5.3-flash',
+    baseUrl: 'https://llm.example.invalid',
+    apiKey: 'temp-key',
+  });
+  expect(runtimeAgentConfig({
+    ...base,
+    agentConfigs: {
+      claude: { model: 'z-ai/glm-5.3-flash', baseUrl: 'https://llm.example.invalid', apiKey: 'temp-key', command: '', args: '', enabled: false },
+    },
+  }, 'claude')).toBeUndefined();
 });

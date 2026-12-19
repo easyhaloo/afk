@@ -4,7 +4,7 @@ import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, composeChatMessage, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -67,6 +67,27 @@ describe('composer keyboard handling', () => {
     expect(shouldSubmitOnEnter(event({ composing: true }))).toBe(false);
     expect(shouldSubmitOnEnter(event({ keyCode: 229 }))).toBe(false);
     expect(shouldSubmitOnEnter(event({ repeat: true }))).toBe(false);
+  });
+});
+
+describe('chat message composition', () => {
+  it('assembles trimmed text with skill and attachment prefixes', () => {
+    expect(composeChatMessage('  任务描述  ', ['afk-diagnose'], [{ name: 'notes.md' }]))
+      .toBe('参考技能：afk-diagnose\n附件：notes.md\n\n任务描述');
+  });
+
+  it('keeps the 16000 boundary and exposes 16001 as over limit', () => {
+    const boundary = composeChatMessage('x'.repeat(MAX_CHAT_MESSAGE_LENGTH), [], []);
+    const overLimit = composeChatMessage('x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 1), [], []);
+    expect(boundary).toHaveLength(MAX_CHAT_MESSAGE_LENGTH);
+    expect(overLimit).toHaveLength(MAX_CHAT_MESSAGE_LENGTH + 1);
+    expect(overLimit.length).toBeGreaterThan(MAX_CHAT_MESSAGE_LENGTH);
+  });
+
+  it('counts skill and attachment prefixes toward the final message limit', () => {
+    const message = composeChatMessage('x'.repeat(MAX_CHAT_MESSAGE_LENGTH), ['afk-diagnose'], [{ name: 'notes.md' }]);
+    expect(message).toContain('参考技能：afk-diagnose\n附件：notes.md\n\n');
+    expect(message.length).toBeGreaterThan(MAX_CHAT_MESSAGE_LENGTH);
   });
 });
 

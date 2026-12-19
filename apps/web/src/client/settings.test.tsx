@@ -100,6 +100,10 @@ describe('browser settings', () => {
     expect(editor).toContain('主机地址');
     expect(editor).toContain('取消编辑');
     expect(editor).toContain('完成');
+    const hostedEditor = renderToStaticMarkup(<PluginDetails {...props} editor={host} hideActions externalError="主机地址无效" />);
+    expect(hostedEditor).not.toContain('取消编辑');
+    expect(hostedEditor).not.toContain('>完成<');
+    expect(hostedEditor).toContain('主机地址无效');
   });
 
   it('renders a disabled picker when an enabled plugin has no bindable instances', () => {
@@ -195,6 +199,18 @@ describe('browser settings', () => {
     });
     expect(parsed.agentConfigs?.cursor?.enabled).toBe(false);
     expect(parsed.agentConfigs?.invalid).toBeUndefined();
+  });
+
+  it('defaults provider plugins to enabled while respecting explicit disable and hiding empty provider slots', () => {
+    const github = PLUGINS.find(plugin => plugin.id === 'tracker.github')!;
+    expect(pluginConfig(DEFAULT_SETTINGS, github).enabled).toBe(true);
+    expect(pluginConfig(DEFAULT_SETTINGS, ssh).enabled).toBe(false);
+    const disabled = {
+      ...DEFAULT_SETTINGS,
+      plugins: { [github.id]: { version: github.uiVersion, enabled: false, instances: [] } },
+    };
+    expect(pluginConfig(disabled, github).enabled).toBe(false);
+    expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
   });
 
   it('keeps entered agent apiKeys strictly in page memory and never writes them to localStorage', () => {

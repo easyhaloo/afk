@@ -135,7 +135,7 @@ export function pluginConfig(settings: BrowserSettings, plugin: PluginDeclaratio
     return { version: record.version, enabled: record.enabled === true, instances: record.instances.filter(instance =>
       typeof instance?.id === 'string' && instance.values && typeof instance.values === 'object') };
   }
-  return { version: record?.version ?? plugin.uiVersion, enabled: false, instances: [] };
+  return { version: record?.version ?? plugin.uiVersion, enabled: plugin.kind === 'provider', instances: [] };
 }
 
 export function updateInstance(settings: BrowserSettings, plugin: PluginDeclaration, instance: PluginInstance): BrowserSettings {

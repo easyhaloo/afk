@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AFK Control · 工作流模板设计器原型</title>
+<style>
+  :root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; color: #2d302c; background: #f4f5f2; font-synthesis: none; }
+  * { box-sizing: border-box; }
+  body { width: 1680px; height: 1040px; margin: 0; overflow: hidden; background: #f4f5f2; }
+  button { border: 0; font: inherit; cursor: pointer; background: transparent; }
+  .window { display: grid; width: 100%; height: 100%; grid-template-rows: 32px 1fr; background: #fff; }
+  .titlebar { position: relative; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid #dfe1dc; background: #f2f3f1; color: #4b4e49; font-size: 13px; font-weight: 650; }
+  .traffic { position: absolute; left: 10px; display: flex; gap: 9px; }
+  .traffic i { width: 13px; height: 13px; border-radius: 50%; }
+  .traffic i:nth-child(1) { background: #ff5e57; } .traffic i:nth-child(2) { background: #ffbd2e; } .traffic i:nth-child(3) { background: #28c840; }
+  .app { display: grid; min-height: 0; grid-template-columns: 238px minmax(0, 1fr); }
+  .sidebar { display: flex; min-height: 0; flex-direction: column; padding: 22px 12px 14px; border-right: 1px solid #e6e7e2; background: #fafbf8; }
+  .brand { display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 9px; padding: 0 15px 32px; }
+  .brand-mark { display: grid; width: 27px; height: 27px; place-items: center; color: #fff; font-size: 11px; font-weight: 800; background: #4b4e57; clip-path: polygon(50% 0, 100% 100%, 68% 100%, 50% 60%, 32% 100%, 0 100%); }
+  .brand b { display: block; font-size: 12px; letter-spacing: .13em; } .brand small { color: #a4a6a1; font-family: ui-monospace, monospace; font-size: 7px; letter-spacing: .11em; }
+  .nav { display: grid; gap: 5px; margin-top: 8px; }
+  .nav button { display: flex; height: 42px; align-items: center; gap: 12px; padding: 0 13px; border-radius: 9px; background: transparent; color: #6f726c; text-align: left; font-size: 11px; }
+  .nav button.active { position: relative; background: #e9efe8; color: #bd7919; font-weight: 650; }
+  .nav button.active::before { content: ""; position: absolute; left: -12px; width: 3px; height: 20px; border-radius: 0 3px 3px 0; background: #c88926; }
+  .nav-icon { width: 19px; color: #777c75; text-align: center; font-size: 15px; }
+  .finding { margin-top: auto; padding: 12px 13px; border-radius: 10px; background: #fff3e6; color: #8d641f; font-size: 9px; line-height: 1.5; }
+  .finding b { display: block; margin-bottom: 4px; font-size: 9px; letter-spacing: .04em; }
+  .main { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+  .globalbar { display: flex; height: 54px; flex: 0 0 54px; align-items: center; padding: 0 30px; border-bottom: 1px solid #e6e7e2; color: #92958e; font-size: 10px; }
+  .globalbar strong { margin-left: 12px; color: #30332f; font-size: 14px; }
+
+  /* ===== view switch (prototype only) ===== */
+  .proto-switch { display: flex; gap: 6px; margin-left: auto; }
+  .proto-switch button { height: 28px; padding: 0 12px; border: 1px solid #d9dcd5; border-radius: 7px; background: #fff; color: #62665f; font-size: 10px; font-weight: 650; }
+  .proto-switch button.on { border-color: #aebcda; background: #edf0f8; color: #4d6297; }
+
+  .view { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .view.on { display: flex; }
+
+  /* ===== Template Library ===== */
+  .library { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 24px 30px; overflow: auto; }
+  .library-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
+  .library-head p { margin: 0 0 6px; color: #bd7919; font-family: ui-monospace, monospace; font-size: 9px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+  .library-head h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
+  .library-head span { display: block; max-width: 560px; margin-top: 6px; color: #8b8e87; font-size: 11px; line-height: 1.55; }
+  .new-template { height: 34px; padding: 0 14px; border-radius: 8px; background: #4d6297; color: #fff; font-size: 10px; font-weight: 700; box-shadow: 0 2px 7px rgba(54,71,112,.18); display: flex; align-items: center; gap: 7px; }
+  .cat-tabs { display: flex; gap: 7px; margin-bottom: 18px; }
+  .cat-tabs button { height: 30px; padding: 0 13px; border: 1px solid #dfe1dc; border-radius: 999px; background: #fff; color: #70746d; font-size: 10px; font-weight: 650; }
+  .cat-tabs button.on { border-color: #c9d6b4; background: #eef3e4; color: #5c7a2e; }
+  .cat-tabs em { margin-left: 6px; color: #aaada7; font-style: normal; }
+  .tmpl-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+  .tmpl-card { display: flex; flex-direction: column; padding: 15px; border: 1px solid #e0e2dc; border-radius: 12px; background: #fff; box-shadow: 0 2px 8px rgba(35,39,33,.035); text-align: left; cursor: pointer; }
+  .tmpl-card:hover { border-color: #aebcda; box-shadow: 0 8px 18px rgba(42,54,84,.08); }
+  .tmpl-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .tmpl-source { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; font-family: ui-monospace, monospace; font-size: 7px; font-weight: 700; letter-spacing: .04em; }
+  .tmpl-source.builtin { background: #eef1f7; color: #5b6f9d; }
+  .tmpl-source.project { background: #eef5f0; color: #438779; }
+  .tmpl-cat-dot { width: 7px; height: 7px; border-radius: 50%; }
+  .tmpl-cat-dot.implementation { background: #5c9b8d; } .tmpl-cat-dot.review { background: #c48948; } .tmpl-cat-dot.planning { background: #7a8fb9; } .tmpl-cat-dot.operations { background: #a4685f; }
+  .tmpl-card b { font-size: 12px; } .tmpl-card p { margin: 6px 0 10px; color: #8b8e87; font-size: 9.5px; line-height: 1.5; min-height: 42px; }
+  .tmpl-usecase { padding: 7px 9px; border-radius: 7px; background: #f6f7f4; color: #6f726c; font-size: 8.5px; line-height: 1.45; margin-bottom: 10px; }
+  .tmpl-usecase b { display: block; margin-bottom: 2px; color: #92958e; font-size: 7px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  .tmpl-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 10px; border-top: 1px solid #eceeea; }
+  .tmpl-foot span { color: #9a9d97; font-family: ui-monospace, monospace; font-size: 7.5px; }
+  .tmpl-dup { height: 24px; padding: 0 9px; border: 1px solid #dde0da; border-radius: 6px; background: #fff; color: #4d6297; font-size: 8.5px; font-weight: 650; }
+  .tmpl-dup:hover { background: #edf0f8; border-color: #aebcda; }
+  .readonly-badge { display: inline-flex; align-items: center; gap: 4px; color: #a4a6a1; font-size: 7.5px; }
+
+  /* ===== Studio (designer) ===== */
+  .studio { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+  .studio-head { display: grid; height: 72px; flex: 0 0 72px; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; padding: 0 25px; border-bottom: 1px solid #e5e6e1; }
+  .back { display: flex; align-items: center; gap: 5px; background: transparent; color: #747872; font-size: 10px; }
+  .title small, .title b { display: block; } .title small { color: #92958e; font-family: ui-monospace, monospace; font-size: 7px; letter-spacing: .08em; } .title b { margin-top: 4px; font-size: 13px; }
+  .mode-tabs { display: flex; gap: 2px; padding: 3px; border: 1px solid #dfe1dc; border-radius: 9px; background: #f6f7f4; }
+  .mode-tabs button { height: 28px; padding: 0 13px; border-radius: 7px; color: #777b74; font-size: 9.5px; font-weight: 650; }
+  .mode-tabs button.on { background: #fff; color: #30332f; box-shadow: 0 1px 4px rgba(35,39,33,.08); }
+  .actions { display: flex; align-items: center; gap: 9px; justify-self: end; }
+  .status { display: inline-flex; height: 23px; align-items: center; padding: 0 9px; border: 1px solid #e8d5aa; border-radius: 999px; background: #fff8e8; color: #8d641f; font-family: ui-monospace, monospace; font-size: 8px; font-weight: 650; }
+  .readonly-note { display: inline-flex; align-items: center; gap: 6px; height: 23px; padding: 0 10px; border: 1px solid #e0e2dc; border-radius: 999px; background: #f6f7f4; color: #8b8e87; font-size: 8px; }
+  .save { height: 34px; padding: 0 15px; border-radius: 7px; background: #4d6297; color: #fff; font-size: 10px; font-weight: 700; box-shadow: 0 2px 5px rgba(54,71,112,.18); }
+  .save:disabled { background: #d9dcd5; color: #9a9d97; box-shadow: none; cursor: not-allowed; }
+
+  .studio-body { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0,1fr) 304px; }
+  .canvas-panel { display: flex; min-width: 0; min-height: 0; flex-direction: column; background: #f6f7f5; }
+  .canvas-head { position: relative; display: flex; height: 48px; flex: 0 0 48px; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid #e6e7e2; background: #fff; }
+  .canvas-head b { font-size: 11px; }
+  .canvas-legend { display: flex; gap: 12px; margin-left: 16px; }
+  .canvas-legend span { display: flex; align-items: center; gap: 5px; color: #92958e; font-size: 8px; }
+  .canvas-legend i { width: 7px; height: 7px; border-radius: 2px; }
+  .leg-agent { background: #5c9b8d; } .leg-system { background: #7a8fb9; } .leg-cond { background: #c48948; }
+  .add-wrap { position: relative; }
+  .add-button { display: grid; width: 31px; height: 31px; place-items: center; border: 1px solid #d9dcd5; border-radius: 8px; background: #fff; color: #62665f; font-size: 21px; font-weight: 300; box-shadow: 0 2px 7px rgba(39,43,36,.05); }
+  .add-menu { position: absolute; z-index: 20; top: 39px; right: 0; width: 272px; padding: 7px; border: 1px solid #dfe1dc; border-radius: 11px; background: #fff; box-shadow: 0 16px 34px rgba(28,32,27,.14); }
+  .menu-label { padding: 6px 8px 8px; color: #959891; font-family: ui-monospace, monospace; font-size: 7px; letter-spacing: .09em; }
+  .add-option { display: grid; width: 100%; grid-template-columns: 34px minmax(0,1fr) 12px; gap: 9px; align-items: center; padding: 10px 9px; border-radius: 8px; background: transparent; color: #353833; text-align: left; }
+  .add-option:hover { background: #f3f5f1; }
+  .option-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 8px; background: #edf6f3; color: #438779; font-size: 15px; }
+  .add-option.system .option-icon { background: #edf0f8; color: #4d6297; }
+  .add-option.cond .option-icon { background: #fff3e6; color: #ae7330; }
+  .add-option b, .add-option small { display: block; } .add-option b { font-size: 10px; } .add-option small { margin-top: 3px; color: #8b8e87; font-size: 8px; line-height: 1.35; }
+
+  .stage { position: relative; min-height: 0; flex: 1; overflow: hidden; background: #f6f7f5; background-image: radial-gradient(circle at 1px 1px, #e3e5de 1px, transparent 0); background-size: 22px 22px; }
+  .world { position: absolute; left: 0; top: 0; width: 1200px; height: 560px; }
+  .lane { position: absolute; border: 1px dashed #cad8d2; border-radius: 8px; background: rgba(237,244,241,.34); }
+  .lane span { position: absolute; top: 9px; left: 13px; color: #789089; font-family: ui-monospace, monospace; font-size: 7.5px; font-weight: 700; letter-spacing: .07em; }
+  .depth-label { position: absolute; top: 18px; color: #a9ac9f; font-family: ui-monospace, monospace; font-size: 7.5px; font-weight: 700; letter-spacing: .08em; }
+  svg.edges { position: absolute; inset: 0; width: 1200px; height: 560px; overflow: visible; pointer-events: none; }
+  .edge { fill: none; stroke: #aabdb6; stroke-width: 1.3; marker-end: url(#arrow); }
+  .edge.cond { stroke: #d2a86b; stroke-dasharray: 3 3; marker-end: url(#arrow-amber); }
+  .node { position: absolute; display: grid; width: 168px; height: 98px; grid-template-columns: 24px minmax(0,1fr) 7px; gap: 9px; align-items: start; padding: 12px 11px; border: 1.25px solid #d9dcd6; border-radius: 13px 11px 12px 10px; background: #fff; color: #2e312d; text-align: left; box-shadow: 0 2px 8px rgba(35,39,33,.035); cursor: pointer; }
+  .node:hover { border-color: #9daccc; box-shadow: 0 6px 16px rgba(35,44,67,.09); }
+  .node.selected { border-color: #5f74a5; box-shadow: 0 0 0 1px #5f74a5, 0 7px 17px rgba(42,54,84,.10); }
+  .node-index { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 6px; background: #eef1f7; color: #5b6f9d; font-family: ui-monospace, monospace; font-size: 7px; }
+  .node.agent .node-index { background: #ebf5f2; color: #4c887b; }
+  .node.system .node-index { background: #edf0f8; color: #4d6297; }
+  .node.cond .node-index { background: #fff2e4; color: #a96d2d; }
+  .node.readonly { background: #fbfbfa; }
+  .node b, .node small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node b { padding-top: 2px; font-size: 11px; } .node small { margin-top: 5px; color: #898c85; font-family: ui-monospace, monospace; font-size: 7px; }
+  .node-badge { position: absolute; top: -6px; right: -6px; display: grid; width: 16px; height: 16px; place-items: center; border-radius: 50%; background: #fff; border: 1px solid #e8d5aa; color: #ae7330; font-size: 9px; }
+  .node-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: #7a8fb9; }
+  .node.agent .node-dot { background: #5c9b8d; }
+
+  .inspector { display: flex; min-width: 0; flex-direction: column; border-left: 1px solid #e5e6e1; background: #fff; overflow: hidden; }
+  .inspector-head { display: grid; min-height: 58px; grid-template-columns: 26px 1fr 22px; gap: 10px; align-items: center; padding: 0 15px; border-bottom: 1px solid #e7e8e4; }
+  .inspector-head > span.ic { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 6px; background: #eef1f7; color: #5b6f9d; }
+  .inspector-head small, .inspector-head b { display: block; } .inspector-head small { color: #92958e; font-family: ui-monospace, monospace; font-size: 7px; } .inspector-head b { margin-top: 2px; font-size: 11px; }
+  .inspector-body { flex: 1; overflow: auto; padding: 14px 15px; }
+  .ins-section { margin-bottom: 16px; }
+  .ins-section-title { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: #777b74; font-size: 8.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  .field { margin-bottom: 11px; }
+  .field span.lbl { display: block; margin-bottom: 6px; color: #777b74; font-size: 8.5px; font-weight: 650; }
+  .input, .select { display: flex; height: 33px; align-items: center; justify-content: space-between; padding: 0 10px; border: 1px solid #dfe1dc; border-radius: 7px; color: #424640; font-size: 9.5px; background: #fff; }
+  textarea.prompt-box { width: 100%; min-height: 86px; padding: 9px 10px; border: 1px solid #dfe1dc; border-radius: 8px; font: inherit; font-size: 9.5px; line-height: 1.55; resize: vertical; color: #30332f; }
+  .var-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .var-chip { height: 22px; padding: 0 8px; border: 1px solid #d7ddf0; border-radius: 999px; background: #eef1f7; color: #4d6297; font-family: ui-monospace, monospace; font-size: 8px; font-weight: 650; }
+  .var-chip:hover { background: #dde4f4; }
+  .role-grid, .kind-grid { display: grid; grid-template-columns: repeat(2,1fr); gap: 6px; }
+  .pill-opt { height: 30px; padding: 0 8px; border: 1px solid #dfe1dc; border-radius: 7px; background: #fff; color: #70746d; font-size: 8.5px; font-weight: 650; }
+  .pill-opt.on { border-color: #9daccc; background: #edf0f8; color: #4d6297; }
+  .dep-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dep-tag { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid #dde0da; border-radius: 999px; background: #f6f7f4; font-size: 8.5px; color: #4b4e49; }
+  .dep-tag .x { color: #b0b3ac; font-size: 10px; }
+  .when-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding: 8px 9px; border-radius: 8px; background: #fff8ec; font-size: 8.5px; color: #8d641f; }
+  .parallel-note { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding: 8px 9px; border-radius: 8px; background: #eef5f0; font-size: 8.5px; color: #438779; }
+  .validation-ok, .validation-warn { display: flex; align-items: center; gap: 6px; padding: 8px 9px; border-radius: 8px; font-size: 8.5px; margin-bottom: 10px; }
+  .validation-ok { background: #eef5f0; color: #438779; } .validation-warn { background: #fff3e6; color: #ae7330; }
+  .inspector-foot { display: flex; align-items: center; gap: 7px; margin-top: auto; padding: 11px 15px; border-top: 1px solid #e7e8e4; background: #fafbf8; }
+  .secondary { height: 31px; padding: 0 11px; border: 1px solid #dde0da; border-radius: 7px; background: #fff; color: #70746d; font-size: 9px; }
+  .primary { height: 31px; padding: 0 12px; border-radius: 7px; background: #4d6297; color: #fff; font-size: 9px; font-weight: 700; flex: 1; }
+  .canvas-foot { display: flex; height: 31px; flex: 0 0 31px; align-items: center; justify-content: space-between; padding: 0 20px; border-top: 1px solid #e5e6e1; background: #fff; color: #949790; font-family: ui-monospace, monospace; font-size: 7px; }
+</style>
+</head>
+<body>
+<main class="window">
+  <div class="titlebar"><span class="traffic"><i></i><i></i><i></i></span>AFK Control · 工作流模板设计器（原型，非真实服务）</div>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">A</span><div><b>AFK / CONTROL</b><small>LOCAL OPERATIONS</small></div></div>
+      <nav class="nav">
+        <button><span class="nav-icon">⎔</span>工作项</button>
+        <button><span class="nav-icon">⌘</span>运行中心</button>
+        <button class="active"><span class="nav-icon">⊞</span>工作流模板</button>
+        <button><span class="nav-icon">⎔</span>Agent</button>
+      </nav>
+      <div class="finding"><b>⚠ 核查发现</b>当前生产版本的"工作流 Studio"实际编辑的是运行参数（agent/分支/超时），不是模板步骤内容。本原型展示的"模板设计器"是尚未实现的新能力方案。</div>
+    </aside>
+    <section class="main">
+      <header class="globalbar">AFK <span style="margin:0 10px">›</span><strong>工作流模板</strong>
+        <div class="proto-switch">
+          <button class="on" id="tabLibrary">模板库</button>
+          <button id="tabStudio">模板设计器</button>
+        </div>
+      </header>
+
+      <!-- ============ VIEW 1: Template Library ============ -->
+      <section class="view on" id="viewLibrary">
+        <div class="library">
+          <div class="library-head">
+            <div><p>Template Library</p><h1>工作流模板</h1><span>按场景分类浏览可用模板；内置模板只读，复制为项目模板后即可编辑步骤、Prompt 与依赖关系。</span></div>
+            <button class="new-template"><span>＋</span>新建自定义模板</button>
+          </div>
+          <div class="cat-tabs">
+            <button class="on">全部 <em>7</em></button>
+            <button>实现流程 <em>2</em></button>
+            <button>审查流程 <em>2</em></button>
+            <button>规划流程 <em>2</em></button>
+            <button>运维流程 <em>1</em></button>
+          </div>
+          <div class="tmpl-grid">
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source builtin"><span class="tmpl-cat-dot implementation"></span>AFK 内置</span><span class="readonly-badge">🔒 只读</span></div>
+              <b>Issue 实现</b>
+              <p>实现 backlog 工作项：编码、验证 AC、推送分支并排队 QA。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>标准功能开发流程，从实现到排队验证的完整闭环。</div>
+              <div class="tmpl-foot"><span>4 个步骤 · v1</span><button class="tmpl-dup">复制为项目模板</button></div>
+            </article>
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source builtin"><span class="tmpl-cat-dot operations"></span>AFK 内置</span><span class="readonly-badge">🔒 只读</span></div>
+              <b>合并前 QA 验证</b>
+              <p>同步最新基线并验证 AC；QA runner 在 PASS 后自动提交、推送与发布。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>QA 阶段独立验证，不依赖实现阶段的提交动作。</div>
+              <div class="tmpl-foot"><span>1 个步骤 · v1</span><button class="tmpl-dup">复制为项目模板</button></div>
+            </article>
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source builtin"><span class="tmpl-cat-dot review"></span>AFK 内置</span><span class="readonly-badge">🔒 只读</span></div>
+              <b>合并冲突解决</b>
+              <p>在 QA 工作树中解决目标分支与变更分支间未完成的合并冲突。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>发布前出现合并冲突时的自动化修复步骤。</div>
+              <div class="tmpl-foot"><span>1 个步骤 · v1</span><button class="tmpl-dup">复制为项目模板</button></div>
+            </article>
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source builtin"><span class="tmpl-cat-dot operations"></span>AFK 内置</span><span class="readonly-badge">🔒 只读</span></div>
+              <b>单步循环</b>
+              <p>单个 Agent 循环直到任务完成，适合不需要多阶段结构的临时任务。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>一次性、结构简单的任务，不想配置多阶段模板时使用。</div>
+              <div class="tmpl-foot"><span>1 个步骤 · v1</span><button class="tmpl-dup">复制为项目模板</button></div>
+            </article>
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source builtin"><span class="tmpl-cat-dot review"></span>AFK 内置</span><span class="readonly-badge">🔒 只读</span></div>
+              <b>顺序审查</b>
+              <p>实现 → 审查；仅当审查判定失败时才触发修复步骤。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>需要人工/Agent 审查把关，但不想每次都强制修复步骤。</div>
+              <div class="tmpl-foot"><span>3 个步骤 · v1</span><button class="tmpl-dup">复制为项目模板</button></div>
+            </article>
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source builtin"><span class="tmpl-cat-dot planning"></span>AFK 内置</span><span class="readonly-badge">🔒 只读</span></div>
+              <b>并行规划</b>
+              <p>三个 Planner 并行工作于同一个 issue，各自独立分支输出方案。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>前端/后端/基础设施需要并行出方案再汇总决策。</div>
+              <div class="tmpl-foot"><span>3 个步骤 · v1</span><button class="tmpl-dup">复制为项目模板</button></div>
+            </article>
+            <article class="tmpl-card">
+              <div class="tmpl-card-top"><span class="tmpl-source project"><span class="tmpl-cat-dot planning"></span>项目 · 自定义</span></div>
+              <b>规划 + 审查（团队定制）</b>
+              <p>基于"规划带审查"模板复制而来，已调整 review 步骤的 Prompt。</p>
+              <div class="tmpl-usecase"><b>适用场景</b>团队内部已验证可用的规划流程变体。</div>
+              <div class="tmpl-foot"><span>4 个步骤 · 已编辑</span><button class="tmpl-dup" style="color:#438779">打开编辑</button></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ VIEW 2: Template Studio (Designer) ============ -->
+      <section class="view" id="viewStudio">
+        <section class="studio">
+          <header class="studio-head">
+            <button class="back">‹ &nbsp;模板库</button>
+            <div class="title"><small>项目 · 自定义 · 由 Issue 实现 复制而来</small><b>规划 + 审查（团队定制）</b></div>
+            <div class="mode-tabs">
+              <button class="on">模板设计</button>
+              <button>运行设置</button>
+            </div>
+            <div class="actions"><span class="status">未保存</span><button class="save">保存模板</button></div>
+          </header>
+          <div class="studio-body">
+            <section class="canvas-panel">
+              <header class="canvas-head">
+                <b>执行画布</b>
+                <span class="canvas-legend"><span><i class="leg-agent"></i>Agent 步骤</span><span><i class="leg-system"></i>系统动作</span><span><i class="leg-cond"></i>条件分支</span></span>
+                <div class="add-wrap">
+                  <button class="add-button active" aria-label="添加工作流步骤">＋</button>
+                  <div class="add-menu">
+                    <div class="menu-label">添加工作流步骤</div>
+                    <button class="add-option"><span class="option-icon">A</span><span><b>Agent 步骤</b><small>执行实现、分析或自动化任务，可指定角色与依赖</small></span><em>›</em></button>
+                    <button class="add-option system"><span class="option-icon">S</span><span><b>系统动作步骤</b><small>publish-change / queue-qa 等内置动作，不占用 Agent 预算</small></span><em>›</em></button>
+                    <button class="add-option cond"><span class="option-icon">?</span><span><b>条件分支步骤</b><small>仅当前置步骤结果满足 when 条件时才执行</small></span><em>›</em></button>
+                  </div>
+                </div>
+              </header>
+              <div class="stage">
+                <div class="world">
+                  <span class="depth-label" style="left:70px">深度 0</span>
+                  <span class="depth-label" style="left:290px">深度 1</span>
+                  <span class="depth-label" style="left:510px">深度 2</span>
+                  <span class="depth-label" style="left:730px">深度 2</span>
+                  <span class="depth-label" style="left:950px">深度 3</span>
+                  <div class="lane" style="left:270px;top:60px;width:420px;height:220px"><span>并行分组 · planners</span></div>
+                  <svg class="edges" viewBox="0 0 1200 560">
+                    <defs>
+                      <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto"><path d="M0,0 L0,7 L6,3.5 z" fill="#aabdb6" /></marker>
+                      <marker id="arrow-amber" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto"><path d="M0,0 L0,7 L6,3.5 z" fill="#d2a86b" /></marker>
+                    </defs>
+                    <path class="edge" d="M184 130 C 230 130, 250 110, 290 110" />
+                    <path class="edge" d="M184 130 C 230 130, 250 230, 290 230" />
+                    <path class="edge" d="M454 110 C 490 110, 480 170, 510 170" />
+                    <path class="edge" d="M454 230 C 490 230, 480 170, 510 170" />
+                    <path class="edge cond" d="M674 170 C 710 170, 700 300, 730 300" />
+                  </svg>
+                  <button class="node selected" style="left:20px;top:95px"><span class="node-index">00</span><span><b>开始</b><small>规划 + 审查</small></span><i class="node-dot"></i></button>
+                  <button class="node agent" style="left:290px;top:75px"><span class="node-index">01</span><span><b>plan-frontend</b><small>planner</small></span><i class="node-dot"></i></button>
+                  <button class="node agent" style="left:290px;top:195px"><span class="node-index">02</span><span><b>plan-backend</b><small>planner</small></span><i class="node-dot"></i></button>
+                  <button class="node agent" style="left:510px;top:135px"><span class="node-index">03</span><span><b>review</b><small>reviewer</small></span><i class="node-dot"></i></button>
+                  <button class="node agent" style="left:730px;top:265px"><span class="node-index">04</span><span><b>fix</b><small>implementer</small></span><i class="node-dot"></i><span class="node-badge">?</span></button>
+                </div>
+                <div class="hint" style="position:absolute;left:18px;bottom:14px;display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid #dfe2dc;border-radius:8px;background:rgba(255,255,255,.88);color:#7c8079;font-size:8px;"><i style="width:6px;height:6px;border-radius:50%;background:#5a9488;"></i>拖拽节点边缘建立依赖连线 · 节点位置按依赖深度自动分列</div>
+              </div>
+              <footer class="canvas-foot"><span>模板：planner-with-review（已复制为项目模板）</span><span>5 个步骤 · 1 个条件分支 · 1 个并行分组</span></footer>
+            </section>
+
+            <aside class="inspector">
+              <header class="inspector-head"><span class="ic">04</span><div><small>Agent 步骤配置</small><b>fix</b></div></header>
+              <div class="inspector-body">
+                <div class="validation-warn">⚠ 该步骤依赖 review 的条件分支，但未设置 dependsOn 以外的失败兜底路径</div>
+
+                <div class="ins-section">
+                  <div class="ins-section-title">角色</div>
+                  <div class="role-grid">
+                    <button class="pill-opt">implementer<br></button>
+                    <button class="pill-opt on">implementer</button>
+                    <button class="pill-opt">reviewer</button>
+                    <button class="pill-opt">verifier</button>
+                  </div>
+                </div>
+
+                <div class="ins-section">
+                  <div class="ins-section-title">Prompt</div>
+                  <textarea class="prompt-box">/goal 根据 review 的反馈修复问题。</textarea>
+                  <div class="var-chips">
+                    <span style="width:100%;color:#92958e;font-size:7.5px;margin-bottom:2px;">点击插入该模板声明的变量：</span>
+                    <button class="var-chip">{iid}</button>
+                    <button class="var-chip">{targetBranch}</button>
+                    <button class="var-chip">{baseBranch}</button>
+                  </div>
+                </div>
+
+                <div class="ins-section">
+                  <div class="ins-section-title">前置依赖</div>
+                  <div class="dep-tags"><span class="dep-tag">review<span class="x">✕</span></span></div>
+                  <div class="when-row">⚡ 执行条件：仅当 <b>review</b> = <code>failed</code> 时执行</div>
+                </div>
+
+                <div class="ins-section">
+                  <div class="ins-section-title">并行分组</div>
+                  <div class="parallel-note">本步骤不属于任何并行分组（plan-frontend / plan-backend 属于 planners 分组）</div>
+                </div>
+              </div>
+              <footer class="inspector-foot"><button class="secondary">还原</button><button class="primary">应用更改</button></footer>
+            </aside>
+          </div>
+        </section>
+      </section>
+    </section>
+  </div>
+</main>
+<script>
+  const tabLibrary = document.getElementById('tabLibrary');
+  const tabStudio = document.getElementById('tabStudio');
+  const viewLibrary = document.getElementById('viewLibrary');
+  const viewStudio = document.getElementById('viewStudio');
+  tabLibrary.onclick = () => { tabLibrary.classList.add('on'); tabStudio.classList.remove('on'); viewLibrary.classList.add('on'); viewStudio.classList.remove('on'); };
+  tabStudio.onclick = () => { tabStudio.classList.add('on'); tabLibrary.classList.remove('on'); viewStudio.classList.add('on'); viewLibrary.classList.remove('on'); };
+</script>
+</body>
+</html>

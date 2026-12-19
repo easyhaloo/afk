@@ -6,6 +6,10 @@ export interface ProviderAccountIdentity {
   platform: 'github' | 'gitlab' | 'geelib';
   host: string;
   accountId: string;
+  /** Optional plugin identity used to keep connector instances isolated. */
+  providerPluginId?: string;
+  /** Optional configured connector identity. */
+  connectorId?: string;
 }
 
 export function localStoragePaths(root = join(homedir(), '.afk', 'storage')) {
@@ -27,7 +31,7 @@ export function inventoryNamespace(identities: readonly ProviderAccountIdentity[
     if (!['github', 'gitlab', 'geelib'].includes(identity.platform) || !identity.accountId.trim() || identity.accountId.trim() !== identity.accountId) {
       throw new Error('Invalid Provider identity');
     }
-    return JSON.stringify([identity.platform, providerHost(identity.host), identity.accountId]);
+    return JSON.stringify([identity.platform, providerHost(identity.host), identity.accountId, identity.providerPluginId ?? '', identity.connectorId ?? '']);
   });
   return createHash('sha256').update(JSON.stringify([...new Set(entries)].sort())).digest('hex');
 }

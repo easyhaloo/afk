@@ -102,7 +102,7 @@ const terminalOptions: Array<{ value: WorkItemTerminalId; label: string }> = [
 
 type DetailTab = "overview" | "plan" | "runs" | "children";
 type RepositoryRunDraft = { selected: boolean; baseBranch: string };
-type WorkItemRunView = { key: string; runId: string; startedAt?: string; status: string; statusLabel: string; summary?: string; actions?: ReactNode; metadata: ReactNode; log?: ReactNode };
+type WorkItemRunView = { key: string; runId: string; startedAt?: string; status: string; statusLabel: string; summary?: string; sourceLabel: string; actions?: ReactNode; metadata: ReactNode; log?: ReactNode };
 
 function diagnosticTitle(diagnostic: WorkItemInventoryDiagnostic): string {
   return diagnostic.projectKey ? `${diagnostic.platform} · ${diagnostic.projectKey}` : diagnostic.platform;
@@ -200,8 +200,8 @@ function RunStartTime({ value }: { value: string }) {
   </time>;
 }
 
-function WorkItemRunCard({ runId, startedAt, status, statusLabel, summary, selected, onSelect }: {
-  runId: string; startedAt?: string; status: string; statusLabel: string; summary?: string;
+function WorkItemRunCard({ runId, startedAt, status, statusLabel, summary, sourceLabel, selected, onSelect }: {
+  runId: string; startedAt?: string; status: string; statusLabel: string; summary?: string; sourceLabel: string;
   selected: boolean; onSelect: (button: HTMLButtonElement) => void;
 }) {
   return <article className="work-item-run-card" data-run-id={runId} data-selected={selected}>
@@ -209,15 +209,16 @@ function WorkItemRunCard({ runId, startedAt, status, statusLabel, summary, selec
       <b>{startedAt ? <RunStartTime value={startedAt} /> : status === "pending" ? "等待开始" : "开始时间未记录"}</b>
       <span className="work-item-run-outcome">
         <em className={`work-item-run-result ${status}`}>{statusLabel}</em>
-        {summary ? <span className={`work-item-run-summary ${status}`} title={summary}>{summary}</span> : null}
+        <small className="work-item-run-source">{sourceLabel}</small>
       </span>
+      {summary ? <span className={`work-item-run-summary ${status}`} title={summary}>{summary}</span> : null}
       <ChevronRight className="work-item-run-arrow" size={14} aria-hidden="true" />
     </button>
   </article>;
 }
 
-function WorkItemRunInspector({ runId, startedAt, status, statusLabel, summary, metadata, actions, log, onBack }: {
-  runId: string; startedAt?: string; status: string; statusLabel: string; summary?: string;
+function WorkItemRunInspector({ runId, metadata, actions, log, onBack }: {
+  runId: string;
   metadata: ReactNode; actions?: ReactNode; log?: ReactNode; onBack: () => void;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -231,11 +232,7 @@ function WorkItemRunInspector({ runId, startedAt, status, statusLabel, summary, 
   return <section id="work-item-run-inspector" className="work-item-run-inspector" role="region" aria-label="运行详情" tabIndex={-1}>
     <button type="button" className="work-item-run-back" onClick={onBack}><ArrowLeft size={14} aria-hidden="true" />返回运行记录</button>
     <header className="work-item-run-inspector-heading">
-      <div>
-        <em className={`work-item-run-result ${status}`}>{statusLabel}</em>
-        <h4>{startedAt ? <RunStartTime value={startedAt} /> : status === "pending" ? "等待开始" : "开始时间未记录"}</h4>
-        {summary ? <p className={`work-item-run-inspector-summary ${status}`}>{summary}</p> : null}
-      </div>
+      <h4>运行详情</h4>
       <div className="work-item-run-actions">{actions}</div>
     </header>
     <section className="work-item-run-inspector-section"><h5>运行信息</h5><div className="work-item-run-inspector-meta">{metadata}<span>运行编号</span><div className="work-item-run-identity"><code title={runId}>{runId.replace(/^desktop-/, "").slice(0, 8)}</code><button type="button" aria-label={`复制运行 ${runId} 的完整编号`} title="复制完整编号" onClick={copyRunId}>{copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}</button></div></div>{copyState !== "idle" ? <span className="work-item-run-copy-notice" role="status">{copyState === "copied" ? "已复制" : "复制失败，请重试"}</span> : null}</section>
@@ -390,6 +387,7 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
     ...auditedRuns.map(run => ({
       key: `audit:${run.runId}`, runId: run.runId, startedAt: run.startedAt, status: run.status, statusLabel: auditedRunLabels[run.status],
       summary: run.phase ? `${auditedPhaseLabels[run.phase]}阶段` : undefined,
+      sourceLabel: "审计",
       actions: <>{onWorkflow ? <button type="button" aria-label={`查看运行 ${run.runId} 的工作流实例`} title="工作流实例" onClick={() => onWorkflow(run.runId, run.workItemId)}><Workflow size={14} /></button> : null}{onAttach && !run.terminal ? <button type="button" onClick={() => onAttach(run.runId)}>接管</button> : null}</>,
       metadata: <><span>来源</span><b>运行审计</b><span>执行尝试</span><b>{run.attempt} · 事件序号 {run.sequence}</b></>,
       log: typeof window.afkDesktop.workItems.executionRunDetail === "function" ? <RunTimelineView runId={run.runId} workItemId={run.workItemId} expanded running={run.status === "running"} load={(id, itemId) => window.afkDesktop.workItems.executionRunDetail(id, itemId)} /> : undefined,
@@ -397,6 +395,7 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
     ...selectedRuns.map(run => ({
       key: `launch:${run.id}`, runId: run.id, startedAt: run.startedAt, status: run.status, statusLabel: runStatusLabels[run.status],
       summary: run.status === "failed" ? run.error?.trim() : undefined,
+      sourceLabel: "启动",
       metadata: <><span>来源</span><b>启动记录</b>{run.workflow?.trim() ? <><span>工作流</span><b>{run.workflow}</b></> : null}{run.status === "failed" && !run.error?.trim() ? <><span>失败原因</span><b>未记录</b></> : null}{run.workspacePath ? <><span>工作目录</span><code title={run.workspacePath}>{run.workspacePath}</code></> : null}</>,
     })),
   ];
@@ -467,6 +466,8 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
     const repositories = selectedRepositories.map((repository, index) => {
       const key = repositoryDraftKey(repository);
       return {
+        ...(repository.providerPluginId === undefined ? {} : { providerPluginId: repository.providerPluginId }),
+        ...(repository.connectorId === undefined ? {} : { connectorId: repository.connectorId }),
         platform: repository.platform,
         projectKey: repository.projectKey,
         ...(repository.providerHost === undefined ? {} : { providerHost: repository.providerHost }),
@@ -507,7 +508,7 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
       <div className="control-page-heading backlog-heading">
         <div><p>工作项</p><span>工作项是独立任务；Issue 是可选外部来源，代码仓库是按需关联的执行资源。</span></div>
         <div className="work-items-heading-actions">
-          {onCreate ? <button type="button" className="work-items-create" aria-label="创建工作项" title="创建工作项" onClick={onCreate}><Plus size={14} />创建</button> : null}
+          {onCreate ? <button type="button" className="work-items-create" aria-label="创建工作项" title="创建工作项" onClick={onCreate}><Plus size={16} /></button> : null}
           <button type="button" className="work-items-refresh" aria-label="刷新工作项" title="刷新工作项" disabled={loading} onClick={() => void load(true)}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
         </div>
       </div>
@@ -549,7 +550,15 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
         <div className="work-item-detail-layer" data-runs={detailTab === "runs"} onMouseDown={event => { if (event.target === event.currentTarget) closeDetails(); }}>
           <aside className="work-item-detail" data-runs={detailTab === "runs"} role="dialog" aria-modal={detailTab !== "runs"} aria-label={`工作项 ${selected.id}`}>
             <header className="work-item-detail-header">
-              <div><small className="work-item-detail-id"><ProviderIcon provider={selected.project.platform ?? selected.sources?.[0]?.platform} size={11} />{selected.issueNumber ? `${selected.project.projectKey} #${selected.issueNumber}` : selected.id} · {executionModeLabels[selected.executionMode]} · {selected.executionEligible ? "可执行" : "不可执行"}</small><h2>{selected.title}</h2><p>{[selected.owner ? `负责人：${selected.owner}` : "", selected.priority ? `优先级 ${selected.priority}` : "", selected.updatedAt ? `更新于 ${selected.updatedAt}` : ""].filter(Boolean).join(" · ") || "独立工作项"}</p></div>
+              <div className="work-item-detail-header-main">
+                <div className="work-item-detail-identity">
+                  <span className="work-item-detail-id"><ProviderIcon provider={selected.project.platform ?? selected.sources?.[0]?.platform} size={11} />{selected.issueNumber ? `${selected.project.projectKey} #${selected.issueNumber}` : selected.id}</span>
+                  {selected.state ? <span className={`backlog-status-pill ${selected.state}`}>{stateLabels[selected.state]}</span> : null}
+                  <span className={`backlog-mode-tag is-${selected.executionMode}`}>{selected.executionMode === "afk" ? <Bot size={13} aria-hidden="true" /> : <Hand size={13} aria-hidden="true" />}{executionModeLabels[selected.executionMode]}</span>
+                </div>
+                <h2>{selected.title}</h2>
+                <p>{[selected.owner ? `负责人：${selected.owner}` : "", selected.priority ? `优先级 ${selected.priority}` : "", selected.updatedAt ? `更新于 ${selected.updatedAt}` : ""].filter(Boolean).join(" · ") || "独立工作项"}</p>
+              </div>
               <button type="button" aria-label="关闭工作项详情" onClick={closeDetails}><X size={16} /></button>
             </header>
             <nav className="work-item-detail-tabs" aria-label="工作项详情分区">
@@ -562,17 +571,17 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
               {detailTab === "overview" ? <>
                 <section className="work-item-detail-section"><div className="work-item-section-heading"><h3>目标</h3></div><div className="backlog-detail-description work-item-detail-description">{selected.description?.trim() ? <MarkdownContent source={selected.description} /> : "该工作项尚未补充目标描述。"}</div></section>
                 <section className="work-item-detail-section">
-                  <div className="work-item-section-heading"><h3>外部来源</h3><small>{selectedSources.length} 个引用，不决定工作项归属</small></div>
+                  <div className="work-item-section-heading"><h3>外部来源</h3><small>{selectedSources.length} 个引用</small></div>
                   {selectedSources.length ? selectedSources.map(source => (
                     <button key={source.id} type="button" className="work-item-reference-card" disabled={!source.webUrl} onClick={() => source.webUrl && void window.afkDesktop.openExternal(source.webUrl)}>
                       <span className={`work-item-reference-icon ${source.platform ?? source.type}`}>{sourcePlatformIcon(source)}</span>
-                      <span className="work-item-reference-copy"><b>{source.reference}</b><small>{source.title}</small></span>
+                      <span className="work-item-reference-copy"><b>{source.reference}</b>{source.title?.trim() !== selected.title.trim() ? <small>{source.title}</small> : null}</span>
                       <span className="work-item-role">{source.role ?? sourcePlatformLabel(source)}</span>{source.webUrl ? <ExternalLink size={13} /> : null}
                     </button>
                   )) : <WorkItemEmptySection>没有外部来源；工作项仍可独立存在。</WorkItemEmptySection>}
                 </section>
                 <section className="work-item-detail-section">
-                  <div className="work-item-section-heading"><h3>关联资源</h3><small>{selectedRepositories.length} 个代码仓库，运行时独立检出</small></div>
+                  <div className="work-item-section-heading"><h3>关联资源</h3><small>{selectedRepositories.length} 个代码仓库</small></div>
                   {selectedRepositories.length ? selectedRepositories.map(repository => (
                     <div className="work-item-reference-card" key={repository.id ?? `${repository.platform}:${repository.projectKey}`}><span className="work-item-reference-icon repository"><GitBranch size={14} /></span><span className="work-item-reference-copy"><b>{repository.name}</b><small>{repository.checkoutPath ?? `repositories/${repository.name}`} · {repository.defaultBranch ?? "默认分支"}</small></span><span className="work-item-role">{repository.role ?? "代码仓库"}</span></div>
                   )) : <WorkItemEmptySection>尚未关联代码仓库；开始执行前可按需配置 0..N 个资源。</WorkItemEmptySection>}
@@ -580,12 +589,12 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
               </> : null}
 
               {detailTab === "plan" ? <section className="work-item-detail-section">
-                <div className="work-item-section-heading"><h3>执行计划</h3><small>计划属于工作项，不属于任一仓库</small></div>
+                <div className="work-item-section-heading"><h3>执行计划</h3><small>{selectedPlan.length} 个步骤</small></div>
                 {selectedPlan.length ? selectedPlan.map((step, index) => <div className="work-item-plan-card" key={step.id}><span>{String(index + 1).padStart(2, "0")}</span><div><b>{step.title}</b><small>{step.detail ?? "待补充执行说明"}</small></div><em className={step.status ?? "pending"}>{step.status === "completed" ? "已完成" : step.status === "running" ? "执行中" : step.status === "blocked" ? "阻塞" : "待执行"}</em></div>) : <WorkItemEmptySection>尚未生成执行计划；可在开始执行时选择工作流。</WorkItemEmptySection>}
               </section> : null}
 
               {detailTab === "children" ? <section className="work-item-detail-section">
-                <div className="work-item-section-heading"><h3>子项</h3><small>{childrenResult?.children.length ?? 0} 个关联 issue，可能位于其他仓库</small></div>
+                <div className="work-item-section-heading"><h3>子项</h3><small>{childrenResult?.children.length ?? 0} 个子项</small></div>
                 {childrenError ? <div className="work-item-run-error">读取子项失败：{childrenError}</div> : null}
                 {childrenLoading ? <WorkItemEmptySection>正在读取子项…</WorkItemEmptySection> : null}
                 {!childrenLoading && !childrenError && childrenResult && childrenResult.children.length ? childrenResult.children.map(child => (
@@ -614,13 +623,13 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
                     }} />)}
                     {auditCursor ? <button type="button" className="work-item-run-more" onClick={() => void loadMoreAuditedRuns()}>查看更多运行记录</button> : null}
                   </div>
-                  {activeRun ? <WorkItemRunInspector key={activeRun.key} runId={activeRun.runId} startedAt={activeRun.startedAt} status={activeRun.status} statusLabel={activeRun.statusLabel} summary={activeRun.summary} metadata={activeRun.metadata} actions={activeRun.actions} log={activeRun.log} onBack={returnToRunList} /> : null}
+                  {activeRun ? <WorkItemRunInspector key={activeRun.key} runId={activeRun.runId} metadata={activeRun.metadata} actions={activeRun.actions} log={activeRun.log} onBack={returnToRunList} /> : null}
                 </div> : null}
                 {!runRecords.length ? <WorkItemEmptySection>暂无运行记录。</WorkItemEmptySection> : null}
               </section> : null}
             </div>
             <footer className="work-item-detail-footer">
-              <div><small>运行不会使用当前打开目录</small><code>{workspacePath(selected)}</code>{runNotice ? <span>{runNotice}</span> : null}</div>
+              <div>{runNotice ? <span>{runNotice}</span> : null}</div>
               {selected.state === "merge_ready" && onReviewMerge ? <button type="button" className="work-item-secondary-action" onClick={onReviewMerge}>处理合并</button> : null}
               <button type="button" className="work-item-primary-action" disabled={!selected.executionEligible} onClick={openRunSetup}><Play size={14} />开始执行</button>
             </footer>

@@ -2,12 +2,13 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Plugin, WorkflowPlugin } from './runtime.js';
+import type { Plugin, PluginSetupContext, WorkflowPlugin } from './runtime.js';
 import { PluginRuntime } from './runtime.js';
 import { getConfiguredCredentialDependencies } from './configured.js';
 import { readPluginConfiguration, validatePluginConfig, type InstalledPluginEntry } from './configuration.js';
 import { PluginManager, readInstalledPlugin, resolveInstalledPluginEntry, type InstalledPluginRecord } from './manager.js';
 import { validateManifest, validatePluginId, type PluginConfigValue } from '../../plugin-sdk/profile.js';
+import { bindProviderCatalogIdentity } from '../../domain/work-item/provider-types.js';
 
 type LoadablePlugin = Plugin | WorkflowPlugin;
 const pendingRecoveries = new WeakMap<PluginRuntime, Map<string, InstalledPluginRecord>>();
@@ -45,6 +46,28 @@ function isLoadablePlugin(value: unknown): value is LoadablePlugin {
 
 function pluginId(plugin: LoadablePlugin): string {
   return 'manifest' in plugin ? plugin.manifest.id : plugin.id;
+}
+
+const connectorCapabilities = new Set(['tracker.provider', 'tracker.catalog', 'tracker.issue', 'backlog.provider']);
+
+function bindInstalledProvider(plugin: LoadablePlugin, connectorId: string): LoadablePlugin {
+  const bindContext = (context: PluginSetupContext): PluginSetupContext => {
+    const name = (capability: string, requested: string): string => connectorCapabilities.has(capability) ? connectorId : requested;
+    return {
+      ...context,
+      registerCapability: (capability, requested, provider) => context.registerCapability(capability, name(capability, requested), provider),
+      registerTrackerProvider: (_requested, provider) => context.registerTrackerProvider(connectorId, provider),
+      registerProviderCatalog: (_requested, catalog) => context.registerProviderCatalog(connectorId, bindProviderCatalogIdentity(catalog, { connectorId })),
+      providerCatalog: (_requested, catalog) => context.providerCatalog(connectorId, bindProviderCatalogIdentity(catalog, { connectorId })),
+      registerIssueTrackerProvider: (_requested, provider) => context.registerIssueTrackerProvider(connectorId, provider),
+      registerBacklogProvider: (_requested, provider) => context.registerBacklogProvider(connectorId, provider),
+      trackerProvider: (_requested, provider) => context.trackerProvider(connectorId, provider),
+      issueTrackerProvider: (_requested, provider) => context.issueTrackerProvider(connectorId, provider),
+      backlogProvider: (_requested, provider) => context.backlogProvider(connectorId, provider),
+    };
+  };
+  if ('manifest' in plugin) return { ...plugin, activate: context => plugin.activate(bindContext(context)) };
+  return { ...plugin, setup: context => plugin.setup(bindContext(context)) };
 }
 
 export async function loadInstalledPlugins(
@@ -101,18 +124,20 @@ export async function loadInstalledPlugins(
         validateManifest(manifest);
         validatePluginConfig(manifest.configSchema, entry.config ?? {});
       }
-      const plugin = typeof factory === 'function'
+      const loaded = typeof factory === 'function'
         ? await factory({ configuration: entry.config ?? {}, homeDir, workspaceRoot: options.workspaceRoot ?? process.cwd(),
           ...(record ? { installedEntryUrl: pathToFileURL(modulePath).href } : {}) } satisfies PluginFactoryOptions)
         : factory;
-      if (!isLoadablePlugin(plugin)) throw new Error('Plugin module does not export a supported plugin');
-      if (pluginId(plugin) !== entry.id) throw new Error(`Plugin manifest id does not match '${entry.id}'`);
-      if (record && (!('manifest' in plugin) || plugin.manifest.version !== record.version ||
-        JSON.stringify([...plugin.manifest.provides].sort()) !== JSON.stringify([...record.manifest.provides].sort()))) {
+      if (!isLoadablePlugin(loaded)) throw new Error('Plugin module does not export a supported plugin');
+      if (pluginId(loaded) !== entry.id) throw new Error(`Plugin manifest id does not match '${entry.id}'`);
+      if (record && (!('manifest' in loaded) || loaded.manifest.version !== record.version ||
+        JSON.stringify([...loaded.manifest.provides].sort()) !== JSON.stringify([...record.manifest.provides].sort()))) {
         throw new Error('Installed plugin exports do not match its package manifest');
       }
-      if ('manifest' in plugin) validatePluginConfig(plugin.manifest.configSchema, entry.config ?? {});
-      return plugin;
+      if ('manifest' in loaded) validatePluginConfig(loaded.manifest.configSchema, entry.config ?? {});
+      return entry.connectorId && 'manifest' in loaded && [...loaded.manifest.provides].some(capability => connectorCapabilities.has(capability))
+        ? bindInstalledProvider(loaded, entry.connectorId)
+        : loaded;
     } catch (error) {
       await activation?.release();
       throw error;

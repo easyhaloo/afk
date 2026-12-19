@@ -15,15 +15,16 @@ import { openSqlite } from './sqlite.js';
  */
 const LEGACY_SCHEMA = INVENTORY_SCHEMA
   .replace(', kind TEXT,', ',')
-  .replace('CREATE INDEX idx_items_kind ON work_items(kind);', '');
+  .replace('CREATE INDEX idx_items_kind ON work_items(kind);', '')
+  .replace("role TEXT, platform TEXT, provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT", "role TEXT, platform TEXT, project_key TEXT");
 
 const roots: string[] = [];
 const stores: SqliteInventoryStore[] = [];
 const scope: InventoryScope = { platform: 'github', host: 'github.com', kind: 'catalog' };
 const project = { platform: 'github' as const, projectKey: 'acme/api', name: 'API', defaultBranch: 'main' };
-function open(root = mkdtempSync(join(tmpdir(), 'afk-inventory-'))) {
+function open(root = mkdtempSync(join(tmpdir(), 'afk-inventory-')), namespaceKey = 'a'.repeat(64)) {
   if (!roots.includes(root)) roots.push(root);
-  const store = new SqliteInventoryStore({ root, namespaceKey: 'a'.repeat(64) });
+  const store = new SqliteInventoryStore({ root, namespaceKey });
   stores.push(store);
   return store;
 }
@@ -36,11 +37,16 @@ function snapshot(items: InventoryItem[], complete = true): InventorySnapshot {
   return { items, projects: [project], diagnostics: [], complete };
 }
 async function publish(store: SqliteInventoryStore, items: InventoryItem[], complete = true) {
-  return store.publish(await store.begin(scope), snapshot(items, complete));
+  return store.publish(await store.begin({ ...scope, providerPluginId: items[0]?.project.providerPluginId, connectorId: items[0]?.project.connectorId }), {
+    ...snapshot(items, complete),
+    projects: items.map(item => item.project),
+  });
 }
 
 /** The mirror as it looked before geelib: the platform CHECKs exclude it. */
-const V2_SCHEMA = INVENTORY_SCHEMA.replaceAll("'github','gitlab','geelib'", "'github','gitlab'");
+const V2_SCHEMA = INVENTORY_SCHEMA
+  .replaceAll("'github','gitlab','geelib'", "'github','gitlab'")
+  .replace("role TEXT, platform TEXT, provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT", "role TEXT, platform TEXT, project_key TEXT");
 
 describe('inventory geelib platform', () => {
   it('publishes a geelib mirror alongside the git platforms', async () => {
@@ -199,10 +205,54 @@ describe('normalized inventory', () => {
     // The mirror is a cache: it is migrated forward, not thrown away.
     expect(store.databasePath).toBe(file);
     expect((await store.get('github:acme/api#1'))?.title).toBe('kept');
-    const inspect = openSqlite({ file, schema: LEGACY_SCHEMA, version: 3 });
+    const inspect = openSqlite({ file, schema: LEGACY_SCHEMA, version: 5 });
     const columns = inspect.prepare('SELECT name FROM pragma_table_info(\'work_items\')').all();
     inspect.close();
     expect(columns.map(column => column.name)).toContain('kind');
+  });
+
+  it('keeps the same project and item identity isolated per connector mirror', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'afk-inventory-connectors-'));
+    roots.push(root);
+    const work = open(root, 'a'.repeat(64));
+    const personal = open(root, 'b'.repeat(64));
+    const workProject = {
+      ...project,
+      providerPluginId: 'tracker.github',
+      connectorId: 'github-work',
+    };
+    const personalProject = {
+      ...project,
+      providerPluginId: 'tracker.github',
+      connectorId: 'github-personal',
+      name: 'API personal',
+    };
+    const workItem = item(1, { project: workProject, title: '工作账号任务', sources: [{
+      id: 'linear:ENG-1', providerPluginId: 'tracker.linear', connectorId: 'linear-work', type: 'external',
+      title: 'Linear source', reference: 'ENG-1', platform: 'github', projectKey: 'acme/api', issueNumber: 1,
+    }] });
+    const personalItem = item(1, { project: personalProject, title: '个人账号任务' });
+
+    await publish(work, [workItem]);
+    await publish(personal, [personalItem]);
+
+    expect(await work.get(workItem.id)).toMatchObject({
+      id: workItem.id,
+      title: '工作账号任务',
+      project: { connectorId: 'github-work', providerPluginId: 'tracker.github' },
+      sources: [{ connectorId: 'linear-work', providerPluginId: 'tracker.linear', id: 'linear:ENG-1' }],
+    });
+    expect(await personal.get(personalItem.id)).toMatchObject({
+      id: personalItem.id,
+      title: '个人账号任务',
+      project: { connectorId: 'github-personal', providerPluginId: 'tracker.github' },
+    });
+    expect((await work.repositories()).items).toEqual([
+      expect.objectContaining({ connectorId: 'github-work', name: 'API' }),
+    ]);
+    expect((await personal.repositories()).items).toEqual([
+      expect.objectContaining({ connectorId: 'github-personal', name: 'API personal' }),
+    ]);
   });
 
   it('rolls back all changes when a later item is invalid', async () => {

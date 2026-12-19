@@ -196,6 +196,10 @@
       "types": "./dist/infrastructure/observability/agent-telemetry.d.ts",
       "import": "./dist/infrastructure/observability/agent-telemetry.js"
     },
+    "./infrastructure/observability/local-evidence-store": {
+      "types": "./dist/infrastructure/observability/local-evidence-store.d.ts",
+      "import": "./dist/infrastructure/observability/local-evidence-store.js"
+    },
     "./infrastructure/observability/jsonl-event-store": {
       "types": "./dist/infrastructure/observability/jsonl-event-store.d.ts",
       "import": "./dist/infrastructure/observability/jsonl-event-store.js"

@@ -30,8 +30,8 @@ type AllocatedWorkspace = {
   repositories: Array<{ project: ProviderProjectRef; path: string }>;
 };
 type Workspace = {
-  allocate: (workItemId: WorkItemId, repositories: readonly ProviderProjectRef[]) => Promise<AllocatedWorkspace>;
-  updateRun: (workItemId: WorkItemId, runId: string | undefined, expectedRunId?: string) => Promise<unknown>;
+  allocate: (workItemId: WorkItemId, repositories: readonly ProviderProjectRef[], identity?: Pick<ProviderProjectRef, "providerPluginId" | "connectorId">) => Promise<AllocatedWorkspace>;
+  updateRun: (workItemId: WorkItemId, runId: string | undefined, expectedRunId?: string, identity?: Pick<ProviderProjectRef, "providerPluginId" | "connectorId">) => Promise<unknown>;
 };
 type ForegroundAgent = { id: WorkItemAgentId; label: string; command: string; executable: string };
 
@@ -176,7 +176,18 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
     const authoritative = authoritativeRepositories(selected, associated);
     const workingBranch = validateBaseBranch(item.branchName, "branchName");
 
-    const workspace = await deps.workspace.allocate(input.workItemId, authoritative.map(selection => selection.repository));
+    const identity = item.project.providerPluginId || item.project.connectorId
+      ? { providerPluginId: item.project.providerPluginId, connectorId: item.project.connectorId }
+      : undefined;
+    const workspace = identity
+      ? await deps.workspace.allocate(input.workItemId, authoritative.map(selection => selection.repository), identity)
+      : await deps.workspace.allocate(input.workItemId, authoritative.map(selection => selection.repository));
+    const updateWorkspaceRun = (runId: string | undefined, expectedRunId?: string) => {
+      if (identity) return deps.workspace.updateRun(input.workItemId, runId, expectedRunId, identity);
+      return expectedRunId === undefined
+        ? deps.workspace.updateRun(input.workItemId, runId)
+        : deps.workspace.updateRun(input.workItemId, runId, expectedRunId);
+    };
     if ((await deps.runStore.load(workspace.root)).some(run => run.status === "starting" || run.status === "running")) {
       throw new Error(`工作项 ${input.workItemId} 已有运行中的任务，请等待运行结束`);
     }
@@ -191,6 +202,8 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
       workItemId: input.workItemId,
       providerBacklogId: String(item.issueNumber),
       tracker: {
+        ...(item.project.providerPluginId ? { providerPluginId: item.project.providerPluginId } : {}),
+        ...(item.project.connectorId ? { connectorId: item.project.connectorId } : {}),
         platform: item.project.platform,
         projectKey: item.project.projectKey,
         ...(item.project.providerHost ? { providerHost: item.project.providerHost } : {}),
@@ -217,7 +230,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
     };
     await update(workspace.root, starting);
     try {
-      await deps.workspace.updateRun(input.workItemId, runId);
+      await updateWorkspaceRun(runId);
     } catch (error) {
       const failed: WorkItemRunRecord = {
         ...starting,
@@ -226,7 +239,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
         error: error instanceof Error ? error.message : String(error),
       };
       await update(workspace.root, failed).catch(report);
-      await deps.workspace.updateRun(input.workItemId, undefined, runId).catch(report);
+      await updateWorkspaceRun(undefined, runId).catch(report);
       throw error;
     }
 
@@ -241,7 +254,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
         error: error instanceof Error ? error.message : String(error),
       };
       await update(workspace.root, failed).catch(report);
-      await deps.workspace.updateRun(input.workItemId, undefined, runId).catch(report);
+      await updateWorkspaceRun(undefined, runId).catch(report);
       throw error;
     }
 
@@ -257,7 +270,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
     const clearTerminalRun = async () => {
       if (terminalCleanupStarted) return;
       terminalCleanupStarted = true;
-      await deps.workspace.updateRun(input.workItemId, undefined, runId).catch(report);
+      await updateWorkspaceRun(undefined, runId).catch(report);
     };
     const persistTerminal = async (terminal: WorkItemRunRecord) => {
       await updateRunning(workspace.root, terminal).catch(report);
@@ -299,7 +312,7 @@ export function createWorkItemExecutionService(deps: WorkItemExecutionServiceDep
         error: error instanceof Error ? error.message : String(error),
       };
       await update(workspace.root, failed).catch(report);
-      await deps.workspace.updateRun(input.workItemId, undefined, runId).catch(report);
+      await updateWorkspaceRun(undefined, runId).catch(report);
       report(error);
       throw error;
     }

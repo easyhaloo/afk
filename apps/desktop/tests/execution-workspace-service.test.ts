@@ -185,3 +185,22 @@ describe("execution workspace service", () => {
     await expect(service.allocate(taskId, [project])).rejects.toThrow();
   });
 });
+
+describe("provider connector workspace identity", () => {
+  it("isolates the same canonical task across connector instances", async () => {
+    const baseDirectory = await mkdtemp(path.join(os.tmpdir(), "afk-loop-workspace-connectors-"));
+    const service = createExecutionWorkspaceService({ baseDirectory });
+    const work = { providerPluginId: "tracker.github", connectorId: "github-work" };
+    const personal = { providerPluginId: "tracker.github", connectorId: "github-personal" };
+    const taskId = "github:acme/api#42";
+
+    const workWorkspace = await service.allocate(taskId, [{ ...project, ...work }], work);
+    const personalWorkspace = await service.allocate(taskId, [{ ...project, ...personal }], personal);
+
+    expect(workWorkspace.root).not.toBe(personalWorkspace.root);
+    expect(workWorkspace.root).toContain(path.join(".connectors", "tracker.github--github-work"));
+    expect(personalWorkspace.root).toContain(path.join(".connectors", "tracker.github--github-personal"));
+    expect(await service.read(taskId, work)).toMatchObject({ root: workWorkspace.root });
+    expect(await service.read(taskId, personal)).toMatchObject({ root: personalWorkspace.root });
+  });
+});

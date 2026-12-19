@@ -28,6 +28,13 @@ export { classifyError, emitFailure, emitSuccess, handleCommandError };
 
 export type JsonMode = { json?: boolean };
 
+/** The provider surface exposed by the already-activated plugin runtime. */
+export interface BacklogPluginRuntime {
+  listProviders(capability: 'tracker.provider' | 'tracker.catalog'): string[];
+  getTrackerProvider(name: string): import('@afk/runtime/domain/tracker/types').TrackerProvider | undefined;
+  listProviderCatalogs?(): import('@afk/runtime/domain/work-item/provider-types').ProviderCatalog[];
+}
+
 export const states: BacklogState[] = [
   'ready',
   'rework',
@@ -78,8 +85,10 @@ export async function resolveBacklogTarget(
 }
 
 /** Create the management bundle for a resolved target. */
-export function providersFor(target: BacklogTarget): Promise<ManagementProviderBundle> {
-  return createManagementProviders(target.projectId, process.cwd(), target.platform, target.host);
+export function providersFor(target: BacklogTarget, pluginRuntime?: BacklogPluginRuntime): Promise<ManagementProviderBundle> {
+  return pluginRuntime
+    ? createManagementProviders(target.projectId, process.cwd(), target.platform, target.host, pluginRuntime)
+    : createManagementProviders(target.projectId, process.cwd(), target.platform, target.host);
 }
 
 /** Create the backlog provider for a command target. */
@@ -87,9 +96,10 @@ export async function backlogProviderFor(
   project?: string,
   platform?: unknown,
   issueId?: string,
+  pluginRuntime?: BacklogPluginRuntime,
 ): Promise<BacklogManagementProvider> {
   const target = await resolveBacklogTarget(project, platform, issueId);
-  return (await providersFor(target)).backlog;
+  return (await providersFor(target, pluginRuntime)).backlog;
 }
 
 function isHelpError(error: { code?: string; exitCode?: number }): boolean {

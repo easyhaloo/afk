@@ -2062,6 +2062,8 @@ export class WorkflowRunner {
         backlogId,
         workspace: this.repoRoot,
         providerRef: this.activeBacklog?.providerRef,
+        ...(this.activeBacklog?.project?.providerPluginId ? { providerPluginId: this.activeBacklog.project.providerPluginId } : {}),
+        ...(this.activeBacklog?.project?.connectorId ? { connectorId: this.activeBacklog.project.connectorId } : {}),
         title: this.activeBacklog?.title,
         phase: 'implementing',
         status: 'running',

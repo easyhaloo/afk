@@ -66,32 +66,36 @@ export async function persistInventory(
 ): Promise<InventoryDiagnostic[]> {
   const diagnostics: InventoryDiagnostic[] = [];
   const resolution = await resolveProviderAccountIdentities(catalogs);
-  const namespaceKey = verifiedInventoryNamespace(resolution.identities);
-  if (!namespaceKey) {
-    for (const failure of resolution.failures) {
+
+  for (const [index, catalog] of catalogs.entries()) {
+    const identity = resolution.identities[index];
+    if (!identity) {
+      const failure = resolution.failures.find(candidate => candidate.platform === catalog.platform && candidate.scopeKey === catalog.scopeKey
+        && candidate.providerPluginId === catalog.providerPluginId && candidate.connectorId === catalog.connectorId);
       diagnostics.push({
-        platform: failure.platform,
-        projectKey: failure.scopeKey,
+        platform: catalog.platform,
+        ...(catalog.providerPluginId ? { providerPluginId: catalog.providerPluginId } : {}),
+        ...(catalog.connectorId ? { connectorId: catalog.connectorId } : {}),
+        projectKey: catalog.scopeKey,
         code: 'inventory_identity_unverified',
-        message: failure.message,
+        message: failure?.message ?? `Verified ${catalog.platform} account identity is unavailable for ${catalog.scopeKey}`,
         retryable: true,
       });
+      continue;
     }
-    return diagnostics;
-  }
-  const store = new SqliteInventoryStore({ root, namespaceKey });
-  let current: ProviderCatalog | undefined;
-  try {
-    for (const [index, catalog] of catalogs.entries()) {
-      current = catalog;
-      const identity = resolution.identities[index];
-      if (!identity) continue;
-      const host = identity.host;
-      const projects = result.projects.filter(project => project.platform === catalog.platform && (project.providerHost ?? catalog.scopeKey) === catalog.scopeKey);
+
+    const namespaceKey = verifiedInventoryNamespace([identity]);
+    if (!namespaceKey) continue;
+    const store = new SqliteInventoryStore({ root, namespaceKey });
+    let current: ProviderCatalog | undefined = catalog;
+    try {
+      const projects = result.projects.filter(project => projectBelongsToCatalog(project, catalog));
       const projectKeys = new Set(projects.map(project => project.projectKey));
-      const items = result.items.filter(item => item.project.platform === catalog.platform && (item.project.providerHost ?? catalog.scopeKey) === catalog.scopeKey);
+      const items = result.items.filter(item => projectBelongsToCatalog(item.project, catalog));
       const catalogDiagnostics = result.diagnostics.filter(diagnostic =>
         diagnostic.platform === catalog.platform
+        && (!diagnostic.providerPluginId || diagnostic.providerPluginId === catalog.providerPluginId)
+        && (!diagnostic.connectorId || diagnostic.connectorId === catalog.connectorId)
         && (!diagnostic.projectKey || diagnostic.projectKey === catalog.scopeKey || projectKeys.has(diagnostic.projectKey)));
       const snapshot: InventorySnapshot = {
         items: items as unknown as InventoryItem[],
@@ -99,22 +103,30 @@ export async function persistInventory(
         diagnostics: catalogDiagnostics,
         complete: result.complete && catalogDiagnostics.length === 0,
       };
-      const attempt = await store.begin({ platform: catalog.platform, host, kind: 'catalog' });
+      const attempt = await store.begin({ platform: catalog.platform, providerPluginId: catalog.providerPluginId, connectorId: catalog.connectorId, host: identity.host, kind: 'catalog' });
       await store.publish(attempt, snapshot);
+    } catch (error) {
+      diagnostics.push({
+        platform: current.platform,
+        ...(current.providerPluginId ? { providerPluginId: current.providerPluginId } : {}),
+        ...(current.connectorId ? { connectorId: current.connectorId } : {}),
+        projectKey: current.scopeKey,
+        code: 'inventory_publish_failed',
+        message: error instanceof Error ? error.message : String(error),
+        retryable: true,
+      });
+    } finally {
+      store.close();
     }
-  } catch (error) {
-    const scope = current ?? catalogs[0];
-    diagnostics.push({
-      platform: scope?.platform ?? 'gitlab',
-      projectKey: scope?.scopeKey ?? '',
-      code: 'inventory_publish_failed',
-      message: error instanceof Error ? error.message : String(error),
-      retryable: true,
-    });
-  } finally {
-    store.close();
   }
   return diagnostics;
+}
+
+function projectBelongsToCatalog(project: { platform: string; providerHost?: string; providerPluginId?: string; connectorId?: string }, catalog: ProviderCatalog): boolean {
+  return project.platform === catalog.platform
+    && (project.providerPluginId === undefined || project.providerPluginId === catalog.providerPluginId)
+    && (project.connectorId === undefined || project.connectorId === catalog.connectorId)
+    && (project.providerHost ?? catalog.scopeKey) === catalog.scopeKey;
 }
 
 /** Deterministic diagnostic sort key for inventory output. */
@@ -124,42 +136,44 @@ export function compareInventoryDiagnostics(left: InventoryDiagnostic, right: In
     || left.code.localeCompare(right.code);
 }
 
-/**
- * Open the local mirror of the work item inventory.
- *
- * The mirror is stored per account set, so it can only be opened when every
- * account is verified. Without one the query falls back to the providers.
- */
-async function openInventoryMirror(): Promise<SqliteInventoryStore | undefined> {
+/** Open every verified Connector mirror independently. */
+async function openInventoryMirrors(): Promise<SqliteInventoryStore[]> {
   const catalogs = createGlobalWorkItemCatalogs('all');
   const resolution = await resolveProviderAccountIdentities(catalogs);
-  const namespaceKey = verifiedInventoryNamespace(resolution.identities);
-  if (!namespaceKey) return undefined;
-  return new SqliteInventoryStore({ namespaceKey });
+  const stores: SqliteInventoryStore[] = [];
+  const namespaces = new Set<string>();
+  for (const identity of resolution.identities) {
+    const namespaceKey = verifiedInventoryNamespace(identity ? [identity] : []);
+    if (namespaceKey && !namespaces.has(namespaceKey)) {
+      namespaces.add(namespaceKey);
+      stores.push(new SqliteInventoryStore({ namespaceKey }));
+    }
+  }
+  return stores;
 }
 
 /**
  * The parent, its children and the dependencies they wait on, as the local
- * mirror holds them.
- *
- * A dependency may live in another repository, so it is read as well: without
- * it a child looks blocked by work nobody can see.
+ * mirrors hold them.
  */
 export async function readChildrenFromMirror(
   parentId: string,
 ): Promise<{ items: readonly GlobalWorkItem[]; lastSuccessAt?: number } | undefined> {
-  const store = await openInventoryMirror();
-  if (!store) return undefined;
+  const stores = await openInventoryMirrors();
+  if (!stores.length) return undefined;
   try {
-    const page = await store.query({ parentId });
-    const parent = await store.get(parentId);
-    const items = toGlobalWorkItems([...(parent ? [parent] : []), ...page.items]);
-    const dependencyIds = new Set(items.flatMap(item => item.dependsOn.map(String)));
-    const dependencies = await Promise.all([...dependencyIds].map(async id => store.get(id)));
-    const present = dependencies.filter((item): item is NonNullable<typeof item> => item !== undefined);
-    return { items: [...items, ...toGlobalWorkItems(present)], lastSuccessAt: page.lastSuccessAt };
+    const pages = await Promise.all(stores.map(async store => {
+      const page = await store.query({ parentId });
+      const parent = await store.get(parentId);
+      const items = toGlobalWorkItems([...(parent ? [parent] : []), ...page.items]);
+      const dependencyIds = new Set(items.flatMap(item => item.dependsOn.map(String)));
+      const dependencies = await Promise.all([...dependencyIds].map(async id => store.get(id)));
+      return { items: [...items, ...toGlobalWorkItems(dependencies.filter((item): item is NonNullable<typeof item> => item !== undefined))], lastSuccessAt: page.lastSuccessAt };
+    }));
+    const lastSuccessAt = pages.map(page => page.lastSuccessAt ?? 0).filter(Boolean);
+    return { items: pages.flatMap(page => page.items), ...(lastSuccessAt.length ? { lastSuccessAt: Math.max(...lastSuccessAt) } : {}) };
   } finally {
-    store.close();
+    for (const store of stores) store.close();
   }
 }
 

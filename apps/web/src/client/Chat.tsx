@@ -4,6 +4,7 @@ import type { Project, Snapshot, Task } from '../model.js';
 import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamStage } from '../planning.js';
 import { CardRenderer } from './cards/CardRenderer.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
+import { MarkdownContent } from './MarkdownContent.js';
 import { post, query, RequestError, RetryablePlanningError, streamConversation } from './api.js';
 import { parseSettings, useSettingsRaw } from './pluginSettings.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
@@ -121,7 +122,7 @@ export function Receipt({ receipt, digest }: { receipt: NonNullable<Conversation
   const title = { preview: '预检结果', created: '创建回执', uncertain: '创建结果待核实', failed: '创建失败' };
   return <section className="afk-chat-receipt" data-status={receipt.status} aria-label={title[receipt.status]}>
     <strong>{title[receipt.status]}</strong>
-    {receipt.text && <p className="afk-chat-text">{receipt.text}</p>}
+    {receipt.text && <MarkdownContent source={receipt.text} className="afk-chat-text" />}
     {receipt.status === 'uncertain' && digest && <div className="afk-chat-digest">
       <div className="afk-chat-actions">
         <strong>幂等键</strong>
@@ -918,7 +919,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
         {conversation?.history.map((entry, index) => <article key={index} className="afk-chat-entry" data-role={entry.role}>
           <span className="afk-chat-sr">{entry.role === 'user' ? '你' : '规划 Agent'}</span>
-          <p className="afk-chat-text">{entry.text}</p>
+          <MarkdownContent source={entry.text} className="afk-chat-text" />
           {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
             {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
               disabled: !canPlan || shrinkingScope,
@@ -926,7 +927,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
             }} />)}
           </div>}
         </article>)}
-        {pendingMessage && <div className="afk-chat-entry" data-role="user"><p className="afk-chat-text">{pendingMessage}</p></div>}
+        {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
         {pendingMessage && <div className="afk-chat-plan-progress" role="status">
           <div className="afk-chat-thinking"><span />{streamStageText || `${agentLabel[agent]} 正在分析需求并生成回复卡片…`}</div>
           <ul className="afk-chat-plan-steps">
@@ -934,7 +935,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
             <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
             <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
           </ul>
-          {streamText && <p className="afk-chat-text afk-chat-stream-text">{streamText}</p>}
+          {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
         </div>}
         {conversation && items.length > 0 && <section className="afk-chat-plan" aria-label="任务方案">
           <header><ListChecks size={19} aria-hidden="true" /> <h2>任务方案</h2><small>版本 {conversation.revision}</small></header>
@@ -983,7 +984,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
                 {items.map(item => <li key={item.ref}>
                   <strong>{item.ref} · {item.title}</strong><p className="afk-subtle">{item.project}{item.parentId && ` · 父任务 ${item.parentId}`}
                     {item.dependsOn.length > 0 && ` · 前置 ${item.dependsOn.join('、')}`}</p>
-                  {item.description && <p className="afk-chat-text">{item.description}</p>}
+                  {item.description && <MarkdownContent source={item.description} className="afk-chat-text" />}
                 </li>)}
               </ul>
             </details>

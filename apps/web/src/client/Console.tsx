@@ -12,6 +12,7 @@ import { Chat, type SessionSummary } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
 import { Graph } from './Graph.js';
+import { MarkdownContent } from './MarkdownContent.js';
 import { RunPanel } from './RunPanel.js';
 import { SearchSelect } from './SearchSelect.js';
 import './console.css';
@@ -107,12 +108,12 @@ function useTaskDetails(task?: Task) {
   return { details, failed };
 }
 
-function TaskDescription({ details, failed }: { details?: TaskDetails; failed: boolean }) {
+export function TaskDescription({ details, failed }: { details?: TaskDetails; failed: boolean }) {
   if (failed) return <section className="afk-section afk-task-description"><h2>任务说明（描述与验收条件）</h2><p className="afk-subtle">无法读取，刷新后重试。</p></section>;
   if (!details?.description) return null;
   return <section className="afk-section afk-task-description">
     <h2>任务说明（描述与验收条件）</h2>
-    <p className="afk-description">{details.description}</p>
+    <MarkdownContent source={details.description} className="afk-description" />
   </section>;
 }
 

@@ -222,7 +222,43 @@ body:has(.afk-console) { margin: 0; }
 .afk-related { display: flex; flex-wrap: wrap; gap: 8px; }
 .afk-task-description { max-width: 860px; }
 .afk-task-description h2 { margin-bottom: 10px; }
-.afk-description { white-space: pre-wrap; line-height: 1.75; color: var(--body); }
+.afk-description { line-height: 1.75; color: var(--body); }
+.afk-markdown { color: var(--body); line-height: 1.7; overflow-wrap: anywhere; }
+.afk-markdown > :first-child { margin-top: 0; }
+.afk-markdown > :last-child { margin-bottom: 0; }
+.afk-markdown h1,
+.afk-markdown h2,
+.afk-markdown h3,
+.afk-markdown h4,
+.afk-markdown h5,
+.afk-markdown h6 { margin: 1.1em 0 .45em; color: var(--txt); font-weight: 650; line-height: 1.35; }
+.afk-markdown h1 { font-size: 1.35em; }
+.afk-markdown h2 { font-size: 1.2em; }
+.afk-markdown h3 { font-size: 1.08em; }
+.afk-markdown h4,
+.afk-markdown h5,
+.afk-markdown h6 { font-size: 1em; }
+.afk-markdown p { margin: .65em 0; }
+.afk-markdown ul,
+.afk-markdown ol { margin: .65em 0; padding-inline-start: 1.5em; }
+.afk-markdown li + li { margin-top: .25em; }
+.afk-markdown li:has(> input[type='checkbox']) { list-style: none; }
+.afk-markdown ul:has(> li > input[type='checkbox']) { padding-inline-start: .25em; }
+.afk-markdown input[type='checkbox'] { margin: 0 .5em 0 0; vertical-align: -.12em; accent-color: var(--run); }
+.afk-markdown blockquote { margin: .8em 0; padding: .2em .9em; border-inline-start: 3px solid var(--edge); border-radius: 0 6px 6px 0; color: var(--sub); background: var(--low); }
+.afk-markdown hr { margin: 1em 0; border: 0; border-top: 1px solid var(--line); }
+.afk-markdown pre { margin: .8em 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--low); font: 12.5px/1.6 var(--mono); }
+.afk-markdown code { padding: .12em .35em; border-radius: 5px; background: color-mix(in srgb, var(--edge) 45%, transparent); font-family: var(--mono); font-size: .88em; }
+.afk-markdown pre code { padding: 0; background: transparent; font-size: inherit; }
+.afk-markdown-table-wrap { margin: .8em 0; overflow-x: auto; }
+.afk-markdown table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.afk-markdown th,
+.afk-markdown td { padding: 6px 10px; border: 1px solid var(--line); text-align: start; }
+.afk-markdown th { background: var(--low); color: var(--txt); font-weight: 600; }
+.afk-markdown a { color: var(--run); text-decoration: underline; text-underline-offset: 3px; }
+.afk-markdown a:hover { text-decoration-thickness: 2px; }
+.afk-markdown img { max-width: 100%; height: auto; border-radius: 6px; }
+.afk-markdown del { color: var(--sub); }
 .afk-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 18px; padding: 8px 16px; }
 .afk-facts > div { min-width: 0; padding: 9px 0; }
 .afk-facts dt { margin-bottom: 3px; color: var(--sub); font-size: 12px; }

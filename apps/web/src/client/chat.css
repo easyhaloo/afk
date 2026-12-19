@@ -23,7 +23,8 @@
 .afk-chat-welcome h1 { margin: 0 0 28px; text-align: center; font: 500 clamp(26px, 4.3cqw, 34px)/1.4 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif; letter-spacing: .01em; }
 .afk-chat-entry { max-width: 100%; color: var(--body); line-height: 1.65; }
 .afk-chat-entry[data-role='user'] { align-self: flex-end; max-width: min(88%, 540px); padding: 10px 15px; border-radius: 17px 17px 5px 17px; background: var(--hover); color: var(--txt); }
-.afk-chat-text { white-space: pre-wrap; }
+.afk-chat-entry[data-role='user'] .afk-markdown { color: inherit; }
+.afk-chat-text { line-height: 1.65; }
 .afk-chat-thinking { display: flex; align-items: center; gap: 9px; color: var(--sub); font-size: 13px; }
 .afk-chat-thinking > span { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--run); animation: afk-chat-spin .85s linear infinite; }
 @keyframes afk-chat-spin { to { transform: rotate(360deg); } }

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
-import { Console, resolveRun } from './Console.js';
+import { Console, resolveRun, TaskDescription } from './Console.js';
 import { dependencyGraph, Graph } from './Graph.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 
@@ -218,6 +218,50 @@ describe('dependency graph', () => {
   });
 });
 
+
+describe('TaskDescription markdown rendering', () => {
+  it('renders GFM markdown safely inside task details', () => {
+    const markdown = [
+      '### 验收条件',
+      '',
+      '- [x] 支持标题与列表',
+      '- [ ] 支持表格',
+      '',
+      '| 项目 | 状态 |',
+      '| --- | --- |',
+      '| Web | done |',
+      '',
+      '查看 [文档](https://example.com) 或执行 `pnpm test`。',
+      '',
+      '```ts',
+      'const ok = true;',
+      '```',
+      '',
+      '<script>alert(1)</script>',
+      '[危险链接](javascript:alert(1))',
+    ].join('\n');
+    const html = renderToStaticMarkup(
+      <TaskDescription details={{ description: markdown, executionMode: 'afk', eligible: true }} failed={false} />,
+    );
+    expect(html).toContain('class="afk-markdown afk-description"');
+    expect(html).toContain('<h3>验收条件</h3>');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('disabled=""');
+    expect(html).toContain('checked=""');
+    expect(html).toContain('<div class="afk-markdown-table-wrap"><table>');
+    expect(html).toContain('<td>Web</td>');
+    expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">文档</a>');
+    expect(html).toContain('<code>pnpm test</code>');
+    expect(html).toContain('<pre><code class="language-ts">const ok = true;');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('href="javascript:');
+  });
+
+  it('shows the failure message and hides empty descriptions', () => {
+    expect(renderToStaticMarkup(<TaskDescription failed />)).toContain('无法读取，刷新后重试。');
+    expect(renderToStaticMarkup(<TaskDescription details={{ description: '', executionMode: 'afk', eligible: true }} failed={false} />)).toBe('');
+  });
+});
 
 describe('SearchSelect', () => {
   const blocked = { value: 'blocked', label: '不可选', disabled: true };

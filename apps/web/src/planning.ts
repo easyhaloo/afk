@@ -11,9 +11,57 @@ export interface Receipt {
   text: string;
   entries: { ref: string; id?: string; status: string }[];
 }
+export interface ClarifyOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+export interface ClarifyQuestion {
+  id: string;
+  prompt: string;
+  mode: 'single' | 'multiple';
+  options: ClarifyOption[];
+  allowOther?: boolean;
+}
+export type CardState = 'interactive' | 'submitted' | 'readonly' | 'expired';
+export interface UiCardBase<TType extends string, TPayload> {
+  id: string;
+  type: TType;
+  version: 1;
+  state: CardState;
+  title?: string;
+  payload: TPayload;
+}
+export type ClarifyCardData = UiCardBase<'clarify', {
+  questions: ClarifyQuestion[];
+  submitLabel?: string;
+}>;
+export type PlanCardData = UiCardBase<'plan', {
+  revision: number;
+  items: PlanItem[];
+  editable: boolean;
+}>;
+export type ConfirmCardData = UiCardBase<'confirm', {
+  revision: number;
+  digest: string;
+  items: PlanItem[];
+  projects: string[];
+  receipt?: Receipt;
+}>;
+export type ReceiptCardData = UiCardBase<'receipt', {
+  receipt: Receipt;
+  digest?: string;
+}>;
+export type UiCard = ClarifyCardData | PlanCardData | ConfirmCardData | ReceiptCardData;
+export interface HistoryEntry {
+  role: 'user' | 'assistant';
+  text: string;
+  agent?: 'claude' | 'codex';
+  cards?: UiCard[];
+}
 export interface Conversation {
   revision: number;
-  history: { role: 'user' | 'assistant'; text: string }[];
+  history: HistoryEntry[];
   items: PlanItem[];
   projects: string[];
   references: string[];
@@ -22,13 +70,31 @@ export interface Conversation {
   receipt?: Receipt;
   digest?: string;
 }
+export interface AgentRuntimeConfig {
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  command?: string;
+  args?: string;
+}
 export type PlannerInput = Pick<Conversation, 'agent' | 'projects' | 'items' | 'history'> & {
   message: string;
   references: { id: string; title: string }[];
+  agentConfig?: AgentRuntimeConfig;
 };
-export interface PlanReply { text: string; items?: PlanItem[] }
+export interface PlanReply {
+  text: string;
+  items?: PlanItem[];
+  clarify?: ClarifyQuestion[];
+}
+export type StreamStage = 'context' | 'thinking' | 'planning' | 'validating';
+export type StreamEvent =
+  | { type: 'stage'; stage: StreamStage; message: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; conversation: Conversation }
+  | { type: 'error'; message: string; retryable?: boolean };
 export type Command = { revision: number } & (
-  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[] }
+  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; agentConfig?: AgentRuntimeConfig }
   | { action: 'edit'; items: PlanItem[] }
   | { action: 'preview' | 'reset' }
   | { action: 'confirm'; digest: string }

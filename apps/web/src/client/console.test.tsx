@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
-import { Console, resolveRun } from './Console.js';
+import { compactRunId, Console, ExecutionModeIcon, formatRunDuration, resolveRun, TaskDescription } from './Console.js';
 import { dependencyGraph, Graph } from './Graph.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 
@@ -157,6 +157,22 @@ describe('task list density and feedback', () => {
     expect(css).toContain(".afk-status[data-tone='run'] i");
     expect(css).toContain(".afk-refresh[data-refreshing='true'] button svg");
   });
+
+  it('keeps task detail motion, selected state, and graph cards readable', () => {
+    const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
+    expect(css).toContain(".afk-task-row[data-collapsed='true']");
+    expect(css).toContain('.afk-tree-chevron { transition: transform');
+    expect(css).toContain(".afk-task-context-row[aria-current='page']");
+    expect(css).toContain('.afk-execution-mode');
+    expect(css).toContain('width: 236px; height: 88px;');
+    expect(css).toContain('-webkit-line-clamp: 2');
+    expect(css).not.toContain('.afk-facts');
+  });
+
+  it('labels execution mode icons for assistive technology', () => {
+    expect(renderToStaticMarkup(<ExecutionModeIcon mode="afk" eligible={true} active={true} />)).toContain('aria-label="自动执行"');
+    expect(renderToStaticMarkup(<ExecutionModeIcon mode="hitl" eligible={false} active={true} />)).toContain('aria-label="人工参与，当前不满足执行条件"');
+  });
 });
 
 describe('dependency graph', () => {
@@ -182,6 +198,37 @@ describe('dependency graph', () => {
     expect(html).not.toContain('打开 控制台 的工作区');
   });
 
+  it('provides a locate button inside the graph canvas without extra toolbar clutter', () => {
+    const current = task(8, '当前任务');
+    const prerequisite = task(9, '前置任务', { state: 'done', dependsOn: [current.id] });
+    const html = renderToStaticMarkup(<Graph task={current} tasks={new Map([current, prerequisite].map(item => [item.id, item]))}
+      childrenByParent={new Map()} label={item => item.id} status={state => state} openTask={() => {}}
+      openWorkspace={() => {}} activeRun={() => undefined} />);
+    expect(html).toContain('afk-graph-canvas');
+    expect(html).toContain('afk-graph-locate');
+    expect(html).toContain('aria-label="定位当前"');
+    expect(html).not.toContain('显示全部');
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('已完成的前置');
+    expect(html).not.toContain('未满足或无法核实');
+    expect(html).not.toContain('当前任务范围内没有声明前置依赖。');
+    expect(html).toContain('data-current="true"');
+  });
+
+  it('connects a parent task to independent children when no prerequisite edges exist', () => {
+    const parent = task(1, '父任务', { kind: 'prd', state: 'done' });
+    const c1 = task(2, '子任务1', { parentId: parent.id, state: 'done' });
+    const c2 = task(3, '子任务2', { parentId: parent.id, state: 'done' });
+    const tasks = new Map([parent, c1, c2].map(item => [item.id, item]));
+    const children = new Map([[parent.id, [c1, c2]]]);
+    const html = renderToStaticMarkup(<Graph task={parent} tasks={tasks} childrenByParent={children}
+      label={item => item.id} status={state => state} openTask={() => {}} openWorkspace={() => {}} activeRun={() => undefined} />);
+    expect(html).toContain('class="afk-focused"');
+    expect(html).not.toContain('查看前置依赖列表');
+    expect(html).not.toContain('当前任务范围内没有声明前置依赖。');
+    expect(html.match(/<path class="afk-focused"/g)).toHaveLength(4);
+  });
+
   it('preserves the readable part of a graph and reports a closed cycle', () => {
     const known = task(1, '已完成', { state: 'done' });
     const a = task(2, 'A');
@@ -198,6 +245,50 @@ describe('dependency graph', () => {
   });
 });
 
+
+describe('TaskDescription markdown rendering', () => {
+  it('renders GFM markdown safely inside task details', () => {
+    const markdown = [
+      '### 验收条件',
+      '',
+      '- [x] 支持标题与列表',
+      '- [ ] 支持表格',
+      '',
+      '| 项目 | 状态 |',
+      '| --- | --- |',
+      '| Web | done |',
+      '',
+      '查看 [文档](https://example.com) 或执行 `pnpm test`。',
+      '',
+      '```ts',
+      'const ok = true;',
+      '```',
+      '',
+      '<script>alert(1)</script>',
+      '[危险链接](javascript:alert(1))',
+    ].join('\n');
+    const html = renderToStaticMarkup(
+      <TaskDescription details={{ description: markdown, executionMode: 'afk', eligible: true }} failed={false} />,
+    );
+    expect(html).toContain('class="afk-markdown afk-description"');
+    expect(html).toContain('<h3>验收条件</h3>');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('disabled=""');
+    expect(html).toContain('checked=""');
+    expect(html).toContain('<div class="afk-markdown-table-wrap"><table>');
+    expect(html).toContain('<td>Web</td>');
+    expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">文档</a>');
+    expect(html).toContain('<code>pnpm test</code>');
+    expect(html).toContain('<pre><code class="language-ts">const ok = true;');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('href="javascript:');
+  });
+
+  it('shows the failure message and hides empty descriptions', () => {
+    expect(renderToStaticMarkup(<TaskDescription failed />)).toContain('无法读取，刷新后重试。');
+    expect(renderToStaticMarkup(<TaskDescription details={{ description: '', executionMode: 'afk', eligible: true }} failed={false} />)).toBe('');
+  });
+});
 
 describe('SearchSelect', () => {
   const blocked = { value: 'blocked', label: '不可选', disabled: true };
@@ -233,5 +324,40 @@ describe('SearchSelect', () => {
     const viewport = { left: 0, right: 700, top: 0, bottom: 230 };
     const layout = pickerPlacement({ left: 455, right: 555, top: 55, bottom: 89 }, viewport, true);
     expect(layout).toEqual({ left: 255, width: 300, top: 95, maxHeight: 127, opensAbove: false });
+  });
+});
+
+describe('run history grouping and compact metadata', () => {
+  it('compacts UUID and long runtime IDs and formats durations', () => {
+    expect(compactRunId('8f5357fd-987d-48a3-a1f2-8d9ead57b524')).toBe('8f5357fd');
+    expect(compactRunId('qa-214-1796305441345-runtime')).toBe('qa-214-17…runtime');
+    expect(compactRunId('short-id')).toBe('short-id');
+
+    expect(formatRunDuration('2026-12-03T13:00:00Z', '2026-12-03T13:00:45Z')).toBe('45s');
+    expect(formatRunDuration('2026-12-03T13:00:00Z', '2026-12-03T13:03:20Z')).toBe('3m 20s');
+    expect(formatRunDuration('2026-12-03T13:00:00Z', '2026-12-03T15:00:00Z')).toBe('2h');
+    expect(formatRunDuration('2026-12-03T13:00:00Z')).toBeUndefined();
+  });
+
+  it('groups runs by day, collapses repeated task titles, and shows status filter chips with search', () => {
+    const item = task(214, 'Link documentation checks');
+    const runs: Run[] = [
+      { id: '8f5357fd-987d-48a3-a1f2-8d9ead57b524', taskId: item.id, status: 'completed', branch: 'afk/backlog-214', startedAt: '2026-12-03T13:42:00Z', completedAt: '2026-12-03T13:43:30Z' },
+      { id: 'qa-214-1796305441345-runtime', taskId: item.id, status: 'blocked', branch: 'afk/backlog-214-qa', startedAt: '2026-12-03T13:44:00Z' },
+      { id: '3426edb8-ad4d-4d8f-ae1c-3964645f85f5', taskId: item.id, status: 'completed', branch: 'afk/backlog-214', startedAt: '2026-12-02T09:10:00Z' },
+    ];
+    const html = renderToStaticMarkup(<Console snapshot={{ ...snapshot, tasks: [item], runs }} refresh={() => {}} refreshing={false} initialPage="runs" />);
+
+    expect(html).toContain('aria-label="按运行结果筛选"');
+    expect(html).toContain('aria-label="搜索运行记录"');
+    expect(html).toContain('2 次运行');
+    expect(html).toContain('1 次运行');
+    expect(html).toContain('class="afk-run-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('<span>+1</span>');
+    expect(html).not.toContain('afk-run-children');
+    expect(html).toContain('qa-214-17…runtime');
+    expect(html).not.toContain('8f5357fd');
+    expect(html).toContain('title="qa-214-1796305441345-runtime"');
   });
 });

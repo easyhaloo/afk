@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
-import { filterConnectors, filterPlugins, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { connectorDisplayTitle, connectorIconKind, connectorProviderLabel, filterConnectors, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
 import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
@@ -46,10 +46,25 @@ describe('browser settings', () => {
     expect(filterConnectors(snapshot.connectors, '')).toHaveLength(1);
   });
 
-  it('renders the stable dialog title and browser-only scope', () => {
+  it('derives connector icons, deduplicated titles and compact sync times', () => {
+    expect(connectorIconKind({ provider: 'gitlab', providerPluginId: 'tracker.gitlab', host: 'w.src.corp.qihoo.net' })).toBe('gitlab');
+    expect(connectorIconKind({ provider: 'github', providerPluginId: 'tracker.github', host: 'github.com' })).toBe('github');
+    expect(connectorIconKind({ provider: 'linear', providerPluginId: 'tracker.linear' })).toBe('other');
+    expect(connectorProviderLabel('github', 'tracker.github')).toBe('GitHub');
+    expect(connectorProviderLabel('gitlab', 'tracker.gitlab')).toBe('GitLab');
+    expect(connectorProviderLabel('geelib')).toBe('geelib');
+    expect(connectorDisplayTitle({ label: 'gitlab · w.src.corp.qihoo.net', provider: 'gitlab', host: 'w.src.corp.qihoo.net' })).toBe('w.src.corp.qihoo.net');
+    expect(connectorDisplayTitle({ label: 'Acme GitHub', provider: 'github', host: 'github.com' })).toBe('Acme GitHub');
+    expect(formatConnectorSyncTime('')).toBe('暂无同步');
+    expect(formatConnectorSyncTime('刚刚')).toBe('刚刚');
+    expect(formatConnectorSyncTime('2026-12-11T03:14:27.648Z')).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
+  });
+
+  it('renders the stable dialog title without browser-only boilerplate notices', () => {
     const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="system" onTheme={vi.fn()} close={vi.fn()} />);
     expect(html).toContain('id="afk-settings-title"');
-    expect(html).toContain('配置仅保存在当前浏览器');
+    expect(html).not.toContain('配置仅保存在当前浏览器');
+    expect(html).not.toContain('插件连接、测试和通知投递均未接入');
     expect(html).toContain('Agent 配置');
     expect(html).toContain('插件管理');
     expect(html).toContain('class="afk-settings-mobile-nav"');
@@ -89,6 +104,10 @@ describe('browser settings', () => {
     expect(editor).toContain('主机地址');
     expect(editor).toContain('取消编辑');
     expect(editor).toContain('完成');
+    const hostedEditor = renderToStaticMarkup(<PluginDetails {...props} editor={host} hideActions externalError="主机地址无效" />);
+    expect(hostedEditor).not.toContain('取消编辑');
+    expect(hostedEditor).not.toContain('>完成<');
+    expect(hostedEditor).toContain('主机地址无效');
   });
 
   it('renders a disabled picker when an enabled plugin has no bindable instances', () => {
@@ -161,5 +180,60 @@ describe('browser settings', () => {
     expect(dispatchEvent).toHaveBeenCalledTimes(1);
     expect(saveSettings(DEFAULT_SETTINGS, null)).toContain('已更新');
     expect(storage.setItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('parses per-agent configuration overrides without restoring apiKey from storage', () => {
+    const parsed = parseSettings(JSON.stringify({
+      version: 1,
+      planner: 'codex',
+      executor: 'claude',
+      agentConfigs: {
+        codex: { model: 'gpt-5-codex', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', command: '/usr/local/bin/codex', args: '--effort low', enabled: true },
+        cursor: { model: '', baseUrl: '', apiKey: '', command: '', args: '', enabled: false },
+        invalid: 'ignored',
+      },
+    }));
+    expect(parsed.agentConfigs?.codex).toEqual({
+      model: 'gpt-5-codex',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: '',
+      command: '/usr/local/bin/codex',
+      args: '--effort low',
+      enabled: true,
+    });
+    expect(parsed.agentConfigs?.cursor?.enabled).toBe(false);
+    expect(parsed.agentConfigs?.invalid).toBeUndefined();
+  });
+
+  it('defaults provider plugins to enabled while respecting explicit disable and hiding empty provider slots', () => {
+    const github = PLUGINS.find(plugin => plugin.id === 'tracker.github')!;
+    expect(pluginConfig(DEFAULT_SETTINGS, github).enabled).toBe(true);
+    expect(pluginConfig(DEFAULT_SETTINGS, ssh).enabled).toBe(false);
+    const disabled = {
+      ...DEFAULT_SETTINGS,
+      plugins: { [github.id]: { version: github.uiVersion, enabled: false, instances: [] } },
+    };
+    expect(pluginConfig(disabled, github).enabled).toBe(false);
+    expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
+  });
+
+  it('keeps entered agent apiKeys strictly in page memory and never writes them to localStorage', () => {
+    const { storage } = localStorageMock();
+    const saved = {
+      ...DEFAULT_SETTINGS,
+      agentConfigs: {
+        claude: { model: 'z-ai/glm-5.3-flash', baseUrl: 'https://llm.example.invalid', apiKey: 'mem-only-secret', command: 'claude', args: '', enabled: true },
+      },
+    };
+    expect(saveSettings(saved, null)).toBeUndefined();
+    const persistedRaw = storage.getItem(SETTINGS_KEY);
+    expect(persistedRaw).not.toContain('mem-only-secret');
+    expect(parseSettings(persistedRaw).agentConfigs?.claude?.apiKey).toBe('mem-only-secret');
+    const cleared = {
+      ...saved,
+      agentConfigs: { claude: { ...saved.agentConfigs.claude, apiKey: '' } },
+    };
+    expect(saveSettings(cleared, persistedRaw)).toBeUndefined();
+    expect(parseSettings(storage.getItem(SETTINGS_KEY)).agentConfigs?.claude?.apiKey).toBe('');
   });
 });

@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Terminal } from 'lucide-react';
+import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
+import { LocateFixed, Terminal } from 'lucide-react';
 import type { Run, Task } from '../model.js';
 
 type Edge = { from: string; to: string };
+type RenderEdge = Edge & { structural?: boolean };
 
 export function dependencyGraph(task: Task, tasks: ReadonlyMap<string, Task>, childrenByParent: ReadonlyMap<string, Task[]>) {
   const upstream = new Map<string, string[]>();
@@ -79,7 +80,7 @@ interface Props {
 }
 
 const cardWidth = 236;
-const cardHeight = 74;
+const cardHeight = 88;
 const columnGap = 84;
 const rowGap = 32;
 const pad = 28;
@@ -88,17 +89,21 @@ const narrowX = 40;
 export function Graph({ task, tasks, childrenByParent, label, status, openTask, activeRun, openWorkspace }: Props) {
   const markerId = useId();
   const graphScroll = useRef<HTMLDivElement>(null);
-  const [directOnly, setDirectOnly] = useState(false);
   const graph = dependencyGraph(task, tasks, childrenByParent);
   const directNeighbors = new Set<string>([task.id, ...(childrenByParent.get(task.id) ?? []).map(child => child.id)]);
   for (const edge of graph.edges) {
     if (edge.to === task.id) directNeighbors.add(edge.from);
     if (edge.from === task.id) directNeighbors.add(edge.to);
   }
-  const graphLayers = graph.layers.some(layer => layer.includes(task.id)) ? graph.layers : [[task.id], ...graph.layers];
-  const visibleIds = directOnly ? directNeighbors : new Set(graphLayers.flat());
-  const layers = graphLayers.map(layer => layer.filter(id => visibleIds.has(id))).filter(layer => layer.length > 0);
-  const edges = graph.edges.filter(edge => visibleIds.has(edge.from) && visibleIds.has(edge.to));
+  const hasCurrentInGraph = graph.layers.some(layer => layer.includes(task.id));
+  const layers = hasCurrentInGraph ? graph.layers : [[task.id], ...graph.layers];
+  const visibleIds = new Set(layers.flat());
+  const dependencyEdges = graph.edges.filter(edge => visibleIds.has(edge.from) && visibleIds.has(edge.to));
+  const hasIncoming = new Set(dependencyEdges.map(edge => edge.to));
+  const structuralEdges: RenderEdge[] = hasCurrentInGraph ? [] : (childrenByParent.get(task.id) ?? [])
+    .filter(child => visibleIds.has(child.id) && !hasIncoming.has(child.id))
+    .map(child => ({ from: task.id, to: child.id, structural: true }));
+  const edges: RenderEdge[] = [...dependencyEdges, ...structuralEdges];
   const { cycle } = graph;
   const maxRows = Math.max(1, ...layers.map(layer => layer.length));
   const positions = new Map<string, { x: number; y: number; narrowY: number }>();
@@ -117,10 +122,12 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
     node?.scrollIntoView?.({ block: 'center', inline: 'center' });
   };
   useEffect(() => { focusCurrent(); }, [task.id]);
-  const edgeClass = (edge: Edge) => [
-    tasks.get(edge.from)?.state !== 'done' && 'afk-waiting',
-    (edge.to === task.id || edge.from === task.id) ? 'afk-focused' : 'afk-dimmed',
-  ].filter(Boolean).join(' ');
+  const edgeClass = (edge: RenderEdge) => edge.structural
+    ? 'afk-focused'
+    : [
+        tasks.get(edge.from)?.state !== 'done' && 'afk-waiting',
+        (edge.to === task.id || edge.from === task.id) ? 'afk-focused' : 'afk-dimmed',
+      ].filter(Boolean).join(' ');
   const describe = (id: string) => { const item = tasks.get(id); return item ? label(item) : id; };
 
   function wires(narrow: boolean) {
@@ -159,29 +166,27 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
 
   return <section className="afk-section afk-graph" aria-label="任务依赖图">
     {cycle.length > 0 && <div className="afk-notice" role="alert">发现循环依赖：{cycle.map(describe).join(' → ')}</div>}
-    <div className="afk-graph-toolbar" role="toolbar" aria-label="依赖图视图操作">
-      <button type="button" className="afk-button" onClick={focusCurrent}>定位当前</button>
-      <label className="afk-graph-toggle"><input type="checkbox" checked={directOnly} onChange={event => setDirectOnly(event.target.checked)} /><span>{directOnly ? '仅看直接依赖' : '显示全部'}</span></label>
-    </div>
-    <div ref={graphScroll} className="afk-graph-scroll" role="region" aria-label="依赖关系画布" tabIndex={0}>
-      <div className="afk-graph-plane" style={{ '--graph-width': `${width}px`, '--graph-height': `${height}px`, '--graph-narrow-height': `${narrowHeight}px` } as CSSProperties}>
-        {wires(false)}{wires(true)}
-        {[...positions].map(([id, position]) => {
-          const item = tasks.get(id);
-          const run = !(childrenByParent.get(id)?.length || item?.kind === 'prd') && item ? activeRun(id) : undefined;
-          const node = <><strong>{item?.title ?? '无法核实'}</strong><small title={id}>{describe(id)}</small>{item && status(item.state)}</>;
-          return <div className="afk-graph-node" key={id} data-current={id === task.id || undefined} data-dimmed={!directOnly && !directNeighbors.has(id) || undefined} style={{
-            '--node-x': `${position.x}px`, '--node-y': `${position.y}px`, '--node-narrow-y': `${position.narrowY}px`,
-          } as CSSProperties}>
-            {item && id !== task.id ? <button className="afk-node-main" title={item.title} onClick={() => openTask(id)}>{node}</button>
-              : <div className="afk-node-main" aria-current={id === task.id ? 'true' : undefined}>{node}</div>}
-            {run && <button className="afk-icon afk-node-action" title="打开工作区" aria-label={`打开 ${item!.title} 的工作区`} onClick={() => openWorkspace(id, run.id)}><Terminal size={15} /></button>}
-          </div>;
-        })}
+    <div className="afk-graph-canvas">
+      <div ref={graphScroll} className="afk-graph-scroll" role="region" aria-label="依赖关系画布" tabIndex={0}>
+        <div className="afk-graph-plane" style={{ '--graph-width': `${width}px`, '--graph-height': `${height}px`, '--graph-narrow-height': `${narrowHeight}px` } as CSSProperties}>
+          {wires(false)}{wires(true)}
+          {[...positions].map(([id, position]) => {
+            const item = tasks.get(id);
+            const run = !(childrenByParent.get(id)?.length || item?.kind === 'prd') && item ? activeRun(id) : undefined;
+            const node = <><strong>{item?.title ?? '无法核实'}</strong><small title={id}>{describe(id)}</small>{item && status(item.state)}</>;
+            return <div className="afk-graph-node" key={id} data-current={id === task.id || undefined} data-dimmed={!directNeighbors.has(id) || undefined} style={{
+              '--node-x': `${position.x}px`, '--node-y': `${position.y}px`, '--node-narrow-y': `${position.narrowY}px`,
+            } as CSSProperties}>
+              {item && id !== task.id ? <button className="afk-node-main" title={item.title} onClick={() => openTask(id)}>{node}</button>
+                : <div className="afk-node-main" aria-current={id === task.id ? 'true' : undefined}>{node}</div>}
+              {run && <button className="afk-icon afk-node-action" title="打开工作区" aria-label={`打开 ${item!.title} 的工作区`} onClick={() => openWorkspace(id, run.id)}><Terminal size={15} /></button>}
+            </div>;
+          })}
+        </div>
       </div>
+      <button type="button" className="afk-icon afk-graph-locate" title="定位当前" aria-label="定位当前" onClick={focusCurrent}><LocateFixed size={15} /></button>
     </div>
-    <div className="afk-graph-key"><span><i /> 已完成的前置</span><span><i /> 未满足或无法核实</span></div>
-    {edges.length > 0 && <details className="afk-card afk-edge-list"><summary>查看前置依赖列表</summary><ul className="afk-list">
+    {dependencyEdges.length > 0 && <details className="afk-card afk-edge-list"><summary>查看前置依赖列表</summary><ul className="afk-list">
       {layers.flat().map(id => {
         const item = tasks.get(id);
         const deps = [...new Set(item?.dependsOn ?? [])];
@@ -194,6 +199,5 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
         </ul></li>;
       })}
     </ul></details>}
-    {edges.length === 0 && <p className="afk-subtle">当前任务范围内没有声明前置依赖。</p>}
   </section>;
 }

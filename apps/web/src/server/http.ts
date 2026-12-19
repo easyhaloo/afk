@@ -104,6 +104,11 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         res.setHeader('Content-Type', url.pathname === '/app.js' ? 'text/javascript' : 'text/css');
         return res.end(asset);
       }
+      if (url.pathname === '/icons/claude-official.ico' || url.pathname === '/icons/codex-openai-official.png') {
+        const asset = await readFile(new URL(`../public${url.pathname}`, import.meta.url));
+        res.setHeader('Content-Type', url.pathname.endsWith('.ico') ? 'image/x-icon' : 'image/png');
+        return res.end(asset);
+      }
       if (!url.pathname.startsWith('/api/')) return reply(404);
       if (!skipAuth && (!sessionActive || Date.now() >= sessionExpiresAt || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/conversation') {

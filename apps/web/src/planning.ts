@@ -56,6 +56,7 @@ export type UiCard = ClarifyCardData | PlanCardData | ConfirmCardData | ReceiptC
 export interface HistoryEntry {
   role: 'user' | 'assistant';
   text: string;
+  agent?: 'claude' | 'codex';
   cards?: UiCard[];
 }
 export interface Conversation {

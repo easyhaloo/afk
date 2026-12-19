@@ -65,6 +65,16 @@ describe('ClarifyCard', () => {
     expect(html).not.toContain('提交选择并继续');
   });
 
+  it('restores checked options and submitted badge from the following user reply', () => {
+    const expired: ClarifyCardData = { ...sampleCard, state: 'expired' };
+    const reply = '- 希望拆到什么粒度？：父任务 + 子任务\n- 涉及哪些部分？：前端界面、后端接口';
+    const html = renderToStaticMarkup(<ClarifyCard card={expired} disabled={false} onSubmit={() => {}} replyText={reply} />);
+    expect(html).toContain('已回复');
+    expect(html).not.toContain('已过期');
+    expect((html.match(/checked=""/g) ?? []).length).toBe(3);
+    expect((html.match(/data-checked="true"/g) ?? []).length).toBe(3);
+  });
+
   it('degrades unknown card types cleanly via CardRenderer', () => {
     const html = renderToStaticMarkup(<CardRenderer
       card={{ id: 'c1', type: 'future_widget', version: 1, state: 'readonly', title: '未来卡片', payload: {} } as never}

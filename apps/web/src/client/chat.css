@@ -22,13 +22,17 @@
 .afk-chat[data-landing='true'] .afk-chat-footer { padding-top: 25px; }
 .afk-chat-welcome h1 { margin: 0 0 28px; text-align: center; font: 500 clamp(26px, 4.3cqw, 34px)/1.4 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif; letter-spacing: .01em; }
 .afk-chat-entry { max-width: 100%; color: var(--body); line-height: 1.65; }
+.afk-chat-entry[data-role='assistant'] { display: flex; align-items: flex-start; gap: 10px; }
+.afk-chat-entry-body { flex: 1 1 auto; min-width: 0; }
+.afk-chat-avatar { display: grid; place-items: center; flex: none; width: 26px; height: 26px; margin-top: 1px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.afk-chat-avatar img { display: block; width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
 .afk-chat-entry[data-role='user'] { align-self: flex-end; max-width: min(88%, 540px); padding: 10px 15px; border-radius: 17px 17px 5px 17px; background: var(--hover); color: var(--txt); }
 .afk-chat-entry[data-role='user'] .afk-markdown { color: inherit; }
 .afk-chat-text { line-height: 1.65; }
 .afk-chat-thinking { display: flex; align-items: center; gap: 9px; color: var(--sub); font-size: 13px; }
-.afk-chat-thinking > span { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--run); animation: afk-chat-spin .85s linear infinite; }
+.afk-chat-spinner { width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--run); animation: afk-chat-spin .85s linear infinite; }
 @keyframes afk-chat-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .afk-chat-thinking > span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .afk-chat-spinner { animation: none; } }
 
 .afk-chat-composer:not(.afk-chat-landing-composer), .afk-chat-landing-composer > form {
   border: 1px solid color-mix(in srgb, var(--edge) 80%, var(--line));

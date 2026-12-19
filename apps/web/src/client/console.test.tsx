@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
-import { compactRunId, Console, formatRunDuration, resolveRun, TaskDescription } from './Console.js';
+import { compactRunId, Console, ExecutionModeIcon, formatRunDuration, resolveRun, TaskDescription } from './Console.js';
 import { dependencyGraph, Graph } from './Graph.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 
@@ -158,12 +158,20 @@ describe('task list density and feedback', () => {
     expect(css).toContain(".afk-refresh[data-refreshing='true'] button svg");
   });
 
-  it('keeps task detail facts compact and graph cards readable', () => {
+  it('keeps task detail motion, selected state, and graph cards readable', () => {
     const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
-    expect(css).toContain('.afk-facts { display: grid;');
-    expect(css).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    expect(css).toContain(".afk-task-row[data-collapsed='true']");
+    expect(css).toContain('.afk-tree-chevron { transition: transform');
+    expect(css).toContain(".afk-task-context-row[aria-current='page']");
+    expect(css).toContain('.afk-execution-mode');
     expect(css).toContain('width: 236px; height: 88px;');
     expect(css).toContain('-webkit-line-clamp: 2');
+    expect(css).not.toContain('.afk-facts');
+  });
+
+  it('labels execution mode icons for assistive technology', () => {
+    expect(renderToStaticMarkup(<ExecutionModeIcon mode="afk" eligible={true} active={true} />)).toContain('aria-label="自动执行"');
+    expect(renderToStaticMarkup(<ExecutionModeIcon mode="hitl" eligible={false} active={true} />)).toContain('aria-label="人工参与，当前不满足执行条件"');
   });
 });
 
@@ -344,11 +352,12 @@ describe('run history grouping and compact metadata', () => {
     expect(html).toContain('aria-label="搜索运行记录"');
     expect(html).toContain('2 次运行');
     expect(html).toContain('1 次运行');
-    expect(html).toContain('data-continuation="true"');
-    expect(html).toContain('2 次');
+    expect(html).toContain('class="afk-run-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('<span>+1</span>');
+    expect(html).not.toContain('afk-run-children');
     expect(html).toContain('qa-214-17…runtime');
-    expect(html).toContain('8f5357fd');
-    expect(html).toContain('1m 30s');
-    expect(html).toContain('title="8f5357fd-987d-48a3-a1f2-8d9ead57b524"');
+    expect(html).not.toContain('8f5357fd');
+    expect(html).toContain('title="qa-214-1796305441345-runtime"');
   });
 });

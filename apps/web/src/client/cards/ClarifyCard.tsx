@@ -20,14 +20,42 @@ export function formatClarifyAnswers(
   return lines.join('\n');
 }
 
-export function ClarifyCard({ card, disabled, onSubmit }: {
+export function parseClarifyAnswers(
+  questions: readonly ClarifyQuestion[],
+  replyText?: string,
+): Record<string, string[]> {
+  if (!replyText) return {};
+  const result: Record<string, string[]> = {};
+  const lines = replyText.split(/\r?\n/).map(line => line.trim());
+  for (const question of questions) {
+    const prefix = `- ${question.prompt}：`;
+    const altPrefix = `- ${question.prompt}: `;
+    const line = lines.find(item => item.startsWith(prefix) || item.startsWith(altPrefix));
+    if (!line) continue;
+    const rawValue = line.slice(line.startsWith(prefix) ? prefix.length : altPrefix.length);
+    const parts = rawValue.split('、').map(part => part.trim()).filter(Boolean);
+    const matchedIds = question.options
+      .filter(option => parts.includes(option.label))
+      .map(option => option.id);
+    if (matchedIds.length > 0) result[question.id] = matchedIds;
+  }
+  return result;
+}
+
+export function ClarifyCard({ card, disabled, onSubmit, replyText }: {
   card: ClarifyCardData;
   disabled: boolean;
   onSubmit: (answerText: string) => void;
+  replyText?: string;
 }) {
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [otherText, setOtherText] = useState<Record<string, string>>({});
   const interactive = card.state === 'interactive' && !disabled;
+  const inferredSelected = interactive || Object.keys(selected).length > 0
+    ? {}
+    : parseClarifyAnswers(card.payload.questions, replyText);
+  const displayedSelected = Object.keys(selected).length > 0 ? selected : inferredSelected;
+  const hasInferredReply = Object.keys(inferredSelected).length > 0;
   const answerText = formatClarifyAnswers(card.payload.questions, selected, otherText);
 
   function toggleOption(question: ClarifyQuestion, optionId: string) {
@@ -48,12 +76,12 @@ export function ClarifyCard({ card, disabled, onSubmit }: {
     <header className="afk-card-ui-head">
       <HelpCircle size={16} aria-hidden="true" />
       <h3>{card.title ?? '需要确认几个细节'}</h3>
-      {card.state === 'expired' && <span className="afk-card-ui-badge">已过期</span>}
-      {card.state === 'submitted' && <span className="afk-card-ui-badge">已回复</span>}
+      {card.state === 'expired' && !hasInferredReply && <span className="afk-card-ui-badge">已过期</span>}
+      {(card.state === 'submitted' || hasInferredReply) && <span className="afk-card-ui-badge">已回复</span>}
     </header>
     <div className="afk-card-clarify-list">
       {card.payload.questions.map((question, qIndex) => {
-        const picked = selected[question.id] ?? [];
+        const picked = displayedSelected[question.id] ?? [];
         return <fieldset key={question.id} className="afk-card-clarify-q" disabled={!interactive}>
           <legend>
             <span>{qIndex + 1}. {question.prompt}</span>

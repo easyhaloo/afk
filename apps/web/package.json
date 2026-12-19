@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/client/main.tsx --bundle --minify --outfile=dist/public/app.js",
+    "build": "tsc -p tsconfig.json && esbuild src/client/main.tsx --bundle --minify --outfile=dist/public/app.js && mkdir -p dist/public/icons && cp public/icons/* dist/public/icons/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node dist/server/main.js"

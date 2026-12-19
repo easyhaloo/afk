@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
-import { connectorDisplayTitle, connectorIconKind, filterConnectors, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { connectorDisplayTitle, connectorIconKind, connectorProviderLabel, filterConnectors, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
 import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
@@ -50,6 +50,9 @@ describe('browser settings', () => {
     expect(connectorIconKind({ provider: 'gitlab', providerPluginId: 'tracker.gitlab', host: 'w.src.corp.qihoo.net' })).toBe('gitlab');
     expect(connectorIconKind({ provider: 'github', providerPluginId: 'tracker.github', host: 'github.com' })).toBe('github');
     expect(connectorIconKind({ provider: 'linear', providerPluginId: 'tracker.linear' })).toBe('other');
+    expect(connectorProviderLabel('github', 'tracker.github')).toBe('GitHub');
+    expect(connectorProviderLabel('gitlab', 'tracker.gitlab')).toBe('GitLab');
+    expect(connectorProviderLabel('geelib')).toBe('geelib');
     expect(connectorDisplayTitle({ label: 'gitlab · w.src.corp.qihoo.net', provider: 'gitlab', host: 'w.src.corp.qihoo.net' })).toBe('w.src.corp.qihoo.net');
     expect(connectorDisplayTitle({ label: 'Acme GitHub', provider: 'github', host: 'github.com' })).toBe('Acme GitHub');
     expect(formatConnectorSyncTime('')).toBe('暂无同步');
@@ -57,10 +60,11 @@ describe('browser settings', () => {
     expect(formatConnectorSyncTime('2026-12-11T03:14:27.648Z')).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
   });
 
-  it('renders the stable dialog title and browser-only scope', () => {
+  it('renders the stable dialog title without browser-only boilerplate notices', () => {
     const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="system" onTheme={vi.fn()} close={vi.fn()} />);
     expect(html).toContain('id="afk-settings-title"');
-    expect(html).toContain('配置仅保存在当前浏览器');
+    expect(html).not.toContain('配置仅保存在当前浏览器');
+    expect(html).not.toContain('插件连接、测试和通知投递均未接入');
     expect(html).toContain('Agent 配置');
     expect(html).toContain('插件管理');
     expect(html).toContain('class="afk-settings-mobile-nav"');

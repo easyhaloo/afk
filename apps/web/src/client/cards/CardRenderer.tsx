@@ -6,6 +6,7 @@ import './cards.css';
 export interface CardRendererHandlers {
   disabled: boolean;
   onClarifySubmit: (answerText: string) => void;
+  replyText?: string;
   renderPlan?: (card: PlanCardData) => ReactNode;
   renderConfirm?: (card: ConfirmCardData) => ReactNode;
   renderReceipt?: (card: ReceiptCardData) => ReactNode;
@@ -24,7 +25,7 @@ export function UnknownCard({ card }: { card: { type: string; title?: string } }
 export function CardRenderer({ card, handlers }: { card: UiCard; handlers: CardRendererHandlers }) {
   switch (card.type) {
     case 'clarify':
-      return <ClarifyCard card={card} disabled={handlers.disabled} onSubmit={handlers.onClarifySubmit} />;
+      return <ClarifyCard card={card} disabled={handlers.disabled} onSubmit={handlers.onClarifySubmit} replyText={handlers.replyText} />;
     case 'plan':
       return handlers.renderPlan ? <>{handlers.renderPlan(card)}</> : <UnknownCard card={card} />;
     case 'confirm':

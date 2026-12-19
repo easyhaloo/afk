@@ -99,7 +99,6 @@ function getAgentConfig(settings: BrowserSettings, agent: LocalAgentDef): AgentC
 const THEME_OPTIONS = [
   { value: 'system', label: '跟随系统' }, { value: 'light', label: '浅色' }, { value: 'dark', label: '深色' },
 ] as const;
-const LOCAL_NOTICE = '配置仅保存在当前浏览器。插件连接、测试和通知投递均未接入。';
 const PERSONAL_SCOPE = 'self';
 
 /** Planning preference for a new conversation. Existing conversation and manual choices belong to Chat. */
@@ -123,6 +122,15 @@ export function connectorIconKind(connector: Pick<Connector, 'provider' | 'provi
   if (hint.includes('gitlab')) return 'gitlab';
   if (hint.includes('github')) return 'github';
   return 'other';
+}
+
+export function connectorProviderLabel(provider: string, providerPluginId?: string): string {
+  const hint = [providerPluginId, provider].filter(Boolean).join(' ').toLowerCase();
+  if (hint.includes('github')) return 'GitHub';
+  if (hint.includes('gitlab')) return 'GitLab';
+  if (hint.includes('linear')) return 'Linear';
+  if (hint.includes('jira')) return 'Jira';
+  return provider;
 }
 
 export function connectorDisplayTitle(connector: Pick<Connector, 'label' | 'provider' | 'host'>): string {
@@ -237,7 +245,6 @@ export function PluginSlot({ slot, scope }: SlotProps) {
   });
   if (!visible) return null;
   return <section className="afk-settings-slots" aria-label={`${SLOT_LABELS[slot]}插件`}>
-    <small>插件绑定仅保存在当前浏览器</small>
     <SlotControls slot={slot} scope={scope} settings={settings} update={next => setError(saveSettings(next, raw))} />
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -355,7 +362,7 @@ export function PluginDetails({ plugin, back, draft, update, editor, setEditor, 
     </div>
     <p>{plugin.kind === 'provider' ? '连接器类型 · 支持多个独立实例和数据源并存' : '能力插件 · 可绑定到任务、工作流步骤或仓库'}</p>
     <div className="afk-settings-plugin-meta"><span><Database size={14} />作用域</span>{pluginScopeLabels(plugin).join(' · ')}</div>
-    <p className="afk-settings-diagnostic"><CircleAlert size={14} />{health.detail}{compatible && record.enabled ? ' · 运行状态由连接器接入后检测' : ''}</p>
+    <p className="afk-settings-diagnostic"><CircleAlert size={14} />{health.detail}</p>
     {refs.length > 0 && <details><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
       {SLOT_LABELS[binding.slot]} · {binding.slot === 'personal' ? '当前个人配置' : binding.scope}
     </li>)}</ul></details>}
@@ -363,7 +370,6 @@ export function PluginDetails({ plugin, back, draft, update, editor, setEditor, 
       <h4 ref={editorTitle} tabIndex={-1}>编辑{plugin.unit}</h4>
       {plugin.fields.map(field => <FieldControl key={field.key} field={field} value={editor.values[field.key]}
         change={value => { setError(undefined); setEditor({ ...editor, values: { ...editor.values, [field.key]: value } }); }} />)}
-      {plugin.fields.some(field => field.type === 'credentialRef') && <small>凭据字段仅接受预定义引用。实际凭据状态未检测。</small>}
       {shownError && <p role="alert">{shownError}</p>}
       {!hideActions && <div className="afk-settings-actions"><button type="button" onClick={() => setEditor(null)}>取消编辑</button><button type="button" onClick={finish}>完成</button></div>}
     </div> : <>
@@ -383,7 +389,7 @@ export function PluginDetails({ plugin, back, draft, update, editor, setEditor, 
         {plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}
       </button>}
     </>)}
-    {plugin.testLabel && <div className="afk-settings-actions"><button type="button" disabled>{plugin.testLabel}</button><small>测试服务未接入</small></div>}
+    {plugin.testLabel && <div className="afk-settings-actions"><button type="button" disabled>{plugin.testLabel}</button></div>}
   </section>;
 }
 
@@ -722,7 +728,7 @@ export function Settings({ snapshot, theme, onTheme, close }: {
                       type={showApiKey ? 'text' : 'password'}
                       autoComplete="off"
                       maxLength={256}
-                      placeholder="填写 API Key 或环境变量引用（仅保存在当前浏览器）"
+                      placeholder="填写 API Key 或环境变量引用"
                       value={cfg.apiKey}
                       onChange={event => updateAgentConfig(selectedAgent, { apiKey: event.target.value })}
                     />
@@ -755,7 +761,6 @@ export function Settings({ snapshot, theme, onTheme, close }: {
                 <button type="button" className="afk-agents-text-action" onClick={() => resetAgentConfig(selectedAgent)}>恢复默认</button>
               </div>
             </div>
-            <small className="afk-agents-note">安全提示：当前配置保存在浏览器本地存储中，生产环境建议通过服务端环境变量注入凭据。</small>
           </section>;
         }
         return <div className="afk-agents-view">
@@ -799,14 +804,13 @@ export function Settings({ snapshot, theme, onTheme, close }: {
               </li>;
             })}
           </ul>
-          <small className="afk-agents-note">浏览器本地偏好，修改后点击“保存更改”生效。</small>
         </div>;
       }
       case 'execution': return <div className="afk-ms-section">
         <p className="afk-ms-section-label">执行策略</p>
         <div className="afk-ms-card">
           <div className="afk-ms-row">
-            <span className="afk-ms-row-text"><strong>执行前需要人工确认</strong><small>此偏好保存在浏览器，执行服务尚未读取该设置</small></span>
+            <span className="afk-ms-row-text"><strong>执行前需要人工确认</strong><small>启动 Agent 执行任务前暂停并等待确认</small></span>
             <ToggleSwitch
               checked={draft.reviewBeforeRun}
               ariaLabel="执行前需要人工确认"
@@ -859,19 +863,15 @@ export function Settings({ snapshot, theme, onTheme, close }: {
               },
             });
           };
+          const existingRefCount = !connectorEditor.isNew
+            ? instanceReferences(draft, activePlugin.id, connectorEditor.instance.id).length
+            : 0;
           return <section className="afk-settings-stack afk-connector-editor" aria-label={connectorEditor.isNew ? '新建连接器' : '编辑连接器'}>
-            <button type="button" className="afk-settings-back" onClick={() => { setConnectorEditor(null); setConnectorError(undefined); }}>
-              <ArrowLeft size={15} aria-hidden="true" />返回连接器列表
-            </button>
-            <div className="afk-settings-card-heading">
-              <h4>{connectorEditor.isNew ? '新建连接器' : '编辑连接器'}</h4>
-              <small>{activePlugin.title}</small>
-            </div>
             <div className="afk-connector-editor-card afk-settings-stack">
               {connectorEditor.isNew ? (
                 <SettingsPicker label="Provider" value={activePlugin.id} options={PROVIDER_OPTIONS} onChange={switchProvider} />
               ) : (
-                <div className="afk-settings-plugin-meta"><span>Provider</span><strong>{activePlugin.title} ({activePlugin.id})</strong></div>
+                <div className="afk-settings-plugin-meta"><span>Provider</span><strong>{activePlugin.title}</strong></div>
               )}
               {activePlugin.fields.map(field => <FieldControl
                 key={field.key}
@@ -885,6 +885,23 @@ export function Settings({ snapshot, theme, onTheme, close }: {
                   });
                 }}
               />)}
+              {!connectorEditor.isNew && (
+                <div className="afk-connector-editor-danger">
+                  <button
+                    type="button"
+                    className="afk-agents-text-action afk-connector-delete"
+                    disabled={existingRefCount > 0}
+                    title={existingRefCount ? '请先解除全部绑定' : undefined}
+                    onClick={() => {
+                      update(deleteInstance(draft, activePlugin, connectorEditor.instance.id));
+                      setConnectorEditor(null);
+                      setConnectorError(undefined);
+                    }}
+                  >
+                    删除此连接器
+                  </button>
+                </div>
+              )}
               {connectorError && <p role="alert">{connectorError}</p>}
             </div>
           </section>;
@@ -930,55 +947,63 @@ export function Settings({ snapshot, theme, onTheme, close }: {
             </div>
             <SettingsSearch label="搜索连接器" placeholder="搜索名称、Provider 或地址" value={connectorSearch} onChange={setConnectorSearch} />
           </div>
-          {configuredItems.length > 0 && <div className="afk-connector-list" aria-label="已配置连接器">{configuredItems.map(({ plugin, record, instance }) => {
-            const count = instanceReferences(draft, plugin.id, instance.id).length;
-            const invalid = !!validateFields(plugin, instance.values);
-            const tone: HealthTone = !record.enabled ? 'off' : invalid ? 'bad' : 'good';
-            const badge = !record.enabled ? '已停用' : invalid ? '需修复' : '已配置';
-            const hostText = typeof instance.values.host === 'string' ? instance.values.host : '';
-            const credText = typeof instance.values.credential === 'string' ? instance.values.credential : '';
-            return <article className="afk-connector-row" key={`${plugin.id}:${instance.id}`}>
-              <div className="afk-connector-row-main">
-                <ConnectorGlyph connector={{ provider: plugin.title, providerPluginId: plugin.id, host: hostText }} />
-                <div className="afk-connector-body">
-                  <h4>{instanceLabel(plugin, instance)}</h4>
-                  <p className="afk-connector-meta">
-                    <span>{plugin.id}</span>
-                    {hostText && <><span aria-hidden="true">·</span><span>{hostText}</span></>}
-                    {credText && <><span aria-hidden="true">·</span><span>{credText}</span></>}
-                    {count > 0 && <><span aria-hidden="true">·</span><span>{count} 处绑定</span></>}
-                  </p>
-                </div>
-                <div className="afk-connector-row-actions">
-                  <StatusBadge tone={tone}>{badge}</StatusBadge>
-                  <button type="button" className="afk-agents-text-action" onClick={() => openEditConnector(plugin, instance)}>编辑</button>
-                  <button type="button" className="afk-agents-text-action" disabled={count > 0}
-                    title={count ? '请先解除全部绑定' : undefined}
-                    onClick={() => update(deleteInstance(draft, plugin, instance.id))}>删除</button>
-                </div>
-              </div>
-            </article>;
-          })}</div>}
-          {matches.length ? <div className="afk-connector-list">{matches.map(connector => {
-            const title = connectorDisplayTitle(connector);
-            const providerText = connector.providerPluginId ?? connector.provider;
-            const syncLabel = formatConnectorSyncTime(connector.lastSyncAt);
-            const targetPlugin = resolveProviderPlugin(connector);
-            const existingInstance = targetPlugin
-              ? pluginConfig(draft, targetPlugin).instances.find(item => {
-                  const hostVal = typeof item.values.host === 'string' ? item.values.host.trim().toLowerCase() : '';
-                  const connHost = (connector.host ?? '').trim().toLowerCase();
-                  return connHost && hostVal === connHost;
-                })
-              : undefined;
-            return <article className="afk-connector-row" key={connector.id}>
-              <div className="afk-connector-row-main">
+          {configuredItems.length > 0 && <div className="afk-ms-section">
+            {matches.length > 0 && <p className="afk-ms-section-label">已配置</p>}
+            <div className="afk-connector-list" aria-label="已配置连接器">{configuredItems.map(({ plugin, record, instance }) => {
+              const invalid = !!validateFields(plugin, instance.values);
+              const tone: HealthTone = !record.enabled ? 'off' : invalid ? 'bad' : 'good';
+              const badge = !record.enabled ? '已停用' : invalid ? '需修复' : '已配置';
+              const hostText = typeof instance.values.host === 'string' ? instance.values.host : '';
+              const credText = typeof instance.values.credential === 'string' ? instance.values.credential : '';
+              return <article className="afk-connector-row" key={`${plugin.id}:${instance.id}`}>
+                <button type="button" className="afk-connector-row-trigger" onClick={() => openEditConnector(plugin, instance)}>
+                  <ConnectorGlyph connector={{ provider: plugin.title, providerPluginId: plugin.id, host: hostText }} />
+                  <div className="afk-connector-body">
+                    <div className="afk-connector-title-line">
+                      <h4>{instanceLabel(plugin, instance)}</h4>
+                      <span className="afk-connector-provider-tag">{plugin.title}</span>
+                    </div>
+                    <p className="afk-connector-meta">
+                      {hostText && <span>{hostText}</span>}
+                      {hostText && credText && <span aria-hidden="true">·</span>}
+                      {credText && <span>{credText}</span>}
+                    </p>
+                  </div>
+                  <div className="afk-connector-row-trailing">
+                    <StatusBadge tone={tone}>{badge}</StatusBadge>
+                    <ChevronRight size={15} className="afk-connector-chevron" aria-hidden="true" />
+                  </div>
+                </button>
+              </article>;
+            })}</div>
+          </div>}
+          {matches.length ? <div className="afk-ms-section">
+            {configuredItems.length > 0 && <p className="afk-ms-section-label">已发现数据源</p>}
+            <div className="afk-connector-list">{matches.map(connector => {
+              const title = connectorDisplayTitle(connector);
+              const providerLabel = connectorProviderLabel(connector.provider, connector.providerPluginId);
+              const syncLabel = formatConnectorSyncTime(connector.lastSyncAt);
+              const targetPlugin = resolveProviderPlugin(connector);
+              const existingInstance = targetPlugin
+                ? pluginConfig(draft, targetPlugin).instances.find(item => {
+                    const hostVal = typeof item.values.host === 'string' ? item.values.host.trim().toLowerCase() : '';
+                    const connHost = (connector.host ?? '').trim().toLowerCase();
+                    return connHost && hostVal === connHost;
+                  })
+                : undefined;
+              const openConnector = targetPlugin ? () => {
+                if (existingInstance) openEditConnector(targetPlugin, existingInstance);
+                else openNewConnector(targetPlugin, { name: title, host: connector.host ?? '' });
+              } : undefined;
+              const content = <>
                 <ConnectorGlyph connector={connector} />
                 <div className="afk-connector-body">
-                  <h4>{title}</h4>
+                  <div className="afk-connector-title-line">
+                    <h4>{title}</h4>
+                    <span className="afk-connector-provider-tag">{providerLabel}</span>
+                    {connector.sources.length > 1 && <span className="afk-connector-shard-tag">{connector.sources.length} 分片</span>}
+                  </div>
                   <p className="afk-connector-meta" title={connector.lastSyncAt ? `最近同步 ${connector.lastSyncAt}` : undefined}>
-                    <span>{providerText}</span>
-                    <span aria-hidden="true">·</span>
                     <span>{connector.projectCount} 仓库</span>
                     <span aria-hidden="true">·</span>
                     <span>{connector.taskCount} 任务</span>
@@ -986,20 +1011,24 @@ export function Settings({ snapshot, theme, onTheme, close }: {
                     <span>{syncLabel}</span>
                   </p>
                 </div>
-                <div className="afk-connector-row-actions">
+                <div className="afk-connector-row-trailing">
                   <StatusBadge tone={connector.status === 'ready' ? 'good' : connector.status === 'partial' ? 'warn' : 'bad'}>{statusLabel(connector.status)}</StatusBadge>
-                  {targetPlugin && <button type="button" className="afk-agents-text-action" onClick={() => {
-                    if (existingInstance) openEditConnector(targetPlugin, existingInstance);
-                    else openNewConnector(targetPlugin, { name: title, host: connector.host ?? '' });
-                  }}>编辑</button>}
+                  {openConnector && <ChevronRight size={15} className="afk-connector-chevron" aria-hidden="true" />}
                 </div>
-              </div>
-              {connector.sources.length > 1 && <details className="afk-connector-sources">
-                <summary><ChevronRight size={13} aria-hidden="true" />{connector.sources.length} 个来源分片</summary>
-                <ul className="afk-settings-source-list">{connector.sources.map((source, index) => <li key={`${source.provider}:${source.host ?? ''}:${index}`}><span>{source.providerPluginId ?? source.provider} · {source.host ?? '本地'}</span><small>{source.projectCount} 仓库 · {source.taskCount} 任务</small></li>)}</ul>
-              </details>}
-            </article>;
-          })}</div> : !configuredItems.length ? <p role="status">{connectors.length ? '没有匹配的连接器。' : '当前没有可用连接器。'}</p> : null}
+              </>;
+              return <article className="afk-connector-row" key={connector.id}>
+                {openConnector ? (
+                  <button type="button" className="afk-connector-row-trigger" onClick={openConnector}>{content}</button>
+                ) : (
+                  <div className="afk-connector-row-main">{content}</div>
+                )}
+                {connector.sources.length > 1 && <details className="afk-connector-sources">
+                  <summary><ChevronRight size={13} aria-hidden="true" />来源明细</summary>
+                  <ul className="afk-settings-source-list">{connector.sources.map((source, index) => <li key={`${source.provider}:${source.host ?? ''}:${index}`}><span>{connectorProviderLabel(source.provider, source.providerPluginId)}{source.host ? ` · ${source.host}` : ''}</span><small>{source.projectCount} 仓库 · {source.taskCount} 任务</small></li>)}</ul>
+                </details>}
+              </article>;
+            })}</div>
+          </div> : !configuredItems.length ? <p role="status">{connectors.length ? '没有匹配的连接器。' : '当前没有可用连接器。'}</p> : null}
           {snapshot.providers?.length ? <section className="afk-settings-card afk-settings-provider-panel"><div className="afk-settings-card-heading"><h4>Provider 能力</h4><small>{snapshot.providers.length} 个已发现 Provider</small></div><div className="afk-settings-provider-list">{snapshot.providers.map(provider => <div key={`${provider.id}:${provider.connectorId ?? ''}`}><span>{provider.label}</span><StatusBadge tone={provider.configured ? 'good' : 'warn'}>{provider.configured ? '已配置' : '待配置'}</StatusBadge><small>{provider.capabilities.join(' · ') || '暂无能力声明'}</small></div>)}</div></section> : null}
         </>;
       }
@@ -1011,8 +1040,8 @@ export function Settings({ snapshot, theme, onTheme, close }: {
             <StatusBadge tone="off">未检测</StatusBadge>
           </div>
           <div className="afk-ms-row">
-            <span className="afk-ms-row-text"><strong>远程访问</strong><small>浏览器配置不会更改 Web 服务</small></span>
-            <span className="afk-ms-row-value">尚未接入</span>
+            <span className="afk-ms-row-text"><strong>远程访问</strong><small>Web 服务远程访问配置</small></span>
+            <span className="afk-ms-row-value">未启用</span>
           </div>
         </div>
       </div>;
@@ -1021,7 +1050,7 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   }
   return <div className="afk-settings" ref={root}>
     <header className="afk-settings-header">
-      <div><h2 id="afk-settings-title">设置</h2><p>{LOCAL_NOTICE}</p></div>
+      <h2 id="afk-settings-title">设置</h2>
       <button type="button" className="afk-settings-close" aria-label="关闭设置" onClick={closeRequested}><X size={19} /></button>
     </header>
     <div className="afk-settings-main">
@@ -1034,7 +1063,19 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       </select></label>
       <section className="afk-settings-page afk-settings-stack" aria-labelledby="afk-settings-page-title">
         <div className="afk-settings-page-head">
-          <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
+          {page === 'connectors' && connectorEditor ? (
+            <button
+              type="button"
+              className="afk-settings-head-back"
+              aria-label="返回连接器列表"
+              onClick={() => { setConnectorEditor(null); setConnectorError(undefined); }}
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              <h3 id="afk-settings-page-title">{connectorEditor.isNew ? '新建连接器' : '编辑连接器'}</h3>
+            </button>
+          ) : (
+            <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
+          )}
           {page === 'agents' && <span className="afk-settings-instance-tag">当前 AFK 实例</span>}
           {page === 'connectors' && !connectorEditor && PROVIDER_PLUGINS[0] && (
             <button

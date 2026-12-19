@@ -189,7 +189,7 @@ export function openConversation(namespace: string, options: { listProviderCatal
         history: [
           ...priorHistory,
           { role: 'user', text: message },
-          cards.length ? { role: 'assistant', text: reply.text, cards } : { role: 'assistant', text: reply.text },
+          cards.length ? { role: 'assistant', agent, text: reply.text, cards } : { role: 'assistant', agent, text: reply.text },
         ],
       });
     }

@@ -20,7 +20,19 @@ const BUILTIN_SKILLS = [
   { id: 'afk-ui-cards', label: '交互式卡片输出', detail: 'afk-ui-cards' },
 ] as const;
 const agentLabel = { claude: 'Claude Code', codex: 'Codex' };
+const agentIcon: Record<'claude' | 'codex', string> = {
+  claude: '/icons/claude-official.ico',
+  codex: '/icons/codex-openai-official.png',
+};
 const agentOptions = Object.entries(agentLabel).map(([value, label]) => ({ value, label }));
+
+function AgentAvatar({ agent }: { agent: 'claude' | 'codex' }) {
+  return (
+    <span className="afk-chat-avatar" data-agent={agent} title={agentLabel[agent]}>
+      <img src={agentIcon[agent]} alt={agentLabel[agent]} width={18} height={18} />
+    </span>
+  );
+}
 const receiptStatus = new Map([
   ['planned', '已通过预检'], ['created', '已创建'], ['uncertain', '待核实'], ['not_started', '未开始'],
   ['failed', '失败'], ['existing', '已有'], ['skipped', '已跳过'],
@@ -917,26 +929,41 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     <div className="afk-chat-scroll">
       <div className="afk-chat-width afk-chat-thread">
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
-        {conversation?.history.map((entry, index) => <article key={index} className="afk-chat-entry" data-role={entry.role}>
-          <span className="afk-chat-sr">{entry.role === 'user' ? '你' : '规划 Agent'}</span>
-          <MarkdownContent source={entry.text} className="afk-chat-text" />
-          {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
-            {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
-              disabled: !canPlan || shrinkingScope,
-              onClarifySubmit: answer => sendText(answer),
-            }} />)}
-          </div>}
-        </article>)}
+        {conversation?.history.map((entry, index) => {
+          const entryAgent = entry.agent ?? conversation.agent ?? agent;
+          return <article key={index} className="afk-chat-entry" data-role={entry.role}>
+            <span className="afk-chat-sr">{entry.role === 'user' ? '你' : agentLabel[entryAgent]}</span>
+            {entry.role === 'assistant' ? <>
+              <AgentAvatar agent={entryAgent} />
+              <div className="afk-chat-entry-body">
+                <MarkdownContent source={entry.text} className="afk-chat-text" />
+                {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
+                  {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
+                    disabled: !canPlan || shrinkingScope,
+                    replyText: conversation.history[index + 1]?.role === 'user' ? conversation.history[index + 1]?.text : undefined,
+                    onClarifySubmit: answer => sendText(answer),
+                  }} />)}
+                </div>}
+              </div>
+            </> : <MarkdownContent source={entry.text} className="afk-chat-text" />}
+          </article>;
+        })}
         {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
-        {pendingMessage && <div className="afk-chat-plan-progress" role="status">
-          <div className="afk-chat-thinking"><span />{streamStageText || `${agentLabel[agent]} 正在分析需求并生成回复卡片…`}</div>
-          <ul className="afk-chat-plan-steps">
-            <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
-            <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
-            <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
-          </ul>
-          {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
-        </div>}
+        {pendingMessage && (() => {
+          const isPlanningMode = items.length > 0
+            || selectedSkills.includes('afk-to-prd')
+            || selectedSkills.includes('afk-to-issues')
+            || /(PRD|拆分|拆解|子任务|排期|验收条件|创建任务|新建任务|issue|backlog)/i.test(pendingMessage);
+          return <div className="afk-chat-plan-progress" role="status">
+            <div className="afk-chat-thinking"><AgentAvatar agent={agent} /><span className="afk-chat-spinner" aria-hidden="true" />{streamStageText || `${agentLabel[agent]} ${isPlanningMode ? '正在分析需求…' : '正在思考…'}`}</div>
+            {isPlanningMode && <ul className="afk-chat-plan-steps">
+              <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
+              <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
+              <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
+            </ul>}
+            {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
+          </div>;
+        })()}
         {conversation && items.length > 0 && <section className="afk-chat-plan" aria-label="任务方案">
           <header><ListChecks size={19} aria-hidden="true" /> <h2>任务方案</h2><small>版本 {conversation.revision}</small></header>
           <ul className="afk-list afk-chat-rows">

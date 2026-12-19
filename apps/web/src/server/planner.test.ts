@@ -304,7 +304,7 @@ base_url = "https://example.invalid/v1"`);
   });
 
   it('caps combined stdout and stderr', async () => {
-    await fixture('codex', `process.stdout.write('a'.repeat(150_000)); process.stderr.write('b'.repeat(150_000));`);
+    await fixture('codex', `process.stdout.write('a'.repeat(2_200_000)); process.stderr.write('b'.repeat(2_200_000));`);
     await expect(plan(request, new AbortController().signal)).rejects.toThrow('输出超过限制');
     await expectCleaned((await invocation()).cwd);
   });
@@ -640,6 +640,13 @@ experimental_bearer_token = "direct-secret"`);
         } else if (msg.includes('oversize')) {
           res.write(sse({ type: 'response.output_text.delta', delta: 'a'.repeat(270_000) }));
           res.write(sse({ type: 'response.completed' }));
+        } else if (msg.includes('noisy-sse')) {
+          // Simulate verbose SSE envelope overhead exceeding 256 KiB while final text stays small.
+          for (let i = 0; i < 1200; i += 1) {
+            res.write(sse({ type: 'response.reasoning_summary_text.delta', padding: 'x'.repeat(220) }));
+          }
+          res.write(sse({ type: 'response.output_text.delta', delta: JSON.stringify({ text: '正常完成长文本', items: null, clarify: null }) }));
+          res.write(sse({ type: 'response.completed' }));
         }
         res.end();
       });
@@ -653,6 +660,8 @@ experimental_bearer_token = "direct-secret"`);
           .rejects.toThrow('格式无效');
         await expect(plan({ ...request, message: 'oversize', agentConfig: cfg }, new AbortController().signal, () => {}))
           .rejects.toThrow('输出超过限制');
+        await expect(plan({ ...request, message: 'noisy-sse', agentConfig: cfg }, new AbortController().signal, () => {}))
+          .resolves.toEqual({ text: '正常完成长文本' });
       } finally {
         await server.close();
       }

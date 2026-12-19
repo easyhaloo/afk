@@ -1,0 +1,25 @@
+.agent-config-layout { display: grid; grid-template-columns: minmax(190px, .72fr) minmax(320px, 1.28fr); gap: 0; border-top: var(--border-w) solid var(--afk-border); }
+.agent-config-list { min-width: 0; padding: 14px 12px; border-right: var(--border-w) solid var(--afk-border); }
+.agent-config-list-heading, .agent-config-form-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; color: var(--afk-muted); font-size: calc(10px * var(--afk-scale)); }
+.icon-button { display: grid; width: 28px; height: 28px; padding: 0; place-items: center; border: var(--border-w) solid var(--afk-border); border-radius: var(--radius-sm); background: var(--afk-panel); color: var(--afk-text); cursor: pointer; }
+.icon-button:hover { border-color: var(--afk-accent); color: var(--afk-accent); background: var(--afk-accent-soft); }
+.icon-button.danger:hover { border-color: var(--fail); color: var(--fail); background: var(--fail-bg); }
+.agent-config-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 48px; margin-top: 6px; padding: 7px 8px; border: var(--border-w) solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--afk-text); text-align: left; cursor: pointer; }
+.agent-config-row:hover { background: var(--afk-panel-subtle); }
+.agent-config-row.selected { border-color: var(--afk-accent-border); background: var(--afk-accent-soft); }
+.agent-config-row > span:nth-child(2) { min-width: 0; flex: 1; }
+.agent-config-row b, .agent-config-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-config-row b { font-size: calc(11px * var(--afk-scale)); }
+.agent-config-row small { margin-top: 3px; color: var(--afk-muted); font-family: var(--font-mono); font-size: calc(9px * var(--afk-scale)); }
+.agent-config-row em { display: grid; color: var(--success); font-style: normal; }
+.agent-config-provider { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--afk-muted); }
+.agent-config-provider.claude-code { background: #d97757; }.agent-config-provider.codex { background: #39a77a; }.agent-config-provider.custom { background: var(--afk-accent); }
+.agent-config-empty { padding: 22px 6px; color: var(--afk-muted); font-size: calc(10px * var(--afk-scale)); line-height: 1.5; }
+.agent-config-form { display: grid; gap: 11px; padding: 14px 17px 17px; }
+.agent-config-form-heading { margin-bottom: 2px; }.agent-config-form-heading > div b, .agent-config-form-heading > div small { display: block; }.agent-config-form-heading > div b { color: var(--afk-text); font-size: calc(12px * var(--afk-scale)); }.agent-config-form-heading > div small { margin-top: 3px; }
+.agent-config-form label { display: grid; gap: 5px; color: var(--afk-muted); font-size: calc(10px * var(--afk-scale)); }.agent-config-form label > span { color: var(--afk-faint); font-size: calc(9px * var(--afk-scale)); }
+.agent-config-form input, .agent-config-form select { min-height: 34px; box-sizing: border-box; padding: 7px 9px; border: var(--border-w) solid var(--afk-border); border-radius: var(--radius-sm); background: var(--afk-panel); color: var(--afk-text); font: inherit; font-size: calc(11px * var(--afk-scale)); }.agent-config-form input:focus, .agent-config-form select:focus { border-color: var(--afk-accent); outline: 0; box-shadow: 0 0 0 2px var(--afk-accent-soft); }.agent-config-form input:disabled { color: var(--afk-muted); background: var(--afk-panel-subtle); }
+.agent-config-checkbox { display: flex !important; grid-template-columns: auto 1fr; align-items: center; gap: 7px !important; }.agent-config-checkbox input { min-height: auto; width: 14px; height: 14px; accent-color: var(--afk-accent); }
+.agent-config-feedback { display: flex; align-items: center; gap: 5px; margin: 0; padding: 8px 9px; border-radius: var(--radius-sm); font-size: calc(10px * var(--afk-scale)); }.agent-config-feedback.error { background: var(--fail-bg); color: var(--fail); }.agent-config-feedback.success { background: var(--success-bg); color: var(--success); }
+.agent-config-save { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 12px; border: var(--border-w) solid var(--afk-accent); border-radius: var(--radius-sm); background: var(--afk-accent); color: var(--afk-accent-contrast, #fff); cursor: pointer; font-size: calc(11px * var(--afk-scale)); }.agent-config-save:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 760px) { .agent-config-layout { grid-template-columns: 1fr; }.agent-config-list { border-right: 0; border-bottom: var(--border-w) solid var(--afk-border); } }

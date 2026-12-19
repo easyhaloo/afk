@@ -60,6 +60,8 @@ import { createLearningService } from "../services/learning-service.js";
 import { parseLearningQuery, parseLearningValidate, parseLearningCorrectionInput, parseKnowledgePrepare, parseKnowledgePublish, parseLearningWorkerTarget } from "../../shared/learning-contract.js";
 import { parseExperienceOutcomeQuery, parseExperienceQuery, parseExperienceSelection, parseExperienceVerify, parseNoInput } from "../../shared/experience-contract.js";
 import { parsePluginEnabled, parsePluginId, parsePluginInstall } from "../../shared/plugin-contract.js";
+import { parseAgentConfigId, parseAgentConfigSave } from "../../shared/agent-config-contract.js";
+import { createAgentConfigService } from "../services/agent-config-service.js";
 
 type HandlerSchema = (value: unknown) => unknown;
 
@@ -123,6 +125,7 @@ const sshManagedHostStore = createSqliteSshManagedHostStore(localConfigStore, lo
 const clipboardService = createClipboardService({ writeText: (text) => clipboard.writeText(text) });
 const externalUrlService = createExternalUrlService({ openExternal: (url) => shell.openExternal(url) });
 const sshCredentialService = createSshCredentialService({ home, safeStorage });
+const agentConfigService = createAgentConfigService({ home, safeStorage });
 const jumpserverCli = createJumpserverCli();
 const defaultJumpserverService = createJumpserverService({
   home,
@@ -383,6 +386,9 @@ export function registerIpcHandlers(deps: { jumpserverService?: unknown } = {}) 
   registerHandlerMulti(IPC_CHANNELS.pluginsSetEnabled, [parsePluginId, parsePluginEnabled], ([id, enabled]) => pluginService.setEnabled(parsePluginId(id), parsePluginEnabled(enabled)));
   registerHandler(IPC_CHANNELS.pluginsRemove, parsePluginId, id => pluginService.remove(id));
   registerHandler(IPC_CHANNELS.pluginsConfigure, parsePluginId, id => pluginService.configure(id));
+  registerHandler(IPC_CHANNELS.agentConfigsList, (v: unknown) => { if (v !== undefined) throw new Error("agentConfigsList 不接受参数"); return undefined; }, () => agentConfigService.list());
+  registerHandler(IPC_CHANNELS.agentConfigSave, parseAgentConfigSave, input => agentConfigService.save(input));
+  registerHandler(IPC_CHANNELS.agentConfigRemove, parseAgentConfigId, id => agentConfigService.remove(id));
   registerHandler(IPC_CHANNELS.googleStatus, parseNoInput, () => googleAuthService.status());
   registerHandler(IPC_CHANNELS.googleCancel, parseNoInput, () => googleAuthService.cancel());
   registerHandler(IPC_CHANNELS.googleLogout, parseNoInput, () => googleAuthService.logout());

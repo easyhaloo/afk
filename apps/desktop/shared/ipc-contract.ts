@@ -4,6 +4,7 @@ import type { ExecutionEnvironmentQueryResult } from "./execution-environment-co
 import type { DesktopPluginApi } from "./plugin-contract.js";
 import type { DesktopExperienceApi } from "./experience-contract.js";
 import type { DesktopLearningApi } from "./learning-contract.js";
+import type { AgentConfig, AgentConfigSaveInput } from "./agent-config-contract.js";
 
 export type DesktopUpdateStatus = { state: "unsupported" | "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error"; version?: string; percent?: number; message?: string; };
 
@@ -194,6 +195,7 @@ export type DesktopApi = {
   learning: DesktopLearningApi;
   experiences: DesktopExperienceApi;
   plugins: DesktopPluginApi;
+  agents: { list: () => Promise<AgentConfig[]>; save: (input: AgentConfigSaveInput) => Promise<AgentConfig>; remove: (id: string) => Promise<boolean> };
   update: { getStatus: () => Promise<DesktopUpdateStatus>; check: () => Promise<DesktopUpdateStatus>; download: () => Promise<DesktopUpdateStatus>; install: () => Promise<boolean>; onStatus: (listener: (status: DesktopUpdateStatus) => void) => () => void; };
   copyText: (text: string) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
@@ -289,6 +291,9 @@ export const IPC_CHANNELS = {
   pluginsSetEnabled: "afk:plugins-set-enabled",
   pluginsRemove: "afk:plugins-remove",
   pluginsConfigure: "afk:plugins-configure",
+  agentConfigsList: "afk:agent-configs-list",
+  agentConfigSave: "afk:agent-config-save",
+  agentConfigRemove: "afk:agent-config-remove",
   updateStatus: "afk:update-status",
   updateGetStatus: "afk:update-get-status",
   updateCheck: "afk:update-check",

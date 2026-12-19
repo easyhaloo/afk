@@ -28,6 +28,9 @@ const IPC_CHANNELS = {
   pluginsSetEnabled: "afk:plugins-set-enabled",
   pluginsRemove: "afk:plugins-remove",
   pluginsConfigure: "afk:plugins-configure",
+  agentConfigsList: "afk:agent-configs-list",
+  agentConfigSave: "afk:agent-config-save",
+  agentConfigRemove: "afk:agent-config-remove",
   updateStatus: "afk:update-status",
   updateGetStatus: "afk:update-get-status",
   updateCheck: "afk:update-check",
@@ -117,6 +120,11 @@ const api: DesktopApi = {
     outcomes: input => ipcRenderer.invoke(IPC_CHANNELS.experiencesOutcomes, input),
     verify: input => ipcRenderer.invoke(IPC_CHANNELS.experiencesVerify, input),
     revoke: input => ipcRenderer.invoke(IPC_CHANNELS.experiencesRevoke, input),
+  },
+  agents: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.agentConfigsList),
+    save: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentConfigSave, input),
+    remove: (id) => ipcRenderer.invoke(IPC_CHANNELS.agentConfigRemove, id),
   },
   plugins: {
     google: {

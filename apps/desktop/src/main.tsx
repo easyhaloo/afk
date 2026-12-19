@@ -35,6 +35,7 @@ import { Settings } from "./features/settings/SettingsPage.js";
 import { SshHostsPage } from "./features/ssh/SshHostsPage.js";
 import { BacklogPage } from "./features/backlog/BacklogPage.js";
 import { WorkItemsPage } from "./features/work-items/WorkItemsPage.js";
+import { TaskConversationPage } from "./features/task-conversation/TaskConversationPage.js";
 import { TerminalSheet } from "./features/terminal/TerminalSheet.js";
 import { applySshSessionEvents, createEarlySshSessionBuffer, type SshTerminalState } from "./features/terminal/ssh-session-buffer.js";
 import { groupRuntimeEvents, parseRuntimeSource, runtimeEventTitle, runtimeStateMeta, runtimeWorkspacePath, searchRuntimeEvents, type RuntimeVisualState } from "./features/run-center/runtime-presentation.js";
@@ -49,7 +50,7 @@ import type { SshSession } from "../shared/ssh-contract.js";
 
 type Phase = "ready" | "active" | "verify" | "attention";
 type RecordStatus = "queued" | "running" | "waiting_confirmation" | "completed" | "failed";
-type View = "queue" | "board" | "workflows" | "workflowInstances" | "agents" | "repositories" | "containers" | "events" | "ssh" | "backlog" | "projectBacklog" | "settings";
+type View = "queue" | "board" | "workflows" | "workflowInstances" | "agents" | "repositories" | "containers" | "events" | "ssh" | "backlog" | "taskConversation" | "projectBacklog" | "settings";
 type NavigationItem = [View, string, typeof LayoutList];
 
 const label: Record<Phase, string> = {
@@ -356,8 +357,8 @@ function App() {
   const nav = [...navGroups.flatMap((group) => group.items), globalNav];
   const navGroupTitles = new Map(navGroups.flatMap((group) => group.items.map(([key]) => [key, group.title] as const)));
   navGroupTitles.set("settings", "系统");
-  const activeNav = view === "board" ? "queue" : view === "workflowInstances" ? "workflows" : view;
-  const title = nav.find(([key]) => key === activeNav)?.[1] ?? "运行";
+  const activeNav = view === "board" ? "queue" : view === "workflowInstances" ? "workflows" : view === "taskConversation" ? "backlog" : view;
+  const title = view === "taskConversation" ? "新建任务" : nav.find(([key]) => key === activeNav)?.[1] ?? "运行";
   const subtitle = view === "workflowInstances" ? "每次运行的工作流快照与执行记录" : activeNav === "queue" ? "本机正在跑的任务，按最近更新排序" : activeNav === "workflows" ? "模板库与项目级可执行模板" : activeNav === "repositories" ? "已授权 Provider 中可访问的仓库" : "";
   const runtimes = snapshot?.agentRuntimes ?? [];
   const availableRuntimeCount = runtimes.filter((runtime) => runtime.available).length;
@@ -443,7 +444,8 @@ function App() {
           {view === "repositories" ? <Repositories /> : null}
           {view === "containers" ? <Environments snapshot={snapshot} selection={environmentSelection} onWorkflow={runId => void openEnvironmentWorkflow(runId).catch(cause => setError(String(cause)))} onTerminal={(name, targetWorkspace, runId, resourceId) => runId ? void openExecutionTerminal(runId, resourceId) : void openSession(name, targetWorkspace)} /> : null}
           {view === "ssh" ? <SshHostsPage onSession={openSshSession} /> : null}
-          {view === "backlog" ? <WorkItemsPage focusWorkItemId={focusWorkItemId} agentRuntimes={snapshot?.agentRuntimes} defaultAgent={snapshot?.workflow.agentDefault} onAttach={(runId) => void openExecutionTerminal(runId)} onWorkflow={openWorkflowInstance} onCreate={() => setView("projectBacklog")} onReviewMerge={() => { setBacklogRefreshVersion(version => version + 1); setView("projectBacklog"); }} /> : null}
+          {view === "backlog" ? <WorkItemsPage focusWorkItemId={focusWorkItemId} agentRuntimes={snapshot?.agentRuntimes} defaultAgent={snapshot?.workflow.agentDefault} onAttach={(runId) => void openExecutionTerminal(runId)} onWorkflow={openWorkflowInstance} onCreate={() => setView("taskConversation")} onReviewMerge={() => { setBacklogRefreshVersion(version => version + 1); setView("projectBacklog"); }} /> : null}
+          {view === "taskConversation" ? <TaskConversationPage workspace={workspace} defaultAgent={snapshot?.workflow.agentDefault} onBack={() => setView("backlog")} onOpenWorkItem={workItemId => { setFocusWorkItemId(workItemId); setView("backlog"); }} /> : null}
           {view === "projectBacklog" ? <BacklogPage workspace={workspace} refreshVersion={backlogRefreshVersion} defaultAgent={snapshot?.workflow.agentDefault ?? "claude-code"} defaultTemplate={snapshot?.workflow.templateName} templates={snapshot?.workflowTemplates ?? []} onOpenWorkItem={(workItemId) => { setFocusWorkItemId(workItemId); setView("backlog"); }} /> : null}
           {view === "workflows" ? <Workflows key={`${workspace}:${focusTemplateId ?? ""}`} snapshot={snapshot} focusTemplateId={focusTemplateId} onSave={saveWorkflowConfig} /> : null}
           {view === "workflowInstances" ? <WorkflowInstancesPage executions={auditedExecutions} selection={workflowSelection} hasMore={!!executionCursor} onLoadMore={() => void loadMoreExecutions()} onSelect={selection => openWorkflowInstance(selection.runId, selection.workItemId)} onRun={selection => void openRun(selection).catch(cause => setError(String(cause)))} onWorkItem={workItemId => { setFocusWorkItemId(workItemId); setView("backlog"); }} onEnvironment={selection => { setEnvironmentSelection(selection); setView("containers"); }} onAttach={runId => void openExecutionTerminal(runId)} onDefinition={detail => void openDefinition(detail)} /> : null}

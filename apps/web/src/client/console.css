@@ -266,6 +266,10 @@ body:has(.afk-console) { margin: 0; }
 
 .afk-notice { display: flex; align-items: start; gap: 8px; margin-bottom: 14px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: 8px; color: var(--warn); background: color-mix(in srgb, var(--warn) 4%, var(--panel)); overflow-wrap: anywhere; }
 .afk-notice svg { margin-top: 2px; }
+.afk-refresh-notice { margin: 14px var(--room) 0; }
+.afk-refresh-notice span { flex: 1; min-width: 0; }
+.afk-refresh-notice .afk-text-button { color: inherit; }
+.afk-refresh-notice .afk-icon { flex: none; margin: -6px -5px -6px 0; }
 
 .afk-graph-canvas { position: relative; min-width: 0; }
 .afk-graph-locate { position: absolute; right: 12px; bottom: 12px; z-index: 2; width: 32px; min-height: 32px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); color: var(--sub); box-shadow: 0 2px 8px color-mix(in srgb, var(--shade) 70%, transparent); }
@@ -399,10 +403,10 @@ body:has(.afk-console) { margin: 0; }
 
 /* Keep root pages at the prototype's compact canvas rhythm. */
 .afk-console { --room: clamp(18px, 2.2vw, 28px); }
-.afk-desk[data-page='tasks'] .afk-topline,
-.afk-desk[data-page='review'] .afk-topline,
-.afk-desk[data-page='runs'] .afk-topline,
-.afk-desk[data-page='projects'] .afk-topline { display: none; }
+.afk-desk[data-page='tasks'] .afk-eyebrow,
+.afk-desk[data-page='review'] .afk-eyebrow,
+.afk-desk[data-page='runs'] .afk-eyebrow,
+.afk-desk[data-page='projects'] .afk-eyebrow { display: none; }
 .afk-desk[data-page='tasks'] .afk-context,
 .afk-desk[data-page='review'] .afk-context,
 .afk-desk[data-page='runs'] .afk-context,

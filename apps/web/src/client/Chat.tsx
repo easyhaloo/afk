@@ -240,6 +240,26 @@ export function canRetryPlanning(action: Command['action'], error: unknown): boo
   return action === 'send' && error instanceof RetryablePlanningError;
 }
 
+export function retryAfterFailure(command: Command, error: unknown): Extract<Command, { action: 'send' }> | undefined {
+  if (command.action !== 'send' || !(error instanceof RetryablePlanningError)) return undefined;
+  return command;
+}
+
+export function retryPlanningCommand(
+  _failed: Extract<Command, { action: 'send' }>,
+  current: Pick<Extract<Command, { action: 'send' }>, 'revision' | 'agent' | 'message' | 'projects' | 'references' | 'agentConfig'>,
+): Extract<Command, { action: 'send' }> {
+  return {
+    action: 'send',
+    revision: current.revision,
+    agent: current.agent,
+    message: current.message,
+    projects: [...current.projects],
+    references: [...current.references],
+    ...(current.agentConfig ? { agentConfig: current.agentConfig } : {}),
+  };
+}
+
 export function conversationError(action: Request['action'] | 'receipt', error: unknown): string {
   if (error instanceof RequestError) return error.message;
   switch (action) {
@@ -360,6 +380,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const [issueError, setIssueError] = useState('');
   const [editor, setEditor] = useState<PlanItem>();
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
+  const [failedSend, setFailedSend] = useState<Extract<Command, { action: 'send' }>>();
   const [verifyConfirm, setVerifyConfirm] = useState<Extract<Command, { action: 'confirm' }>>();
   const [needsSync, setNeedsSync] = useState(false);
   const active = useRef<Request | null>(null);
@@ -396,6 +417,9 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const shrinkingScope = Boolean(items.length && conversation && (conversation.projects.some(id => !chosen.includes(id)) ||
     conversation.references.some(id => !references.includes(id))));
   const composedDraft = composeChatMessage(draft, selectedSkills, attachedFiles);
+  const composerSignature = JSON.stringify([draft, selectedSkills, attachedFiles]);
+  const composerSignatureRef = useRef(composerSignature);
+  useEffect(() => { composerSignatureRef.current = composerSignature; }, [composerSignature]);
   const canSend = canPlan && !shrinkingScope && Boolean(composedDraft) && composedDraft.length <= MAX_CHAT_MESSAGE_LENGTH;
   const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
@@ -489,6 +513,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     setConversation(restoredSession.conversation);
     setSelection(selectionOf(restoredSession.conversation));
     setEditor(undefined);
+    setFailedSend(undefined);
     setSettings(false);
     setMessage({ text: `已打开历史会话：${restoredSession.title}` });
   }, [restoredSession]);
@@ -533,9 +558,11 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   }, [conversation?.history.length, pendingMessage, receipt]);
 
   async function submit(command: Command) {
+    const submittedComposerSignature = command.action === 'send' ? composerSignatureRef.current : undefined;
     const operation = begin(command.action);
     if (!operation) return;
     setMessage(undefined);
+    setFailedSend(undefined);
     if (command.action === 'send') {
       setPendingMessage(command.message);
       setStreamStage('context');
@@ -564,7 +591,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         setIssueError('');
         setSettings(false);
       }
-      if (command.action === 'send') setDraft('');
+      if (command.action === 'send' && composerSignatureRef.current === submittedComposerSignature) setDraft('');
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
     } catch (error) {
       if (active.current !== operation) return;
@@ -572,6 +599,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
       if (command.action === 'confirm') {
         setVerifyConfirm(command);
       } else {
+        setFailedSend(retryAfterFailure(command, error));
         setNeedsSync(!canRetryPlanning(command.action, error));
       }
     } finally {
@@ -653,6 +681,14 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     `${task.id} ${task.title}`.toLowerCase().includes(issueSearch)).slice(0, 8) : [];
 
   const reloadLabel = checkingOutcome ? '刷新回执' : needsSync ? '同步对话' : !conversation && !busy ? '重新加载' : undefined;
+  const retryCommand = failedSend && conversation && canSend ? retryPlanningCommand(failedSend, {
+    revision: conversation.revision,
+    agent,
+    message: composedDraft,
+    projects: chosen,
+    references,
+    agentConfig: runtimeAgentConfig(browserSettings, agent),
+  }) : undefined;
   const inlineEditorActions = editor && <div className="afk-chat-inline-edit-actions" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) { event.stopPropagation(); closeEditor(); }
   }}>
@@ -1045,6 +1081,10 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
           : message?.text ?? '任务创建结果待确认，请勿重复提交。'}</p>
         {reloadLabel && <button type="button" className="afk-text-button" disabled={busy} onClick={() => void load(!conversation)}>
           <RotateCw size={14} aria-hidden="true" />{reloadLabel}
+        </button>}
+        {!reloadLabel && canPlan && retryCommand && <button type="button" className="afk-text-button" disabled={busy}
+          onClick={() => { setFailedSend(undefined); void submit(retryCommand); }}>
+          <RotateCw size={14} aria-hidden="true" /> 重发消息
         </button>}
       </div> : message && <p className="afk-subtle" role="status">{message.text}</p>}
       {template && composer && !editor && <p className="afk-subtle">{templateProject

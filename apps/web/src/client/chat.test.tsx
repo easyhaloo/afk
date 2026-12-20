@@ -4,7 +4,7 @@ import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, composeChatMessage, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, composeChatMessage, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -160,6 +160,20 @@ describe('Chat', () => {
       expect(canRetryPlanning(action, new RetryablePlanningError())).toBe(false);
     }
     expect(canRetryPlanning('send', new TypeError('Failed to fetch'))).toBe(false);
+  });
+
+  it('returns the original send command only for retryable send failures', () => {
+    const send = { action: 'send' as const, revision: 4, agent: 'codex' as const, message: '需求', projects: [repo], references: [] };
+    expect(retryAfterFailure(send, new RetryablePlanningError())).toBe(send);
+    expect(retryAfterFailure(send, new TypeError('Failed to fetch'))).toBeUndefined();
+    expect(retryAfterFailure({ action: 'reset', revision: 4 }, new RetryablePlanningError())).toBeUndefined();
+  });
+
+  it('rebuilds a retry with the current composer state', () => {
+    const failed = { action: 'send' as const, revision: 4, agent: 'codex' as const, message: '旧需求', projects: [repo], references: [issue], agentConfig: { model: 'old' } };
+    expect(retryPlanningCommand(failed, {
+      revision: 5, agent: 'claude', message: '新需求', projects: [docs], references: [docIssue], agentConfig: undefined,
+    })).toEqual({ action: 'send', revision: 5, agent: 'claude', message: '新需求', projects: [docs], references: [docIssue] });
   });
 
   it('keeps the saved planner for an existing conversation unless manually overridden', () => {

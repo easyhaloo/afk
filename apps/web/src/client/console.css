@@ -165,9 +165,12 @@ body:has(.afk-console) { margin: 0; }
 .afk-task-main:focus-visible, .afk-record-link:focus-visible, .afk-node-main:focus-visible { outline-offset: -2px; }
 .afk-task-subject, .afk-issue, .afk-task-repos, .afk-row-end { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .afk-task-subject { gap: 10px; }
-.afk-tree-control { position: absolute; z-index: 1; inset-inline-start: 9px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 31px; height: 32px; padding: 0; border-radius: 7px; border: 0; background: transparent; }
+.afk-tree-control { position: absolute; z-index: 1; inset-inline-start: 0; top: 50%; transform: translateY(-50%); display: grid; grid-template-columns: 16px 17px; place-items: center; width: 40px; height: 32px; padding: 0; border-radius: 7px; border: 0; background: transparent; }
 .afk-tree-control:is(:hover, :focus-visible) { background: var(--selected); }
-.afk-tree-chevron { transition: transform .2s ease; }
+.afk-tree-chevron { grid-area: 1 / 1; transition: transform .2s ease, opacity .12s ease; }
+@media (hover: hover) {
+  .afk-task-row:not(:hover) .afk-tree-control:not(:focus-visible) .afk-tree-chevron { opacity: 0; }
+}
 .afk-tree-control[aria-expanded='false'] .afk-tree-chevron { transform: rotate(-90deg); }
 .afk-folder-space { flex: none; width: 17px; }
 .afk-task-title, .afk-row-text { display: grid; min-width: 0; gap: 3px; }

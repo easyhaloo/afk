@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot, Check, CircleAlert, CircleCheck, CircleDot, Clock3, Container, Copy, Download, Eye,
-  FileText, FolderGit2, GitBranch, HeartPulse, Lock, PanelLeftClose, PanelLeftOpen, RefreshCw, Terminal, Unplug,
+  Bot, Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Clock3, Container, Copy, Download, Eye,
+  FileText, FolderGit2, GitBranch, HeartPulse, Lock, Maximize2, Minimize2,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, RefreshCw, Terminal, Unplug,
 } from 'lucide-react';
-import type { ContentTab, Run, RunContent, Task, Workspace } from '../model.js';
+import type { ContentTab, Run, RunContent, Task, Workspace, WorkspaceStep } from '../model.js';
 import { downloadWorkspaceArtifact, query } from './api.js';
 import './run.css';
 
-type Props = { task: Task; run: Run; runNumber?: number; initialTab: ContentTab | 'workspace' };
+type Props = {
+  task: Task;
+  run: Run;
+  runNumber?: number;
+  initialTab: ContentTab | 'workspace';
+  docked?: boolean;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  onClose?: () => void;
+};
 
 export type WorkspaceCopy = {
   kind: 'live' | 'failed' | 'snapshot';
@@ -68,6 +78,7 @@ export function formatBytes(bytes: number): string {
 
 export function formatStepDuration(durationMs?: number): string | undefined {
   if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return undefined;
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
   const totalSeconds = Math.round(durationMs / 1000);
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const minutes = Math.floor(totalSeconds / 60);
@@ -118,10 +129,75 @@ const backdropLines = [
   '$ exit 0',
 ];
 
-// The parent keys this panel by task, attempt and tab. Never carry consent or a cursor to a different run.
-export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
+export const WORKSPACE_CONSENT_KEY = 'afk.workspace.consent';
+let sessionConsent = false;
+
+export function hasWorkspaceConsent(): boolean {
+  if (sessionConsent) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    sessionConsent = window.sessionStorage.getItem(WORKSPACE_CONSENT_KEY) === '1';
+  } catch {
+    return false;
+  }
+  return sessionConsent;
+}
+
+export function grantWorkspaceConsent(): void {
+  sessionConsent = true;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(WORKSPACE_CONSENT_KEY, '1');
+  } catch {
+    // Keep the in-memory flag when sessionStorage is unavailable.
+  }
+}
+
+export function clearWorkspaceConsent(): void {
+  sessionConsent = false;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(WORKSPACE_CONSENT_KEY);
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+export interface ReplayState {
+  index: number;
+  total: number;
+  isLive: boolean;
+  selectedStep?: WorkspaceStep;
+}
+
+export function resolveReplayState(
+  steps: WorkspaceStep[] | undefined,
+  cursorIndex: number | null,
+  active: boolean,
+): ReplayState {
+  const total = steps?.length ?? 0;
+  if (total === 0) return { index: 0, total: 0, isLive: active, selectedStep: undefined };
+  const clamped = cursorIndex === null
+    ? total - 1
+    : Math.max(0, Math.min(total - 1, cursorIndex));
+  const isLive = active && cursorIndex === null;
+  return { index: clamped, total, isLive, selectedStep: steps?.[clamped] };
+}
+
+// The parent keys this panel by task, attempt and tab. Never carry a cursor to a different run;
+// read-only workspace viewing consent is remembered once per browser session until explicitly disconnected.
+export function RunPanel({
+  task,
+  run,
+  runNumber,
+  initialTab: tab,
+  docked = false,
+  fullscreen = false,
+  onToggleFullscreen,
+  onClose,
+}: Props) {
   const workspace = tab === 'workspace';
-  const [connected, setConnected] = useState(!workspace);
+  const [connected, setConnected] = useState(!workspace || hasWorkspaceConsent());
   const [view, setView] = useState<Workspace>();
   const [content, setContent] = useState<RunContent>();
   const [error, setError] = useState('');
@@ -132,6 +208,7 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
   const [copiedId, setCopiedId] = useState(false);
   const [copiedOutput, setCopiedOutput] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [replayIndex, setReplayIndex] = useState<number | null>(null);
   const cursor = useRef(0);
   const active = activeStatuses.has(run.status);
   const params = new URLSearchParams({ taskId: task.id, runId: run.id }).toString();
@@ -140,6 +217,7 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
 
   useEffect(() => {
     if (!connected) return;
+    if (workspace && replayIndex !== null) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -172,15 +250,24 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
     }
     void update();
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
-  }, [connected, retry, params, tab, active, workspace]);
+  }, [connected, retry, params, tab, active, workspace, replayIndex]);
 
   function reconnect() {
-    setError('');
+    if (workspace) grantWorkspaceConsent();
     setArtifactError('');
+    setError('');
     setView(undefined);
+    setReplayIndex(null);
     setRefreshing(true);
     setRetry(n => n + 1);
     setConnected(true);
+  }
+
+  function disconnect() {
+    clearWorkspaceConsent();
+    setConnected(false);
+    setView(undefined);
+    setReplayIndex(null);
   }
 
   async function copyRunId() {
@@ -221,11 +308,17 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
     [<FolderGit2 size={14} />, '工作目录', view.directory],
     [<HeartPulse size={14} />, '最后心跳', timeLabel(view.lastActivity)],
   ] as const;
-  const hasSidebar = Boolean(view && ((view.steps?.length ?? 0) > 0 || (view.artifacts?.length ?? 0) > 0));
-  const status = !connected ? copy.kind : error ? 'error' : view?.available ? 'live' : view ? 'unavailable' : 'connecting';
+  const steps = view?.steps ?? [];
+  const artifacts = view?.artifacts ?? [];
+  const hasSidebar = steps.length > 0 || artifacts.length > 0;
+  const replay = resolveReplayState(steps, replayIndex, active);
+  function selectStep(index: number) {
+    setReplayIndex(active && index === replay.total - 1 ? null : index);
+  }
+  const status = !connected ? copy.kind : error ? 'error' : replayIndex !== null ? 'replay' : view?.available ? 'live' : view ? 'unavailable' : 'connecting';
   const statusLabel = !connected
     ? copy.badge
-    : error ? '连接异常' : view?.available ? '只读接入中' : view ? '只读 · 已保留' : '连接中';
+    : error ? '连接异常' : replayIndex !== null ? '历史回放' : view?.available ? '只读接入中' : view ? '只读 · 已保留' : '连接中';
   const runTag = runNumber ? `Run #${runNumber}` : 'Run';
   const safeFilename = `${run.id.replace(/[^A-Za-z0-9_.-]+/g, '_')}.log`;
   const outputSummary = view?.outputMeta
@@ -235,33 +328,36 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
     : undefined;
 
   if (workspace) {
-    return <section className="afk-run-view afk-workspace-stage">
+    return <section className={`afk-run-view afk-workspace-stage${docked ? ' is-docked' : ''}${fullscreen ? ' is-fullscreen' : ''}`} aria-label="工作区面板">
       <div className="afk-workspace-shell" data-sidebar={hasSidebar && sidebarOpen ? 'open' : 'closed'}>
         {hasSidebar && sidebarOpen && <aside className="afk-workspace-rail" aria-label="执行轨迹与产物">
-          {(view?.steps?.length ?? 0) > 0 && <div className="afk-rail-section">
+          {steps.length > 0 && <div className="afk-rail-section">
             <div className="afk-rail-section-head">
               <strong>执行轨迹</strong>
-              <small>{view!.steps!.length} 步</small>
+              <small>{steps.length} 步</small>
             </div>
             <ol className="afk-step-list">
-              {view!.steps!.map((step, index) => {
+              {steps.map((step, index) => {
                 const stepDuration = formatStepDuration(step.durationMs);
                 const Icon = step.status === 'succeeded' ? CircleCheck : step.status === 'failed' ? CircleAlert : CircleDot;
-                return <li key={step.id} className="afk-step-item" data-status={step.status}>
-                  <Icon size={14} aria-hidden="true" />
-                  <span className="afk-step-label" title={step.id}>{index + 1}. {step.label}</span>
-                  {stepDuration && <span className="afk-step-duration afk-code">{stepDuration}</span>}
+                return <li key={step.id}>
+                  <button type="button" className="afk-step-item" data-status={step.status}
+                    aria-current={replay.index === index ? 'step' : undefined} onClick={() => selectStep(index)}>
+                    <Icon size={14} aria-hidden="true" />
+                    <span className="afk-step-label" title={step.id}>{index + 1}. {step.label}</span>
+                    {stepDuration && <span className="afk-step-duration afk-code">{stepDuration}</span>}
+                  </button>
                 </li>;
               })}
             </ol>
           </div>}
-          {(view?.artifacts?.length ?? 0) > 0 && <div className="afk-rail-section">
+          {artifacts.length > 0 && <div className="afk-rail-section">
             <div className="afk-rail-section-head">
               <strong>关联产物</strong>
-              <small>{view!.artifacts!.length}</small>
+              <small>{artifacts.length}</small>
             </div>
             <ul className="afk-artifact-list">
-              {view!.artifacts!.map(artifact => <li key={artifact.name} className="afk-artifact-item">
+              {artifacts.map(artifact => <li key={artifact.name} className="afk-artifact-item">
                 <div className="afk-artifact-meta">
                   <FileText size={13} aria-hidden="true" />
                   <span className="afk-code" title={artifact.name}>{artifact.name}</span>
@@ -295,8 +391,9 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
             </div>
             <div className="afk-workspace-chrome-right">
               <span className={`afk-live-indicator afk-live-indicator-${status}`} role="status"><i />{statusLabel}</span>
-              {connected && !error && <button type="button" className="afk-button afk-button-ghost afk-button-compact" onClick={() => { setConnected(false); setView(undefined); }}>
-                <Unplug size={14} aria-hidden="true" />断开查看</button>}
+              {connected && !error && <button type="button" className="afk-icon afk-chrome-btn" onClick={disconnect} title="断开查看" aria-label="断开查看"><Unplug size={14} aria-hidden="true" /></button>}
+              {onToggleFullscreen && <button type="button" className="afk-icon afk-chrome-btn" onClick={onToggleFullscreen} title={fullscreen ? '退出全屏' : '全屏查看'} aria-label={fullscreen ? '退出全屏' : '全屏查看'}>{fullscreen ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}</button>}
+              {onClose && <button type="button" className="afk-icon afk-chrome-btn" onClick={onClose} title="收起工作区" aria-label="收起工作区"><PanelRightClose size={14} aria-hidden="true" /></button>}
             </div>
           </header>
 
@@ -311,7 +408,7 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
                     {copy.kind === 'live' ? <Eye size={20} aria-hidden="true" /> : <Lock size={20} aria-hidden="true" />}
                   </span>
                   <h2>{copy.heading}</h2>
-                  <p>{copy.description}</p>
+                  <p>{copy.description}确认后本会话内无需重复确认。</p>
                   {(duration || run.agent || run.branch) && <div className="afk-workspace-chips">
                     {duration && <span><Clock3 size={12} aria-hidden="true" />耗时 {duration}</span>}
                     {run.agent && <span><Bot size={12} aria-hidden="true" />{run.agent}</span>}
@@ -332,7 +429,7 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
                 </div>
                 <div className="afk-refresh-state">
                   {view.eventCount !== undefined && <small>{view.eventCount} 条事件</small>}
-                  {view.available && <><span className={refreshing ? 'afk-refreshing' : ''}><RefreshCw size={13} aria-hidden="true" />{refreshing ? '正在刷新' : '自动刷新中'}</span><small>{updatedAt ? `更新于 ${timeLabel(updatedAt)}` : ''}</small></>}
+                  {view.available && replayIndex === null && <><span className={refreshing ? 'afk-refreshing' : ''}><RefreshCw size={13} aria-hidden="true" />{refreshing ? '正在刷新' : '自动刷新中'}</span><small>{updatedAt ? `更新于 ${timeLabel(updatedAt)}` : ''}</small></>}
                   {!view.available && active && <button type="button" className="afk-button afk-button-compact" onClick={reconnect}><RefreshCw size={14} aria-hidden="true" />重新连接</button>}
                 </div>
               </div>
@@ -342,7 +439,7 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
                 <div className="afk-output-heading">
                   <span><Terminal size={14} aria-hidden="true" />{view.available ? '终端快照' : '历史输出'}{outputSummary && <small className="afk-output-summary">{outputSummary}</small>}</span>
                   <div className="afk-output-tools">
-                    <small>{view.available ? '仅可读 · 自动刷新' : '运行已停止 · 已停止刷新'}</small>
+                    <small>{replayIndex !== null && replay.selectedStep ? `步骤 ${replay.index + 1} · ${replay.selectedStep.label}` : view.available ? '仅可读 · 自动刷新' : '运行已停止 · 已停止刷新'}</small>
                     <button type="button" className="afk-button afk-button-ghost afk-button-compact" onClick={() => void copyOutput()} aria-label={copiedOutput ? '已复制输出' : '复制输出'}>
                       {copiedOutput ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}<span>{copiedOutput ? '已复制' : '复制'}</span>
                     </button>
@@ -360,6 +457,25 @@ export function RunPanel({ task, run, runNumber, initialTab: tab }: Props) {
               </div>}
             </>}
           </div>
+          {connected && replay.total > 0 && <footer className="afk-replay-bar" aria-label="回放时间轴">
+            <div className="afk-replay-nav">
+              <button type="button" className="afk-icon afk-chrome-btn" disabled={replay.index <= 0} onClick={() => selectStep(replay.index - 1)} aria-label="上一步"><ChevronLeft size={14} aria-hidden="true" /></button>
+              <span className="afk-replay-count afk-code">{replay.index + 1}/{replay.total}</span>
+              <button type="button" className="afk-icon afk-chrome-btn" disabled={replay.index >= replay.total - 1} onClick={() => selectStep(replay.index + 1)} aria-label="下一步"><ChevronRight size={14} aria-hidden="true" /></button>
+            </div>
+            <input
+              type="range"
+              className="afk-replay-scrubber"
+              min={0}
+              max={Math.max(0, replay.total - 1)}
+              value={replay.index}
+              aria-label="回放步骤进度"
+              onChange={e => selectStep(Number(e.target.value))}
+            />
+            {replay.isLive ? <span className="afk-replay-live"><i />实时</span>
+              : active ? <button type="button" className="afk-button afk-jump-live" onClick={() => setReplayIndex(null)}><i />跳回实时</button>
+                : <span className="afk-replay-history">历史回放</span>}
+          </footer>}
         </div>
       </div>
     </section>;

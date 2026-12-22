@@ -84,7 +84,7 @@ export interface WorkspaceStep {
   label: string;
   phase?: string;
   kind?: 'agent' | 'system';
-  status: 'running' | 'succeeded' | 'failed';
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
   startedAt?: string;
   completedAt?: string;
   durationMs?: number;

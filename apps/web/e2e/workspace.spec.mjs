@@ -42,7 +42,7 @@ function fixtures(status) {
     workspace: async (task, run) => {
       if (task !== taskId || run !== runId) return;
       if (status === 'completed') return retained;
-      return { available: status === 'running', output: status };
+      return { available: status === 'running', output: status, steps: retained.steps };
     },
     workspaceArtifact: async (task, run, name) => {
       if (task !== taskId || run !== runId || status !== 'completed') return;
@@ -88,6 +88,12 @@ async function checkSnapshot(page, narrow) {
   await page.getByRole('button', { name: '展开执行轨迹' }).click();
   await expect(sidebar).toBeVisible();
 
+  await sidebar.getByRole('button', { name: /代码实现/ }).click();
+  await expect(page.getByLabel('回放步骤进度')).toHaveValue('0');
+  await expect(page.locator('.afk-output-tools')).toContainText('步骤 1 · 代码实现');
+  await page.getByRole('button', { name: '下一步' }).click();
+  await expect(sidebar.getByRole('button', { name: /质量验证/ })).toHaveAttribute('aria-current', 'step');
+
   const [response, download] = await Promise.all([
     page.waitForResponse('**/api/workspace/artifact?*'),
     page.waitForEvent('download'),
@@ -124,7 +130,9 @@ for (const [status, title, badge, heading, description, action] of [
         const header = page.locator('.afk-task-detail-heading');
         await expect(header.locator('.afk-status')).toBeVisible();
         await expect(header.getByText(status === 'running' ? '自动执行' : '人工参与')).toBeVisible();
-        await expect(header.getByRole('button', { name: /工作区/ })).toHaveCount(0);
+        const split = header.getByRole('button', { name: '工作区分屏' });
+        if (width >= 1024) await expect(split).toHaveAttribute('aria-pressed', 'true');
+        else await expect(header.locator('.afk-split-toggle')).toBeHidden();
         await page.getByRole('navigation', { name: '任务详情' }).getByRole('button', { name: '工作区' }).click();
 
         const chrome = page.locator('.afk-workspace-chrome');
@@ -156,12 +164,38 @@ for (const [status, title, badge, heading, description, action] of [
         await page.screenshot({ path: info.outputPath('gate.png'), animations: 'disabled' });
         await expect(page.locator('.afk-terminal')).toHaveCount(0);
         expect(requests).toEqual([]);
+        if (status === 'running') {
+          await card.getByRole('button', { name: action }).click();
+          await page.getByRole('button', { name: '上一步' }).click();
+          await expect(chrome.getByRole('status')).toHaveText('历史回放');
+          await expect(page.getByText('自动刷新中')).toHaveCount(0);
+          await page.getByRole('button', { name: '跳回实时' }).click();
+          await expect(page.getByText('自动刷新中')).toBeVisible();
+        }
         if (status === 'completed') await checkSnapshot(page, width <= 720);
+        if (status === 'completed' && width >= 1024) {
+          await page.getByRole('navigation', { name: '任务详情' }).getByRole('button', { name: '概览' }).click();
+          const dock = page.getByLabel('工作区侧栏');
+          await expect(dock.locator('.afk-terminal')).toHaveText(output);
+          await checkLayout(page);
+          await dock.getByRole('button', { name: '全屏查看' }).click();
+          await expect(dock.getByLabel('工作区面板')).toHaveCSS('position', 'fixed');
+          await checkLayout(page);
+          await page.keyboard.press('Escape');
+          await expect(dock.getByRole('button', { name: '全屏查看' })).toBeVisible();
+          await dock.getByRole('button', { name: '断开查看' }).click();
+          await expect(card).toBeVisible();
+          await split.click();
+          await expect(dock).toHaveCount(0);
+          await split.click();
+          await expect(card).toBeVisible();
+          await expect(dock.getByRole('button', { name: '全屏查看' })).toBeVisible();
+        }
       } finally {
         await new Promise(resolve => server.close(resolve));
         await rm(sessionFile, { force: true });
-        expect(errors).toEqual([]);
       }
+      expect(errors).toEqual([]);
     });
   }
 }

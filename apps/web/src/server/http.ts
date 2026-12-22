@@ -100,6 +100,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.end(page);
       }
+      if (url.pathname === '/favicon.ico') return reply(204);
       if (url.pathname === '/app.js' || url.pathname === '/app.css') {
         const asset = await readFile(new URL(`../public${url.pathname}`, import.meta.url));
         res.setHeader('Content-Type', url.pathname === '/app.js' ? 'text/javascript' : 'text/css');

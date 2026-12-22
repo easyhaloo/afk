@@ -5,10 +5,10 @@
 .afk-wf-stage { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
 .afk-wf-view-tools, .afk-wf-minimap {
   position: absolute; right: 12px; padding: 3px; background: var(--panel);
-  border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 2px 8px var(--shade);
+  border: 1px solid var(--edge); border-radius: var(--r-md); box-shadow: 0 2px 8px var(--shade);
 }
 .afk-wf-view-tools { bottom: 12px; display: flex; align-items: center; }
-.afk-wf-view-tools .afk-icon { min-height: 30px; width: 30px; border-radius: 6px; }
+.afk-wf-view-tools .afk-icon { min-height: 30px; width: 30px; border-radius: var(--r-xs); }
 .afk-wf-view-tools output { min-width: 46px; text-align: center; font: 12px var(--mono); color: var(--body); }
 .afk-wf-minimap {
   bottom: 58px; width: 156px; height: min(96px, 28%); cursor: crosshair; touch-action: none;

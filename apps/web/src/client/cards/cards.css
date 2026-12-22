@@ -1,6 +1,6 @@
 .afk-card-ui {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-lg);
   background: var(--panel);
   overflow: hidden;
 }
@@ -17,16 +17,16 @@
 }
 .afk-card-ui-head h3 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
 }
 .afk-card-ui-badge {
   margin-inline-start: auto;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--hover);
   color: var(--sub);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .afk-card-clarify-list {
   display: grid;
@@ -49,15 +49,15 @@
   width: 100%;
   margin-bottom: 6px;
   padding: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
   color: var(--txt);
 }
 .afk-card-clarify-q legend small {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 450;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
 }
 .afk-card-clarify-options {
   display: grid;
@@ -69,7 +69,7 @@
   gap: 9px;
   padding: 9px 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--low);
   cursor: pointer;
   transition: border-color .15s ease, background-color .15s ease;
@@ -92,12 +92,12 @@
   min-width: 0;
 }
 .afk-card-clarify-option strong {
-  font-size: 13px;
-  font-weight: 550;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
   color: var(--txt);
 }
 .afk-card-clarify-option small {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--sub);
 }
 .afk-card-clarify-other {
@@ -105,11 +105,11 @@
   min-height: 34px;
   padding: 6px 10px;
   border: 1px solid var(--edge);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--low);
   color: var(--txt);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 .afk-card-clarify-other::placeholder {
   color: var(--muted);
@@ -149,10 +149,10 @@
   max-width: 240px;
   padding: 0 4px 0 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--low);
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 .afk-chat-ctx-chip > span {
@@ -222,7 +222,7 @@
 .afk-chat .afk-chat-menu-panel,
 .afk-chat .afk-chat-submenu-panel {
   border: 1px solid color-mix(in srgb, var(--edge) 75%, var(--line));
-  border-radius: 16px;
+  border-radius: var(--r-lg);
   background: var(--panel);
   box-shadow: 0 12px 36px color-mix(in srgb, var(--shade) 85%, transparent), 0 2px 8px color-mix(in srgb, var(--shade) 45%, transparent);
   overflow: hidden;
@@ -310,7 +310,7 @@
   outline: none;
   background: transparent;
   color: var(--txt);
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 .afk-chat .afk-chat-bottom-search input::placeholder {
   color: var(--muted);
@@ -326,7 +326,7 @@
   min-height: 40px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--txt);
   text-align: start;
@@ -343,10 +343,10 @@
   min-height: 36px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--txt);
-  font-size: 13px;
+  font-size: var(--fs-md);
   text-align: start;
 }
 .afk-chat-menu-item:hover:not(:disabled) {
@@ -361,10 +361,10 @@
 }
 .afk-chat-menu-count {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--hover);
   color: var(--sub);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .afk-chat-menu-arrow {
   color: var(--muted);
@@ -381,11 +381,11 @@
   min-height: 28px;
   padding: 0 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--txt);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
 }
 .afk-chat-popover-back:hover {
   background: var(--hover);
@@ -409,11 +409,11 @@
   min-height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--sub);
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
 }
 .afk-chat-popover-tabs button[role='tab'][aria-selected='true'] {
   background: var(--panel);
@@ -423,10 +423,10 @@
 .afk-chat-popover-tabs button[role='tab'] span {
   min-width: 16px;
   padding-inline: 4px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--hover);
   color: var(--body);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 16px;
 }
 .afk-chat-popover-close {
@@ -437,7 +437,7 @@
   margin-inline-start: auto;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--muted);
 }
@@ -457,7 +457,7 @@
   min-height: 32px;
   padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--low);
   color: var(--muted);
 }
@@ -473,7 +473,7 @@
   outline: none;
   background: transparent;
   color: var(--txt);
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 .afk-chat-popover-search input:focus-visible {
   outline: none;
@@ -481,10 +481,10 @@
 .afk-chat-popover-apply {
   padding: 2px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: var(--brand);
   color: var(--onbrand);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .afk-chat-popover-list {
   display: grid;
@@ -500,7 +500,7 @@
   min-height: 38px;
   padding: 6px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--txt);
   text-align: start;
@@ -518,15 +518,15 @@ button.afk-chat-popover-row:hover:not(:disabled) {
   gap: 1px;
 }
 .afk-chat-popover-row-text strong {
-  font-size: 13px;
-  font-weight: 550;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .afk-chat-popover-row-text small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -541,7 +541,7 @@ button.afk-chat-popover-row:hover:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .afk-chat-popover-section {
   display: grid;
@@ -550,14 +550,14 @@ button.afk-chat-popover-row:hover:not(:disabled) {
 .afk-chat-popover-label {
   padding-inline: 8px;
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 550;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
 }
 .afk-chat-popover-empty,
 .afk-chat-popover-msg {
   margin: 0;
   padding: 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .afk-chat-popover-foot {
   margin: 0;
@@ -565,14 +565,14 @@ button.afk-chat-popover-row:hover:not(:disabled) {
   border-top: 1px solid var(--line);
   background: var(--low);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .afk-chat-plan-progress {
   display: grid;
   gap: 8px;
   padding: 12px 15px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   background: var(--panel);
 }
 .afk-chat-plan-steps {
@@ -583,11 +583,11 @@ button.afk-chat-popover-row:hover:not(:disabled) {
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .afk-chat-plan-steps li[data-active='true'] {
   color: var(--run);
-  font-weight: 550;
+  font-weight: var(--fw-medium);
 }
 .afk-chat-stream-text::after {
   content: '▍';

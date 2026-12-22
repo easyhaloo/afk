@@ -12,17 +12,17 @@ const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Tas
 });
 const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
 
-function render(data: Snapshot, refreshing = false) {
-  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} initialPage="tasks" />);
+function render(data: Snapshot, initialPage: 'tasks' | 'review' | 'runs' | 'projects' = 'tasks') {
+  return renderToStaticMarkup(<Console snapshot={data} initialPage={initialPage} />);
 }
 
 describe('Console shell and runs', () => {
-  it('shows the partial-data warning and refresh state beside an empty list', () => {
-    const html = render({ ...snapshot, warning: '部分仓库不可读' }, true);
+  it('keeps the partial-data warning in the accessible task summary without a header or footer', () => {
+    const html = render({ ...snapshot, warning: '部分仓库不可读' });
     expect(html).toContain('部分仓库不可读');
     expect(html).toContain('暂无任务');
-    expect(html).toContain('正在刷新');
-    expect(html).toMatch(/aria-label="刷新数据"[^>]*disabled/);
+    expect(html).not.toContain('afk-foot');
+    expect(html).toContain('aria-label="任务筛选"');
   });
 
   it('groups cross-repository children and counts canonical tasks once', () => {
@@ -31,7 +31,7 @@ describe('Console shell and runs', () => {
       id: 'gitlab:acme/docs#2', projectId: 'gitlab:acme/docs', parentId: parent.id, state: 'done',
     });
     const html = render({ ...snapshot, tasks: [child, parent, child], projects: [{ id: child.projectId, name: 'acme/docs', platform: 'gitlab' }] });
-    expect(html).toContain('2 项任务');
+    expect(html).toContain('任务筛选：全部 (2)');
     expect(html.indexOf('发布控制台</span>')).toBeLessThan(html.indexOf('写接入说明</span>'));
     expect(html).toContain('gitlab:acme/docs#2');
     expect(html).toContain('1/1<span class="afk-visually-hidden"> 已完成');
@@ -144,20 +144,18 @@ describe('task list density and feedback', () => {
     expect(html).toContain('显示更多（剩余 5 项）');
   });
 
-  it('exposes syncing and running state for animated feedback', () => {
-    const html = render({ ...snapshot, tasks: [task(1, '执行中', { state: 'running' })] }, true);
-    expect(html).toContain('data-refreshing="true"');
-    expect(html).toContain('aria-busy="true"');
+  it('exposes running state for animated feedback', () => {
+    const html = render({ ...snapshot, tasks: [task(1, '执行中', { state: 'running' })] });
     expect(html).toContain('data-tone="run"');
   });
 
-  it('keeps the refresh cluster visible on root pages while hiding only the eyebrow', () => {
-    const html = render(snapshot);
-    expect(html).toContain('aria-label="刷新数据"');
-    const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
-    for (const page of ['tasks', 'review', 'runs', 'projects']) {
-      expect(css).not.toContain(`.afk-desk[data-page='${page}'] .afk-topline`);
-      expect(css).toContain(`[data-page='${page}'] .afk-eyebrow`);
+  it('starts every list with its toolbar instead of a title and refresh bar', () => {
+    for (const page of ['tasks', 'review', 'runs', 'projects'] as const) {
+      const html = render(snapshot, page);
+      expect(html).toContain('afk-toolbar');
+      expect(html).toContain('<h1 class="afk-visually-hidden"');
+      expect(html).not.toContain('afk-header');
+      expect(html).not.toContain('aria-label="刷新数据"');
     }
   });
 
@@ -165,13 +163,14 @@ describe('task list density and feedback', () => {
     const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
     expect(css).toContain(".afk-status[data-tone='run'] i");
-    expect(css).toContain(".afk-refresh[data-refreshing='true'] button svg");
   });
 
   it('keeps task detail motion, selected state, and graph cards readable', () => {
     const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
     expect(css).toContain(".afk-task-row[data-collapsed='true']");
-    expect(css).toContain('.afk-tree-chevron { transition: transform');
+    expect(css).toContain(".afk-task-row + .afk-task-row:not([data-collapsed='true']) { border-top:");
+    expect(css).toContain('.afk-tree-chevron { grid-area: 1 / 1;');
+    expect(css).toContain('.afk-task-row:not(:hover) .afk-tree-control:not(:focus-visible) .afk-tree-chevron { opacity: 0; }');
     expect(css).toContain(".afk-task-context-row[aria-current='page']");
     expect(css).toContain('.afk-execution-mode');
     expect(css).toContain('width: 236px; height: 88px;');
@@ -364,7 +363,7 @@ describe('run history grouping and compact metadata', () => {
       { id: 'qa-214-1796305441345-runtime', taskId: item.id, status: 'blocked', branch: 'afk/backlog-214-qa', startedAt: '2026-12-03T13:44:00Z' },
       { id: '3426edb8-ad4d-4d8f-ae1c-3964645f85f5', taskId: item.id, status: 'completed', branch: 'afk/backlog-214', startedAt: '2026-12-02T09:10:00Z' },
     ];
-    const html = renderToStaticMarkup(<Console snapshot={{ ...snapshot, tasks: [item], runs }} refresh={() => {}} refreshing={false} initialPage="runs" />);
+    const html = render({ ...snapshot, tasks: [item], runs }, 'runs');
 
     expect(html).toContain('aria-label="按运行结果筛选"');
     expect(html).toContain('aria-label="搜索运行记录"');

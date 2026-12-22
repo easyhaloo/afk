@@ -77,7 +77,6 @@
 @media (prefers-reduced-motion: reduce) { .afk-chat-send[type='button'] svg { animation: none; } }
 @media (pointer: coarse) { .afk-chat-send { min-width: 44px; min-height: 44px; } }
 .afk-chat-primary.afk-button:not(:disabled):hover { opacity: .88; }
-.afk-chat-scope-note { color: var(--muted); font-size: 12px; }
 .afk-chat-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 .afk-chat-suggestions .afk-button { min-height: 32px; padding-inline: 12px; border-color: color-mix(in srgb, var(--line) 85%, transparent); border-radius: 999px; background: var(--panel); color: var(--sub); font-size: 13px; }
 .afk-chat-suggestions .afk-button:hover:not(:disabled) { border-color: var(--edge); color: var(--txt); background: var(--hover); }

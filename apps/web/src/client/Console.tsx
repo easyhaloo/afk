@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   ArrowLeft, ArrowUpRight, Bot, Boxes, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Hand,
   CircleDot, Clock3, CornerDownRight, MessageSquareText,
-  FolderGit2, GitBranch, GitPullRequest, History, Inbox, SquarePen, RefreshCw, Search,
+  FolderGit2, GitBranch, GitPullRequest, History, Inbox, SquarePen, Search,
   Settings, Sun, Moon, Terminal, X,
 } from 'lucide-react';
 import type { ContentTab, Project, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
@@ -139,13 +139,8 @@ function SearchBox({ value, onChange, label, placeholder = label }: { value: str
   </div>;
 }
 
-const formatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 const dayFormatter = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 const clockFormatter = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-function Timestamp({ value }: { value: string }) {
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? <time dateTime={value} title={value}>{formatter.format(ms)}</time> : <span>时间未知</span>;
-}
 
 export function compactRunId(id: string) {
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return id.slice(0, 8);
@@ -208,7 +203,7 @@ export function refreshErrorMessage(error: unknown): string {
   return '请稍后重试。';
 }
 
-export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }: { snapshot: Snapshot; refresh: () => void | Promise<void>; refreshing: boolean; initialPage?: RootPage }) {
+export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot; initialPage?: RootPage }) {
   const [trail, setTrail] = useState<Page[]>([{ kind: initialPage }]);
   const [taskQuery, setTaskQuery] = useState('');
   const [reviewQuery, setReviewQuery] = useState('');
@@ -222,7 +217,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const [rowLimit, setRowLimit] = useState(TASK_PAGE_SIZE);
   const [recent, setRecent] = useState<string[]>(loadRecentTasks);
   const [theme, setTheme] = useState(readTheme);
-  const [refreshError, setRefreshError] = useState('');
   const [chatResetSignal, setChatResetSignal] = useState(0);
   const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([]);
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
@@ -232,7 +226,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const titleRef = useRef<HTMLHeadingElement>(null);
   const scrollPositions = useRef(new Map<string, [number, number]>());
   const focusTitle = useRef(false);
-  const refreshingRequest = useRef(false);
 
   const tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
   const projects = new Map(snapshot.projects.map(project => [project.id, project]));
@@ -331,15 +324,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   function switchTab(next: Tab, runId = requestedRunId ?? selectedRun?.id) {
     if (!taskPage) return;
     navigate([...trail.slice(0, -1), { ...taskPage, tab: next, runId }], false);
-  }
-
-  async function reload() {
-    if (refreshing || refreshingRequest.current) return;
-    refreshingRequest.current = true;
-    setRefreshError('');
-    try { await refresh(); }
-    catch (error) { setRefreshError(refreshErrorMessage(error)); }
-    finally { refreshingRequest.current = false; }
   }
 
   const projectLabel = (id: string) => projects.get(id)?.name ?? id;
@@ -611,6 +595,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       {inReview ? <>待评审 <strong>{items.length}</strong> 项{term && <> · 搜索“{query.trim()}”</>}</>
         : filtering ? <>筛选结果 <strong>{items.length}</strong> 项{items.length !== total && <> / 共 {total} 项</>}{filter !== 'all' && <> · {activeFilterLabel}</>}{term && <> · 搜索“{query.trim()}”</>}</>
           : <>共 <strong>{tasks.size}</strong> 项 Backlog{groupCount > 0 && <> · 关联 {groupCount} 组</>}{standaloneCount > 0 && <> · 独立 {standaloneCount} 项</>}</>}
+      {snapshot.warning && <> · {snapshot.warning}</>}
     </p>;
     content = <>
       <div className="afk-toolbar afk-task-toolbar">
@@ -706,12 +691,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const chatHome = page.kind === 'chat';
   const primaryNav = navItems.slice(0, 4);
   const managementNav = navItems.slice(4);
-  const availablePlatforms = [...new Set([...projects.values()].map(project => project.platform))]
-    .map(platform => platform === 'github' ? 'GitHub' : platform === 'gitlab' ? 'GitLab' : platform)
-    .join(' + ');
-  const footerStatus = chatHome
-    ? (refreshError || snapshot.warning || '未连接外部平台')
-    : task ? `${task.title} · ${tabs.find(([key]) => key === tab)?.[1] ?? '概览'}` : project?.name ?? title;
   const taskContextItems = (() => {
     if (!task) return [] as { item: Task; depth: number }[];
     const root = task.parentId ? tasks.get(task.parentId) : task;
@@ -751,38 +730,13 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       <button className="afk-settings-trigger" ref={settingsButton} title="设置" aria-label="设置" onClick={() => dialog.current?.showModal()}><Settings size={19} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
     </aside>
     <main className={chatHome ? 'afk-desk afk-chat-desk' : 'afk-desk'} data-page={page.kind}>
-      {!chatHome && refreshError && <div className="afk-notice afk-refresh-notice" role="alert">
-        <CircleAlert size={17} aria-hidden="true" />
-        <span>刷新失败：{refreshError}</span>
-        <button type="button" className="afk-text-button" disabled={refreshing} onClick={() => void reload()}>重试</button>
-        <button type="button" className="afk-icon" aria-label="关闭刷新失败提示" onClick={() => setRefreshError('')}><X size={15} aria-hidden="true" /></button>
-      </div>}
-      {!chatHome && page.kind !== 'workflow' && <header className="afk-header">
+      {page.kind === 'project' ? <header className="afk-header">
         <div className="afk-topline">
-          {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([key]) => key === trail.at(-2)?.kind)?.[1]}</span></button>
-            : <span className="afk-eyebrow">AFK 控制台</span>}
-          <div className="afk-refresh" data-refreshing={refreshing || undefined} aria-busy={refreshing}><span aria-live="polite">{refreshing ? '正在刷新' : snapshot.updatedAt ? <>更新于 <Timestamp value={snapshot.updatedAt} /></> : '尚未同步'}</span>
-            <button className="afk-icon" title="刷新数据" aria-label="刷新数据" disabled={refreshing} onClick={() => void reload()}><RefreshCw size={16} /></button>
-          </div>
+          <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回仓库列表</button>
         </div>
-        <div className="afk-heading"><h1 tabIndex={-1} ref={titleRef} title={title}>{title}</h1>{task && <Status state={task.state} />}
-          {task && selectedRun && !isParent(task) && <button className="afk-button afk-heading-action" onClick={() => switchTab('workspace')}><Terminal size={16} />工作区</button>}
-        </div>
-        <div className="afk-context">
-          {task ? <><GitBranch size={14} /><span title={task.id}>{issueLabel(task)}</span><span>{projects.get(task.projectId)?.platform}</span></>
-            : project ? <><FolderGit2 size={14} /><span title={project.id}>{project.id}</span><span>{project.platform}</span></>
-            : <span>{page.kind === 'tasks' ? `${tasks.size} 项任务` : page.kind === 'review' ? `${review.length} 项待评审` : page.kind === 'runs' ? `${allRuns.length} 次运行` : page.kind === 'projects' ? `${projects.size} 个仓库` : ''}</span>}
-        </div>
-        {task && <div className="afk-detail-controls">
-          <nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{label}</button>)}</nav>
-          {relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用"
-            value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({
-              value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`,
-              detail: run.branch ? `${run.id} · ${run.branch}` : run.id,
-            }))} />
-          </div>}
-        </div>}
-      </header>}
+        <div className="afk-heading"><h1 tabIndex={-1} ref={titleRef} title={title}>{title}</h1></div>
+        {project && <div className="afk-context"><FolderGit2 size={14} /><span title={project.id}>{project.id}</span><span>{project.platform}</span></div>}
+      </header> : !chatHome && !task && page.kind !== 'workflow' && <h1 className="afk-visually-hidden" tabIndex={-1} ref={titleRef}>{title}</h1>}
       <div className="afk-body" data-page={page.kind} ref={body}>
         {task ? <div className="afk-task-detail-shell">
           <aside className="afk-task-context" aria-label="任务上下文">
@@ -815,7 +769,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
                   {!isParent(task) && taskDetails.details && <ExecutionModeIcon mode={taskDetails.details.executionMode} eligible={taskDetails.details.eligible} active={!isDoneState(task.state)} />}
                   {parentTask && <button type="button" className="afk-text-button afk-task-parent-link" title={`父任务：${parentTask.title}`} onClick={() => openTask(parentTask.id)}><ArrowUpRight size={13} aria-hidden="true" /><span>{issueLabel(parentTask)}</span></button>}
                 </div>
-                <h1>{task.title}</h1>
+                <h1 tabIndex={-1} ref={titleRef}>{task.title}</h1>
               </div>
               <div className="afk-task-detail-heading-actions">
                 <Status state={task.state} />
@@ -827,7 +781,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
           </section>
         </div> : <>{content}{project && <PluginSlot slot="repository" scope={project.id} />}</>}
       </div>
-      <div className="afk-foot"><span className="afk-foot-health" aria-hidden="true" />AFK · 工作控制台{availablePlatforms && <span className="afk-foot-platforms"> / &nbsp;{availablePlatforms}</span>}<span className="afk-foot-spacer" />{snapshot.warning && <span className="afk-foot-warning" title={snapshot.warning}>连接器状态</span>}<span aria-live="polite" title={footerStatus}>{footerStatus}</span></div>
     </main>
     <dialog className="afk-dialog" ref={dialog} aria-labelledby="afk-settings-title" onClose={() => settingsButton.current?.focus()}>
       <SettingsPanel snapshot={snapshot} theme={theme} onTheme={setTheme} close={() => dialog.current?.close()} />

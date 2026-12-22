@@ -150,3 +150,29 @@ export async function query<T>(path: string, signal?: AbortSignal, body?: string
   if (!response.ok) throw new Error('读取失败，请检查本机 AFK 服务和账户配置。');
   return response.json();
 }
+
+export async function downloadWorkspaceArtifact(taskId: string, runId: string, name: string): Promise<void> {
+  const token = sessionStorage.getItem(key);
+  if (!token) throw new RequestError(expired);
+  const params = new URLSearchParams({ taskId, runId, name }).toString();
+  const response = await fetch(`/api/workspace/artifact?${params}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.status === 401) {
+    sessionStorage.removeItem(key);
+    sessionStorage.removeItem('afk-csrf');
+    window.dispatchEvent(new Event('afk-expired'));
+    throw new RequestError(expired);
+  }
+  if (!response.ok) throw new Error('产物下载失败，请确认文件仍在大小限制内且运行可访问。');
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name.replace(/[^A-Za-z0-9._-]/g, '_');
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}

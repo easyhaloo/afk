@@ -198,7 +198,7 @@ body:has(.afk-console) { margin: 0; }
 .afk-status[data-tone='warn'] { --status-color: var(--warn); }
 .afk-status[data-tone='bad'] { --status-color: var(--bad); }
 .afk-status[data-tone='run'] i { animation: afk-status-pulse 1.7s ease-in-out infinite; }
-.afk-execution-mode { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--run) 32%, var(--line)); border-radius: 6px; color: var(--run); background: color-mix(in srgb, var(--run) 10%, transparent); cursor: help; }
+.afk-execution-mode { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--run) 32%, var(--line)); border-radius: 6px; color: var(--run); background: color-mix(in srgb, var(--run) 10%, transparent); font-family: inherit; font-size: 11px; line-height: 1.2; white-space: nowrap; cursor: help; }
 .afk-task-detail-meta .afk-execution-mode { padding-inline-start: 6px; border-inline-start: 1px solid color-mix(in srgb, var(--run) 32%, var(--line)); text-transform: none; }
 .afk-execution-mode[data-mode='hitl'] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 32%, var(--line)); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .afk-execution-mode[data-eligible='false'] { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); background: color-mix(in srgb, var(--bad) 10%, transparent); }

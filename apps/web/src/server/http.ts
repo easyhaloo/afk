@@ -24,6 +24,7 @@ interface Queries {
   snapshot(): Promise<Snapshot>;
   taskDetails(task: string): Promise<TaskDetails | undefined>;
   workspace(task: string, run: string): Promise<Workspace | undefined>;
+  workspaceArtifact?(task: string, run: string, name: string): Promise<{ name: string; content: string; sizeBytes: number } | undefined>;
   content(task: string, run: string, tab: ContentTab, after: number): Promise<RunContent | undefined>;
 }
 
@@ -161,6 +162,23 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         if (!task || task.length > 1024 || url.searchParams.size !== 1) return reply(400);
         const data = await queries.taskDetails(task);
         return data ? reply(200, data) : reply(404);
+      }
+      if (url.pathname === '/api/workspace/artifact') {
+        const task = url.searchParams.get('taskId');
+        const run = url.searchParams.get('runId');
+        const name = url.searchParams.get('name');
+        if (!task || task.length > 1024 || !run || run.length > 256 || !name || name.length > 128
+          || [...url.searchParams.keys()].some(key => !['taskId', 'runId', 'name'].includes(key) || url.searchParams.getAll(key).length !== 1)) {
+          return reply(400);
+        }
+        const artifact = await queries.workspaceArtifact?.(task, run, name);
+        if (!artifact) return reply(404);
+        const safeName = artifact.name.replace(/[^A-Za-z0-9._-]/g, '_');
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+        });
+        return res.end(artifact.content);
       }
       const tab = url.pathname.slice(5);
       if (tab !== 'workspace' && tab !== 'logs' && tab !== 'diff' && tab !== 'review') return reply(404);

@@ -171,6 +171,7 @@ describe('task list density and feedback', () => {
   it('keeps task detail motion, selected state, and graph cards readable', () => {
     const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
     expect(css).toContain(".afk-task-row[data-collapsed='true']");
+    expect(css).toContain(".afk-task-row + .afk-task-row:not([data-collapsed='true']) { border-top:");
     expect(css).toContain('.afk-tree-chevron { grid-area: 1 / 1;');
     expect(css).toContain('.afk-task-row:not(:hover) .afk-tree-control:not(:focus-visible) .afk-tree-chevron { opacity: 0; }');
     expect(css).toContain(".afk-task-context-row[aria-current='page']");

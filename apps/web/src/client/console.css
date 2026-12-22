@@ -151,8 +151,8 @@ body:has(.afk-console) { margin: 0; }
 .afk-record-row:has(button):hover { background: var(--low); }
 .afk-task-table { overflow: clip; }
 .afk-task-row { position: relative; max-height: 80px; overflow: hidden; content-visibility: auto; contain-intrinsic-size: auto 42px; transition: max-height .22s ease, opacity .16s ease, border-color .22s ease; }
-.afk-task-row[data-collapsed='true'] { max-height: 0; opacity: 0; border-top-color: transparent; pointer-events: none; }
-.afk-task-row + .afk-task-row { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.afk-task-row[data-collapsed='true'] { max-height: 0; opacity: 0; pointer-events: none; }
+.afk-task-row + .afk-task-row:not([data-collapsed='true']) { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .afk-task-row[data-role='child']:not([data-flat='true']) { background: var(--low); }
 .afk-task-row[data-flat='true'] .afk-task-main { min-height: 49px; font-size: 14px; color: var(--txt); }
 .afk-task-row[data-flat='true'] .afk-task-subject svg { color: light-dark(#67558d, #b9a6e1); }

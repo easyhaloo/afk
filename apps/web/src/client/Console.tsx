@@ -396,9 +396,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       const platform = projects.get(item.projectId)?.platform;
       const cover = [...new Set(itemsBelow.map(child => child.projectId))];
       const flat = !grouped && (page.kind !== 'tasks' || filter !== 'standalone') && page.kind !== 'task';
-      const subtitle = role === 'parent' ? '任务组'
-        : flat && item.parentId ? `↳ ${tasks.get(item.parentId)?.title ?? item.parentId}`
-        : undefined;
+      const subtitle = flat && item.parentId ? `↳ ${tasks.get(item.parentId)?.title ?? item.parentId}` : undefined;
       const icon = !flat && role === 'child' ? <CornerDownRight size={14} aria-hidden="true" />
         : <ConsoleIcon name={role === 'parent' ? 'folder' : 'diamond'} size={17} />;
       const run = activeRun(item.id) ?? runsByTask.get(item.id)?.at(-1);

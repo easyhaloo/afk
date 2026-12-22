@@ -13,6 +13,7 @@ import type { WorkflowTemplateSelection } from './Workflow.js';
 import './chat.css';
 
 const suggestions = ['登录设备验证', '优化知识库检索', '支持深色模式'];
+export const MAX_CHAT_MESSAGE_LENGTH = 16000;
 const BUILTIN_SKILLS = [
   { id: 'afk-to-prd', label: '需求转 PRD', detail: 'afk-to-prd' },
   { id: 'afk-to-issues', label: '拆分可执行 Issue', detail: 'afk-to-issues' },
@@ -239,6 +240,26 @@ export function canRetryPlanning(action: Command['action'], error: unknown): boo
   return action === 'send' && error instanceof RetryablePlanningError;
 }
 
+export function retryAfterFailure(command: Command, error: unknown): Extract<Command, { action: 'send' }> | undefined {
+  if (command.action !== 'send' || !(error instanceof RetryablePlanningError)) return undefined;
+  return command;
+}
+
+export function retryPlanningCommand(
+  _failed: Extract<Command, { action: 'send' }>,
+  current: Pick<Extract<Command, { action: 'send' }>, 'revision' | 'agent' | 'message' | 'projects' | 'references' | 'agentConfig'>,
+): Extract<Command, { action: 'send' }> {
+  return {
+    action: 'send',
+    revision: current.revision,
+    agent: current.agent,
+    message: current.message,
+    projects: [...current.projects],
+    references: [...current.references],
+    ...(current.agentConfig ? { agentConfig: current.agentConfig } : {}),
+  };
+}
+
 export function conversationError(action: Request['action'] | 'receipt', error: unknown): string {
   if (error instanceof RequestError) return error.message;
   switch (action) {
@@ -280,6 +301,15 @@ export function isConfirmationMessage(text: string): boolean {
 export function shouldSubmitOnEnter(event: EnterKeyEvent) {
   return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.repeat
     && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229;
+}
+
+export function composeChatMessage(rawText: string, selectedSkills: readonly string[], attachedFiles: readonly { name: string }[]): string {
+  const text = rawText.trim();
+  if (!text) return '';
+  const prefixLines: string[] = [];
+  if (selectedSkills.length > 0) prefixLines.push(`参考技能：${selectedSkills.join('、')}`);
+  if (attachedFiles.length > 0) prefixLines.push(`附件：${attachedFiles.map(file => file.name).join('、')}`);
+  return prefixLines.length > 0 ? `${prefixLines.join('\n')}\n\n${text}` : text;
 }
 
 export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?: () => void }) {
@@ -350,6 +380,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const [issueError, setIssueError] = useState('');
   const [editor, setEditor] = useState<PlanItem>();
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
+  const [failedSend, setFailedSend] = useState<Extract<Command, { action: 'send' }>>();
   const [verifyConfirm, setVerifyConfirm] = useState<Extract<Command, { action: 'confirm' }>>();
   const [needsSync, setNeedsSync] = useState(false);
   const active = useRef<Request | null>(null);
@@ -385,7 +416,11 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const landing = !pendingMessage && (!conversation || !hasConversationContent(conversation));
   const shrinkingScope = Boolean(items.length && conversation && (conversation.projects.some(id => !chosen.includes(id)) ||
     conversation.references.some(id => !references.includes(id))));
-  const canSend = canPlan && !shrinkingScope && Boolean(draft.trim()) && draft.trim().length <= 16000;
+  const composedDraft = composeChatMessage(draft, selectedSkills, attachedFiles);
+  const composerSignature = JSON.stringify([draft, selectedSkills, attachedFiles]);
+  const composerSignatureRef = useRef(composerSignature);
+  useEffect(() => { composerSignatureRef.current = composerSignature; }, [composerSignature]);
+  const canSend = canPlan && !shrinkingScope && Boolean(composedDraft) && composedDraft.length <= MAX_CHAT_MESSAGE_LENGTH;
   const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
 
@@ -478,6 +513,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     setConversation(restoredSession.conversation);
     setSelection(selectionOf(restoredSession.conversation));
     setEditor(undefined);
+    setFailedSend(undefined);
     setSettings(false);
     setMessage({ text: `已打开历史会话：${restoredSession.title}` });
   }, [restoredSession]);
@@ -522,9 +558,11 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   }, [conversation?.history.length, pendingMessage, receipt]);
 
   async function submit(command: Command) {
+    const submittedComposerSignature = command.action === 'send' ? composerSignatureRef.current : undefined;
     const operation = begin(command.action);
     if (!operation) return;
     setMessage(undefined);
+    setFailedSend(undefined);
     if (command.action === 'send') {
       setPendingMessage(command.message);
       setStreamStage('context');
@@ -553,7 +591,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         setIssueError('');
         setSettings(false);
       }
-      if (command.action === 'send') setDraft('');
+      if (command.action === 'send' && composerSignatureRef.current === submittedComposerSignature) setDraft('');
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
     } catch (error) {
       if (active.current !== operation) return;
@@ -561,6 +599,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
       if (command.action === 'confirm') {
         setVerifyConfirm(command);
       } else {
+        setFailedSend(retryAfterFailure(command, error));
         setNeedsSync(!canRetryPlanning(command.action, error));
       }
     } finally {
@@ -598,7 +637,8 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
 
   function sendText(rawText: string) {
     const text = rawText.trim();
-    if (!conversation || !canPlan || shrinkingScope || !text || text.length > 16000) return;
+    const messageToSend = composeChatMessage(rawText, selectedSkills, attachedFiles);
+    if (!conversation || !canPlan || shrinkingScope || !messageToSend || messageToSend.length > MAX_CHAT_MESSAGE_LENGTH) return;
     setSettings(false);
     setScopeView('root');
     if (digest && isConfirmationMessage(text)) {
@@ -606,10 +646,6 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
       void submit({ action: 'confirm', revision: conversation.revision, digest });
       return;
     }
-    const prefixLines: string[] = [];
-    if (selectedSkills.length > 0) prefixLines.push(`参考技能：${selectedSkills.join('、')}`);
-    if (attachedFiles.length > 0) prefixLines.push(`附件：${attachedFiles.map(file => file.name).join('、')}`);
-    const messageToSend = prefixLines.length > 0 ? `${prefixLines.join('\n')}\n\n${text}` : text;
     const agentConfig = runtimeAgentConfig(browserSettings, agent);
     void submit({
       action: 'send', revision: conversation.revision, message: messageToSend, agent, projects: chosen, references,
@@ -645,6 +681,14 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     `${task.id} ${task.title}`.toLowerCase().includes(issueSearch)).slice(0, 8) : [];
 
   const reloadLabel = checkingOutcome ? '刷新回执' : needsSync ? '同步对话' : !conversation && !busy ? '重新加载' : undefined;
+  const retryCommand = failedSend && conversation && canSend ? retryPlanningCommand(failedSend, {
+    revision: conversation.revision,
+    agent,
+    message: composedDraft,
+    projects: chosen,
+    references,
+    agentConfig: runtimeAgentConfig(browserSettings, agent),
+  }) : undefined;
   const inlineEditorActions = editor && <div className="afk-chat-inline-edit-actions" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) { event.stopPropagation(); closeEditor(); }
   }}>
@@ -882,7 +926,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         </span>)}
       </div>}
       <label className="afk-chat-sr" htmlFor={messageId}>{landing ? '需求描述' : '对话消息'}</label>
-      <textarea ref={input} id={messageId} rows={landing ? 3 : 2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
+      <textarea ref={input} id={messageId} rows={landing ? 3 : 2} value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={placeholder}
         readOnly={busy || checkingOutcome} onKeyDown={event => {
           if (shouldSubmitOnEnter(event)) {
@@ -1038,10 +1082,14 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         {reloadLabel && <button type="button" className="afk-text-button" disabled={busy} onClick={() => void load(!conversation)}>
           <RotateCw size={14} aria-hidden="true" />{reloadLabel}
         </button>}
+        {!reloadLabel && canPlan && retryCommand && <button type="button" className="afk-text-button" disabled={busy}
+          onClick={() => { setFailedSend(undefined); void submit(retryCommand); }}>
+          <RotateCw size={14} aria-hidden="true" /> 重发消息
+        </button>}
       </div> : message && <p className="afk-subtle" role="status">{message.text}</p>}
       {template && composer && !editor && <p className="afk-subtle">{templateProject
         ? '模板内容作为可编辑的规划参考。' : '模板所属仓库当前不可用，请在发送前核对范围。'}</p>}
-      {draft.trim().length > 16000 && <p className="afk-chat-error">消息超过 16000 字符，请缩短后发送。</p>}
+      {composedDraft.length > MAX_CHAT_MESSAGE_LENGTH && <p className="afk-chat-error" role="alert">消息超过 16000 字符，请缩短后发送。</p>}
       {composer}
       {composer && !landing && !chosen.length && <p className="afk-chat-scope-note">可直接提问或回复澄清卡。点 + 选择仓库后可生成可创建的任务方案。</p>}
     </div></div>

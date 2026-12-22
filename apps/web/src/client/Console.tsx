@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, Bot, Boxes, ChevronDown, ChevronRight, CircleHelp, CircleAlert, CircleCheck, CircleDashed, Hand,
+  ArrowLeft, ArrowUpRight, Bot, Boxes, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Hand,
   CircleDot, Clock3, CornerDownRight, MessageSquareText,
   FolderGit2, GitBranch, GitPullRequest, History, Inbox, SquarePen, RefreshCw, Search,
   Settings, Sun, Moon, Terminal, X,
@@ -202,7 +202,13 @@ export function resolveRun(runs: readonly Run[], requestedId?: string) {
 
 type RootPage = 'chat' | 'workflow' | 'tasks' | 'review' | 'runs' | 'projects';
 
-export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }: { snapshot: Snapshot; refresh: () => void; refreshing: boolean; initialPage?: RootPage }) {
+export function refreshErrorMessage(error: unknown): string {
+  if (error instanceof TypeError || (error instanceof Error && error.message.includes('Failed to fetch'))) return '网络连接失败，请检查服务是否可用后重试。';
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return '请稍后重试。';
+}
+
+export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }: { snapshot: Snapshot; refresh: () => void | Promise<void>; refreshing: boolean; initialPage?: RootPage }) {
   const [trail, setTrail] = useState<Page[]>([{ kind: initialPage }]);
   const [taskQuery, setTaskQuery] = useState('');
   const [reviewQuery, setReviewQuery] = useState('');
@@ -332,7 +338,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
     refreshingRequest.current = true;
     setRefreshError('');
     try { await refresh(); }
-    catch (error) { setRefreshError(error instanceof Error && error.message ? error.message : '请稍后重试。'); }
+    catch (error) { setRefreshError(refreshErrorMessage(error)); }
     finally { refreshingRequest.current = false; }
   }
 
@@ -745,6 +751,12 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       <button className="afk-settings-trigger" ref={settingsButton} title="设置" aria-label="设置" onClick={() => dialog.current?.showModal()}><Settings size={19} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
     </aside>
     <main className={chatHome ? 'afk-desk afk-chat-desk' : 'afk-desk'} data-page={page.kind}>
+      {!chatHome && refreshError && <div className="afk-notice afk-refresh-notice" role="alert">
+        <CircleAlert size={17} aria-hidden="true" />
+        <span>刷新失败：{refreshError}</span>
+        <button type="button" className="afk-text-button" disabled={refreshing} onClick={() => void reload()}>重试</button>
+        <button type="button" className="afk-icon" aria-label="关闭刷新失败提示" onClick={() => setRefreshError('')}><X size={15} aria-hidden="true" /></button>
+      </div>}
       {!chatHome && page.kind !== 'workflow' && <header className="afk-header">
         <div className="afk-topline">
           {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([key]) => key === trail.at(-2)?.kind)?.[1]}</span></button>
@@ -772,7 +784,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         </div>}
       </header>}
       <div className="afk-body" data-page={page.kind} ref={body}>
-        {!chatHome && refreshError && <div className="afk-notice" role="alert"><CircleHelp size={17} /><span>刷新失败：{refreshError}</span></div>}
         {task ? <div className="afk-task-detail-shell">
           <aside className="afk-task-context" aria-label="任务上下文">
             <div className="afk-task-context-heading"><button className="afk-text-button" onClick={() => navigate([{ kind: 'tasks' }])}><ArrowLeft size={15} />任务列表</button><span>全部状态</span></div>

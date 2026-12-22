@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
-import { compactRunId, Console, ExecutionModeIcon, formatRunDuration, resolveRun, TaskDescription } from './Console.js';
+import { compactRunId, Console, ExecutionModeIcon, formatRunDuration, refreshErrorMessage, resolveRun, TaskDescription } from './Console.js';
 import { dependencyGraph, Graph } from './Graph.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 
@@ -151,6 +151,16 @@ describe('task list density and feedback', () => {
     expect(html).toContain('data-tone="run"');
   });
 
+  it('keeps the refresh cluster visible on root pages while hiding only the eyebrow', () => {
+    const html = render(snapshot);
+    expect(html).toContain('aria-label="刷新数据"');
+    const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
+    for (const page of ['tasks', 'review', 'runs', 'projects']) {
+      expect(css).not.toContain(`.afk-desk[data-page='${page}'] .afk-topline`);
+      expect(css).toContain(`[data-page='${page}'] .afk-eyebrow`);
+    }
+  });
+
   it('keeps task motion opt-out rules alongside the console styles', () => {
     const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
@@ -172,6 +182,14 @@ describe('task list density and feedback', () => {
   it('labels execution mode icons for assistive technology', () => {
     expect(renderToStaticMarkup(<ExecutionModeIcon mode="afk" eligible={true} active={true} />)).toContain('aria-label="自动执行"');
     expect(renderToStaticMarkup(<ExecutionModeIcon mode="hitl" eligible={false} active={true} />)).toContain('aria-label="人工参与，当前不满足执行条件"');
+  });
+
+  it('maps refresh failures to friendly messages and keeps known error text', () => {
+    expect(refreshErrorMessage(new TypeError('Failed to fetch'))).toBe('网络连接失败，请检查服务是否可用后重试。');
+    expect(refreshErrorMessage(new Error('刷新超时'))).toBe('刷新超时');
+    expect(refreshErrorMessage('boom')).toBe('请稍后重试。');
+    expect(refreshErrorMessage(new Error('   '))).toBe('请稍后重试。');
+    expect(refreshErrorMessage(new Error())).toBe('请稍后重试。');
   });
 });
 

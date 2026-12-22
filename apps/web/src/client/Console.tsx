@@ -38,6 +38,54 @@ type TaskRow = {
 
 const TASK_PAGE_SIZE = 100;
 const recentTasksKey = () => preferenceKey('afk.console.recent-tasks');
+export const SPLIT_OPEN_KEY = 'afk.workspace.split.open';
+export const SPLIT_RATIO_KEY = 'afk.workspace.split.ratio';
+export const SPLIT_RATIO_MIN = 32;
+export const SPLIT_RATIO_MAX = 68;
+export const SPLIT_RATIO_DEFAULT = 44;
+
+export function clampWorkspaceRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return SPLIT_RATIO_DEFAULT;
+  return Math.max(SPLIT_RATIO_MIN, Math.min(SPLIT_RATIO_MAX, Math.round(ratio)));
+}
+
+export function readSplitOpen(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.sessionStorage.getItem(SPLIT_OPEN_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function writeSplitOpen(open: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SPLIT_OPEN_KEY, open ? '1' : '0');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function readSplitRatio(): number {
+  if (typeof window === 'undefined') return SPLIT_RATIO_DEFAULT;
+  try {
+    const raw = Number(window.sessionStorage.getItem(SPLIT_RATIO_KEY));
+    return raw > 0 ? clampWorkspaceRatio(raw) : SPLIT_RATIO_DEFAULT;
+  } catch {
+    return SPLIT_RATIO_DEFAULT;
+  }
+}
+
+export function writeSplitRatio(ratio: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SPLIT_RATIO_KEY, String(clampWorkspaceRatio(ratio)));
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 function loadRecentTasks() {
   if (typeof localStorage === 'undefined') return [] as string[];
@@ -220,6 +268,10 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [chatResetSignal, setChatResetSignal] = useState(0);
   const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([]);
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
+  const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(readSplitOpen);
+  const [workspaceRatio, setWorkspaceRatio] = useState<number>(readSplitRatio);
+  const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
+  const splitContainer = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -297,6 +349,65 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     if (ids.length) setRecent(ids);
   }, [allRuns, recent.length, snapshot.runs.length, tasks]);
   useEffect(() => { setRowLimit(TASK_PAGE_SIZE); }, [scrollKey, taskQuery, reviewQuery, filter]);
+  useEffect(() => {
+    if (!workspaceFullscreen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setWorkspaceFullscreen(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [workspaceFullscreen]);
+  useEffect(() => {
+    setWorkspaceFullscreen(false);
+  }, [task?.id, selectedRun?.id, tab]);
+
+  function toggleWorkspaceSplit() {
+    setWorkspaceOpen(prev => {
+      const next = !prev;
+      writeSplitOpen(next);
+      if (!next) setWorkspaceFullscreen(false);
+      return next;
+    });
+  }
+
+  function startSplitResize(event: React.PointerEvent<HTMLDivElement>) {
+    const container = splitContainer.current;
+    if (!container) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture?.(event.pointerId);
+    const rect = container.getBoundingClientRect();
+    function onMove(moveEvent: PointerEvent) {
+      if (rect.width <= 0) return;
+      const rightPct = ((rect.right - moveEvent.clientX) / rect.width) * 100;
+      setWorkspaceRatio(clampWorkspaceRatio(rightPct));
+    }
+    function onUp(upEvent: PointerEvent) {
+      if (rect.width > 0) {
+        const rightPct = ((rect.right - upEvent.clientX) / rect.width) * 100;
+        const finalRatio = clampWorkspaceRatio(rightPct);
+        setWorkspaceRatio(finalRatio);
+        writeSplitRatio(finalRatio);
+      }
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+    }
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  }
+
+  function onSplitKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowLeft' ? 2 : -2;
+    setWorkspaceRatio(prev => {
+      const next = clampWorkspaceRatio(prev + delta);
+      writeSplitRatio(next);
+      return next;
+    });
+  }
 
   function navigate(nextTrail: Page[], focus = true) {
     if (body.current) scrollPositions.current.set(scrollKey, [body.current.scrollLeft, body.current.scrollTop]);
@@ -771,11 +882,42 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               </div>
               <div className="afk-task-detail-heading-actions">
                 <Status state={task.state} />
-                {selectedRun && !isParent(task) && <button className="afk-button" onClick={() => switchTab('workspace')}><Terminal size={15} />工作区</button>}
+                {selectedRun && !isParent(task) && tab !== 'workspace' && <button type="button" className="afk-button" aria-pressed={workspaceOpen} onClick={toggleWorkspaceSplit}><Terminal size={15} />{workspaceOpen ? '收起工作区' : '工作区'}</button>}
               </div>
             </div>
             <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{key === 'graph' && hasGraph ? `${label} ${graphRelatedCount}` : label}</button>)}</nav>{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} /></div>}</div>
-            <div className="afk-task-detail-content">{content}{task && tab === 'overview' && <PluginSlot slot="task" scope={task.id} />}</div>
+            {selectedRun && !isParent(task) && tab !== 'workspace' && workspaceOpen ? <div
+              ref={splitContainer}
+              className="afk-task-split"
+              data-split="open"
+              style={{ '--afk-split-right': `${workspaceRatio}%` } as React.CSSProperties}
+            >
+              <div className="afk-task-split-main afk-task-detail-content">{content}{task && tab === 'overview' && <PluginSlot slot="task" scope={task.id} />}</div>
+              <div
+                className="afk-split-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整工作区宽度"
+                aria-valuemin={SPLIT_RATIO_MIN}
+                aria-valuemax={SPLIT_RATIO_MAX}
+                aria-valuenow={workspaceRatio}
+                tabIndex={0}
+                onPointerDown={startSplitResize}
+                onKeyDown={onSplitKeyDown}
+              />
+              <aside className="afk-task-split-pane" aria-label="工作区侧栏">
+                <RunPanel
+                  key={JSON.stringify([task.id, selectedRun.id, 'workspace', 'docked'])}
+                  task={task}
+                  run={selectedRun}
+                  initialTab="workspace"
+                  docked
+                  fullscreen={workspaceFullscreen}
+                  onToggleFullscreen={() => setWorkspaceFullscreen(value => !value)}
+                  onClose={() => { setWorkspaceOpen(false); setWorkspaceFullscreen(false); writeSplitOpen(false); }}
+                />
+              </aside>
+            </div> : <div className="afk-task-detail-content">{content}{task && tab === 'overview' && <PluginSlot slot="task" scope={task.id} />}</div>}
           </section>
         </div> : <>{content}{project && <PluginSlot slot="repository" scope={project.id} />}</>}
       </div>

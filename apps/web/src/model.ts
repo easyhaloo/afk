@@ -79,6 +79,29 @@ export interface Snapshot {
   updatedAt: string;
   warning?: string;
 }
+export interface WorkspaceStep {
+  id: string;
+  label: string;
+  phase?: string;
+  kind?: 'agent' | 'system';
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+}
+export interface WorkspaceArtifact {
+  name: string;
+  kind: 'log' | 'file';
+  sizeBytes: number;
+  updatedAt?: string;
+  downloadable: boolean;
+}
+export interface WorkspaceOutputMeta {
+  bytes: number;
+  lines: number;
+  truncated?: boolean;
+  updatedAt?: string;
+}
 export interface Workspace {
   available: boolean;
   reason?: string;
@@ -89,6 +112,10 @@ export interface Workspace {
   directory?: string;
   lastActivity?: string;
   output?: string;
+  outputMeta?: WorkspaceOutputMeta;
+  steps?: WorkspaceStep[];
+  artifacts?: WorkspaceArtifact[];
+  eventCount?: number;
 }
 export type ContentTab = 'logs' | 'diff' | 'review';
 export interface RunContent {

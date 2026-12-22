@@ -456,6 +456,48 @@ body:has(.afk-console) { margin: 0; }
 .afk-task-detail-content > .afk-section:first-child { margin-top: 0; }
 .afk-task-detail-content .afk-graph { overflow-x: auto; }
 
+/* Side-by-side split workspace (Manus-style left task/steps + right live computer pane). */
+.afk-task-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12px minmax(300px, var(--afk-split-right, 44%));
+  align-items: start;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.afk-task-split-main { min-width: 0; padding-inline-end: 6px; }
+.afk-split-handle {
+  position: sticky;
+  top: 0;
+  align-self: stretch;
+  min-height: 240px;
+  cursor: col-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  margin-top: 16px;
+}
+.afk-split-handle::before {
+  content: '';
+  width: 2px;
+  height: 44px;
+  border-radius: var(--r-pill);
+  background: var(--edge);
+  transition: background-color .15s ease, height .15s ease;
+}
+.afk-split-handle:hover::before,
+.afk-split-handle:focus-visible::before {
+  background: var(--brand);
+  height: 64px;
+}
+.afk-split-handle:focus-visible { outline: none; }
+.afk-task-split-pane { min-width: 0; padding-top: 16px; padding-inline-start: 6px; align-self: stretch; }
+@media (max-width: 1023px) {
+  .afk-task-split { display: block; }
+  .afk-task-split-main { padding-inline-end: 0; }
+  .afk-split-handle, .afk-task-split-pane { display: none; }
+}
+
 @container afk-desk (max-width: 760px) {
   .afk-task-detail-shell { grid-template-columns: minmax(170px, 205px) minmax(0, 1fr); }
   .afk-task-context { padding-inline-start: 12px; }

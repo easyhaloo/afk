@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
-import { compactRunId, Console, ExecutionModeIcon, formatRunDuration, refreshErrorMessage, resolveRun, TaskDescription } from './Console.js';
+import {
+  clampWorkspaceRatio, compactRunId, Console, ExecutionModeIcon, formatRunDuration,
+  readSplitOpen, readSplitRatio, refreshErrorMessage, resolveRun,
+  SPLIT_OPEN_KEY, SPLIT_RATIO_DEFAULT, SPLIT_RATIO_KEY, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN,
+  TaskDescription, writeSplitOpen, writeSplitRatio,
+} from './Console.js';
 import { dependencyGraph, Graph } from './Graph.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 
@@ -377,5 +382,38 @@ describe('run history grouping and compact metadata', () => {
     expect(html).toContain('qa-214-17…runtime');
     expect(html).not.toContain('8f5357fd');
     expect(html).toContain('title="qa-214-1796305441345-runtime"');
+  });
+});
+
+describe('split workspace preferences', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('clamps split ratio within safe bounds and falls back on non-finite input', () => {
+    expect(clampWorkspaceRatio(10)).toBe(SPLIT_RATIO_MIN);
+    expect(clampWorkspaceRatio(90)).toBe(SPLIT_RATIO_MAX);
+    expect(clampWorkspaceRatio(47.6)).toBe(48);
+    expect(clampWorkspaceRatio(Number.NaN)).toBe(SPLIT_RATIO_DEFAULT);
+  });
+
+  it('persists open/closed state and ratio in sessionStorage', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      sessionStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value); },
+      },
+    });
+
+    expect(readSplitOpen()).toBe(true);
+    writeSplitOpen(false);
+    expect(store.get(SPLIT_OPEN_KEY)).toBe('0');
+    expect(readSplitOpen()).toBe(false);
+
+    expect(readSplitRatio()).toBe(SPLIT_RATIO_DEFAULT);
+    writeSplitRatio(60);
+    expect(store.get(SPLIT_RATIO_KEY)).toBe('60');
+    expect(readSplitRatio()).toBe(60);
   });
 });

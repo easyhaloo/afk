@@ -9,6 +9,14 @@ export type Theme = 'system' | 'light' | 'dark';
 export interface PluginInstance { id: string; values: FieldValues }
 interface PluginConfig { version: number; enabled: boolean; instances: PluginInstance[] }
 export interface PluginBinding { slot: Slot; scope: string; pluginId: string; instanceId: string; version: number }
+export interface AgentConfig {
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+  command: string;
+  args: string;
+  enabled: boolean;
+}
 export interface BrowserSettings {
   version: 1;
   displayName: string;
@@ -16,16 +24,33 @@ export interface BrowserSettings {
   executor: Agent;
   reviewBeforeRun: boolean;
   events: string[];
+  agentConfigs?: Record<string, AgentConfig | undefined>;
   plugins: Record<string, PluginConfig | undefined>;
   bindings: PluginBinding[];
 }
 
 export const DEFAULT_SETTINGS: BrowserSettings = {
   version: 1, displayName: '', planner: 'claude', executor: 'claude', reviewBeforeRun: true,
-  events: [], plugins: {}, bindings: [],
+  events: [], agentConfigs: {}, plugins: {}, bindings: [],
 };
 export const SETTINGS_KEY = 'afk.web.browser-settings.v1';
 const CHANGED = 'afk:web-settings-changed';
+// API keys entered in the UI stay strictly in page memory and are never persisted to localStorage.
+const runtimeApiKeys = new Map<string, string>();
+
+export function getRuntimeApiKey(agentId: string): string {
+  return runtimeApiKeys.get(agentId) ?? '';
+}
+
+export function stripAgentApiKeys(settings: BrowserSettings): BrowserSettings {
+  if (!settings.agentConfigs) return settings;
+  return {
+    ...settings,
+    agentConfigs: Object.fromEntries(
+      Object.entries(settings.agentConfigs).map(([id, cfg]) => [id, cfg ? { ...cfg, apiKey: '' } : cfg]),
+    ),
+  };
+}
 
 function subscribe(notify: () => void) {
   const onStorage = (event: StorageEvent) => {
@@ -57,6 +82,19 @@ export function parseSettings(raw: string | null): BrowserSettings {
       executor: data.executor === 'codex' ? 'codex' : 'claude',
       reviewBeforeRun: data.reviewBeforeRun !== false,
       events: Array.isArray(data.events) ? data.events.filter(event => typeof event === 'string') : [],
+      agentConfigs: data.agentConfigs && Object.getPrototypeOf(data.agentConfigs) === Object.prototype
+        ? Object.fromEntries(Object.entries(data.agentConfigs).flatMap(([id, value]) => {
+            if (!value || typeof value !== 'object') return [];
+            return [[id, {
+              model: typeof value.model === 'string' ? value.model.slice(0, 120) : '',
+              baseUrl: typeof value.baseUrl === 'string' ? value.baseUrl.slice(0, 300) : '',
+              apiKey: runtimeApiKeys.get(id) ?? '',
+              command: typeof value.command === 'string' ? value.command.slice(0, 200) : '',
+              args: typeof value.args === 'string' ? value.args.slice(0, 400) : '',
+              enabled: value.enabled !== false,
+            }]];
+          }))
+        : {},
       plugins: data.plugins && Object.getPrototypeOf(data.plugins) === Object.prototype ? data.plugins : {},
       bindings: Array.isArray(data.bindings) ? data.bindings.filter(binding => binding && typeof binding.scope === 'string') : [],
     };
@@ -77,7 +115,14 @@ export function saveSettings(settings: BrowserSettings, base: string | null): st
         if (error) return `${plugin.title}：${error}`;
       }
     }
-    storage.setItem(preferenceKey(SETTINGS_KEY), JSON.stringify(settings));
+    if (settings.agentConfigs) {
+      for (const [id, cfg] of Object.entries(settings.agentConfigs)) {
+        const key = cfg?.apiKey?.trim() ?? '';
+        if (key) runtimeApiKeys.set(id, key.slice(0, 256));
+        else runtimeApiKeys.delete(id);
+      }
+    }
+    storage.setItem(preferenceKey(SETTINGS_KEY), JSON.stringify(stripAgentApiKeys(settings)));
     window.dispatchEvent(new Event(CHANGED));
   } catch {
     return '浏览器存储不可用。更改尚未保存。';
@@ -90,7 +135,7 @@ export function pluginConfig(settings: BrowserSettings, plugin: PluginDeclaratio
     return { version: record.version, enabled: record.enabled === true, instances: record.instances.filter(instance =>
       typeof instance?.id === 'string' && instance.values && typeof instance.values === 'object') };
   }
-  return { version: record?.version ?? plugin.uiVersion, enabled: false, instances: [] };
+  return { version: record?.version ?? plugin.uiVersion, enabled: plugin.kind === 'provider', instances: [] };
 }
 
 export function updateInstance(settings: BrowserSettings, plugin: PluginDeclaration, instance: PluginInstance): BrowserSettings {

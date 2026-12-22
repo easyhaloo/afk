@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/client/main.tsx --bundle --minify --outfile=dist/public/app.js",
+    "build": "tsc -p tsconfig.json && esbuild src/client/main.tsx --bundle --minify --outfile=dist/public/app.js && mkdir -p dist/public/icons && cp public/icons/* dist/public/icons/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "start": "node dist/server/main.js"
@@ -15,6 +15,8 @@
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {

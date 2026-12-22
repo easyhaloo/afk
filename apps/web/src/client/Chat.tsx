@@ -1,17 +1,38 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Plus, RotateCw, Search, SlidersHorizontal, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Paperclip, Plug, Plus, Puzzle, RotateCw, Search, Square, X } from 'lucide-react';
 import type { Project, Snapshot, Task } from '../model.js';
-import type { Command, Conversation, PlanItem } from '../planning.js';
+import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamStage } from '../planning.js';
+import { CardRenderer } from './cards/CardRenderer.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
-import { post, query, RequestError, RetryablePlanningError } from './api.js';
+import { MarkdownContent } from './MarkdownContent.js';
+import { post, query, RequestError, RetryablePlanningError, streamConversation } from './api.js';
+import { parseSettings, useSettingsRaw } from './pluginSettings.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { useDefaultPlannerAgent } from './Settings.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import './chat.css';
 
 const suggestions = ['登录设备验证', '优化知识库检索', '支持深色模式'];
+const BUILTIN_SKILLS = [
+  { id: 'afk-to-prd', label: '需求转 PRD', detail: 'afk-to-prd' },
+  { id: 'afk-to-issues', label: '拆分可执行 Issue', detail: 'afk-to-issues' },
+  { id: 'afk-diagnose', label: '问题诊断与排查', detail: 'afk-diagnose' },
+  { id: 'afk-ui-cards', label: '交互式卡片输出', detail: 'afk-ui-cards' },
+] as const;
 const agentLabel = { claude: 'Claude Code', codex: 'Codex' };
+const agentIcon: Record<'claude' | 'codex', string> = {
+  claude: '/icons/claude-official.ico',
+  codex: '/icons/codex-openai-official.png',
+};
 const agentOptions = Object.entries(agentLabel).map(([value, label]) => ({ value, label }));
+
+function AgentAvatar({ agent }: { agent: 'claude' | 'codex' }) {
+  return (
+    <span className="afk-chat-avatar" data-agent={agent} title={agentLabel[agent]}>
+      <img src={agentIcon[agent]} alt={agentLabel[agent]} width={18} height={18} />
+    </span>
+  );
+}
 const receiptStatus = new Map([
   ['planned', '已通过预检'], ['created', '已创建'], ['uncertain', '待核实'], ['not_started', '未开始'],
   ['failed', '失败'], ['existing', '已有'], ['skipped', '已跳过'],
@@ -113,7 +134,7 @@ export function Receipt({ receipt, digest }: { receipt: NonNullable<Conversation
   const title = { preview: '预检结果', created: '创建回执', uncertain: '创建结果待核实', failed: '创建失败' };
   return <section className="afk-chat-receipt" data-status={receipt.status} aria-label={title[receipt.status]}>
     <strong>{title[receipt.status]}</strong>
-    {receipt.text && <p className="afk-chat-text">{receipt.text}</p>}
+    {receipt.text && <MarkdownContent source={receipt.text} className="afk-chat-text" />}
     {receipt.status === 'uncertain' && digest && <div className="afk-chat-digest">
       <div className="afk-chat-actions">
         <strong>幂等键</strong>
@@ -238,6 +259,11 @@ export function templateDraft(template: WorkflowTemplateSelection): string {
   return [`规划参考：${template.name} · v${template.version}`, ...steps].join('\n');
 }
 
+const NAMESPACE_PREFIX = /^[a-f\d]{64}:/;
+export function displayRepoId(id: string): string {
+  return id.replace(NAMESPACE_PREFIX, '').replace(/^(github|gitlab):/, '$1 · ');
+}
+
 function ProviderIcon({ platform }: { platform: string }) {
   return platform === 'github' || platform === 'gitlab'
     ? <ConsoleIcon name={platform} size={15} /> : <GitBranch size={15} aria-hidden="true" />;
@@ -245,6 +271,11 @@ function ProviderIcon({ platform }: { platform: string }) {
 
 type EnterKeyEvent = Pick<ReactKeyboardEvent<HTMLTextAreaElement>, 'key' | 'shiftKey' | 'altKey' | 'repeat'> &
   { nativeEvent: Pick<ReactKeyboardEvent<HTMLTextAreaElement>['nativeEvent'], 'isComposing' | 'keyCode'> };
+
+const CONFIRM_PATTERNS = /^(确认|确认创建|确认执行|提交创建|confirm|yes)$/i;
+export function isConfirmationMessage(text: string): boolean {
+  return CONFIRM_PATTERNS.test(text.trim().replace(/[。！!.,，\s]+$/g, ''));
+}
 
 export function shouldSubmitOnEnter(event: EnterKeyEvent) {
   return event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.repeat
@@ -266,26 +297,66 @@ export function ComposerAction({ canSend, onStop }: { canSend: boolean; onStop?:
       </button>;
 }
 
-export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; template?: WorkflowTemplateSelection; onNavigate?: (page: 'tasks' | 'projects' | 'workflow') => void }) {
+export interface SessionSummary {
+  id: string;
+  title: string;
+  revision: number;
+  updatedAt: string;
+  conversation: Conversation;
+}
+
+export function runtimeAgentConfig(
+  settings: ReturnType<typeof parseSettings>,
+  agent: Conversation['agent'],
+): AgentRuntimeConfig | undefined {
+  const configured = settings.agentConfigs?.[agent];
+  if (!configured || configured.enabled === false) return undefined;
+  const result: AgentRuntimeConfig = {};
+  if (configured.model.trim()) result.model = configured.model.trim();
+  if (configured.baseUrl.trim()) result.baseUrl = configured.baseUrl.trim();
+  if (configured.apiKey.trim()) result.apiKey = configured.apiKey.trim();
+  if (configured.command.trim()) result.command = configured.command.trim();
+  if (configured.args.trim()) result.args = configured.args.trim();
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, restoredSession, onNavigate }: {
+  snapshot: Snapshot;
+  template?: WorkflowTemplateSelection;
+  resetSignal?: number;
+  onSessionArchive?: (session: SessionSummary) => void;
+  restoredSession?: SessionSummary;
+  onNavigate?: (page: 'tasks' | 'projects' | 'workflow') => void;
+}) {
+  const settingsRaw = useSettingsRaw();
+  const browserSettings = parseSettings(settingsRaw);
   const defaultPlannerAgent = useDefaultPlannerAgent(snapshot);
   const [conversation, setConversation] = useState<Conversation>();
   const [selection, setSelection] = useState<Selection>();
   const [request, setRequest] = useState<Request['action'] | null>('read');
   const [draft, setDraft] = useState('');
   const [pendingMessage, setPendingMessage] = useState('');
+  const [streamStage, setStreamStage] = useState<StreamStage>('context');
+  const [streamStageText, setStreamStageText] = useState('');
+  const [streamText, setStreamText] = useState('');
   const [settings, setSettings] = useState(false);
+  const [scopeView, setScopeView] = useState<'root' | 'repos' | 'issues' | 'skills' | 'connectors'>('root');
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; size: number }>>([]);
+  const [skillSearch, setSkillSearch] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const [issueInput, setIssueInput] = useState('');
   const [issueError, setIssueError] = useState('');
   const [editor, setEditor] = useState<PlanItem>();
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
   const [verifyConfirm, setVerifyConfirm] = useState<Extract<Command, { action: 'confirm' }>>();
-  const [resetPrompt, setResetPrompt] = useState(false);
   const [needsSync, setNeedsSync] = useState(false);
   const active = useRef<Request | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const tail = useRef<HTMLDivElement>(null);
   const appliedTemplate = useRef<WorkflowTemplateSelection | undefined>(undefined);
+  const lastResetSignal = useRef(resetSignal);
   const editorForm = useId();
   const messageId = useId();
   const settingsId = useId();
@@ -317,9 +388,6 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
   const canSend = canPlan && !shrinkingScope && Boolean(draft.trim()) && draft.trim().length <= 16000;
   const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
-  const landingProjects = defaultLandingProjects(projects).map(id => projects.find(project => project.id === id)).filter((project): project is Project => Boolean(project));
-  const landingPrimary = landingProjects[0];
-  const landingOptional = landingProjects.slice(1);
 
   function begin(action: Request['action']) {
     if (active.current) return;
@@ -334,6 +402,9 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
     active.current = null;
     setRequest(null);
     setPendingMessage('');
+    setStreamStage('context');
+    setStreamStageText('');
+    setStreamText('');
   }
 
   async function load(initial: boolean) {
@@ -403,6 +474,50 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
   }, [template, templateProject, conversation, canPlan]);
 
   useEffect(() => {
+    if (!restoredSession) return;
+    setConversation(restoredSession.conversation);
+    setSelection(selectionOf(restoredSession.conversation));
+    setEditor(undefined);
+    setSettings(false);
+    setMessage({ text: `已打开历史会话：${restoredSession.title}` });
+  }, [restoredSession]);
+
+  const pendingResetRef = useRef(false);
+
+  useEffect(() => {
+    if (resetSignal === lastResetSignal.current) return;
+    lastResetSignal.current = resetSignal;
+    pendingResetRef.current = true;
+    const operation = active.current;
+    if (operation?.action === 'send') {
+      finish(operation);
+      operation.controller.abort();
+    }
+  }, [resetSignal]);
+
+  useEffect(() => {
+    if (!pendingResetRef.current || !conversation || busy) return;
+    pendingResetRef.current = false;
+    if (hasConversationContent(conversation) && !checkingOutcome && !needsSync) {
+      const titleSource = conversation.items.find(item => item.ref === 'P')?.title
+        ?? conversation.history.find(entry => entry.role === 'user')?.text
+        ?? '未命名会话';
+      const title = titleSource.trim().replace(/\s+/g, ' ').slice(0, 28);
+      onSessionArchive?.({
+        id: `session-r${conversation.revision}-${Date.now()}`,
+        title,
+        revision: conversation.revision,
+        updatedAt: new Date().toISOString(),
+        conversation,
+      });
+      void submit({ action: 'reset', revision: conversation.revision });
+    } else {
+      input.current?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetSignal, conversation, busy, checkingOutcome, needsSync]);
+
+  useEffect(() => {
     if (pendingMessage || conversation?.history.length || receipt) tail.current?.scrollIntoView({ block: 'end' });
   }, [conversation?.history.length, pendingMessage, receipt]);
 
@@ -410,9 +525,24 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
     const operation = begin(command.action);
     if (!operation) return;
     setMessage(undefined);
-    if (command.action === 'send') setPendingMessage(command.message);
+    if (command.action === 'send') {
+      setPendingMessage(command.message);
+      setStreamStage('context');
+      setStreamStageText('正在整理所选仓库与引用…');
+      setStreamText('');
+    }
     try {
-      const next = await post<Conversation>('conversation', command, operation.controller.signal);
+      const next = command.action === 'send'
+        ? await streamConversation(command, operation.controller.signal, event => {
+            if (active.current !== operation) return;
+            if (event.type === 'stage') {
+              setStreamStage(event.stage);
+              setStreamStageText(event.message);
+            } else if (event.type === 'delta') {
+              setStreamText(event.text);
+            }
+          })
+        : await post<Conversation>('conversation', command, operation.controller.signal);
       if (active.current !== operation) return;
       setConversation(next);
       if (command.action === 'send' || command.action === 'reset') setSelection(selectionOf(next));
@@ -422,7 +552,6 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
         setIssueInput('');
         setIssueError('');
         setSettings(false);
-        setResetPrompt(false);
       }
       if (command.action === 'send') setDraft('');
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
@@ -467,10 +596,30 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
     setIssueInput('');
   }
 
-  function send() {
-    if (!conversation || !canSend || editor) return;
+  function sendText(rawText: string) {
+    const text = rawText.trim();
+    if (!conversation || !canPlan || shrinkingScope || !text || text.length > 16000) return;
     setSettings(false);
-    void submit({ action: 'send', revision: conversation.revision, message: draft.trim(), agent, projects: chosen, references });
+    setScopeView('root');
+    if (digest && isConfirmationMessage(text)) {
+      setDraft('');
+      void submit({ action: 'confirm', revision: conversation.revision, digest });
+      return;
+    }
+    const prefixLines: string[] = [];
+    if (selectedSkills.length > 0) prefixLines.push(`参考技能：${selectedSkills.join('、')}`);
+    if (attachedFiles.length > 0) prefixLines.push(`附件：${attachedFiles.map(file => file.name).join('、')}`);
+    const messageToSend = prefixLines.length > 0 ? `${prefixLines.join('\n')}\n\n${text}` : text;
+    const agentConfig = runtimeAgentConfig(browserSettings, agent);
+    void submit({
+      action: 'send', revision: conversation.revision, message: messageToSend, agent, projects: chosen, references,
+      ...(agentConfig ? { agentConfig } : {}),
+    });
+  }
+
+  function send() {
+    if (!canSend) return;
+    sendText(draft);
   }
 
   function closeEditor() {
@@ -496,11 +645,245 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
     `${task.id} ${task.title}`.toLowerCase().includes(issueSearch)).slice(0, 8) : [];
 
   const reloadLabel = checkingOutcome ? '刷新回执' : needsSync ? '同步对话' : !conversation && !busy ? '重新加载' : undefined;
+  const inlineEditorActions = editor && <div className="afk-chat-inline-edit-actions" onKeyDown={event => {
+    if (event.key === 'Escape' && !busy) { event.stopPropagation(); closeEditor(); }
+  }}>
+    {editProblem && <p className="afk-chat-error">{editProblem}</p>}
+    {downstream.length > 0 && <p className="afk-subtle">{downstream.join('、')} 仍依赖 {editor.ref}。移除前置引用后可删除该项。</p>}
+    <div className="afk-chat-actions">
+      {editor.ref !== 'P' && items.some(item => item.ref === editor.ref) && <button type="button" className="afk-text-button afk-chat-delete"
+        disabled={!canPlan || !inScope || downstream.length > 0} onClick={() => edit(items.filter(item => item.ref !== editor.ref))}>删除子任务</button>}
+      <button type="button" className="afk-button" disabled={busy} onClick={closeEditor}>取消</button>
+      <button type="submit" form={editorForm} className="afk-button afk-chat-primary" disabled={!canPlan || !inScope || Boolean(editProblem)}>
+        {request === 'edit' ? '正在应用…' : '应用修改'}
+      </button>
+    </div>
+  </div>;
+
+  const connectors = snapshot.connectors ?? [];
+  const skillFilter = skillSearch.trim().toLowerCase();
+  const matchingSkills = BUILTIN_SKILLS.filter(skill => `${skill.label} ${skill.detail}`.toLowerCase().includes(skillFilter));
+  const toggleSkill = (id: string) => setSelectedSkills(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
+  const activeSubmenu = scopeView !== 'root' ? scopeView : undefined;
+  const scopeCard = settings && selection && conversation && <div id={settingsId} className="afk-chat-popover-wrap" role="dialog" aria-label="添加上下文与能力"
+    onMouseLeave={() => setScopeView('root')}>
+    <div className="afk-chat-menu-panel" role="menu">
+      <button type="button" className="afk-chat-menu-item" role="menuitem" data-active={activeSubmenu === 'repos' || undefined}
+        onMouseEnter={() => { setProjectSearch(''); setScopeView('repos'); }}
+        onFocus={() => { setProjectSearch(''); setScopeView('repos'); }}
+        onClick={() => { setProjectSearch(''); setScopeView('repos'); }}>
+        <GitBranch size={16} aria-hidden="true" />
+        <span>代码仓库</span>
+        {chosen.length > 0 && <small className="afk-chat-menu-count">{chosen.length}</small>}
+        <ChevronRight size={14} className="afk-chat-menu-arrow" aria-hidden="true" />
+      </button>
+      <button type="button" className="afk-chat-menu-item" role="menuitem" data-active={activeSubmenu === 'connectors' || undefined}
+        onMouseEnter={() => setScopeView('connectors')}
+        onFocus={() => setScopeView('connectors')}
+        onClick={() => setScopeView('connectors')}>
+        <Plug size={16} aria-hidden="true" />
+        <span>连接器 / MCP</span>
+        {connectors.length > 0 && <small className="afk-chat-menu-count">{connectors.length}</small>}
+        <ChevronRight size={14} className="afk-chat-menu-arrow" aria-hidden="true" />
+      </button>
+      <div className="afk-chat-menu-sep" role="separator" />
+      <button type="button" className="afk-chat-menu-item" role="menuitem" data-active={activeSubmenu === 'skills' || undefined}
+        onMouseEnter={() => { setSkillSearch(''); setScopeView('skills'); }}
+        onFocus={() => { setSkillSearch(''); setScopeView('skills'); }}
+        onClick={() => { setSkillSearch(''); setScopeView('skills'); }}>
+        <Puzzle size={16} aria-hidden="true" />
+        <span>使用技能</span>
+        {selectedSkills.length > 0 && <small className="afk-chat-menu-count">{selectedSkills.length}</small>}
+        <ChevronRight size={14} className="afk-chat-menu-arrow" aria-hidden="true" />
+      </button>
+      <button type="button" className="afk-chat-menu-item" role="menuitem" data-active={activeSubmenu === 'issues' || undefined}
+        disabled={!chosen.length}
+        onMouseEnter={() => { if (chosen.length) setScopeView('issues'); }}
+        onFocus={() => { if (chosen.length) setScopeView('issues'); }}
+        onClick={() => setScopeView('issues')}>
+        <ListChecks size={16} aria-hidden="true" />
+        <span>引用已有 Issue</span>
+        {references.length > 0 && <small className="afk-chat-menu-count">{references.length}</small>}
+        <ChevronRight size={14} className="afk-chat-menu-arrow" aria-hidden="true" />
+      </button>
+      <div className="afk-chat-menu-sep" role="separator" />
+      <button type="button" className="afk-chat-menu-item" role="menuitem"
+        onMouseEnter={() => setScopeView('root')}
+        onClick={() => fileInput.current?.click()}>
+        <Paperclip size={16} aria-hidden="true" />
+        <span>本地文件</span>
+      </button>
+    </div>
+    {activeSubmenu === 'repos' && <div key="repos" className="afk-chat-submenu-panel" aria-label="代码仓库列表">
+      <div className="afk-chat-submenu-scroll">
+        {matchingProjects.length ? <ul className="afk-list afk-chat-submenu-list">
+          {matchingProjects.map(project => {
+            const checked = chosen.includes(project.id);
+            const lockedProject = items.length > 0 && conversation.projects.includes(project.id);
+            return <li key={project.id}>
+              <button type="button" className="afk-chat-popover-row" data-checked={checked || undefined} title={project.id}
+                disabled={lockedProject} onClick={() => changeProject(project.id, !checked)}>
+                <ProviderIcon platform={project.platform} />
+                <span className="afk-chat-popover-row-text">
+                  <strong>{project.name}</strong>
+                  <small>{displayRepoId(project.id)}</small>
+                </span>
+                {checked && <Check size={14} className="afk-chat-popover-check" aria-hidden="true" />}
+              </button>
+            </li>;
+          })}
+        </ul> : <p className="afk-subtle afk-chat-popover-empty" role="status">{projects.length ? '没有匹配的仓库。' : '当前没有可用的 GitHub 或 GitLab 仓库。'}</p>}
+      </div>
+      {items.length > 0 && <p className="afk-chat-popover-foot">已有方案可扩大范围，缩小范围请新开会话。</p>}
+      {projects.length > 0 && <div className="afk-chat-bottom-search">
+        <Search size={14} aria-hidden="true" />
+        <input type="search" aria-label="搜索仓库范围" placeholder="搜索仓库" value={projectSearch}
+          onChange={event => setProjectSearch(event.target.value)} />
+      </div>}
+    </div>}
+    {activeSubmenu === 'skills' && <div key="skills" className="afk-chat-submenu-panel" aria-label="使用技能">
+      <div className="afk-chat-submenu-scroll">
+        {matchingSkills.length ? <ul className="afk-list afk-chat-submenu-list">
+          {matchingSkills.map(skill => {
+            const checked = selectedSkills.includes(skill.id);
+            return <li key={skill.id}>
+              <button type="button" className="afk-chat-popover-row" data-checked={checked || undefined} onClick={() => toggleSkill(skill.id)}>
+                <Puzzle size={15} aria-hidden="true" />
+                <span className="afk-chat-popover-row-text">
+                  <strong>{skill.label}</strong>
+                  <small>{skill.detail}</small>
+                </span>
+                {checked && <Check size={14} className="afk-chat-popover-check" aria-hidden="true" />}
+              </button>
+            </li>;
+          })}
+        </ul> : <p className="afk-subtle afk-chat-popover-empty">没有匹配的技能。</p>}
+      </div>
+      <div className="afk-chat-bottom-search">
+        <Search size={14} aria-hidden="true" />
+        <input type="search" aria-label="搜索技能" placeholder="搜索技能" value={skillSearch}
+          onChange={event => setSkillSearch(event.target.value)} />
+      </div>
+    </div>}
+    {activeSubmenu === 'issues' && <div key="issues" className="afk-chat-submenu-panel" aria-label="引用已有 Issue">
+      <div className="afk-chat-submenu-scroll">
+        {issueError && <p className="afk-chat-error afk-chat-popover-msg" role="alert">{issueError}</p>}
+        {references.length > 0 && <div className="afk-chat-popover-section">
+          <span className="afk-chat-popover-label">已引用</span>
+          <ul className="afk-list afk-chat-submenu-list">
+            {references.map(ref => <li key={ref} className="afk-chat-popover-row" data-checked="true">
+              <code className="afk-chat-popover-code">{ref}</code>
+              <button type="button" className="afk-chat-popover-close" aria-label={`移除引用 ${ref}`}
+                disabled={items.length > 0 && conversation.references.includes(ref)}
+                onClick={() => setSelection({ ...selection, references: references.filter(id => id !== ref) })}>
+                <X size={13} aria-hidden="true" />
+              </button>
+            </li>)}
+          </ul>
+        </div>}
+        {matchingIssues.length > 0 ? <ul className="afk-list afk-chat-submenu-list">
+          {matchingIssues.map(task => <li key={task.id}>
+            <button type="button" className="afk-chat-popover-row" onClick={() => addReference(task.id)}>
+              <span className="afk-chat-popover-row-text">
+                <strong>{task.title}</strong>
+                <small>{task.id}</small>
+              </span>
+              <Plus size={14} aria-hidden="true" />
+            </button>
+          </li>)}
+        </ul> : !issueSearch && <p className="afk-subtle afk-chat-popover-empty">输入关键词搜索或直接粘贴 Issue 链接。</p>}
+      </div>
+      <form className="afk-chat-bottom-search" onSubmit={event => {
+        event.preventDefault();
+        const id = referenceId(issueInput, scopedTasks);
+        if (id) addReference(id);
+        else setIssueError('请从所选仓库中选择可读取的 Issue，或输入其规范 ID。');
+      }}>
+        <Search size={14} aria-hidden="true" />
+        <input type="search" aria-label="查找已有 Issue" value={issueInput} placeholder="搜索 Issue 或粘贴链接"
+          onChange={event => { setIssueInput(event.target.value); setIssueError(''); }} />
+        {issueSearch && <button type="submit" className="afk-chat-popover-apply">引用</button>}
+      </form>
+    </div>}
+    {activeSubmenu === 'connectors' && <div key="connectors" className="afk-chat-submenu-panel" aria-label="连接器与 MCP">
+      <div className="afk-chat-submenu-scroll">
+        {connectors.length > 0 ? <ul className="afk-list afk-chat-submenu-list">
+          {connectors.map(connector => <li key={connector.id} className="afk-chat-popover-row">
+            <Plug size={15} aria-hidden="true" />
+            <span className="afk-chat-popover-row-text">
+              <strong>{connector.label}</strong>
+              <small>{connector.providerPluginId ?? connector.provider} · {connector.status === 'ready' ? '已连接' : '待同步'}</small>
+            </span>
+          </li>)}
+        </ul> : <p className="afk-subtle afk-chat-popover-empty">暂未连接外部 MCP / 数据源连接器，可在“设置 → 插件管理”中添加。</p>}
+      </div>
+    </div>}
+  </div>;
+
+  const hasContextChips = Boolean(chosen.length || references.length || selectedSkills.length || attachedFiles.length);
+  const placeholder = landing
+    ? '描述你想完成的任务，或点 + 添加仓库、技能与文件…'
+    : digest
+      ? '补充修改，或直接发送“确认创建”授权写入…'
+      : items.length
+        ? '继续讨论、修改卡片，或让 AI 调整方案…'
+        : '回复选择题或补充细节…';
+
   const composer = conversation && selection && !writeFinished && receipt?.status !== 'uncertain' && <div className={landing ? 'afk-chat-composer afk-chat-landing-composer' : 'afk-chat-composer'}>
+    <input ref={fileInput} type="file" multiple className="afk-chat-sr" aria-label="上传本地文件" onChange={event => {
+      const files = Array.from(event.target.files ?? []).map(file => ({ name: file.name, size: file.size }));
+      if (files.length > 0) setAttachedFiles(previous => [...previous, ...files]);
+      event.target.value = '';
+      setSettings(false);
+      setScopeView('root');
+    }} />
     <form onSubmit={event => { event.preventDefault(); send(); }}>
+      {hasContextChips && <div className="afk-chat-context-bar" aria-label="已选上下文">
+        {chosen.map(id => {
+          const project = projects.find(item => item.id === id);
+          if (!project) return null;
+          const lockedProject = items.length > 0 && conversation.projects.includes(id);
+          return <span className="afk-chat-ctx-chip" key={id} title={id}>
+            <ProviderIcon platform={project.platform} />
+            <span>{project.name}</span>
+            {!lockedProject && <button type="button" aria-label={`移除仓库 ${project.name}`} disabled={locked}
+              onClick={() => changeProject(id, false)}>
+              <X size={12} aria-hidden="true" />
+            </button>}
+          </span>;
+        })}
+        {references.map(ref => {
+          const lockedRef = items.length > 0 && conversation.references.includes(ref);
+          return <span className="afk-chat-ctx-chip" key={ref} title={ref}>
+            <code>{ref}</code>
+            {!lockedRef && <button type="button" aria-label={`移除引用 ${ref}`} disabled={locked}
+              onClick={() => setSelection({ ...selection, references: references.filter(id => id !== ref) })}>
+              <X size={12} aria-hidden="true" />
+            </button>}
+          </span>;
+        })}
+        {selectedSkills.map(id => {
+          const skill = BUILTIN_SKILLS.find(item => item.id === id);
+          return <span className="afk-chat-ctx-chip" key={`skill:${id}`}>
+            <Puzzle size={12} aria-hidden="true" />
+            <span>{skill?.label ?? id}</span>
+            <button type="button" aria-label={`移除技能 ${skill?.label ?? id}`} disabled={locked} onClick={() => toggleSkill(id)}>
+              <X size={12} aria-hidden="true" />
+            </button>
+          </span>;
+        })}
+        {attachedFiles.map((file, index) => <span className="afk-chat-ctx-chip" key={`file:${file.name}:${index}`}>
+          <Paperclip size={12} aria-hidden="true" />
+          <span>{file.name}</span>
+          <button type="button" aria-label={`移除文件 ${file.name}`} disabled={locked}
+            onClick={() => setAttachedFiles(previous => previous.filter((_, i) => i !== index))}>
+            <X size={12} aria-hidden="true" />
+          </button>
+        </span>)}
+      </div>}
       <label className="afk-chat-sr" htmlFor={messageId}>{landing ? '需求描述' : '对话消息'}</label>
       <textarea ref={input} id={messageId} rows={landing ? 3 : 2} maxLength={16000} value={draft} onChange={event => setDraft(event.target.value)}
-        placeholder={landing ? '描述你的任务，AI 将为你拆分工作…' : items.length ? '继续讨论，或描述要修改的地方…' : '问一个问题，或描述你想创建的任务…'}
+        placeholder={placeholder}
         readOnly={busy || checkingOutcome} onKeyDown={event => {
           if (shouldSubmitOnEnter(event)) {
             event.preventDefault();
@@ -508,72 +891,37 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
           }
         }} />
       <div className="afk-chat-tools">
-        {landing && landingPrimary && <span className="afk-chat-repo-chip"><ProviderIcon platform={landingPrimary.platform} />{landingPrimary.name}</span>}
-        {landing && landingOptional.map(project => <label className="afk-chat-repo-chip afk-chat-repo-toggle" key={project.id}>
-          <input type="checkbox" checked={chosen.includes(project.id)} onChange={event => changeProject(project.id, event.target.checked)} />
-          <ProviderIcon platform={project.platform} />{project.name}
-        </label>)}
+        <div className="afk-chat-tool-anchor">
+          {scopeCard}
+          <button type="button" className="afk-chat-plus-btn" aria-label="添加上下文与能力" title="添加上下文、技能或文件"
+            aria-controls={settings ? settingsId : undefined} aria-expanded={settings} disabled={locked}
+            onClick={() => {
+              if (!settings) { setProjectSearch(''); setScopeView('root'); }
+              setSettings(!settings);
+            }}>
+            <Plus size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="afk-chat-plus-btn" aria-label="连接器与 MCP" title="连接器 / MCP"
+            disabled={locked} onClick={() => { setScopeView('connectors'); setSettings(true); }}>
+            <Plug size={15} aria-hidden="true" />
+          </button>
+        </div>
         <fieldset className="afk-chat-agent" disabled={locked}>
           <SearchSelect label={landing ? '配置规划 Agent' : '规划 Agent'} options={agentOptions} value={agent} disabled={locked} onChange={agent => {
             if (!locked && (agent === 'claude' || agent === 'codex')) setSelection({ ...selection, agentOverride: agent });
           }} />
         </fieldset>
-        {!landing && <button type="button" className="afk-text-button afk-chat-tool" aria-controls={settings ? settingsId : undefined}
-          aria-expanded={settings} disabled={locked} onClick={() => { if (!settings) setProjectSearch(''); setSettings(!settings); }}>
-          <SlidersHorizontal size={15} aria-hidden="true" /> 范围与引用{chosen.length > 0 && ` · ${chosen.length}`}
-        </button>}
         <ComposerAction canSend={canSend} onStop={request === 'send' ? stop : undefined} />
       </div>
     </form>
+    {landing && <div className="afk-chat-suggestions" aria-label="对话灵感">
+      {suggestions.map(suggestion => <button key={suggestion} type="button" className="afk-button" disabled={locked}
+        onClick={() => { setDraft(suggestion); input.current?.focus(); }}>{suggestion}</button>)}
+    </div>}
     {landing && <div className="afk-chat-start-links">
       <button type="button" className="afk-text-button" onClick={() => onNavigate?.('tasks')}><ConsoleIcon name="tasks" />查看任务</button>
       <button type="button" className="afk-text-button" onClick={() => onNavigate?.('projects')}><ConsoleIcon name="projects" />浏览仓库</button>
       <button type="button" className="afk-text-button" onClick={() => onNavigate?.('workflow')}><ConsoleIcon name="workflow" />编排工作流</button>
-    </div>}
-    {settings && <div id={settingsId} className="afk-chat-settings">
-      <fieldset disabled={locked}>
-        <legend>仓库范围</legend>
-        {projects.length > 0 && <div className="afk-search afk-chat-project-search">
-          <Search size={15} aria-hidden="true" />
-          <input type="search" aria-label="搜索仓库范围" placeholder="搜索仓库" value={projectSearch}
-            onChange={event => setProjectSearch(event.target.value)} />
-        </div>}
-        {matchingProjects.length ? <div className="afk-chat-choices">
-          {matchingProjects.map(project => <label key={project.id} className="afk-chat-choice">
-            <input type="checkbox" checked={chosen.includes(project.id)} disabled={items.length > 0 && conversation.projects.includes(project.id)} onChange={event => changeProject(project.id, event.target.checked)} />
-            <span>{project.name}<small>{project.id}</small></span>
-          </label>)}
-        </div> : <p className="afk-subtle" role="status">{projects.length ? '没有匹配的仓库。' : '当前没有可用的 GitHub 或 GitLab 仓库。'}</p>}
-      </fieldset>
-      <fieldset disabled={locked || !chosen.length}>
-        <legend>已有 Issue · 仅引用</legend>
-        {references.length > 0 && <ul className="afk-list afk-chat-chips">
-          {references.map(ref => <li key={ref}><code>{ref}</code><button type="button" className="afk-icon"
-            aria-label={`移除引用 ${ref}`} disabled={items.length > 0 && conversation.references.includes(ref)} onClick={() => setSelection({ ...selection, references: references.filter(id => id !== ref) })}>
-            <X size={14} aria-hidden="true" />
-          </button></li>)}
-        </ul>}
-        <form className="afk-chat-ref-search" onSubmit={event => {
-          event.preventDefault();
-          const id = referenceId(issueInput, scopedTasks);
-          if (id) addReference(id);
-          else setIssueError('请从所选仓库中选择可读取的 Issue，或输入其规范 ID。');
-        }}>
-          <div className="afk-search">
-            <Search size={15} aria-hidden="true" />
-            <input type="search" aria-label="查找已有 Issue" value={issueInput} placeholder="搜索标题，或粘贴 Issue 链接 / ID"
-              onChange={event => { setIssueInput(event.target.value); setIssueError(''); }} />
-          </div>
-          <button className="afk-button" disabled={!issueSearch}>引用</button>
-        </form>
-        {issueError && <p className="afk-chat-error" role="alert">{issueError}</p>}
-        {matchingIssues.length > 0 && <ul className="afk-list afk-chat-issue-results">
-          {matchingIssues.map(task => <li key={task.id}><button type="button" className="afk-text-button" onClick={() => addReference(task.id)}>
-            <span>{task.title}<small>{task.id}</small></span><Plus size={15} aria-hidden="true" />
-          </button></li>)}
-        </ul>}
-      </fieldset>
-      {items.length > 0 && <p className="afk-subtle afk-chat-scope-help">已有方案可扩大范围。缩小范围请开始新对话。</p>}
     </div>}
   </div>;
 
@@ -581,19 +929,51 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
     <div className="afk-chat-scroll">
       <div className="afk-chat-width afk-chat-thread">
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
-        {conversation?.history.map((entry, index) => <article key={index} className="afk-chat-entry" data-role={entry.role}>
-          <span className="afk-chat-sr">{entry.role === 'user' ? '你' : '规划 Agent'}</span>
-          <p className="afk-chat-text">{entry.text}</p>
-        </article>)}
-        {pendingMessage && <div className="afk-chat-entry" data-role="user"><p className="afk-chat-text">{pendingMessage}</p></div>}
-        {pendingMessage && <div className="afk-chat-thinking" role="status"><span />{agentLabel[agent]} 正在生成…</div>}
+        {conversation?.history.map((entry, index) => {
+          const entryAgent = entry.agent ?? conversation.agent ?? agent;
+          return <article key={index} className="afk-chat-entry" data-role={entry.role}>
+            <span className="afk-chat-sr">{entry.role === 'user' ? '你' : agentLabel[entryAgent]}</span>
+            {entry.role === 'assistant' ? <>
+              <AgentAvatar agent={entryAgent} />
+              <div className="afk-chat-entry-body">
+                <MarkdownContent source={entry.text} className="afk-chat-text" />
+                {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
+                  {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
+                    disabled: !canPlan || shrinkingScope,
+                    replyText: conversation.history[index + 1]?.role === 'user' ? conversation.history[index + 1]?.text : undefined,
+                    onClarifySubmit: answer => sendText(answer),
+                  }} />)}
+                </div>}
+              </div>
+            </> : <MarkdownContent source={entry.text} className="afk-chat-text" />}
+          </article>;
+        })}
+        {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
+        {pendingMessage && (() => {
+          const isPlanningMode = items.length > 0
+            || selectedSkills.includes('afk-to-prd')
+            || selectedSkills.includes('afk-to-issues')
+            || /(PRD|拆分|拆解|子任务|排期|验收条件|创建任务|新建任务|issue|backlog)/i.test(pendingMessage);
+          return <div className="afk-chat-plan-progress" role="status">
+            <div className="afk-chat-thinking"><AgentAvatar agent={agent} /><span className="afk-chat-spinner" aria-hidden="true" />{streamStageText || `${agentLabel[agent]} ${isPlanningMode ? '正在分析需求…' : '正在思考…'}`}</div>
+            {isPlanningMode && <ul className="afk-chat-plan-steps">
+              <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
+              <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
+              <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
+            </ul>}
+            {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
+          </div>;
+        })()}
         {conversation && items.length > 0 && <section className="afk-chat-plan" aria-label="任务方案">
           <header><ListChecks size={19} aria-hidden="true" /> <h2>任务方案</h2><small>版本 {conversation.revision}</small></header>
           <ul className="afk-list afk-chat-rows">
             {items.map((item, index) => <li key={`${item.ref}-${index}`}>
               {editor?.ref === item.ref && index === items.findIndex(row => row.ref === item.ref) ?
-                <ItemEditor item={editor} items={editedItems} projects={savedProjects} references={savedReferences}
-                  onChange={setEditor} onCancel={closeEditor} formId={editorForm} onApply={() => edit(editedItems)} disabled={!canPlan} /> :
+                <div className="afk-chat-inline-editor">
+                  <ItemEditor item={editor} items={editedItems} projects={savedProjects} references={savedReferences}
+                    onChange={setEditor} onCancel={closeEditor} formId={editorForm} onApply={() => edit(editedItems)} disabled={!canPlan} />
+                  {inlineEditorActions}
+                </div> :
                 <button type="button" className="afk-chat-row" aria-label={`编辑 ${item.ref} ${item.title}`} disabled={!canPlan || !inScope || Boolean(editor)}
                   onClick={() => { setSettings(false); setEditor({ ...item }); }}>
                   <code>{item.ref}</code>
@@ -605,8 +985,11 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
                 </button>}
             </li>)}
           </ul>
-          {editor && !items.some(item => item.ref === editor.ref) && <ItemEditor item={editor} items={editedItems} projects={savedProjects}
-            references={savedReferences} onChange={setEditor} onCancel={closeEditor} formId={editorForm} onApply={() => edit(editedItems)} disabled={!canPlan} />}
+          {editor && !items.some(item => item.ref === editor.ref) && <div className="afk-chat-inline-editor">
+            <ItemEditor item={editor} items={editedItems} projects={savedProjects}
+              references={savedReferences} onChange={setEditor} onCancel={closeEditor} formId={editorForm} onApply={() => edit(editedItems)} disabled={!canPlan} />
+            {inlineEditorActions}
+          </div>}
           {!editor && !writeFinished && !checkingOutcome && <div className="afk-chat-plan-actions">
             {inScope && problem && <p className="afk-chat-error">{problem}</p>}
             {!inScope && <p className="afk-subtle">{shrinkingScope ? '当前仓库或引用已不可用。请开始新对话，重新选择范围。' : '范围或引用已变更。请发送一条消息，用当前范围更新方案。'}</p>}
@@ -628,7 +1011,7 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
                 {items.map(item => <li key={item.ref}>
                   <strong>{item.ref} · {item.title}</strong><p className="afk-subtle">{item.project}{item.parentId && ` · 父任务 ${item.parentId}`}
                     {item.dependsOn.length > 0 && ` · 前置 ${item.dependsOn.join('、')}`}</p>
-                  {item.description && <p className="afk-chat-text">{item.description}</p>}
+                  {item.description && <MarkdownContent source={item.description} className="afk-chat-text" />}
                 </li>)}
               </ul>
             </details>
@@ -659,32 +1042,8 @@ export function Chat({ snapshot, template, onNavigate }: { snapshot: Snapshot; t
       {template && composer && !editor && <p className="afk-subtle">{templateProject
         ? '模板内容作为可编辑的规划参考。' : '模板所属仓库当前不可用，请在发送前核对范围。'}</p>}
       {draft.trim().length > 16000 && <p className="afk-chat-error">消息超过 16000 字符，请缩短后发送。</p>}
-      {editor ? <div className="afk-chat-edit-actions" onKeyDown={event => {
-        if (event.key === 'Escape' && !busy) { event.stopPropagation(); closeEditor(); }
-      }}>
-        {editProblem && <p className="afk-chat-error">{editProblem}</p>}
-        {downstream.length > 0 && <p className="afk-subtle">{downstream.join('、')} 仍依赖 {editor.ref}。移除前置引用后可删除该项。</p>}
-        <div className="afk-chat-actions">
-          {editor.ref !== 'P' && items.some(item => item.ref === editor.ref) && <button className="afk-text-button afk-chat-delete"
-            disabled={!canPlan || !inScope || downstream.length > 0} onClick={() => edit(items.filter(item => item.ref !== editor.ref))}>删除子任务</button>}
-          <button className="afk-button" disabled={busy} onClick={closeEditor}>取消</button>
-          <button type="submit" form={editorForm} className="afk-button afk-chat-primary" disabled={!canPlan || !inScope || Boolean(editProblem)}>
-            {request === 'edit' ? '正在应用…' : '应用修改'}
-          </button>
-        </div>
-      </div> : composer}
-      {conversation && !editor && !checkingOutcome && !needsSync && !landing && <div className="afk-chat-reset afk-chat-actions">
-        {resetPrompt ? <>
-          <p className="afk-subtle">开始新对话将清空当前对话和方案。</p>
-          <button className="afk-text-button" disabled={busy} onClick={() => setResetPrompt(false)}>取消</button>
-          <button className="afk-button" disabled={busy} onClick={() => void submit({ action: 'reset', revision: conversation.revision })}>确认开始</button>
-        </> : <button className="afk-text-button" disabled={busy} onClick={() => setResetPrompt(true)}>开始新对话</button>}
-      </div>}
-      {composer && !landing && !editor && !chosen.length && <p className="afk-chat-scope-note">可直接提问。选中仓库后可生成可创建的任务方案。</p>}
-      {composer && !landing && !editor && landing && <div className="afk-chat-suggestions" aria-label="对话灵感">
-        {suggestions.map(suggestion => <button key={suggestion} type="button" className="afk-button" disabled={locked}
-          onClick={() => { setDraft(suggestion); input.current?.focus(); }}>{suggestion}</button>)}
-      </div>}
+      {composer}
+      {composer && !landing && !chosen.length && <p className="afk-chat-scope-note">可直接提问或回复澄清卡。点 + 选择仓库后可生成可创建的任务方案。</p>}
     </div></div>
   </section>;
 }

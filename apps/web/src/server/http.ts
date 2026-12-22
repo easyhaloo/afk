@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { localStoragePaths } from '@afk/runtime/storage';
-import type { Command, Conversation } from '../planning.js';
+import type { Command, Conversation, StreamEvent } from '../planning.js';
 import type { ContentTab, RunContent, Snapshot, TaskDetails, Workspace } from '../model.js';
 
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -19,7 +19,7 @@ interface Queries {
   namespace?: string;
   conversation?: {
     current(): Conversation;
-    change(command: Command, signal: AbortSignal): Promise<Conversation>;
+    change(command: Command, signal: AbortSignal, onEvent?: (event: StreamEvent) => void): Promise<Conversation>;
   };
   snapshot(): Promise<Snapshot>;
   taskDetails(task: string): Promise<TaskDetails | undefined>;
@@ -104,6 +104,11 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         res.setHeader('Content-Type', url.pathname === '/app.js' ? 'text/javascript' : 'text/css');
         return res.end(asset);
       }
+      if (url.pathname === '/icons/claude-official.ico' || url.pathname === '/icons/codex-openai-official.png') {
+        const asset = await readFile(new URL(`../public${url.pathname}`, import.meta.url));
+        res.setHeader('Content-Type', url.pathname.endsWith('.ico') ? 'image/x-icon' : 'image/png');
+        return res.end(asset);
+      }
       if (!url.pathname.startsWith('/api/')) return reply(404);
       if (!skipAuth && (!sessionActive || Date.now() >= sessionExpiresAt || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/conversation') {
@@ -125,6 +130,29 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         let command: Command;
         try { command = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
         catch { return reply(400); }
+        const wantsStream = command.action === 'send' && typeof req.headers.accept === 'string' && req.headers.accept.includes('text/event-stream');
+        if (wantsStream) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          });
+          const sendEvent = (event: StreamEvent) => {
+            if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
+          };
+          try {
+            const conversation = await queries.conversation.change(command, controller.signal, sendEvent);
+            sendEvent({ type: 'done', conversation });
+          } catch (error) {
+            if (error instanceof RetryablePlanningError) sendEvent({ type: 'error', message: error.message, retryable: true });
+            else if (error instanceof InputError) sendEvent({ type: 'error', message: error.message });
+            else sendEvent({ type: 'error', message: '服务暂不可用，请稍后重试。' });
+          } finally {
+            if (!res.writableEnded) res.end();
+          }
+          return;
+        }
         return reply(200, await queries.conversation.change(command, controller.signal));
       }
       if (url.pathname === '/api/snapshot') return reply(200, await queries.snapshot());

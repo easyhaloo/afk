@@ -140,3 +140,83 @@ it('keeps a pending write reserved across reloads and does not automatically ret
   expect((await store.change(confirm, signal)).receipt?.status).toBe('uncertain');
   expect(syncManifest).toHaveBeenCalledTimes(2);
 });
+
+it('persists clarify cards, reloads them from SQLite, and expires prior interactive cards on next turn', async () => {
+  vi.mocked(plan).mockResolvedValueOnce({
+    text: '请确认粒度',
+    clarify: [{
+      id: 'granularity',
+      prompt: '拆到什么粒度？',
+      mode: 'single',
+      allowOther: true,
+      options: [
+        { id: 'single', label: '单个任务' },
+        { id: 'split', label: '父子拆分' },
+      ],
+    }],
+  });
+  const first = await store.change({ ...send, references: [] }, signal);
+  expect(first.history.at(-1)?.cards?.[0]).toMatchObject({ type: 'clarify', state: 'interactive' });
+
+  const reopened = openConversation(namespace);
+  try {
+    expect(reopened.current().history.at(-1)?.cards?.[0]).toMatchObject({ type: 'clarify', state: 'interactive' });
+  } finally {
+    reopened.close();
+  }
+
+  vi.mocked(plan).mockResolvedValueOnce({ text: '已生成方案', items });
+  const second = await store.change({ ...send, revision: first.revision, message: '父子拆分', references: [existing] }, signal);
+  expect(second.history[1]?.cards?.[0]?.state).toBe('expired');
+});
+
+it('expires interactive clarify cards when editing or previewing a plan', async () => {
+  vi.mocked(plan).mockResolvedValueOnce({
+    text: '需要确认',
+    items,
+    clarify: [{
+      id: 'confirm_scope',
+      prompt: '是否包含文档？',
+      mode: 'single',
+      options: [
+        { id: 'yes', label: '包含' },
+        { id: 'no', label: '不包含' },
+      ],
+    }],
+  });
+  const first = await store.change({ ...send, references: [existing] }, signal);
+  expect(first.history.at(-1)?.cards?.[0]?.state).toBe('interactive');
+  const edited = await store.change({ action: 'edit', revision: first.revision, items }, signal);
+  expect(edited.history.at(-1)?.cards?.[0]?.state).toBe('expired');
+});
+
+it('forwards normalized runtime agentConfig in memory without persisting it to SQLite', async () => {
+  const next = await store.change({
+    ...send,
+    references: [existing],
+    agent: 'claude',
+    agentConfig: {
+      model: ' z-ai/glm-5.3-flash ',
+      baseUrl: ' https://llm.example.invalid ',
+      apiKey: 'runtime-only-secret',
+      command: '  ',
+      args: '--verbose',
+    },
+  }, signal);
+  expect(vi.mocked(plan)).toHaveBeenCalledWith(
+    expect.objectContaining({
+      agent: 'claude',
+      agentConfig: {
+        model: 'z-ai/glm-5.3-flash',
+        baseUrl: 'https://llm.example.invalid',
+        apiKey: 'runtime-only-secret',
+        args: '--verbose',
+      },
+    }),
+    signal,
+    undefined,
+  );
+  expect(JSON.stringify(next)).not.toContain('runtime-only-secret');
+  expect(JSON.stringify(store.current())).not.toContain('runtime-only-secret');
+  expect(JSON.stringify(store.current())).not.toContain('agentConfig');
+});

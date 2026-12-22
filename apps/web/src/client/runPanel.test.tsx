@@ -5,6 +5,7 @@ import {
   clearWorkspaceConsent,
   grantWorkspaceConsent,
   hasWorkspaceConsent,
+  resolveReplayState,
   RunPanel,
   WORKSPACE_CONSENT_KEY,
 } from './RunPanel.js';
@@ -68,5 +69,50 @@ describe('RunPanel session workspace consent', () => {
     clearWorkspaceConsent();
     expect(store.has(WORKSPACE_CONSENT_KEY)).toBe(false);
     expect(hasWorkspaceConsent()).toBe(false);
+  });
+
+  it('renders Manus-style window chrome controls when docked', () => {
+    const html = renderToStaticMarkup(
+      <RunPanel
+        task={task}
+        run={run}
+        initialTab="workspace"
+        docked
+        onToggleFullscreen={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).toContain('afk-workspace-window is-docked');
+    expect(html).toContain('aria-label="全屏查看"');
+    expect(html).toContain('aria-label="收起工作区"');
+  });
+});
+
+describe('resolveReplayState', () => {
+  const steps = [
+    { id: 's1', label: '准备环境', status: 'succeeded' as const },
+    { id: 's2', label: '执行命令', status: 'running' as const },
+    { id: 's3', label: '运行测试', status: 'pending' as const },
+  ];
+
+  it('tracks live edge when cursor is null on an active run', () => {
+    const state = resolveReplayState(steps, null, true);
+    expect(state.index).toBe(2);
+    expect(state.total).toBe(3);
+    expect(state.isLive).toBe(true);
+    expect(state.selectedStep?.id).toBe('s3');
+  });
+
+  it('switches to replay mode when user scrubs to a historical step', () => {
+    const state = resolveReplayState(steps, 0, true);
+    expect(state.index).toBe(0);
+    expect(state.isLive).toBe(false);
+    expect(state.selectedStep?.id).toBe('s1');
+  });
+
+  it('clamps out-of-range cursor indices and handles empty steps', () => {
+    expect(resolveReplayState(steps, 99, false).index).toBe(2);
+    expect(resolveReplayState(steps, -3, false).index).toBe(0);
+    expect(resolveReplayState([], null, true)).toEqual({ index: 0, total: 0, isLive: true, selectedStep: undefined });
   });
 });

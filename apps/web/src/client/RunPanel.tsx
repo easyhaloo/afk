@@ -12,10 +12,45 @@ function timeLabel(value?: string | number) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-// The parent keys this panel by task, attempt and tab. Never carry consent or a cursor to a different run.
+export const WORKSPACE_CONSENT_KEY = 'afk.workspace.consent';
+let sessionConsent = false;
+
+export function hasWorkspaceConsent(): boolean {
+  if (sessionConsent) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    sessionConsent = window.sessionStorage.getItem(WORKSPACE_CONSENT_KEY) === '1';
+  } catch {
+    return false;
+  }
+  return sessionConsent;
+}
+
+export function grantWorkspaceConsent(): void {
+  sessionConsent = true;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(WORKSPACE_CONSENT_KEY, '1');
+  } catch {
+    // Keep the in-memory flag when sessionStorage is unavailable.
+  }
+}
+
+export function clearWorkspaceConsent(): void {
+  sessionConsent = false;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(WORKSPACE_CONSENT_KEY);
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+// The parent keys this panel by task, attempt and tab. Never carry a cursor to a different run;
+// read-only workspace viewing consent is remembered once per browser session until explicitly disconnected.
 export function RunPanel({ task, run, initialTab: tab }: Props) {
   const workspace = tab === 'workspace';
-  const [connected, setConnected] = useState(!workspace);
+  const [connected, setConnected] = useState(!workspace || hasWorkspaceConsent());
   const [view, setView] = useState<Workspace>();
   const [content, setContent] = useState<RunContent>();
   const [error, setError] = useState('');
@@ -63,11 +98,18 @@ export function RunPanel({ task, run, initialTab: tab }: Props) {
   }, [connected, retry, params, tab, active, workspace]);
 
   function reconnect() {
+    if (workspace) grantWorkspaceConsent();
     setError('');
     setView(undefined);
     setRefreshing(true);
     setRetry(n => n + 1);
     setConnected(true);
+  }
+
+  function disconnect() {
+    clearWorkspaceConsent();
+    setConnected(false);
+    setView(undefined);
   }
 
   const fields = view && [
@@ -89,7 +131,7 @@ export function RunPanel({ task, run, initialTab: tab }: Props) {
       </div>
       <div className="afk-run-actions">
         {workspace && connected && <span className={`afk-live-indicator afk-live-indicator-${status}`} role="status"><i />{statusLabel}</span>}
-        {workspace && connected && !error && <button className="afk-button" onClick={() => { setConnected(false); setView(undefined); }}>
+        {workspace && connected && !error && <button className="afk-button" onClick={disconnect}>
           <Unplug size={15} />断开查看</button>}
       </div>
     </header>
@@ -97,7 +139,7 @@ export function RunPanel({ task, run, initialTab: tab }: Props) {
     {!connected ? <div className="afk-workspace-empty">
       <span className="afk-workspace-empty-icon"><Eye size={23} /></span>
       <h2>{active ? '只读查看工作区' : '查看保留的输出'}</h2>
-      <p>终端输出可能包含敏感信息。仅查看这次运行，断开不会停止 Agent。</p>
+      <p>终端输出可能包含敏感信息。确认后本会话内无需重复确认，断开不会停止 Agent。</p>
       <button className="afk-button afk-button-primary" onClick={reconnect}>{retry ? '重新接入' : '只读接入'}</button>
     </div> : error ? <div className="afk-run-error" role="alert">
       <CircleAlert size={18} />

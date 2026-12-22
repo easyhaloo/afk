@@ -17,6 +17,7 @@ describe('console design tokens', () => {
       expect(css.match(new RegExp(`${token}:`, 'g'))).toHaveLength(1);
     }
     expect(css).toContain('--terminal-bg: light-dark(');
+    expect(css).toContain('--brand: light-dark(#34322d, #f0eee9);');
   });
 
   it('uses scale tokens instead of ad-hoc single-value radius, weight and size literals', () => {

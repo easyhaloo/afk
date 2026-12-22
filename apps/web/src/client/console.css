@@ -37,8 +37,8 @@ body:has(.afk-console) { margin: 0; }
   --body: light-dark(#373734, #deded9);
   --sub: light-dark(#63635e, #b8b8b0);
   --muted: light-dark(#72726c, #adada5);
-  --brand: light-dark(#20201f, #efefec);
-  --onbrand: light-dark(#fff, #191918);
+  --brand: light-dark(#34322d, #f0eee9);
+  --onbrand: light-dark(#fff, #23211e);
   --run: light-dark(#326694, #8ab9e1);
   --good: light-dark(#237254, #81cca9);
   --warn: light-dark(#905916, #e8b774);

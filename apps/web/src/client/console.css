@@ -382,52 +382,31 @@ body:has(.afk-console) { margin: 0; }
 .afk-settings-trigger { margin-top: auto; }
 .afk-desk { display: flex; flex-direction: column; }
 .afk-body { flex: 1; width: 100%; }
-.afk-foot {
-  display: flex;
-  align-items: center;
-  flex: none;
-  min-width: 0;
-  gap: 6px;
-  padding: 12px 20px;
-  color: var(--sub);
-  font-size: 12px;
-  background: transparent;
-}
-.afk-foot-health { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--good); }
-.afk-foot-platforms { white-space: nowrap; }
-.afk-foot-spacer { flex: 1; }
-.afk-foot > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .afk-chat-desk { display: flex; }
 .afk-body[data-page='chat'] { padding: 0; }
 .afk-avatar { display: grid; place-items: center; width: 24px; height: 24px; margin-inline-start: auto; border-radius: 50%; background: var(--line); color: var(--body); font: 600 11px/1 var(--mono); }
 
 /* Keep root pages at the prototype's compact canvas rhythm. */
 .afk-console { --room: clamp(18px, 2.2vw, 28px); }
-.afk-desk[data-page='tasks'] .afk-eyebrow,
 .afk-desk[data-page='review'] .afk-eyebrow,
 .afk-desk[data-page='runs'] .afk-eyebrow,
 .afk-desk[data-page='projects'] .afk-eyebrow { display: none; }
-.afk-desk[data-page='tasks'] .afk-context,
 .afk-desk[data-page='review'] .afk-context,
 .afk-desk[data-page='runs'] .afk-context,
 .afk-desk[data-page='projects'] .afk-context { display: none; }
-.afk-desk[data-page='tasks'] .afk-header,
 .afk-desk[data-page='review'] .afk-header,
 .afk-desk[data-page='runs'] .afk-header,
 .afk-desk[data-page='projects'] .afk-header { border-bottom: 0; }
-.afk-desk[data-page='tasks'] .afk-heading,
 .afk-desk[data-page='review'] .afk-heading,
 .afk-desk[data-page='runs'] .afk-heading,
 .afk-desk[data-page='projects'] .afk-heading { min-height: 49px; }
-.afk-desk[data-page='tasks'] .afk-heading h1,
 .afk-desk[data-page='review'] .afk-heading h1,
 .afk-desk[data-page='runs'] .afk-heading h1,
 .afk-desk[data-page='projects'] .afk-heading h1 { font-size: 22px; letter-spacing: 0; }
-.afk-desk[data-page='tasks'] .afk-body,
 .afk-desk[data-page='review'] .afk-body,
 .afk-desk[data-page='runs'] .afk-body,
 .afk-desk[data-page='projects'] .afk-body { padding-top: 0; }
-.afk-desk:is([data-page='tasks'], [data-page='review']) .afk-heading { margin-block: 14px 10px; }
+.afk-desk[data-page='review'] .afk-heading { margin-block: 14px 10px; }
 .afk-task-toolbar { margin-bottom: 15px; }
 .afk-task-toolbar .afk-search { min-height: 34px; background: var(--low); border-color: var(--line); }
 .afk-task-toolbar .afk-search input { min-height: 32px; font-size: 13px; }
@@ -490,7 +469,6 @@ body:has(.afk-console) { margin: 0; }
 .afk-task-detail-content { min-width: 0; padding-top: 16px; }
 .afk-task-detail-content > .afk-section:first-child { margin-top: 0; }
 .afk-task-detail-content .afk-graph { overflow-x: auto; }
-.afk-foot-warning { color: var(--warn); }
 
 @container afk-desk (max-width: 760px) {
   .afk-task-detail-shell { grid-template-columns: minmax(170px, 205px) minmax(0, 1fr); }

@@ -1091,7 +1091,6 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         ? '模板内容作为可编辑的规划参考。' : '模板所属仓库当前不可用，请在发送前核对范围。'}</p>}
       {composedDraft.length > MAX_CHAT_MESSAGE_LENGTH && <p className="afk-chat-error" role="alert">消息超过 16000 字符，请缩短后发送。</p>}
       {composer}
-      {composer && !landing && !chosen.length && <p className="afk-chat-scope-note">可直接提问或回复澄清卡。点 + 选择仓库后可生成可创建的任务方案。</p>}
     </div></div>
   </section>;
 }

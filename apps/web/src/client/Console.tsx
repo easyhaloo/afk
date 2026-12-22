@@ -611,6 +611,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
       {inReview ? <>待评审 <strong>{items.length}</strong> 项{term && <> · 搜索“{query.trim()}”</>}</>
         : filtering ? <>筛选结果 <strong>{items.length}</strong> 项{items.length !== total && <> / 共 {total} 项</>}{filter !== 'all' && <> · {activeFilterLabel}</>}{term && <> · 搜索“{query.trim()}”</>}</>
           : <>共 <strong>{tasks.size}</strong> 项 Backlog{groupCount > 0 && <> · 关联 {groupCount} 组</>}{standaloneCount > 0 && <> · 独立 {standaloneCount} 项</>}</>}
+      {snapshot.warning && <> · {snapshot.warning}</>}
     </p>;
     content = <>
       <div className="afk-toolbar afk-task-toolbar">
@@ -706,12 +707,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
   const chatHome = page.kind === 'chat';
   const primaryNav = navItems.slice(0, 4);
   const managementNav = navItems.slice(4);
-  const availablePlatforms = [...new Set([...projects.values()].map(project => project.platform))]
-    .map(platform => platform === 'github' ? 'GitHub' : platform === 'gitlab' ? 'GitLab' : platform)
-    .join(' + ');
-  const footerStatus = chatHome
-    ? (refreshError || snapshot.warning || '未连接外部平台')
-    : task ? `${task.title} · ${tabs.find(([key]) => key === tab)?.[1] ?? '概览'}` : project?.name ?? title;
   const taskContextItems = (() => {
     if (!task) return [] as { item: Task; depth: number }[];
     const root = task.parentId ? tasks.get(task.parentId) : task;
@@ -757,7 +752,8 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         <button type="button" className="afk-text-button" disabled={refreshing} onClick={() => void reload()}>重试</button>
         <button type="button" className="afk-icon" aria-label="关闭刷新失败提示" onClick={() => setRefreshError('')}><X size={15} aria-hidden="true" /></button>
       </div>}
-      {!chatHome && page.kind !== 'workflow' && <header className="afk-header">
+      {page.kind === 'tasks' ? <h1 className="afk-visually-hidden" tabIndex={-1} ref={titleRef}>{title}</h1>
+        : !chatHome && page.kind !== 'workflow' && <header className="afk-header">
         <div className="afk-topline">
           {trail.length > 1 ? <button className="afk-text-button" onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft size={15} /> 返回<span className="afk-back-label">{trail.at(-2)?.kind === 'task' ? '任务详情' : trail.at(-2)?.kind === 'project' ? '仓库详情' : navItems.find(([key]) => key === trail.at(-2)?.kind)?.[1]}</span></button>
             : <span className="afk-eyebrow">AFK 控制台</span>}
@@ -771,7 +767,7 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
         <div className="afk-context">
           {task ? <><GitBranch size={14} /><span title={task.id}>{issueLabel(task)}</span><span>{projects.get(task.projectId)?.platform}</span></>
             : project ? <><FolderGit2 size={14} /><span title={project.id}>{project.id}</span><span>{project.platform}</span></>
-            : <span>{page.kind === 'tasks' ? `${tasks.size} 项任务` : page.kind === 'review' ? `${review.length} 项待评审` : page.kind === 'runs' ? `${allRuns.length} 次运行` : page.kind === 'projects' ? `${projects.size} 个仓库` : ''}</span>}
+            : <span>{page.kind === 'review' ? `${review.length} 项待评审` : page.kind === 'runs' ? `${allRuns.length} 次运行` : page.kind === 'projects' ? `${projects.size} 个仓库` : ''}</span>}
         </div>
         {task && <div className="afk-detail-controls">
           <nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{label}</button>)}</nav>
@@ -827,7 +823,6 @@ export function Console({ snapshot, refresh, refreshing, initialPage = 'chat' }:
           </section>
         </div> : <>{content}{project && <PluginSlot slot="repository" scope={project.id} />}</>}
       </div>
-      <div className="afk-foot"><span className="afk-foot-health" aria-hidden="true" />AFK · 工作控制台{availablePlatforms && <span className="afk-foot-platforms"> / &nbsp;{availablePlatforms}</span>}<span className="afk-foot-spacer" />{snapshot.warning && <span className="afk-foot-warning" title={snapshot.warning}>连接器状态</span>}<span aria-live="polite" title={footerStatus}>{footerStatus}</span></div>
     </main>
     <dialog className="afk-dialog" ref={dialog} aria-labelledby="afk-settings-title" onClose={() => settingsButton.current?.focus()}>
       <SettingsPanel snapshot={snapshot} theme={theme} onTheme={setTheme} close={() => dialog.current?.close()} />

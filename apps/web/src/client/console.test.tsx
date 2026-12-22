@@ -12,17 +12,19 @@ const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Tas
 });
 const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
 
-function render(data: Snapshot, refreshing = false) {
-  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} initialPage="tasks" />);
+function render(data: Snapshot, refreshing = false, initialPage: 'tasks' | 'review' | 'runs' | 'projects' = 'tasks') {
+  return renderToStaticMarkup(<Console snapshot={data} refresh={() => {}} refreshing={refreshing} initialPage={initialPage} />);
 }
 
 describe('Console shell and runs', () => {
-  it('shows the partial-data warning and refresh state beside an empty list', () => {
-    const html = render({ ...snapshot, warning: '部分仓库不可读' }, true);
+  it('keeps the partial-data warning in the accessible task summary without a header or footer', () => {
+    const html = render({ ...snapshot, warning: '部分仓库不可读' });
     expect(html).toContain('部分仓库不可读');
     expect(html).toContain('暂无任务');
-    expect(html).toContain('正在刷新');
-    expect(html).toMatch(/aria-label="刷新数据"[^>]*disabled/);
+    expect(html).not.toContain('afk-foot');
+    expect(html).not.toContain('afk-header');
+    expect(html).not.toContain('aria-label="刷新数据"');
+    expect(html).toContain('aria-label="任务筛选"');
   });
 
   it('groups cross-repository children and counts canonical tasks once', () => {
@@ -31,7 +33,7 @@ describe('Console shell and runs', () => {
       id: 'gitlab:acme/docs#2', projectId: 'gitlab:acme/docs', parentId: parent.id, state: 'done',
     });
     const html = render({ ...snapshot, tasks: [child, parent, child], projects: [{ id: child.projectId, name: 'acme/docs', platform: 'gitlab' }] });
-    expect(html).toContain('2 项任务');
+    expect(html).toContain('任务筛选：全部 (2)');
     expect(html.indexOf('发布控制台</span>')).toBeLessThan(html.indexOf('写接入说明</span>'));
     expect(html).toContain('gitlab:acme/docs#2');
     expect(html).toContain('1/1<span class="afk-visually-hidden"> 已完成');
@@ -144,20 +146,18 @@ describe('task list density and feedback', () => {
     expect(html).toContain('显示更多（剩余 5 项）');
   });
 
-  it('exposes syncing and running state for animated feedback', () => {
-    const html = render({ ...snapshot, tasks: [task(1, '执行中', { state: 'running' })] }, true);
-    expect(html).toContain('data-refreshing="true"');
-    expect(html).toContain('aria-busy="true"');
+  it('exposes running state for animated feedback', () => {
+    const html = render({ ...snapshot, tasks: [task(1, '执行中', { state: 'running' })] });
     expect(html).toContain('data-tone="run"');
   });
 
-  it('keeps the refresh cluster visible on root pages while hiding only the eyebrow', () => {
-    const html = render(snapshot);
-    expect(html).toContain('aria-label="刷新数据"');
-    const css = readFileSync(new URL('./console.css', import.meta.url), 'utf8');
-    for (const page of ['tasks', 'review', 'runs', 'projects']) {
-      expect(css).not.toContain(`.afk-desk[data-page='${page}'] .afk-topline`);
-      expect(css).toContain(`[data-page='${page}'] .afk-eyebrow`);
+  it('keeps refresh controls on the other list pages', () => {
+    for (const page of ['review', 'runs', 'projects'] as const) {
+      const html = render(snapshot, true, page);
+      expect(html).toContain('正在刷新');
+      expect(html).toContain('data-refreshing="true"');
+      expect(html).toContain('aria-busy="true"');
+      expect(html).toMatch(/aria-label="刷新数据"[^>]*disabled/);
     }
   });
 

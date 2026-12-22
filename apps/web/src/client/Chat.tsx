@@ -225,7 +225,7 @@ function ItemEditor({ item, items, projects, references, onChange, onCancel, for
   </form>;
 }
 
-type Request = { action: Command['action'] | 'read'; controller: AbortController };
+type Request = { action: Command['action'] | 'read'; controller: AbortController; submittedDraft?: string };
 type PlannerAgent = Conversation['agent'];
 type Selection = Pick<Conversation, 'projects' | 'references'> & { agentOverride?: PlannerAgent };
 const selectionOf = ({ projects, references }: Conversation): Selection => ({ projects, references });
@@ -375,6 +375,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; size: number }>>([]);
   const [skillSearch, setSkillSearch] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
+  const scopeAnchor = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [issueInput, setIssueInput] = useState('');
   const [issueError, setIssueError] = useState('');
@@ -417,16 +418,31 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const shrinkingScope = Boolean(items.length && conversation && (conversation.projects.some(id => !chosen.includes(id)) ||
     conversation.references.some(id => !references.includes(id))));
   const composedDraft = composeChatMessage(draft, selectedSkills, attachedFiles);
-  const composerSignature = JSON.stringify([draft, selectedSkills, attachedFiles]);
-  const composerSignatureRef = useRef(composerSignature);
-  useEffect(() => { composerSignatureRef.current = composerSignature; }, [composerSignature]);
   const canSend = canPlan && !shrinkingScope && Boolean(composedDraft) && composedDraft.length <= MAX_CHAT_MESSAGE_LENGTH;
   const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
 
+  useEffect(() => {
+    if (!settings) return;
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !scopeAnchor.current?.contains(event.target)) setSettings(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      setSettings(false);
+      input.current?.focus();
+    }
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [settings]);
+
   function begin(action: Request['action']) {
     if (active.current) return;
-    const operation = { action, controller: new AbortController() };
+    const operation: Request = { action, controller: new AbortController() };
     active.current = operation;
     setRequest(action);
     return operation;
@@ -558,12 +574,16 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   }, [conversation?.history.length, pendingMessage, receipt]);
 
   async function submit(command: Command) {
-    const submittedComposerSignature = command.action === 'send' ? composerSignatureRef.current : undefined;
     const operation = begin(command.action);
     if (!operation) return;
     setMessage(undefined);
     setFailedSend(undefined);
     if (command.action === 'send') {
+      // A clarification card can send an answer unrelated to the composer draft.
+      if (command.message === composedDraft) {
+        operation.submittedDraft = draft;
+        setDraft('');
+      }
       setPendingMessage(command.message);
       setStreamStage('context');
       setStreamStageText('正在整理所选仓库与引用…');
@@ -591,10 +611,10 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         setIssueError('');
         setSettings(false);
       }
-      if (command.action === 'send' && composerSignatureRef.current === submittedComposerSignature) setDraft('');
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
     } catch (error) {
       if (active.current !== operation) return;
+      if (operation.submittedDraft) setDraft(operation.submittedDraft);
       setMessage({ text: conversationError(command.action, error), error: true });
       if (command.action === 'confirm') {
         setVerifyConfirm(command);
@@ -610,6 +630,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   function stop() {
     const operation = active.current;
     if (operation?.action !== 'send') return;
+    if (operation.submittedDraft) setDraft(operation.submittedDraft);
     finish(operation);
     operation.controller.abort();
     setMessage({ text: '已停止生成。输入与上一个完整方案已保留。' });
@@ -935,7 +956,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
           }
         }} />
       <div className="afk-chat-tools">
-        <div className="afk-chat-tool-anchor">
+        <div className="afk-chat-tool-anchor" ref={scopeAnchor}>
           {scopeCard}
           <button type="button" className="afk-chat-plus-btn" aria-label="添加上下文与能力" title="添加上下文、技能或文件"
             aria-controls={settings ? settingsId : undefined} aria-expanded={settings} disabled={locked}

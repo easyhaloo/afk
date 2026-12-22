@@ -220,7 +220,7 @@ body:has(.afk-console) { margin: 0; }
 .afk-status[data-tone='bad'] { --status-color: var(--bad); }
 .afk-status[data-tone='run'] i { animation: afk-status-pulse 1.7s ease-in-out infinite; }
 /* Execution mode stays neutral; the icon (Bot / Hand) carries the mode, colour is reserved for the blocked state. */
-.afk-execution-mode { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-xs); color: var(--sub); background: var(--low); cursor: help; }
+.afk-execution-mode { display: inline-flex; gap: 4px; font-size: var(--fs-xs); white-space: nowrap; align-items: center; justify-content: center; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-xs); color: var(--sub); background: var(--low); cursor: help; }
 .afk-task-detail-meta .afk-execution-mode { padding-inline-start: 6px; border-inline-start: 1px solid var(--line); text-transform: none; }
 .afk-execution-mode[data-eligible='false'] { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); background: color-mix(in srgb, var(--bad) 10%, transparent); }
 @keyframes afk-status-pulse { 0%, 100% { opacity: .55; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
@@ -495,7 +495,7 @@ body:has(.afk-console) { margin: 0; }
 @media (max-width: 1023px) {
   .afk-task-split { display: block; }
   .afk-task-split-main { padding-inline-end: 0; }
-  .afk-split-handle, .afk-task-split-pane { display: none; }
+  .afk-button.afk-split-toggle, .afk-split-handle, .afk-task-split-pane { display: none; }
 }
 
 @container afk-desk (max-width: 760px) {

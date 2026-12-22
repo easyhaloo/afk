@@ -162,7 +162,7 @@ export function ExecutionModeIcon({ mode, eligible, active }: { mode: TaskDetail
   const label = mode === 'hitl' ? '人工参与' : '自动执行';
   const warning = !eligible && active ? '，当前不满足执行条件' : '';
   const Icon = mode === 'hitl' ? Hand : Bot;
-  return <span className="afk-execution-mode" data-mode={mode} data-eligible={eligible} title={`${label}${warning}`} role="img" aria-label={`${label}${warning}`}><Icon size={14} aria-hidden="true" /></span>;
+  return <span className="afk-execution-mode" data-mode={mode} data-eligible={eligible} title={`${label}${warning}`} role="img" aria-label={`${label}${warning}`}><Icon size={13} aria-hidden="true" /><span>{label}</span></span>;
 }
 
 export function TaskDescription({ details, failed }: { details?: TaskDetails; failed: boolean }) {
@@ -785,7 +785,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     content = <Graph task={task} tasks={tasks} childrenByParent={children} label={issueLabel} status={state => <Status state={state} />}
       openTask={id => openTask(id, 'graph')} activeRun={activeRun} openWorkspace={(id, runId) => openTask(id, 'workspace', runId)} />;
   } else if (tab !== 'overview') {
-    content = selectedRun ? <RunPanel key={JSON.stringify([task.id, selectedRun.id, tab])} task={task} run={selectedRun} initialTab={tab} />
+    content = selectedRun ? <RunPanel key={JSON.stringify([task.id, selectedRun.id, tab])} task={task} run={selectedRun} runNumber={attempt.get(selectedRun)} initialTab={tab} />
       : <Empty title={requestedRunId !== undefined ? '所选运行不可用' : '该任务暂无运行记录'} />;
   } else {
     const directChildren = children.get(task.id) ?? [];
@@ -882,7 +882,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               </div>
               <div className="afk-task-detail-heading-actions">
                 <Status state={task.state} />
-                {selectedRun && !isParent(task) && tab !== 'workspace' && <button type="button" className="afk-button" aria-pressed={workspaceOpen} onClick={toggleWorkspaceSplit}><Terminal size={15} />{workspaceOpen ? '收起工作区' : '工作区'}</button>}
+                {selectedRun && !isParent(task) && tab !== 'workspace' && <button type="button" className="afk-button afk-split-toggle" aria-pressed={workspaceOpen} onClick={toggleWorkspaceSplit}><Terminal size={15} />工作区分屏</button>}
               </div>
             </div>
             <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{key === 'graph' && hasGraph ? `${label} ${graphRelatedCount}` : label}</button>)}</nav>{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} /></div>}</div>
@@ -910,6 +910,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   key={JSON.stringify([task.id, selectedRun.id, 'workspace', 'docked'])}
                   task={task}
                   run={selectedRun}
+                  runNumber={attempt.get(selectedRun)}
                   initialTab="workspace"
                   docked
                   fullscreen={workspaceFullscreen}

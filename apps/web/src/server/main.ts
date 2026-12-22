@@ -1,6 +1,6 @@
 import { createDefaultPluginRuntime } from '@afk/runtime/plugin-sdk';
 import { readInventory, taskDetails } from './inventory.js';
-import { readWorkspace } from './workspace.js';
+import { readWorkspace, readWorkspaceArtifact } from './workspace.js';
 import { readContent } from './content.js';
 import { openConversation } from './conversation.js';
 import { startConsole } from './http.js';
@@ -21,6 +21,7 @@ const { url, server } = await startConsole({
   taskDetails: task => taskDetails(task),
   snapshot: readInventory,
   workspace: readWorkspace,
+  workspaceArtifact: readWorkspaceArtifact,
   content: readContent,
   conversation,
 }, port, { skipAuth });

@@ -171,7 +171,6 @@ body:has(.afk-console) { margin: 0; }
 .afk-task-title, .afk-row-text { display: grid; min-width: 0; gap: 3px; }
 .afk-task-title > span, .afk-row-text strong { font-weight: 500; }
 .afk-task-title > *, .afk-row-text strong, .afk-issue span, .afk-task-repos span, .afk-row-end > span:not(.afk-task-progress) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.afk-task-row[data-role='parent'] .afk-task-main { min-height: 69px; }
 .afk-task-row[data-role='parent'] .afk-task-title > span { font-weight: 600; }
 .afk-task-row[data-role='child'] .afk-task-main { min-height: 40px; font-size: 13px; color: var(--body); }
 .afk-task-row[data-role='child'] .afk-task-subject svg { color: var(--sub); }

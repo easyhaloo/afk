@@ -90,7 +90,7 @@ describe('Console shell and runs', () => {
 
 describe('task list density and feedback', () => {
   it('separates task groups from standalone tasks and exposes hierarchy metadata', () => {
-    const parent = task(1, '任务组', { kind: 'prd' });
+    const parent = task(1, '发布控制台', { kind: 'prd' });
     const child = task(2, '子任务', { parentId: parent.id, state: 'running' });
     const independent = task(3, '独立任务', { state: 'completed' });
     const html = render({ ...snapshot, tasks: [parent, child, independent] });
@@ -100,7 +100,8 @@ describe('task list density and feedback', () => {
     expect(html).not.toContain('任务 / Backlog');
     expect(html).not.toContain('仓库 / Issue');
     expect(html).not.toContain('收起子项');
-    expect(html).toContain('aria-label="折叠 任务组"');
+    expect(html).toContain('aria-label="折叠 发布控制台"');
+    expect(html).not.toContain('任务组');
     expect(html).toContain('data-state="active"');
     expect(html).toContain('独立 Backlog <small>1</small>');
     expect(html).toMatch(/data-role="parent" data-depth="0" data-context="group"/);

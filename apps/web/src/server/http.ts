@@ -189,7 +189,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       if (!task || task.length > 1024 || !run || run.length > 256 || !Number.isSafeInteger(after) || after < 0
         || [...url.searchParams.keys()].some(key => !['taskId', 'runId', 'after'].includes(key) || url.searchParams.getAll(key).length !== 1)) return reply(400);
       const data = tab === 'workspace' ? await queries.workspace(task, run) : await queries.content(task, run, tab, after);
-      return data ? reply(200, data) : reply(404);
+      return data ? reply(200, data) : reply(404, { message: '无法核实所选运行，请确认该运行记录仍存在或重新选择运行。' });
     } catch (error) {
       if (error instanceof RetryablePlanningError) return reply(400, { message: error.message, retryable: true });
       if (error instanceof InputError) return reply(400, { message: error.message });

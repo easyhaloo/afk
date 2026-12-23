@@ -196,6 +196,14 @@ function runtimeKey(owner: string, providerPluginId?: string, connectorId?: stri
 function runtimeKeyForItem(item: InventoryItem): string {
   return runtimeKey(item.id, item.project.providerPluginId, item.project.connectorId);
 }
+function countRuntimeKeys(items: readonly InventoryItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const key = runtimeKeyForItem(item);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
 async function runtimeRuns(): Promise<Map<string, TaskRuntimeRecord[]>> {
   const store = new TaskRuntimeStore();
   const [active, archived] = await Promise.all([store.listActive(), store.listArchive()]);
@@ -277,11 +285,7 @@ export async function readInventory(): Promise<Snapshot> {
   if (!slices.length) return { ...empty, warning: '找不到可读取的连接器数据。' };
 
   const runtime = await runtimeRuns();
-  const runtimeKeyCounts = new Map<string, number>();
-  for (const slice of slices) for (const item of slice.items) {
-    const key = runtimeKeyForItem(item);
-    runtimeKeyCounts.set(key, (runtimeKeyCounts.get(key) ?? 0) + 1);
-  }
+  const runtimeKeyCounts = countRuntimeKeys(slices.flatMap(slice => slice.items));
   const workspaces = dirname(workspaceDataDirectory('.'));
   const directories = new Set((await readdir(workspaces, { withFileTypes: true }).catch(error => isMissing(error) ? [] : Promise.reject(error)))
     .filter(entry => entry.isDirectory()).map(entry => join(workspaces, entry.name)));
@@ -312,14 +316,15 @@ export async function readInventory(): Promise<Snapshot> {
   return { connectors, providers, projects, tasks, runs, ...(slices.some(slice => slice.partial) && { warning: '部分连接器尚未同步完整，任务、依赖和统计可能有缺失。' }), updatedAt: lastSync.length ? new Date(Math.max(...lastSync)).toISOString() : noSyncTime };
 }
 
-async function hasSiblingItem(namespace: string, id: string): Promise<boolean> {
+async function hasSiblingItem(namespace: string, selectedItem: InventoryItem): Promise<boolean> {
   const namespaces = await inventoryNamespaces();
+  const candidates: InventoryItem[] = [selectedItem];
   for (const candidate of namespaces) {
     if (candidate === namespace) continue;
-    const item = await withInventory(candidate, store => store.get(id));
-    if (item?.id === id) return true;
+    const item = await withInventory(candidate, store => store.get(selectedItem.id));
+    if (item?.id === selectedItem.id) candidates.push(item);
   }
-  return false;
+  return (countRuntimeKeys(candidates).get(runtimeKeyForItem(selectedItem)) ?? 0) > 1;
 }
 
 async function findItem(publicTaskId: string): Promise<{ namespace: string; id: string; item: InventoryItem } | undefined> {
@@ -343,7 +348,7 @@ export async function resolveRun(taskId: string, requestedRunId: string): Promis
   const desktop = await desktopRuns(selected.item);
   const localRun = runsForItem(selected.item, desktop).get(requestedRunId);
   const runtime = await runtimeRuns();
-  const ambiguous = await hasSiblingItem(selected.namespace, selected.id);
+  const ambiguous = await hasSiblingItem(selected.namespace, selected.item);
   const run = localRun ?? (!ambiguous ? runtime.get(runtimeKeyForItem(selected.item))?.find(candidate => candidate.runId === requestedRunId) : undefined);
   if (run === undefined) return undefined;
   if (!('runId' in run)) return { item: selected.item, run };

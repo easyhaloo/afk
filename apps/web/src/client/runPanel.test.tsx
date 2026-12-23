@@ -192,13 +192,45 @@ describe('RunPanel workspace window', () => {
     expect(html).not.toContain('耗时 ');
   });
 
-  it('separates kicker and run ID cleanly on non-workspace tabs', () => {
+  it('separates kicker and compact run ID cleanly on non-workspace tabs', () => {
     const html = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="logs" />);
     expect(html).toContain('afk-run-kicker');
     expect(html).toContain('运行日志');
     expect(html).toContain('afk-run-id-chip');
-    expect(html).toContain('Run #28 · qa-204-17…runtime');
+    expect(html).toContain('qa-204-17…runtime');
+    expect(html).toContain('title="qa-204-1796224537527-runtime"');
+    expect(html).not.toContain('Run #28 ·');
     expect(html).not.toContain('afk-workspace-window');
+  });
+
+  it('uses distinct semantic icons for logs, diff and review kickers', () => {
+    const logsHtml = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="logs" />);
+    const diffHtml = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="diff" />);
+    const reviewHtml = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="review" />);
+
+    expect(logsHtml).toContain('lucide-scroll-text');
+    expect(logsHtml).toContain('运行日志');
+    expect(logsHtml).not.toContain('lucide-terminal');
+
+    expect(diffHtml).toContain('lucide-file-diff');
+    expect(diffHtml).toContain('代码差异');
+    expect(diffHtml).not.toContain('lucide-terminal');
+
+    expect(reviewHtml).toContain('lucide-git-pull-request');
+    expect(reviewHtml).toContain('人工评审');
+    expect(reviewHtml).not.toContain('lucide-terminal');
+  });
+
+  it('keeps public helper and consent exports re-exported from RunPanel', () => {
+    expect(typeof RunPanel).toBe('function');
+    expect(typeof workspaceCopy).toBe('function');
+    expect(typeof formatBytes).toBe('function');
+    expect(typeof formatStepDuration).toBe('function');
+    expect(typeof WORKSPACE_CONSENT_KEY).toBe('string');
+    expect(typeof hasWorkspaceConsent).toBe('function');
+    expect(typeof grantWorkspaceConsent).toBe('function');
+    expect(typeof clearWorkspaceConsent).toBe('function');
+    expect(typeof resolveReplayState).toBe('function');
   });
 
   it('formats byte sizes and step durations cleanly', () => {

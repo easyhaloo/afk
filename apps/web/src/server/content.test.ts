@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { JsonlEventStore } from '@afk/runtime/infrastructure/observability/jsonl-event-store';
@@ -42,7 +42,12 @@ it('resumes on a sequence boundary, omits the local directory and fails closed f
   expect(last?.more).toBe(false);
   expect(await readContent(task, run, 'logs', 252)).toBeUndefined();
   expect(await readContent(task, 'other', 'logs', 0)).toBeUndefined();
-  expect(await readContent('gitlab:acme/web#18', run, 'logs', 0)).toBeUndefined();
+  expect(await readContent('gitlab:acme/web#18', run, 'logs', 0)).toEqual({
+    lines: [],
+    cursor: 0,
+    reason: '事件日志归属与当前任务不一致，已拒绝展示。',
+    code: 'event_identity_mismatch',
+  });
   expect((await readContent(task, run, 'diff', 0))?.lines).toEqual([]);
 });
 
@@ -83,4 +88,41 @@ it('only links the selected project and clears previous QA and approval on a new
   const review = (await readContent(task, run, 'review', 0))?.review;
   expect(review?.url).toBeUndefined();
   expect(review).toMatchObject({ commit: 'a'.repeat(40), qa: '此提交暂无验证结果', gate: '此提交暂无评审记录' });
+});
+
+it('returns a structured error when event history verification fails', async () => {
+  await append('/private/folder', 'a'.repeat(40), 1);
+  const logFile = join(process.env.AFK_EVENT_STORE_DIR!, `${Buffer.from(run, 'utf8').toString('base64url')}.jsonl`);
+  const raw = await readFile(logFile, 'utf8');
+  const lines = raw.trimEnd().split('\n');
+  const tampered = JSON.parse(lines[0]);
+  tampered.data.branch = 'tampered-branch';
+  lines[0] = JSON.stringify(tampered);
+  await writeFile(logFile, `${lines.join('\n')}\n`);
+
+  expect(await readContent(task, run, 'logs', 0)).toEqual({
+    lines: [],
+    cursor: 0,
+    reason: '事件日志校验未通过，无法核验本次运行的完整记录。',
+    code: 'invalid_event_history',
+  });
+});
+
+it('returns a structured error for learning-purpose events', async () => {
+  const store = new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR });
+  const context = {
+    runId: run, workItemId: task, traceId: run, attempt: 3, profileId: 'default',
+    actor: { kind: 'system' as const, id: 'test' }, purpose: 'learning' as const,
+  };
+  await store.append([{
+    id: 'learning-0', schemaVersion: 1, type: 'qa.passed',
+    occurredAt: new Date().toISOString(), context, correlationId: run, data: { kind: 'qa.passed' },
+  }]);
+
+  expect(await readContent(task, run, 'logs', 0)).toEqual({
+    lines: [],
+    cursor: 0,
+    reason: '事件日志归属与当前任务不一致，已拒绝展示。',
+    code: 'event_identity_mismatch',
+  });
 });

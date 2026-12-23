@@ -4,7 +4,7 @@ import type { Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, composeChatMessage, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, defaultLandingProjects, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { Chat, ComposerAction, composeChatMessage, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -92,17 +92,6 @@ describe('chat message composition', () => {
 });
 
 describe('Chat', () => {
-  it('prefers prototype repositories and falls back to the first connected project per platform', () => {
-    const projects = [
-      { id: 'gh:other', name: 'other', platform: 'github' },
-      { id: 'gh:web', name: 'web', platform: 'github' },
-      { id: 'gl:api', name: 'api', platform: 'gitlab' },
-      { id: 'gl:other', name: 'other', platform: 'gitlab' },
-    ];
-    expect(defaultLandingProjects(projects)).toEqual(['gh:web', 'gl:api']);
-    expect(defaultLandingProjects(projects.slice(0, 1))).toEqual(['gh:other']);
-  });
-
   it('uses the configured planner for new and reset conversations', () => {
     const empty: Conversation = { revision: 0, history: [], items: [], projects: [], references: [], agent: 'codex' };
     expect(resolvePlannerAgent('claude', empty)).toBe('claude');

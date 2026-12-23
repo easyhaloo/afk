@@ -187,6 +187,9 @@ describe('task list density and feedback', () => {
   it('labels execution mode icons for assistive technology', () => {
     expect(renderToStaticMarkup(<ExecutionModeIcon mode="afk" eligible={true} active={true} />)).toContain('aria-label="自动执行"');
     expect(renderToStaticMarkup(<ExecutionModeIcon mode="hitl" eligible={false} active={true} />)).toContain('aria-label="人工参与，当前不满足执行条件"');
+    const done = renderToStaticMarkup(<ExecutionModeIcon mode="hitl" eligible={false} active={false} />);
+    expect(done).toContain('data-eligible="true"');
+    expect(done).toContain('aria-label="人工参与"');
   });
 
   it('maps refresh failures to friendly messages and keeps known error text', () => {

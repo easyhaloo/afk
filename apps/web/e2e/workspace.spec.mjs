@@ -131,16 +131,17 @@ for (const [status, title, badge, heading, description, action] of [
         await expect(header.locator('.afk-status')).toBeVisible();
         await expect(header.getByText(status === 'running' ? '自动执行' : '人工参与')).toBeVisible();
         await expect(page.locator('.afk-task-detail-content')).not.toContainText('运行记录');
-        const split = header.getByRole('button', { name: '工作区分屏' });
+        const controls = page.locator('.afk-task-detail-controls');
+        const split = controls.getByRole('button', { name: '工作区分屏' });
         if (width >= 1024) await expect(split).toHaveAttribute('aria-pressed', 'true');
-        else await expect(header.locator('.afk-split-toggle')).toBeHidden();
+        else await expect(controls.locator('.afk-split-toggle')).toBeHidden();
         await page.getByRole('navigation', { name: '任务详情' }).getByRole('button', { name: '工作区' }).click();
 
         const chrome = page.locator('.afk-workspace-chrome');
         await expect(chrome.getByText(`终端 · ${title}`)).toBeVisible();
         await expect(chrome.getByRole('status')).toHaveText(badge);
-        await expect(chrome.getByText('Run #28', { exact: true })).toBeVisible();
-        await expect(chrome.getByRole('button', { name: '复制运行 ID' })).toBeVisible();
+        await expect(chrome.locator('.afk-workspace-run-meta')).toHaveCount(0);
+        await expect(controls.getByRole('button', { name: '复制运行 ID' })).toBeVisible();
         const backdrop = page.locator('.afk-workspace-backdrop');
         await expect(backdrop).toBeVisible();
         await expect(backdrop).toHaveAttribute('aria-hidden', 'true');

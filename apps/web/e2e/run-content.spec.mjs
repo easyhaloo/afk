@@ -92,7 +92,7 @@ const test = base.extend({
 
 test.use({ reducedMotion: 'reduce', launchOptions: { executablePath: process.env.CHROMIUM_PATH } });
 
-test('run tabs show semantic icons and only the short ID on the copy chip', async ({ run }) => {
+test('run tabs show semantic icons in the tab bar and copy ID sits beside the global run selector', async ({ page, run }) => {
   await run.seedLog();
   for (const [label, icon, body] of [
     ['运行日志', 'scroll-text', logLine],
@@ -101,13 +101,12 @@ test('run tabs show semantic icons and only the short ID on the copy chip', asyn
   ]) {
     await run.open(label);
     await expect(run.view).toContainText(body);
-    const kicker = run.view.locator('.afk-run-kicker');
-    await expect(kicker.locator(`.lucide-${icon}`)).toBeVisible();
-    await expect(kicker.locator('.lucide-terminal')).toHaveCount(0);
-    const chip = run.view.locator('.afk-run-id-chip');
-    await expect(chip).toHaveText('qa-204-17…runtime');
-    await expect(chip.locator('code')).toHaveAttribute('title', runId);
-    await expect(chip.getByRole('button', { name: '复制运行 ID' })).toBeVisible();
+    const tabButton = page.getByRole('navigation', { name: '任务详情' }).getByRole('button', { name: label });
+    await expect(tabButton.locator(`.lucide-${icon}`)).toBeVisible();
+    await expect(run.view.locator('.afk-run-header')).toHaveCount(0);
+    const copyButton = page.locator('.afk-task-detail-tools').getByRole('button', { name: '复制运行 ID' });
+    await expect(copyButton).toBeVisible();
+    await expect(copyButton).toHaveAttribute('title', `复制 ${runId}`);
   }
 });
 

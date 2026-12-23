@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, Bot, Boxes, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Hand,
-  CircleDot, Clock3, CornerDownRight, MessageSquareText,
-  FolderGit2, GitBranch, GitPullRequest, History, Inbox, SquarePen, Search,
+  ArrowLeft, ArrowUpRight, Bot, Boxes, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Copy, Hand,
+  CircleDot, Clock3, CornerDownRight, FileDiff, FileText, MessageSquareText, Network,
+  FolderGit2, GitBranch, GitPullRequest, History, Inbox, PanelRightClose, PanelRightOpen, ScrollText, SquarePen, Search,
   Settings, Sun, Moon, Terminal, X,
 } from 'lucide-react';
 import type { ContentTab, Project, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
@@ -162,7 +162,7 @@ export function ExecutionModeIcon({ mode, eligible, active }: { mode: TaskDetail
   const label = mode === 'hitl' ? '人工参与' : '自动执行';
   const warning = !eligible && active ? '，当前不满足执行条件' : '';
   const Icon = mode === 'hitl' ? Hand : Bot;
-  return <span className="afk-execution-mode" data-mode={mode} data-eligible={eligible} title={`${label}${warning}`} role="img" aria-label={`${label}${warning}`}><Icon size={13} aria-hidden="true" /><span>{label}</span></span>;
+  return <span className="afk-execution-mode" data-mode={mode} data-eligible={active ? eligible : true} title={`${label}${warning}`} role="img" aria-label={`${label}${warning}`}><Icon size={13} aria-hidden="true" /><span>{label}</span></span>;
 }
 
 export function TaskDescription({ details, failed }: { details?: TaskDetails; failed: boolean }) {
@@ -266,6 +266,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [recent, setRecent] = useState<string[]>(loadRecentTasks);
   const [theme, setTheme] = useState(readTheme);
   const [chatResetSignal, setChatResetSignal] = useState(0);
+  const [copiedRunId, setCopiedRunId] = useState(false);
   const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([]);
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
   const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(readSplitOpen);
@@ -360,6 +361,27 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   useEffect(() => {
     setWorkspaceFullscreen(false);
   }, [task?.id, selectedRun?.id, tab]);
+
+  async function copySelectedRunId(id: string) {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedRunId(true);
+      window.setTimeout(() => setCopiedRunId(false), 1600);
+    } catch {
+      // Clipboard API may be blocked in non-secure contexts.
+    }
+  }
+
+  function renderTabIcon(key: Tab) {
+    switch (key) {
+      case 'overview': return <FileText size={14} aria-hidden="true" />;
+      case 'graph': return <Network size={14} aria-hidden="true" />;
+      case 'logs': return <ScrollText size={14} aria-hidden="true" />;
+      case 'diff': return <FileDiff size={14} aria-hidden="true" />;
+      case 'review': return <GitPullRequest size={14} aria-hidden="true" />;
+      case 'workspace': return <Terminal size={14} aria-hidden="true" />;
+    }
+  }
 
   function toggleWorkspaceSplit() {
     setWorkspaceOpen(prev => {
@@ -800,15 +822,34 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const taskContextItems = (() => {
     if (!task) return [] as { item: Task; depth: number }[];
     const root = task.parentId ? tasks.get(task.parentId) : task;
-    const source = root && isParent(root)
-      ? [root, ...(children.get(root.id) ?? []).slice(0, 12)]
-      : [...tasks.values()].filter(item => !item.parentId && !isParent(item)).slice(0, 8);
     const term = taskQuery.trim().toLocaleLowerCase();
+    const matches = (item: Task) => !term || `${item.title} ${issueLabel(item)} ${item.projectId}`.toLocaleLowerCase().includes(term);
+    let source: Task[];
+    if (root && isParent(root)) {
+      source = [root, ...(children.get(root.id) ?? []).slice(0, 12)];
+    } else if (term) {
+      source = [...tasks.values()].filter(matches).slice(0, 20);
+    } else if (section === 'runs') {
+      const recentRunTasks: Task[] = [];
+      const seenRun = new Set<string>();
+      for (const item of allRuns.map(run => tasks.get(run.taskId)).filter((t): t is Task => Boolean(t))) {
+        if (seenRun.has(item.id)) continue;
+        seenRun.add(item.id);
+        recentRunTasks.push(item);
+        if (recentRunTasks.length >= 12) break;
+      }
+      if (!seenRun.has(task.id)) recentRunTasks.push(task);
+      source = recentRunTasks;
+    } else {
+      const standalones = [...tasks.values()].filter(item => !item.parentId && !isParent(item));
+      const slice = standalones.slice(0, 8);
+      source = slice.some(item => item.id === task.id) ? slice : [...slice, task];
+    }
     const seen = new Set<string>();
     return source.filter(item => {
       if (seen.has(item.id)) return false;
       seen.add(item.id);
-      return !term || `${item.title} ${issueLabel(item)} ${item.projectId}`.toLocaleLowerCase().includes(term);
+      return matches(item);
     }).map(item => ({ item, depth: item.id === root?.id ? 0 : root && isParent(root) ? 1 : 0 }));
   })();
   const renderNavItem = ([kind, label]: typeof navItems[number]) => <button key={kind} title={label} aria-label={label} aria-current={section === kind ? 'page' : undefined} onClick={() => {
@@ -846,7 +887,12 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       <div className="afk-body" data-page={page.kind} ref={body}>
         {task ? <div className="afk-task-detail-shell">
           <aside className="afk-task-context" aria-label="任务上下文">
-            <div className="afk-task-context-heading"><button className="afk-text-button" onClick={() => navigate([{ kind: 'tasks' }])}><ArrowLeft size={15} />任务列表</button><span>全部状态</span></div>
+            <div className="afk-task-context-heading">
+              <button className="afk-text-button" onClick={() => navigate([{ kind: section === 'runs' || section === 'review' ? section : 'tasks' }])}>
+                <ArrowLeft size={15} />{section === 'runs' ? '运行记录' : section === 'review' ? '待评审' : '任务列表'}
+              </button>
+              <span>{section === 'runs' ? '按最近运行' : '全部状态'}</span>
+            </div>
             <SearchBox value={taskQuery} onChange={setTaskQuery} label="搜索任务、Issue 或仓库" placeholder="搜索任务、Issue 或仓库" />
             <nav className="afk-task-context-list">
               {taskContextItems.map(({ item, depth }) => <button key={item.id} className="afk-task-context-row" data-depth={depth} aria-current={item.id === task.id ? 'page' : undefined} onClick={() => openTask(item.id)}>
@@ -879,10 +925,9 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               </div>
               <div className="afk-task-detail-heading-actions">
                 <Status state={task.state} />
-                {selectedRun && !isParent(task) && tab !== 'workspace' && <button type="button" className="afk-button afk-split-toggle" aria-pressed={workspaceOpen} onClick={toggleWorkspaceSplit}><Terminal size={15} />工作区分屏</button>}
               </div>
             </div>
-            <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{key === 'graph' && hasGraph ? `${label} ${graphRelatedCount}` : label}</button>)}</nav>{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} /></div>}</div>
+            <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{renderTabIcon(key)}<span>{key === 'graph' && hasGraph ? `${label} ${graphRelatedCount}` : label}</span></button>)}</nav>{(relatedRuns.length > 0 || (selectedRun && !isParent(task) && tab !== 'workspace')) && <div className="afk-task-detail-tools">{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} />{selectedRun && <button type="button" className="afk-icon afk-run-copy" onClick={() => void copySelectedRunId(selectedRun.id)} aria-label={copiedRunId ? '已复制运行 ID' : '复制运行 ID'} title={copiedRunId ? '已复制' : `复制 ${selectedRun.id}`}>{copiedRunId ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>}</div>}{selectedRun && !isParent(task) && tab !== 'workspace' && <button type="button" className="afk-icon afk-split-toggle" aria-pressed={workspaceOpen} aria-label="工作区分屏" title={workspaceOpen ? '收起工作区分屏' : '展开工作区分屏'} onClick={toggleWorkspaceSplit}>{workspaceOpen ? <PanelRightClose size={16} aria-hidden="true" /> : <PanelRightOpen size={16} aria-hidden="true" />}</button>}</div>}</div>
             {selectedRun && !isParent(task) && tab !== 'workspace' && workspaceOpen ? <div
               ref={splitContainer}
               className="afk-task-split"

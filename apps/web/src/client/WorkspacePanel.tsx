@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import type { Run, Task, Workspace, WorkspaceStep } from '../model.js';
 import { downloadWorkspaceArtifact, query } from './api.js';
-import { downloadText, formatBytes, formatDuration, formatStepDuration, shortRunId, timeLabel } from './runFormat.js';
+import { downloadText, formatBytes, formatDuration, formatStepDuration, timeLabel } from './runFormat.js';
 import { clearWorkspaceConsent, grantWorkspaceConsent, hasWorkspaceConsent } from './workspaceConsent.js';
 import './run.css';
 
@@ -105,7 +105,7 @@ export function resolveReplayState(
 export function WorkspacePanel({
   task,
   run,
-  runNumber,
+  runNumber: _runNumber,
   docked = false,
   fullscreen = false,
   onToggleFullscreen,
@@ -118,7 +118,6 @@ export function WorkspacePanel({
   const [retry, setRetry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number>();
-  const [copiedId, setCopiedId] = useState(false);
   const [copiedOutput, setCopiedOutput] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [replayIndex, setReplayIndex] = useState<number | null>(null);
@@ -171,16 +170,6 @@ export function WorkspacePanel({
     setReplayIndex(null);
   }
 
-  async function copyRunId() {
-    try {
-      await navigator.clipboard.writeText(run.id);
-      setCopiedId(true);
-      window.setTimeout(() => setCopiedId(false), 1600);
-    } catch {
-      // Clipboard API may be blocked in non-secure contexts.
-    }
-  }
-
   async function copyOutput() {
     if (!view?.output) return;
     try {
@@ -220,7 +209,6 @@ export function WorkspacePanel({
   const statusLabel = !connected
     ? copy.badge
     : error ? '连接异常' : replayIndex !== null ? '历史回放' : view?.available ? '只读接入中' : view ? '只读 · 已保留' : '连接中';
-  const runTag = runNumber ? `Run #${runNumber}` : 'Run';
   const safeFilename = `${run.id.replace(/[^A-Za-z0-9_.-]+/g, '_')}.log`;
   const outputSummary = view?.outputMeta
     ? view.outputMeta.truncated
@@ -280,14 +268,6 @@ export function WorkspacePanel({
             </button>}
             <span className="afk-workspace-dots" aria-hidden="true"><i /><i /><i /></span>
             <span className="afk-workspace-title"><Terminal size={13} aria-hidden="true" />{copy.windowTitle}</span>
-            <span className="afk-workspace-run-meta">
-              <span className="afk-workspace-run-seq">{runTag}</span>
-              <span className="afk-workspace-run-sep" aria-hidden="true">·</span>
-              <code className="afk-code" title={run.id}>{shortRunId(run.id)}</code>
-              <button type="button" className="afk-icon afk-copy-btn" onClick={() => void copyRunId()} aria-label={copiedId ? '已复制运行 ID' : '复制运行 ID'} title={copiedId ? '已复制' : `复制 ${run.id}`}>
-                {copiedId ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-              </button>
-            </span>
           </div>
           <div className="afk-workspace-chrome-right">
             <span className={`afk-live-indicator afk-live-indicator-${status}`} role="status"><i />{statusLabel}</span>

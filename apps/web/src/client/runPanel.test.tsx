@@ -166,10 +166,8 @@ describe('RunPanel workspace window', () => {
     const html = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="workspace" />);
     expect(html).toContain('afk-workspace-window');
     expect(html).toContain('终端 · 只读快照');
-    expect(html).toContain('Run #28');
-    expect(html).toContain('aria-label="复制运行 ID"');
-    expect(html).toContain('qa-204-17…runtime');
-    expect(html).toContain('title="qa-204-1796224537527-runtime"');
+    expect(html).not.toContain('afk-workspace-run-meta');
+    expect(html).not.toContain('Run #28');
     expect(html).toContain('afk-workspace-backdrop');
     expect(html).toContain('输出默认已隐藏');
     expect(html).toContain('查看保留输出');
@@ -192,33 +190,15 @@ describe('RunPanel workspace window', () => {
     expect(html).not.toContain('耗时 ');
   });
 
-  it('separates kicker and compact run ID cleanly on non-workspace tabs', () => {
-    const html = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="logs" />);
-    expect(html).toContain('afk-run-kicker');
-    expect(html).toContain('运行日志');
-    expect(html).toContain('afk-run-id-chip');
-    expect(html).toContain('qa-204-17…runtime');
-    expect(html).toContain('title="qa-204-1796224537527-runtime"');
-    expect(html).not.toContain('Run #28 ·');
-    expect(html).not.toContain('afk-workspace-window');
-  });
-
-  it('uses distinct semantic icons for logs, diff and review kickers', () => {
-    const logsHtml = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="logs" />);
-    const diffHtml = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="diff" />);
-    const reviewHtml = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab="review" />);
-
-    expect(logsHtml).toContain('lucide-scroll-text');
-    expect(logsHtml).toContain('运行日志');
-    expect(logsHtml).not.toContain('lucide-terminal');
-
-    expect(diffHtml).toContain('lucide-file-diff');
-    expect(diffHtml).toContain('代码差异');
-    expect(diffHtml).not.toContain('lucide-terminal');
-
-    expect(reviewHtml).toContain('lucide-git-pull-request');
-    expect(reviewHtml).toContain('人工评审');
-    expect(reviewHtml).not.toContain('lucide-terminal');
+  it('omits redundant header and run ID chip inside non-workspace tab content', () => {
+    for (const tab of ['logs', 'diff', 'review'] as const) {
+      const html = renderToStaticMarkup(<RunPanel task={task} run={baseRun} runNumber={28} initialTab={tab} />);
+      expect(html).not.toContain('afk-run-header');
+      expect(html).not.toContain('afk-run-kicker');
+      expect(html).not.toContain('afk-run-id-chip');
+      expect(html).not.toContain('afk-workspace-window');
+      expect(html).toContain(`data-tab="${tab}"`);
+    }
   });
 
   it('keeps public helper and consent exports re-exported from RunPanel', () => {

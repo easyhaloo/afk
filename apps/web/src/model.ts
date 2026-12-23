@@ -124,4 +124,5 @@ export interface RunContent {
   cursor: number;
   more?: boolean;
   reason?: string;
+  code?: string;
 }

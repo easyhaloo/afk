@@ -6,6 +6,7 @@
 .afk-run-kicker, .afk-output-heading, .afk-refresh-state span, .afk-live-indicator { display: inline-flex; align-items: center; gap: 6px; }
 .afk-run-kicker { color: var(--body); font-size: var(--fs-md); font-weight: var(--fw-semibold); letter-spacing: .01em; }
 .afk-run-id-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--low); color: var(--sub); font-size: var(--fs-sm); }
+.afk-run-id-chip code { font-size: var(--fs-xs); }
 .afk-run-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .afk-run-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--sub); font-size: var(--fs-md); }
 .afk-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
@@ -207,6 +208,32 @@
 .afk-run-error > div { display: grid; gap: 3px; min-width: 0; flex: 1; }
 .afk-run-error strong { color: var(--body); font-size: var(--fs-md); }
 .afk-run-error span { color: var(--sub); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.afk-run-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--line));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warn) 7%, var(--low));
+  color: var(--warn);
+  font-size: var(--fs-sm);
+}
+.afk-run-warning span { flex: 1; min-width: 0; color: var(--body); overflow-wrap: anywhere; }
+.afk-run-reason {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--low);
+  color: var(--sub);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+.afk-run-reason svg { color: var(--muted); }
+.afk-run-reason span { min-width: 0; overflow-wrap: anywhere; }
 .afk-loading { display: inline-flex; align-items: center; gap: 8px; color: var(--sub); }
 .afk-workspace-loading { margin: 0; padding: 48px 24px; justify-content: center; width: 100%; }
 .afk-loading svg, .afk-refreshing svg { animation: afk-workspace-spin .9s linear infinite; }

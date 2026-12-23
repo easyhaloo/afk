@@ -146,7 +146,13 @@ export async function query<T>(path: string, signal?: AbortSignal, body?: string
     throw new RequestError(message);
   }
   if (response.status === 413) throw new RequestError('输入过长，请缩短后重试。');
-  if (response.status === 404) throw new Error('无法核实所选运行，请刷新任务后重试。');
+  if (response.status === 404) {
+    const error = await response.json().catch(() => null);
+    const message = typeof error?.message === 'string' && error.message.trim()
+      ? error.message
+      : '无法核实所选运行，请重新选择运行或稍后重试。';
+    throw new Error(message);
+  }
   if (!response.ok) throw new Error('读取失败，请检查本机 AFK 服务和账户配置。');
   return response.json();
 }

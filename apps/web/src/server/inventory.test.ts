@@ -180,8 +180,24 @@ describe('local inventory adapter', () => {
       { id: 'work-run', agent: 'codex', taskId: `${namespace}:${workItem.id}`, startedAt, status: 'completed' },
       { id: 'personal-run', agent: 'codex', taskId: `${otherNamespace}:${personalItem.id}`, startedAt, status: 'completed' },
     ]));
+    expect(await resolveRun(`${namespace}:${workItem.id}`, 'work-run')).toMatchObject({ item: { id: workItem.id }, run: { id: 'work-run', status: 'completed', startedAt } });
+    expect(await resolveRun(`${otherNamespace}:${personalItem.id}`, 'personal-run')).toMatchObject({ item: { id: personalItem.id }, run: { id: 'personal-run', status: 'completed', startedAt } });
     expect(await resolveRun(`${namespace}:${workItem.id}`, 'personal-run')).toBeUndefined();
     expect(await resolveRun(`${otherNamespace}:${personalItem.id}`, 'work-run')).toBeUndefined();
+  });
+
+  it('rejects ambiguous runtime records consistently when two namespaces share the same owner key', async () => {
+    const sharedProject = { ...projects.github, providerPluginId: 'tracker.github', connectorId: 'github-shared' };
+    const first = task(sharedProject, 9);
+    const second = task(sharedProject, 9);
+    await publish(namespace, [sharedProject], [first]);
+    await publish(otherNamespace, [sharedProject], [second]);
+    await runtime({ runId: 'ambiguous-run', backlogId: first.id, providerRef: first.providerRef, providerPluginId: 'tracker.github', connectorId: 'github-shared' });
+
+    const snapshot = await readInventory();
+    expect(snapshot.runs).toEqual([]);
+    expect(await resolveRun(`${namespace}:${first.id}`, 'ambiguous-run')).toBeUndefined();
+    expect(await resolveRun(`${otherNamespace}:${second.id}`, 'ambiguous-run')).toBeUndefined();
   });
 
   it('returns a warning without creating a mirror or reading another account', async () => {

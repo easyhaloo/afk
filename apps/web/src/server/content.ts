@@ -88,9 +88,24 @@ export async function readContent(taskId: string, runId: string, tab: ContentTab
   const store = new JsonlEventStore({ root: process.env.AFK_EVENT_STORE_DIR });
   const events: Event[] = [];
   for await (const event of store.read(runId)) events.push(event);
-  if (!verifyRunEventHistory(runId, events).valid || events.some(({ context, data }) =>
+  if (!verifyRunEventHistory(runId, events).valid) {
+    return {
+      lines: [],
+      cursor: 0,
+      reason: '事件日志校验未通过，无法核验本次运行的完整记录。',
+      code: 'invalid_event_history',
+    };
+  }
+  if (events.some(({ context, data }) =>
     context.workItemId !== taskId || context.purpose === 'learning' ||
-    (data.kind === 'run.requested' && (data.run.id !== runId || data.run.workItemId !== taskId)))) return;
+    (data.kind === 'run.requested' && (data.run.id !== runId || data.run.workItemId !== taskId)))) {
+    return {
+      lines: [],
+      cursor: 0,
+      reason: '事件日志归属与当前任务不一致，已拒绝展示。',
+      code: 'event_identity_mismatch',
+    };
+  }
   if (tab === 'review') return review(taskId, events);
   if (tab === 'diff') {
     const identity = match.item?.project?.connectorId

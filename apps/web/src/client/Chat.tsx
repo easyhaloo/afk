@@ -42,13 +42,6 @@ const childRef = /^T[1-9]\d*$/;
 const sameSelection = (left: string[], right: string[]) =>
   left.length === right.length && left.every(value => right.includes(value));
 
-export function defaultLandingProjects(projects: readonly Project[]): string[] {
-  const find = (platform: string, name: string) => projects.find(project => project.platform === platform &&
-    (project.name.toLocaleLowerCase() === name || project.name.toLocaleLowerCase().endsWith(`/${name}`))) ??
-    projects.find(project => project.platform === platform);
-  return [...new Set([find('github', 'web'), find('gitlab', 'api')].filter((project): project is Project => Boolean(project)).map(project => project.id))];
-}
-
 export function referenceId(input: string, tasks: readonly Task[]): string | undefined {
   let id = input.trim();
   if (/^https:\/\//i.test(id)) {
@@ -466,10 +459,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
       const next = await query<Conversation>('conversation', operation.controller.signal);
       if (active.current !== operation) return;
       setConversation(next);
-      if (initial) {
-        const initialSelection = selectionOf(next);
-        setSelection({ ...initialSelection, projects: initialSelection.projects.length ? initialSelection.projects : defaultLandingProjects(projects) });
-      }
+      if (initial) setSelection(selectionOf(next));
       else if (conversation) {
         setSelection(previous => previous && {
           projects: sameSelection(previous.projects, conversation.projects) ? next.projects : previous.projects,
@@ -531,7 +521,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     setEditor(undefined);
     setFailedSend(undefined);
     setSettings(false);
-    setMessage({ text: `已打开历史会话：${restoredSession.title}` });
+    setMessage(undefined);
   }, [restoredSession]);
 
   const pendingResetRef = useRef(false);

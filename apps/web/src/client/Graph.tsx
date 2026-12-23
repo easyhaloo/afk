@@ -173,7 +173,10 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
           {[...positions].map(([id, position]) => {
             const item = tasks.get(id);
             const run = !(childrenByParent.get(id)?.length || item?.kind === 'prd') && item ? activeRun(id) : undefined;
-            const node = <><strong>{item?.title ?? '无法核实'}</strong><small title={id}>{describe(id)}</small>{item && status(item.state)}</>;
+            const node = <>
+              <strong>{item?.title ?? '无法核实'}</strong><small title={id}>{describe(id)}</small>{item && status(item.state)}
+              {!!item?.dependsOn.length && <span className="afk-visually-hidden">前置依赖：{[...new Set(item.dependsOn)].map(describe).join('、')}</span>}
+            </>;
             return <div className="afk-graph-node" key={id} data-current={id === task.id || undefined} data-dimmed={!directNeighbors.has(id) || undefined} style={{
               '--node-x': `${position.x}px`, '--node-y': `${position.y}px`, '--node-narrow-y': `${position.narrowY}px`,
             } as CSSProperties}>
@@ -186,18 +189,5 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
       </div>
       <button type="button" className="afk-icon afk-graph-locate" title="定位当前" aria-label="定位当前" onClick={focusCurrent}><LocateFixed size={15} /></button>
     </div>
-    {dependencyEdges.length > 0 && <details className="afk-card afk-edge-list"><summary>查看前置依赖列表</summary><ul className="afk-list">
-      {layers.flat().map(id => {
-        const item = tasks.get(id);
-        const deps = [...new Set(item?.dependsOn ?? [])];
-        if (!deps.length) return null;
-        const waiting = deps.filter(dep => tasks.get(dep)?.state !== 'done');
-        return <li key={id}><strong>{describe(id)} · {item?.title}</strong><span className="afk-subtle">{waiting.length ? `仍等待 ${waiting.length} 项` : '全部前置已完成'}</span><ul>
-          {deps.map(dep => <li key={dep}>{tasks.has(dep) && dep !== task.id
-            ? <button className="afk-text-button" onClick={() => openTask(dep)}>{describe(dep)}</button> : <span>{describe(dep)}</span>}
-            {tasks.has(dep) ? status(tasks.get(dep)!.state) : <span className="afk-subtle">无法核实</span>}</li>)}
-        </ul></li>;
-      })}
-    </ul></details>}
   </section>;
 }

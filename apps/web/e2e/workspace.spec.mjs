@@ -130,6 +130,7 @@ for (const [status, title, badge, heading, description, action] of [
         const header = page.locator('.afk-task-detail-heading');
         await expect(header.locator('.afk-status')).toBeVisible();
         await expect(header.getByText(status === 'running' ? '自动执行' : '人工参与')).toBeVisible();
+        await expect(page.locator('.afk-task-detail-content')).not.toContainText('运行记录');
         const split = header.getByRole('button', { name: '工作区分屏' });
         if (width >= 1024) await expect(split).toHaveAttribute('aria-pressed', 'true');
         else await expect(header.locator('.afk-split-toggle')).toBeHidden();

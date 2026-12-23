@@ -276,8 +276,6 @@ body:has(.afk-console) { margin: 0; }
 .afk-markdown a:hover { text-decoration-thickness: 2px; }
 .afk-markdown img { max-width: 100%; height: auto; border-radius: var(--r-xs); }
 .afk-markdown del { color: var(--sub); }
-.afk-empty-inline { display: flex; align-items: center; gap: 7px; min-height: 40px; margin: 0; padding: 0 4px; color: var(--sub); font-size: var(--fs-md); }
-.afk-empty-inline svg { color: var(--muted); }
 
 .afk-notice { display: flex; align-items: start; gap: 8px; margin-bottom: 14px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: var(--r-sm); color: var(--warn); background: color-mix(in srgb, var(--warn) 4%, var(--panel)); overflow-wrap: anywhere; }
 .afk-notice svg { margin-top: 2px; }

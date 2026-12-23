@@ -117,7 +117,7 @@ function Status({ state, list = false, iconOnly = false }: { state: string; list
   const [label, tone] = Object.hasOwn(labels, state) ? labels[state] : [state || '未知', 'neutral'];
   const Icon = tone === 'run' ? CircleDot : tone === 'good' ? CircleCheck : state === 'merge_ready' ? MessageSquareText
     : state === 'waiting' ? Clock3 : tone === 'bad' || tone === 'warn' ? CircleAlert : CircleDashed;
-  if (iconOnly) return <span className="afk-status-icon" data-tone={tone} aria-hidden="true"><Icon size={15} /></span>;
+  if (iconOnly) return <span className="afk-status-icon" data-tone={tone} title={label} aria-hidden="true"><Icon size={15} /></span>;
   return <span className="afk-status" data-tone={tone}>{list ? <Icon size={14} aria-hidden="true" /> : <i aria-hidden="true" />}{label}</span>;
 }
 
@@ -621,7 +621,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
           </span>
         </span>
         <span className="afk-run-aside">
-          <Status state={run.status} />
           <span className="afk-run-time">
             <time dateTime={run.startedAt} title={run.startedAt}>{clock}</time>
             {duration && <span className="afk-run-duration">{duration}</span>}
@@ -893,7 +892,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               </button>
               <span>{section === 'runs' ? '按最近运行' : '全部状态'}</span>
             </div>
-            <SearchBox value={taskQuery} onChange={setTaskQuery} label="搜索任务、Issue 或仓库" placeholder="搜索任务、Issue 或仓库" />
+            <SearchBox value={taskQuery} onChange={setTaskQuery} label={section === 'runs' ? '搜索运行任务' : section === 'review' ? '搜索待评审' : '搜索任务'} />
             <nav className="afk-task-context-list">
               {taskContextItems.map(({ item, depth }) => <button key={item.id} className="afk-task-context-row" data-depth={depth} aria-current={item.id === task.id ? 'page' : undefined} onClick={() => openTask(item.id)}>
                 <span className="afk-task-context-title">{depth === 0 ? <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /> : <ArrowUpRight size={14} />}{item.title}</span>
@@ -918,7 +917,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                       ? <a className="afk-issue-link afk-task-detail-issue" data-kind={isMergeRequest(task) ? 'merge' : 'issue'} href={href} target="_blank" rel="noreferrer" title={`${platformLabel} · ${task.id}`}>{badgeContent}</a>
                       : <span className="afk-issue-link afk-task-detail-issue" data-kind={isMergeRequest(task) ? 'merge' : 'issue'} title={`${platformLabel} · ${task.id}`}>{badgeContent}</span>;
                   })()}
-                  {!isParent(task) && taskDetails.details && <ExecutionModeIcon mode={taskDetails.details.executionMode} eligible={taskDetails.details.eligible} active={!isDoneState(task.state)} />}
+                  {!isParent(task) && taskDetails.details && <ExecutionModeIcon mode={taskDetails.details.executionMode} eligible={taskDetails.details.eligible} active={!isDoneState(task.state) && task.state !== 'merge_ready'} />}
                   {parentTask && <button type="button" className="afk-text-button afk-task-parent-link" title={`父任务：${parentTask.title}`} onClick={() => openTask(parentTask.id)}><ArrowUpRight size={13} aria-hidden="true" /><span>{issueLabel(parentTask)}</span></button>}
                 </div>
                 <h1 tabIndex={-1} ref={titleRef}>{task.title}</h1>

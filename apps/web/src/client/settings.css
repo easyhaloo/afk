@@ -148,11 +148,11 @@
 .afk-settings-slot-heading { justify-content: space-between; gap: 12px; }
 .afk-settings-slot-heading > div { display: grid; gap: 2px; min-width: 0; }
 .afk-settings-slot-heading small { display: block; }
-.afk-status-badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--sub); font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 2px 8px; border-radius: var(--r-pill); background: var(--low); }
-.afk-status-badge[data-tone='good'] { color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
-.afk-status-badge[data-tone='warn'] { color: var(--warn); background: color-mix(in srgb, var(--warn) 11%, transparent); }
-.afk-status-badge[data-tone='bad'] { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
-.afk-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.afk-status-badge { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--sub); font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 2px 8px; border-radius: var(--r-pill); background: var(--low); }
+.afk-status-badge[data-tone='good'] { color: var(--good); background: color-mix(in srgb, var(--good) 7%, transparent); }
+.afk-status-badge[data-tone='warn'] { color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.afk-status-badge[data-tone='bad'] { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.afk-status-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .afk-settings-plugin-meta { flex-wrap: wrap; color: var(--sub); font-size: var(--fs-sm); }
 .afk-settings-plugin-meta > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
 .afk-settings-diagnostic, .afk-settings-warning { display: flex; align-items: center; gap: 6px; }

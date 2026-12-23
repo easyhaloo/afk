@@ -118,24 +118,23 @@
 
 .afk-chrome-btn { width: 28px; min-height: 28px; border-radius: var(--r-xs); padding: 0; color: var(--sub); }
 .afk-chrome-btn:hover:not(:disabled) { background: var(--hover); color: var(--txt); }
-.afk-live-indicator-replay { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 28%, var(--line)); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
 .afk-live-indicator {
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--r-pill);
-  padding: 3px 9px;
-  background: var(--panel);
+  padding: 2px 8px;
+  background: var(--low);
   color: var(--sub);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
   white-space: nowrap;
 }
-.afk-live-indicator i, .afk-status i, .afk-replay-live i, .afk-jump-live i { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
-.afk-live-indicator-live, .afk-status[data-tone="run"] { color: var(--good); }
-.afk-live-indicator-live { border-color: color-mix(in srgb, var(--good) 28%, var(--line)); background: color-mix(in srgb, var(--good) 7%, var(--panel)); }
+.afk-live-indicator i, .afk-replay-live i, .afk-jump-live i { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
+.afk-live-indicator-live { color: var(--run); background: color-mix(in srgb, var(--run) 9%, transparent); }
 .afk-live-indicator-live i, .afk-replay-live i, .afk-jump-live i { animation: afk-workspace-pulse 1.6s ease-in-out infinite; }
-.afk-live-indicator-snapshot { color: var(--good); border-color: color-mix(in srgb, var(--good) 22%, var(--line)); background: color-mix(in srgb, var(--good) 6%, var(--panel)); }
-.afk-live-indicator-failed, .afk-live-indicator-error, .afk-live-indicator-unavailable { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 24%, var(--line)); background: color-mix(in srgb, var(--bad) 6%, var(--panel)); }
-.afk-live-indicator-connecting { color: var(--warn); }
+.afk-live-indicator-snapshot { color: var(--good); background: color-mix(in srgb, var(--good) 7%, transparent); }
+.afk-live-indicator-replay { color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.afk-live-indicator-failed, .afk-live-indicator-error, .afk-live-indicator-unavailable { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.afk-live-indicator-connecting { color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, transparent); }
 
 .afk-workspace-body { min-width: 0; }
 
@@ -252,7 +251,7 @@
 .afk-workspace-status-live { background: color-mix(in srgb, var(--good) 4%, var(--panel)); }
 .afk-workspace-status-copy { display: grid; gap: 3px; min-width: 0; }
 .afk-workspace-status-copy > span:last-child { color: var(--sub); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.afk-status { display: inline-flex; align-items: center; gap: 7px; color: var(--sub); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.afk-workspace-status-copy .afk-status { background: transparent; padding: 0; font-size: var(--fs-xs); font-weight: var(--fw-medium); }
 .afk-workspace-status-live .afk-status { color: var(--good); }
 .afk-refresh-state { display: flex; align-items: center; gap: 10px; color: var(--sub); white-space: nowrap; font-size: var(--fs-sm); }
 .afk-refresh-state small { color: var(--muted, var(--sub)); }

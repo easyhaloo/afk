@@ -221,15 +221,16 @@ describe('dependency graph', () => {
     expect(html).not.toContain('打开 控制台 的工作区');
   });
 
-  it('provides a locate button inside the graph canvas without extra toolbar clutter', () => {
+  it('provides graph controls without extra toolbar clutter', () => {
     const current = task(8, '当前任务');
     const prerequisite = task(9, '前置任务', { state: 'done', dependsOn: [current.id] });
     const html = renderToStaticMarkup(<Graph task={current} tasks={new Map([current, prerequisite].map(item => [item.id, item]))}
       childrenByParent={new Map()} label={item => item.id} status={state => state} openTask={() => {}}
       openWorkspace={() => {}} activeRun={() => undefined} />);
     expect(html).toContain('afk-graph-canvas');
-    expect(html).toContain('afk-graph-locate');
-    expect(html).toContain('aria-label="定位当前"');
+    for (const label of ['缩小', '重置缩放，当前 100%', '放大', '定位当前', '全屏']) {
+      expect(html).toContain(`aria-label="${label}"`);
+    }
     expect(html).not.toContain('显示全部');
     expect(html).not.toContain('type="checkbox"');
     expect(html).not.toContain('已完成的前置');

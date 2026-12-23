@@ -574,9 +574,9 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     });
   }
 
-  function runRows(runs: Run[], inDetail = false, autoExpand = false) {
+  function runRows(runs: Run[], autoExpand = false) {
     const groups = groupRunsByDay(runs);
-    const renderRunItem = (run: Run, opts: { showTitle: boolean; repeatCount?: number; expanded?: boolean; groupKey?: string; compact?: boolean }) => {
+    const renderRunItem = (run: Run, opts: { repeatCount?: number; expanded?: boolean; groupKey?: string; compact?: boolean }) => {
       const item = tasks.get(run.taskId);
       const titleText = item?.title ?? run.taskId;
       const runNumber = attempt.get(run);
@@ -584,11 +584,10 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       const duration = formatRunDuration(run.startedAt, run.completedAt);
       const shortId = compactRunId(run.id);
       const ariaLabel = `${titleText} 运行 #${runNumber} · ${statusLabel(run.status)}`;
-      const openLogs = () => inDetail ? switchTab('logs', run.id) : item && openTask(item.id, 'logs', run.id);
       const info = <>
         <span className="afk-run-state-icon"><Status state={run.status} iconOnly /></span>
         <span className="afk-run-main">
-          {opts.showTitle && <span className="afk-run-title">
+          {!opts.compact && <span className="afk-run-title">
             <strong>{titleText}</strong>
           </span>}
           <span className="afk-run-meta">
@@ -608,7 +607,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
         </span>
       </>;
       return <div className="afk-run-row" data-compact={opts.compact || undefined}>
-        {item ? <button className="afk-run-link" aria-label={ariaLabel} onClick={openLogs}>{info}</button>
+        {item ? <button className="afk-run-link" aria-label={ariaLabel} onClick={() => openTask(item.id, 'logs', run.id)}>{info}</button>
           : <div className="afk-run-link" aria-label={ariaLabel}>{info}</div>}
         <span className="afk-run-toggle-slot">
           {opts.repeatCount && opts.groupKey && <button
@@ -623,16 +622,16 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
             <ChevronDown size={13} aria-hidden="true" />
           </button>}
         </span>
-        {item && <button className="afk-icon afk-row-action afk-run-action" title="打开工作区" aria-label={`打开 ${titleText} 运行 #${runNumber} 的工作区`} onClick={() => inDetail ? switchTab('workspace', run.id) : openTask(item.id, 'workspace', run.id)}><Terminal size={14} /></button>}
+        {item && <button className="afk-icon afk-row-action afk-run-action" title="打开工作区" aria-label={`打开 ${titleText} 运行 #${runNumber} 的工作区`} onClick={() => openTask(item.id, 'workspace', run.id)}><Terminal size={14} /></button>}
       </div>;
     };
 
-    return <div className="afk-run-groups" data-detail={inDetail || undefined}>
+    return <div className="afk-run-groups">
       {groups.map(group => {
         const clusters: { key: string; runs: Run[] }[] = [];
         for (const run of group.runs) {
           const last = clusters[clusters.length - 1];
-          if (!inDetail && last && last.runs[0].taskId === run.taskId) last.runs.push(run);
+          if (last?.runs[0].taskId === run.taskId) last.runs.push(run);
           else clusters.push({ key: `${group.key}:${run.taskId}:${run.id}`, runs: [run] });
         }
         return <section className="afk-run-day" key={group.key}>
@@ -645,14 +644,13 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
             const expanded = rest.length > 0 && (autoExpand || expandedRunGroups.has(cluster.key));
             return <li className="afk-run-cluster" key={cluster.key} data-expanded={expanded || undefined}>
               {renderRunItem(head, {
-                showTitle: !inDetail,
                 repeatCount: rest.length > 0 ? rest.length : undefined,
                 expanded,
                 groupKey: cluster.key,
               })}
               {expanded && <ul className="afk-list afk-run-children">
                 {rest.map(child => <li key={JSON.stringify([child.taskId, child.id])}>
-                  {renderRunItem(child, { showTitle: false, compact: true })}
+                  {renderRunItem(child, { compact: true })}
                 </li>)}
               </ul>}
             </li>;
@@ -777,7 +775,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
         </div>
         <SearchBox value={runQuery} onChange={setRunQuery} label="搜索运行记录" placeholder="搜索任务、分支或 ID…" />
       </div>
-      {items.length > 0 ? runRows(items, false, hasRunFilter) : <Empty title={hasRunFilter ? '没有匹配的运行记录' : '暂无运行记录'}>{hasRunFilter && <button className="afk-button" onClick={() => { setRunFilter(''); setRunQuery(''); }}>清除筛选</button>}</Empty>}
+      {items.length > 0 ? runRows(items, hasRunFilter) : <Empty title={hasRunFilter ? '没有匹配的运行记录' : '暂无运行记录'}>{hasRunFilter && <button className="afk-button" onClick={() => { setRunFilter(''); setRunQuery(''); }}>清除筛选</button>}</Empty>}
     </>;
   } else if (!task) {
     content = <Empty title="任务不可用" />;
@@ -792,7 +790,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     content = <>
       <TaskDescription details={taskDetails.details} failed={taskDetails.failed} />
       {directChildren.length > 0 && <section className="afk-section"><h2>子任务 <small>{directChildren.filter(child => isDoneState(child.state)).length}/{directChildren.length} 已完成</small></h2>{taskRows(directChildren, false, false)}</section>}
-      {(!isParent(task) || relatedRuns.length > 0) && <section className="afk-section"><h2>运行记录</h2>{relatedRuns.length > 0 ? runRows(relatedRuns, true) : <p className="afk-empty-inline"><Inbox size={16} aria-hidden="true" />该任务暂无运行记录</p>}</section>}
     </>;
   }
 

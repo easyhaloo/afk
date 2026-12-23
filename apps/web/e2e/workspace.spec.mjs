@@ -200,3 +200,50 @@ for (const [status, title, badge, heading, description, action] of [
     });
   }
 }
+
+test('dependency graph fills the task pane, zooms and toggles fullscreen', async ({ page }, info) => {
+  const queries = fixtures('running');
+  const snapshot = await queries.snapshot();
+  const [task] = snapshot.tasks;
+  for (let i = 1; i <= 8; i++) {
+    const id = `${project.id}#${i}`;
+    snapshot.tasks.push({ ...task, id, issueNumber: i, title: `前置任务 ${i}`, dependsOn: [] });
+    task.dependsOn.push(id);
+  }
+  const sessionFile = info.outputPath('session.json');
+  const { server, url } = await startConsole({ ...queries, snapshot: async () => snapshot }, 0, { sessionFile });
+  try {
+    await page.setViewportSize({ width: 1520, height: 1000 });
+    await page.goto(url);
+    await page.getByRole('button', { name: '任务列表', exact: true }).click();
+    await page.getByRole('button', { name: '打开任务 Workspace E2E' }).click();
+    await page.getByRole('button', { name: /^依赖图/ }).click();
+    const graph = page.getByRole('region', { name: '任务依赖图' });
+    const canvas = graph.getByRole('region', { name: '依赖关系画布' });
+    const current = graph.locator('[data-current]');
+    const button = name => graph.getByRole('button', { name, exact: true });
+    const bottomGap = () => canvas.evaluate(el => innerHeight - el.getBoundingClientRect().bottom);
+    expect(await bottomGap()).toBeCloseTo(16, 0);
+    await page.getByRole('button', { name: '工作区分屏' }).click();
+    expect(await bottomGap()).toBeCloseTo(16, 0);
+    const original = await current.boundingBox();
+    await button('放大').click();
+    expect((await current.boundingBox()).width).toBeGreaterThan(original.width);
+    await button('全屏').click();
+    await expect(graph).toHaveCSS('height', '1000px');
+    await button('退出全屏').click();
+    await expect(button('全屏')).toBeVisible();
+    await button('缩小').click();
+    expect((await current.boundingBox()).width).toBeCloseTo(original.width);
+    await button('缩小').click();
+    await graph.getByRole('button', { name: /重置缩放/ }).click();
+    expect((await current.boundingBox()).width).toBeCloseTo(original.width);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button('定位当前').click();
+    await expect(current).toBeInViewport();
+    await checkLayout(page);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(sessionFile, { force: true });
+  }
+});

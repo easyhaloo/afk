@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
-import { LocateFixed, Terminal } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { LocateFixed, Maximize, Minimize, Minus, Plus, Terminal } from 'lucide-react';
+import './workflowViewport.css';
 import type { Run, Task } from '../model.js';
 
 type Edge = { from: string; to: string };
@@ -88,7 +89,45 @@ const narrowX = 40;
 
 export function Graph({ task, tasks, childrenByParent, label, status, openTask, activeRun, openWorkspace }: Props) {
   const markerId = useId();
+  const root = useRef<HTMLElement>(null);
   const graphScroll = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
+  const fullscreenLabel = fullscreen ? '退出全屏' : '全屏';
+  const [zoom, setZoom] = useState(100);
+  const center = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === root.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+
+  async function toggleFullscreen() {
+    setFullscreenError(false);
+    try {
+      if (fullscreen) await document.exitFullscreen();
+      else await root.current?.requestFullscreen();
+    } catch { setFullscreenError(true); }
+  }
+
+  function changeZoom(next: number) {
+    const view = graphScroll.current!;
+    center.current = {
+      x: (view.scrollLeft + view.clientWidth / 2) / view.scrollWidth,
+      y: (view.scrollTop + view.clientHeight / 2) / view.scrollHeight,
+    };
+    setZoom(next);
+  }
+
+  useLayoutEffect(() => {
+    const view = graphScroll.current!;
+    if (!center.current) return;
+    view.scrollLeft = center.current.x * view.scrollWidth - view.clientWidth / 2;
+    view.scrollTop = center.current.y * view.scrollHeight - view.clientHeight / 2;
+    center.current = null;
+  }, [zoom]);
+
   const graph = dependencyGraph(task, tasks, childrenByParent);
   const directNeighbors = new Set<string>([task.id, ...(childrenByParent.get(task.id) ?? []).map(child => child.id)]);
   for (const edge of graph.edges) {
@@ -121,7 +160,7 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
     const node = graphScroll.current?.querySelector<HTMLElement>('[data-current]');
     node?.scrollIntoView?.({ block: 'center', inline: 'center' });
   };
-  useEffect(() => { focusCurrent(); }, [task.id]);
+  useLayoutEffect(() => { focusCurrent(); }, [task.id, fullscreen]);
   const edgeClass = (edge: RenderEdge) => edge.structural
     ? 'afk-focused'
     : [
@@ -164,11 +203,12 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
     </svg>;
   }
 
-  return <section className="afk-section afk-graph" aria-label="任务依赖图">
+  return <section ref={root} className="afk-section afk-graph" aria-label="任务依赖图">
+    {fullscreenError && <div className="afk-notice" role="alert">当前浏览器无法切换全屏模式。</div>}
     {cycle.length > 0 && <div className="afk-notice" role="alert">发现循环依赖：{cycle.map(describe).join(' → ')}</div>}
     <div className="afk-graph-canvas">
       <div ref={graphScroll} className="afk-graph-scroll" role="region" aria-label="依赖关系画布" tabIndex={0}>
-        <div className="afk-graph-plane" style={{ '--graph-width': `${width}px`, '--graph-height': `${height}px`, '--graph-narrow-height': `${narrowHeight}px` } as CSSProperties}>
+        <div className="afk-graph-plane" style={{ zoom: zoom / 100, '--graph-width': `${width}px`, '--graph-height': `${height}px`, '--graph-narrow-height': `${narrowHeight}px` } as CSSProperties}>
           {wires(false)}{wires(true)}
           {[...positions].map(([id, position]) => {
             const item = tasks.get(id);
@@ -187,7 +227,15 @@ export function Graph({ task, tasks, childrenByParent, label, status, openTask, 
           })}
         </div>
       </div>
-      <button type="button" className="afk-icon afk-graph-locate" title="定位当前" aria-label="定位当前" onClick={focusCurrent}><LocateFixed size={15} /></button>
+      <div className="afk-wf-view-tools" role="group" aria-label="依赖图工具">
+        <button type="button" className="afk-icon" title="缩小" aria-label="缩小" disabled={zoom <= 50} onClick={() => changeZoom(zoom - 25)}><Minus size={16} /></button>
+        <button type="button" className="afk-icon afk-graph-zoom" title="重置缩放" aria-label={`重置缩放，当前 ${zoom}%`} onClick={() => changeZoom(100)}>{zoom}%</button>
+        <button type="button" className="afk-icon" title="放大" aria-label="放大" disabled={zoom >= 200} onClick={() => changeZoom(zoom + 25)}><Plus size={16} /></button>
+        <button type="button" className="afk-icon" title="定位当前" aria-label="定位当前" onClick={focusCurrent}><LocateFixed size={16} /></button>
+        <button type="button" className="afk-icon" title={fullscreenLabel} aria-label={fullscreenLabel} onClick={toggleFullscreen}>
+          {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+        </button>
+      </div>
     </div>
   </section>;
 }

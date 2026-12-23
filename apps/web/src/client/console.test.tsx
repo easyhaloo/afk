@@ -215,8 +215,8 @@ describe('dependency graph', () => {
     const html = renderToStaticMarkup(<Graph task={parent} tasks={tasks} childrenByParent={children}
       label={item => item.id} status={state => state} openTask={() => {}} openWorkspace={() => {}}
       activeRun={id => id === docs.id ? { id: 'docs-run', taskId: docs.id, status: 'running', startedAt: '2026-12-01' } : undefined} />);
-    expect(html).toContain('仍等待 2 项');
-    expect(html).toContain(missing);
+    expect(html).not.toContain('查看前置依赖列表');
+    expect(html).toContain(`<span class="afk-visually-hidden">前置依赖：${api.id}、${docs.id}、${missing}</span>`);
     expect(html).toContain('打开 文档 的工作区');
     expect(html).not.toContain('打开 控制台 的工作区');
   });

@@ -372,3 +372,32 @@ it('regenerates the last turn in place instead of appending a duplicate', async 
   expect(second.history[1].durationMs).toBeGreaterThanOrEqual(0);
   expect(vi.mocked(plan).mock.calls[1][0].history).toEqual([]);
 });
+
+it('resumes agent session on follow-up turns and forks on regenerate with transparent fallback', async () => {
+  vi.mocked(plan)
+    .mockResolvedValueOnce({ text: '第一轮', sessionId: 'sess-1111-aaaa' })
+    .mockResolvedValueOnce({ text: '第二轮', sessionId: 'sess-2222-bbbb' })
+    .mockResolvedValueOnce({ text: '第二轮分叉重生成', sessionId: 'sess-3333-cccc' });
+  const r1 = await store.change({ ...send, references: [], message: '你好' }, signal);
+  expect(r1.history[1].agentSessionId).toBe('sess-1111-aaaa');
+  expect(vi.mocked(plan).mock.calls[0][0].session).toEqual({ mode: 'new' });
+
+  const r2 = await store.change({ ...send, revision: r1.revision, references: [], message: '继续' }, signal);
+  expect(vi.mocked(plan).mock.calls[1][0].session).toEqual({ mode: 'resume', id: 'sess-1111-aaaa' });
+  expect(r2.history[3].agentSessionId).toBe('sess-2222-bbbb');
+
+  const r3 = await store.change({ ...send, revision: r2.revision, references: [], message: '继续', regenerate: true }, signal);
+  expect(vi.mocked(plan).mock.calls[2][0].session).toEqual({ mode: 'fork', id: 'sess-1111-aaaa' });
+  expect(r3.history).toHaveLength(4);
+  expect(r3.history[3].text).toBe('第二轮分叉重生成');
+  expect(r3.history[3].agentSessionId).toBe('sess-3333-cccc');
+
+  // Expired session transparently falls back to a fresh session.
+  vi.mocked(plan)
+    .mockRejectedValueOnce(new InputError('session not found'))
+    .mockResolvedValueOnce({ text: '降级新会话回复', sessionId: 'sess-4444-dddd' });
+  const r4 = await store.change({ ...send, revision: r3.revision, references: [], message: '再问一次' }, signal);
+  expect(vi.mocked(plan).mock.calls[3][0].session).toEqual({ mode: 'resume', id: 'sess-3333-cccc' });
+  expect(vi.mocked(plan).mock.calls[4][0].session).toEqual({ mode: 'new' });
+  expect(r4.history[5].agentSessionId).toBe('sess-4444-dddd');
+});

@@ -177,7 +177,12 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       try {
         onEvent?.({ type: 'stage', stage: 'context', message: '正在整理所选仓库与引用…' });
         if (connectors.length) mcp = await openChatMcp(connectors, signal, onEvent, options.gateway);
-        reply = await plan({
+        const parentAssistant = [...baseHistory].reverse().find(entry => entry.role === 'assistant');
+        const canContinueSession = Boolean(parentAssistant?.agentSessionId && parentAssistant.agent === agent);
+        const session = canContinueSession
+          ? { mode: regenerate ? 'fork' as const : 'resume' as const, id: parentAssistant!.agentSessionId }
+          : { mode: 'new' as const };
+        const baseInput = {
           agent,
           message,
           projects,
@@ -186,7 +191,14 @@ export function openConversation(namespace: string, options: { gateway?: Connect
           items: state.items,
           ...(mcp && { connectors: mcp.contexts }),
           ...(agentConfig && { agentConfig }),
-        }, signal, onEvent, mcp?.config);
+        };
+        try {
+          reply = await plan({ ...baseInput, session }, signal, onEvent, mcp?.config);
+        } catch (sessionError) {
+          if (session.mode === 'new' || signal.aborted || !(sessionError instanceof InputError)) throw sessionError;
+          // Transparently fall back to a fresh session if the persisted CLI session expired or is missing.
+          reply = await plan({ ...baseInput, session: { mode: 'new' } }, signal, onEvent, mcp?.config);
+        }
         signal.throwIfAborted();
         check(string(reply.text, 32000), '没有收到有效的规划答复。');
         items = reply.items ? validate(reply.items, projects, references) : state.items;
@@ -218,9 +230,15 @@ export function openConversation(namespace: string, options: { gateway?: Connect
         history: [
           ...priorHistory,
           { role: 'user', text: message, createdAt: sentAt },
-          cards.length
-            ? { role: 'assistant', agent, text: reply.text, cards, createdAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - startedAt) }
-            : { role: 'assistant', agent, text: reply.text, createdAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - startedAt) },
+          {
+            role: 'assistant',
+            agent,
+            text: reply.text,
+            ...(cards.length ? { cards } : {}),
+            createdAt: new Date().toISOString(),
+            durationMs: Math.max(0, Date.now() - startedAt),
+            ...(reply.sessionId ? { agentSessionId: reply.sessionId } : {}),
+          },
         ],
       });
     }

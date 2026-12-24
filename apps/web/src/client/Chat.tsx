@@ -926,6 +926,21 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   const connectors = normalizeConnectors(allConnectors.filter(isChatConnector));
   const activeConnectors = connectors.filter(connector => selectedConnectors.includes(connector.id));
   const connectorIds = activeConnectors.map(connector => connector.id);
+  const defaultConnectorsApplied = useRef(false);
+  useEffect(() => {
+    if (defaultConnectorsApplied.current || !conversation) return;
+    if (conversation.connectorIds?.length) {
+      defaultConnectorsApplied.current = true;
+      return;
+    }
+    const verifiedChatIds = connectors
+      .filter(connector => connector.authStatus === 'verified')
+      .map(connector => connector.id);
+    if (verifiedChatIds.length > 0) {
+      defaultConnectorsApplied.current = true;
+      setSelectedConnectors(verifiedChatIds);
+    }
+  }, [conversation, connectors]);
   useEffect(() => {
     if (connectorIds.length !== selectedConnectors.length) setSelectedConnectors(connectorIds);
   }, [allConnectors, selectedConnectors]);
@@ -1163,6 +1178,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
         setDraft('');
         setIssueInput('');
         setIssueError('');
+        defaultConnectorsApplied.current = false;
         setSelectedConnectors([]);
         setSettings(false);
       }

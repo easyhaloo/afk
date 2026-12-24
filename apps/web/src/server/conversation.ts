@@ -121,6 +121,14 @@ function createdTaskIds(receipt?: Receipt): string[] {
   return [...new Set(receipt.entries.map(entry => entry.id).filter((id): id is string => typeof id === 'string' && !!id.trim()))];
 }
 
+function latestAgentSessionId(history: Conversation['history']): string | undefined {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    if (entry?.role === 'assistant' && entry.agentSessionId) return entry.agentSessionId;
+  }
+  return undefined;
+}
+
 // One local conversation per inventory. Immutable revisions double as a compare-and-swap
 // across separate console processes. Persist the write intent before starting the CLI.
 export function openConversation(namespace: string, options: { gateway?: ConnectorGateway; listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
@@ -133,6 +141,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     agent TEXT NOT NULL,
+    agent_session_id TEXT,
     archived INTEGER NOT NULL DEFAULT 0,
     linked_task_ids TEXT NOT NULL DEFAULT '[]',
     message_count INTEGER NOT NULL DEFAULT 0,
@@ -140,6 +149,11 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     updated_at INTEGER NOT NULL,
     body TEXT NOT NULL
   )`);
+  const sessionColumns = db.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{ name?: string }>;
+  if (!sessionColumns.some(col => col.name === 'agent_session_id')) {
+    db.exec('ALTER TABLE chat_sessions ADD COLUMN agent_session_id TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_chat_sessions_agent_session_id ON chat_sessions(agent_session_id)');
 
   function readSessionRow(row: Record<string, unknown>): ChatSessionSummary {
     let linkedTaskIds: string[] = [];
@@ -149,10 +163,14 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     } catch {
       linkedTaskIds = [];
     }
+    const agentSessionId = typeof row.agent_session_id === 'string' && row.agent_session_id.trim()
+      ? row.agent_session_id.trim()
+      : undefined;
     return {
       id: String(row.id),
       title: String(row.title),
       agent: row.agent === 'codex' ? 'codex' : 'claude',
+      ...(agentSessionId ? { agentSessionId } : {}),
       archived: Number(row.archived) === 1,
       linkedTaskIds,
       messageCount: Number(row.message_count ?? 0),
@@ -170,12 +188,14 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     const title = existing ? String(existing.title) : deriveSessionTitle(state.history);
     const archived = existing ? Number(existing.archived) : 0;
     const createdAt = existing ? Number(existing.created_at) : now;
+    const agentSessionId = latestAgentSessionId(state.history) ?? null;
     const storedState: Conversation = { ...state, sessionId: id, ...(linked.length ? { linkedTaskIds: linked } : {}) };
-    db.prepare(`INSERT OR REPLACE INTO chat_sessions (id, title, agent, archived, linked_task_ids, message_count, created_at, updated_at, body)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    db.prepare(`INSERT OR REPLACE INTO chat_sessions (id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id,
       title,
       state.agent,
+      agentSessionId,
       archived,
       JSON.stringify(linked),
       state.history.length,
@@ -219,12 +239,13 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     return next;
   }
 
-  function listSessions(options: { taskId?: string; includeArchived?: boolean; q?: string } = {}): ChatSessionSummary[] {
-    const rows = db.prepare('SELECT id, title, agent, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC LIMIT 100').all() as Array<Record<string, unknown>>;
+  function listSessions(options: { taskId?: string; agentSessionId?: string; includeArchived?: boolean; q?: string } = {}): ChatSessionSummary[] {
+    const rows = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC LIMIT 100').all() as Array<Record<string, unknown>>;
     const query = options.q?.trim().toLowerCase();
     return rows.map(readSessionRow).filter(item => {
       if (!options.includeArchived && item.archived) return false;
       if (options.taskId && !item.linkedTaskIds.includes(options.taskId)) return false;
+      if (options.agentSessionId && item.agentSessionId !== options.agentSessionId) return false;
       if (query && !item.title.toLowerCase().includes(query)) return false;
       return true;
     });
@@ -232,9 +253,23 @@ export function openConversation(namespace: string, options: { gateway?: Connect
 
   function getSession(id: string): ChatSessionRecord | undefined {
     if (!string(id, 128)) return undefined;
-    const row = db.prepare('SELECT id, title, agent, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const row = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     if (!row) return undefined;
     return { ...readSessionRow(row), conversation: JSON.parse(String(row.body)) as Conversation };
+  }
+
+  // Backfill agent_session_id for rows created before the column existed.
+  const unlinkedRows = db.prepare('SELECT id, body FROM chat_sessions WHERE agent_session_id IS NULL').all() as Array<{ id: string; body: string }>;
+  for (const row of unlinkedRows) {
+    try {
+      const parsed = JSON.parse(String(row.body)) as Conversation;
+      const agentSessionId = latestAgentSessionId(parsed.history ?? []);
+      if (agentSessionId) {
+        db.prepare('UPDATE chat_sessions SET agent_session_id = ? WHERE id = ?').run(agentSessionId, String(row.id));
+      }
+    } catch {
+      // Ignore malformed legacy body entries.
+    }
   }
 
   function activateSession(id: string): Conversation {

@@ -40,7 +40,7 @@ interface Queries {
   conversation?: {
     current(): Conversation;
     change(command: Command, signal: AbortSignal, onEvent?: (event: StreamEvent) => void): Promise<Conversation>;
-    listSessions?(options?: { taskId?: string; includeArchived?: boolean; q?: string }): ChatSessionSummary[];
+    listSessions?(options?: { taskId?: string; agentSessionId?: string; includeArchived?: boolean; q?: string }): ChatSessionSummary[];
     getSession?(id: string): ChatSessionRecord | undefined;
     activateSession?(id: string): Conversation;
     patchSession?(id: string, patch: { title?: string; archived?: boolean; linkedTaskIds?: string[] }): ChatSessionSummary | undefined;
@@ -243,9 +243,10 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         if (!rawId) {
           if (req.method !== 'GET') return reply(405);
           const taskId = url.searchParams.get('taskId') ?? undefined;
+          const agentSessionId = url.searchParams.get('agentSessionId') ?? undefined;
           const q = url.searchParams.get('q') ?? undefined;
           const includeArchived = url.searchParams.get('includeArchived') === '1';
-          return reply(200, { sessions: queries.conversation.listSessions({ taskId, q, includeArchived }) });
+          return reply(200, { sessions: queries.conversation.listSessions({ taskId, agentSessionId, q, includeArchived }) });
         }
         let sessionId = '';
         try { sessionId = decodeURIComponent(rawId); } catch { return reply(400); }

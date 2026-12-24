@@ -400,6 +400,7 @@ it('resumes agent session on follow-up turns and forks on regenerate with transp
   expect(vi.mocked(plan).mock.calls[3][0].session).toEqual({ mode: 'resume', id: 'sess-3333-cccc' });
   expect(vi.mocked(plan).mock.calls[4][0].session).toEqual({ mode: 'new' });
   expect(r4.history[5].agentSessionId).toBe('sess-4444-dddd');
+  expect(store.listSessions({ agentSessionId: 'sess-4444-dddd' }).map(s => s.agentSessionId)).toEqual(['sess-4444-dddd']);
 });
 
 it('persists chat sessions with search, rename, archive, delete, activate, and linked task filtering', async () => {

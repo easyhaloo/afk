@@ -80,6 +80,7 @@ export interface ChatSessionSummary {
   id: string;
   title: string;
   agent: 'claude' | 'codex';
+  agentSessionId?: string;
   archived: boolean;
   linkedTaskIds: string[];
   messageCount: number;

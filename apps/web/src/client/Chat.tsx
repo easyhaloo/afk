@@ -362,7 +362,14 @@ export function connectorTraceActionLabel(displayName: string, action: string): 
   if (normalized.includes('fetch') || normalized.includes('get_page')) return `读取 ${displayName} 页面`;
   if (normalized.includes('calendar') || normalized.includes('event')) return `查询 ${displayName} 日程`;
   if (normalized.includes('drive') || normalized.includes('file')) return `检索 ${displayName} 文件`;
-  return `${displayName} · ${action}`;
+  if (/^[a-z0-9_./:-]+$/i.test(action.trim())) return `调用 ${displayName}`;
+  return `${displayName} · ${action.trim()}`;
+}
+
+export function formatTraceDuration(durationMs?: number): string | undefined {
+  if (durationMs === undefined || !Number.isFinite(durationMs)) return undefined;
+  if (durationMs < 100) return '<0.1s';
+  return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
 export function connectorTraceSummary(traces: readonly ConnectorTrace[]): string {
@@ -414,20 +421,25 @@ export function ConnectorTraces({ traces, defaultOpen }: { traces: readonly Conn
         <ChevronRight size={14} className="afk-chat-trace-chevron" aria-hidden="true" />
       </summary>
       <ul className="afk-chat-connector-traces" aria-label="连接器调用轨迹">
-        {traces.map(trace => (
-          <li key={trace.callId ?? `${trace.connectorId}:${trace.action}`} data-status={trace.status}>
-            <span className="afk-chat-trace-icon" aria-hidden="true">
-              {trace.status === 'running' ? <span className="afk-chat-thinking-dot" /> : <Wrench size={11} />}
-            </span>
-            <div className="afk-chat-trace-item-body">
-              <span className="afk-chat-trace-item-title">{connectorTraceActionLabel(trace.displayName, trace.action)}</span>
-              <small className="afk-chat-trace-item-meta">
-                <code>{trace.displayName} · {trace.action}{trace.durationMs !== undefined ? ` · ${trace.durationMs}ms` : ''}</code>
-                {trace.message && <span className="afk-chat-trace-item-msg">{trace.message}</span>}
-              </small>
-            </div>
-          </li>
-        ))}
+        {traces.map(trace => {
+          const duration = formatTraceDuration(trace.durationMs);
+          return (
+            <li key={trace.callId ?? `${trace.connectorId}:${trace.action}`} data-status={trace.status}>
+              <span className="afk-chat-trace-icon" aria-hidden="true">
+                {trace.status === 'running' ? <span className="afk-chat-thinking-dot" /> : <Wrench size={11} />}
+              </span>
+              <div className="afk-chat-trace-item-body">
+                <span className="afk-chat-trace-item-line">
+                  <span className="afk-chat-trace-item-title">{connectorTraceActionLabel(trace.displayName, trace.action)}</span>
+                  {duration && <span className="afk-chat-trace-duration">{duration}</span>}
+                </span>
+                {trace.status === 'error' && trace.message && (
+                  <small className="afk-chat-trace-item-msg">{trace.message}</small>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
@@ -1465,21 +1477,26 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
           </article>;
         })}
         {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
-        {pendingMessage && connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
         {pendingMessage && (() => {
           const isPlanningMode = items.length > 0
             || selectedSkills.includes('afk-to-prd')
             || selectedSkills.includes('afk-to-issues')
             || /(PRD|拆分|拆解|子任务|排期|验收条件|创建任务|新建任务|issue|backlog)/i.test(pendingMessage);
-          return <div className="afk-chat-plan-progress" role="status">
-            <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{streamStageText || (isPlanningMode ? '正在分析需求…' : '思考中')}</span></div>
-            {isPlanningMode && <ul className="afk-chat-plan-steps">
-              <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
-              <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
-              <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
-            </ul>}
-            {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
-          </div>;
+          return <article className="afk-chat-entry" data-role="assistant" aria-live="polite">
+            <AgentAvatar agent={agent} />
+            <div className="afk-chat-entry-body">
+              {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
+              <div className="afk-chat-plan-progress" role="status">
+                <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{streamStageText || (isPlanningMode ? '正在分析需求…' : '思考中')}</span></div>
+                {isPlanningMode && <ul className="afk-chat-plan-steps">
+                  <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
+                  <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
+                  <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
+                </ul>}
+                {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
+              </div>
+            </div>
+          </article>;
         })()}
         {conversation && items.length > 0 && <section className="afk-chat-plan" aria-label="任务方案">
           <header><ListChecks size={19} aria-hidden="true" /> <h2>任务方案</h2><small>版本 {conversation.revision}</small></header>

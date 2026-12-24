@@ -58,6 +58,8 @@ export interface HistoryEntry {
   text: string;
   agent?: 'claude' | 'codex';
   cards?: UiCard[];
+  createdAt?: string;
+  durationMs?: number;
 }
 export interface Conversation {
   revision: number;

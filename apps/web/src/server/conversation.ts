@@ -166,6 +166,8 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       let reply: PlanReply;
       let items: PlanItem[];
       let connectorId: string | undefined;
+      const startedAt = Date.now();
+      const sentAt = new Date(startedAt).toISOString();
       try {
         onEvent?.({ type: 'stage', stage: 'context', message: '正在整理所选仓库与引用…' });
         if (connectors.length) mcp = await openChatMcp(connectors, signal, onEvent, options.gateway);
@@ -209,8 +211,10 @@ export function openConversation(namespace: string, options: { gateway?: Connect
         items,
         history: [
           ...priorHistory,
-          { role: 'user', text: message },
-          cards.length ? { role: 'assistant', agent, text: reply.text, cards } : { role: 'assistant', agent, text: reply.text },
+          { role: 'user', text: message, createdAt: sentAt },
+          cards.length
+            ? { role: 'assistant', agent, text: reply.text, cards, createdAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - startedAt) }
+            : { role: 'assistant', agent, text: reply.text, createdAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - startedAt) },
         ],
       });
     }

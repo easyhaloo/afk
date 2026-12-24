@@ -6,7 +6,7 @@ import type { Connector, Project, Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, composeChatMessage, connectorDisplayName, connectorSubtitleText, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
+import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -552,5 +552,23 @@ describe('connector submenu and filtering', () => {
       durationMs: 120,
       message: '请求超时',
     });
+  });
+
+  it('formats Manus-style timestamps, durations, and message action bar', () => {
+    const now = new Date('2026-12-24T12:00:00');
+    const todayIso = new Date('2026-12-24T11:40:00').toISOString();
+    const yesterdayIso = new Date('2026-12-23T18:05:00').toISOString();
+    expect(formatMessageTime(todayIso)).toBe('11:40');
+    expect(formatMessageDayLabel(todayIso, now)).toBe('今天 11:40');
+    expect(formatMessageDayLabel(yesterdayIso, now)).toBe('昨天 18:05');
+    expect(formatDurationLabel(17_000)).toBe('工作了 17s');
+    expect(formatDurationLabel(75_000)).toBe('工作了 1m 15s');
+
+    const html = renderToStaticMarkup(
+      <MessageActions role="assistant" text="测试内容" createdAt={todayIso} onRetry={() => {}} />,
+    );
+    expect(html).toContain('aria-label="复制"');
+    expect(html).toContain('aria-label="重新生成"');
+    expect(html).toContain('11:40');
   });
 });

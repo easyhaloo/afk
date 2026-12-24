@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { localStoragePaths } from '@afk/runtime/storage';
-import type { Command, Conversation, StreamEvent } from '../planning.js';
+import type { ChatSessionRecord, ChatSessionSummary, Command, Conversation, StreamEvent } from '../planning.js';
 import type { ConnectorWritePayload, ContentTab, RepositoryDetails, RunContent, Snapshot, TaskDetails, Workspace } from '../model.js';
 import { createConnectorConfig, deleteConnectorConfig, mergeConnectors, readConfiguredConnectors, recordConnectorVerification, updateConnectorConfig } from './connectors.js';
 import { createConnectorSso } from './connectorSso.js';
@@ -40,6 +40,11 @@ interface Queries {
   conversation?: {
     current(): Conversation;
     change(command: Command, signal: AbortSignal, onEvent?: (event: StreamEvent) => void): Promise<Conversation>;
+    listSessions?(options?: { taskId?: string; includeArchived?: boolean; q?: string }): ChatSessionSummary[];
+    getSession?(id: string): ChatSessionRecord | undefined;
+    activateSession?(id: string): Conversation;
+    patchSession?(id: string, patch: { title?: string; archived?: boolean; linkedTaskIds?: string[] }): ChatSessionSummary | undefined;
+    deleteSession?(id: string): boolean;
   };
   snapshot(): Promise<Snapshot>;
   taskDetails(task: string): Promise<TaskDetails | undefined>;
@@ -137,6 +142,11 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       const isConnectorItemWrite = isConnectorItemPath && (req.method === 'PATCH' || req.method === 'DELETE');
       const workflowRoute = /^\/api\/workflows(?:\/([^/]+))?$/.exec(url.pathname);
       const isWorkflowWrite = !!workflowRoute && !!workflowRoute[1] && (req.method === 'PUT' || req.method === 'DELETE');
+      const sessionRoute = /^\/api\/sessions(?:\/([^/]+))?(?:\/(activate))?$/.exec(url.pathname);
+      const isSessionWrite = !!sessionRoute && !!sessionRoute[1] && (
+        (sessionRoute[2] === 'activate' && req.method === 'POST')
+        || (!sessionRoute[2] && (req.method === 'PATCH' || req.method === 'DELETE'))
+      );
       const changes = ((url.pathname === '/api/conversation' || url.pathname === '/api/connectors/test') && req.method === 'POST')
         || isSsoStart
         || googlePost
@@ -145,6 +155,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         || isConnectorCollectionWrite
         || isConnectorItemWrite
         || isWorkflowWrite
+        || isSessionWrite
         || (isGatewayInvoke && req.method === 'POST');
       if (!changes && req.method !== 'GET') return reply(405);
       if (url.pathname === '/') {
@@ -225,6 +236,53 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       }
       if ((!skipAuth || isSso) && (!active || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/connectors/sso/status') return reply(200, sso.status(url.searchParams.get('flowId') ?? ''));
+      if (sessionRoute) {
+        if (!queries.conversation?.listSessions) return reply(404);
+        const rawId = sessionRoute[1];
+        const op = sessionRoute[2];
+        if (!rawId) {
+          if (req.method !== 'GET') return reply(405);
+          const taskId = url.searchParams.get('taskId') ?? undefined;
+          const q = url.searchParams.get('q') ?? undefined;
+          const includeArchived = url.searchParams.get('includeArchived') === '1';
+          return reply(200, { sessions: queries.conversation.listSessions({ taskId, q, includeArchived }) });
+        }
+        let sessionId = '';
+        try { sessionId = decodeURIComponent(rawId); } catch { return reply(400); }
+        if (!op && req.method === 'GET') {
+          const record = queries.conversation.getSession?.(sessionId);
+          return record ? reply(200, { session: record }) : reply(404, { message: '未找到历史对话。' });
+        }
+        if (req.headers['x-afk-csrf'] !== csrf) return reply(403, skipAuth ? { code: 'stale_local_session' } : undefined);
+        if (op === 'activate' && req.method === 'POST') {
+          const conversation = queries.conversation.activateSession?.(sessionId);
+          return conversation ? reply(200, { conversation }) : reply(404, { message: '未找到历史对话。' });
+        }
+        if (!op && req.method === 'DELETE') {
+          const deleted = queries.conversation.deleteSession?.(sessionId);
+          return deleted ? reply(200, { deleted: true }) : reply(404, { message: '未找到历史对话。' });
+        }
+        if (!op && req.method === 'PATCH') {
+          if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) return reply(415);
+          let length = 0;
+          const chunks = [];
+          for await (const chunk of req) {
+            length += chunk.length;
+            if (length > 16 * 1024) return reply(413);
+            chunks.push(chunk);
+          }
+          let body: Record<string, unknown>;
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+          catch { return reply(400); }
+          const updated = queries.conversation.patchSession?.(sessionId, {
+            ...(typeof body.title === 'string' ? { title: body.title } : {}),
+            ...(typeof body.archived === 'boolean' ? { archived: body.archived } : {}),
+            ...(Array.isArray(body.linkedTaskIds) ? { linkedTaskIds: body.linkedTaskIds.filter((item): item is string => typeof item === 'string') } : {}),
+          });
+          return updated ? reply(200, { session: updated }) : reply(404, { message: '未找到历史对话。' });
+        }
+        return reply(405);
+      }
       if (workflowRoute) {
         const rawName = workflowRoute[1];
         if (!rawName) {

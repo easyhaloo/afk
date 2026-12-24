@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, Bot, Boxes, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Copy, Hand,
+  Archive, ArrowLeft, ArrowUpRight, Bot, Boxes, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Copy, Hand,
   CircleDot, Clock3, CornerDownRight, FileDiff, FileText, MessageSquareText, Network,
-  FolderGit2, GitBranch, GitCommitHorizontal, GitFork, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Scale, ScrollText, SquarePen, Search,
-  Settings, Star, Sun, Moon, Tag, Terminal, X,
+  FolderGit2, GitBranch, GitCommitHorizontal, GitFork, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Scale, ScrollText, SquarePen, Search,
+  Settings, Star, Sun, Moon, Tag, Terminal, Trash2, X,
 } from 'lucide-react';
 import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, RepositoryDetails, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
-import { preferenceKey, query } from './api.js';
+import type { ChatSessionSummary } from '../planning.js';
+import { activateSession, deleteSession, fetchSessions, patchSession, preferenceKey, query } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { Chat, type SessionSummary } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel, type SettingsPage } from './Settings.js';
@@ -423,8 +424,53 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [theme, setTheme] = useState(readTheme);
   const [chatResetSignal, setChatResetSignal] = useState(0);
   const [copiedRunId, setCopiedRunId] = useState(false);
-  const [recentSessions, setRecentSessions] = useState<SessionSummary[]>([]);
+  const [recentSessions, setRecentSessions] = useState<ChatSessionSummary[]>([]);
+  const [sessionSearch, setSessionSearch] = useState('');
+  const [showArchivedSessions, setShowArchivedSessions] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string>();
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
+  const [linkedSessions, setLinkedSessions] = useState<ChatSessionSummary[]>([]);
+
+  const reloadSessions = () => {
+    void fetchSessions({ includeArchived: showArchivedSessions, q: sessionSearch })
+      .then(list => setRecentSessions(list))
+      .catch(() => {});
+  };
+  useEffect(() => {
+    reloadSessions();
+  }, [showArchivedSessions, sessionSearch]);
+
+  const openChatSession = async (summary: ChatSessionSummary) => {
+    try {
+      const conversation = await activateSession(summary.id);
+      setActiveSessionId(summary.id);
+      setRestoredSession({
+        id: summary.id,
+        title: summary.title,
+        revision: conversation.revision,
+        updatedAt: new Date(summary.updatedAt).toISOString(),
+        conversation,
+      });
+      navigate([{ kind: 'chat' }]);
+    } catch {
+      // Keep current view if session cannot be restored.
+    }
+  };
+  const renameChatSession = async (summary: ChatSessionSummary) => {
+    const nextTitle = window.prompt('重命名对话', summary.title)?.trim();
+    if (!nextTitle || nextTitle === summary.title) return;
+    await patchSession(summary.id, { title: nextTitle }).catch(() => {});
+    reloadSessions();
+  };
+  const toggleArchiveChatSession = async (summary: ChatSessionSummary) => {
+    await patchSession(summary.id, { archived: !summary.archived }).catch(() => {});
+    reloadSessions();
+  };
+  const removeChatSession = async (summary: ChatSessionSummary) => {
+    await deleteSession(summary.id).catch(() => {});
+    if (activeSessionId === summary.id) setActiveSessionId(undefined);
+    reloadSessions();
+  };
   const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(readSplitOpen);
   const [workspaceRatio, setWorkspaceRatio] = useState<number>(readSplitRatio);
   const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
@@ -467,6 +513,18 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   }
   const allRuns = chronological.reverse();
   const page = trail[trail.length - 1];
+  const currentTaskId = page.kind === 'task' ? page.id : '';
+  useEffect(() => {
+    if (!currentTaskId) {
+      setLinkedSessions([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchSessions({ taskId: currentTaskId, includeArchived: true })
+      .then(list => { if (!cancelled) setLinkedSessions(list); })
+      .catch(() => { if (!cancelled) setLinkedSessions([]); });
+    return () => { cancelled = true; };
+  }, [currentTaskId]);
   const section = trail[0].kind;
   const taskPage = page.kind === 'task' ? page : undefined;
   const task = taskPage ? tasks.get(taskPage.id) : undefined;
@@ -890,7 +948,11 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       tryConnector={page.tryConnector}
       resetSignal={chatResetSignal}
       restoredSession={restoredSession}
-      onSessionArchive={session => setRecentSessions(previous => [session, ...previous.filter(item => item.revision !== session.revision)].slice(0, 10))}
+      onSessionChange={sessionId => {
+        setActiveSessionId(sessionId);
+        reloadSessions();
+      }}
+      onSessionArchive={() => reloadSessions()}
       onNavigate={kind => navigate([{ kind }])}
       onOpenSettings={(section, connector) => {
         setSettingsConnector(connector);
@@ -1227,6 +1289,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const renderNavItem = ([kind, label]: typeof navItems[number]) => <button key={kind} title={railCollapsed ? undefined : label} aria-label={label} aria-current={section === kind ? 'page' : undefined} {...railTipHandlers(kind === 'review' && review.length > 0 ? `${label} (${review.length})` : label)} onClick={() => {
     setRailTip(undefined);
     if (kind === 'chat') {
+      setActiveSessionId(undefined);
       setRestoredSession(undefined);
       setChatResetSignal(value => value + 1);
       if (section !== 'chat' || page.kind !== 'chat') navigate([{ kind: 'chat' }]);
@@ -1238,12 +1301,53 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     <aside className="afk-rail" onScroll={() => setRailTip(undefined)}>
       <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title={railCollapsed ? undefined : '切换深浅外观'} aria-label="切换深浅外观" {...railTipHandlers('切换深浅外观')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
-      {(recentSessions.length > 0 || recent.some(id => tasks.has(id))) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recentSessions.map(session =>
-        <button key={session.id} title={session.title} onClick={() => {
-          setRestoredSession({ ...session });
-          navigate([{ kind: 'chat' }]);
-        }}><SquarePen size={15} aria-hidden="true" /><span>{session.title}</span></button>
-      )}{recent.map(id => {
+      {(recentSessions.length > 0 || sessionSearch || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话">
+        <div className="afk-recent-head">
+          <h2>历史对话</h2>
+          <button
+            type="button"
+            className="afk-recent-head-btn"
+            aria-label={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
+            title={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
+            aria-pressed={showArchivedSessions}
+            onClick={() => setShowArchivedSessions(v => !v)}
+          ><Archive size={12} aria-hidden="true" /></button>
+        </div>
+        {(recentSessions.length > 4 || sessionSearch) && (
+          <div className="afk-recent-search">
+            <Search size={12} aria-hidden="true" />
+            <input
+              type="search"
+              value={sessionSearch}
+              onChange={event => setSessionSearch(event.target.value)}
+              placeholder="搜索对话…"
+              aria-label="搜索历史对话"
+            />
+          </div>
+        )}
+        {recentSessions.map(session => (
+          <div key={session.id} className="afk-recent-session-row" data-active={activeSessionId === session.id || undefined} data-archived={session.archived || undefined}>
+            <button
+              type="button"
+              className="afk-recent-session-main"
+              title={session.title}
+              aria-current={activeSessionId === session.id ? 'page' : undefined}
+              onClick={() => void openChatSession(session)}
+            >
+              <MessageSquareText size={14} aria-hidden="true" />
+              <span>{session.title}</span>
+              {session.linkedTaskIds.length > 0 && <small className="afk-recent-linked-count" title={`关联 ${session.linkedTaskIds.length} 个任务`}>{session.linkedTaskIds.length}</small>}
+            </button>
+            <div className="afk-recent-session-actions">
+              <button type="button" aria-label="重命名" title="重命名" onClick={() => void renameChatSession(session)}><Pencil size={12} aria-hidden="true" /></button>
+              <button type="button" aria-label={session.archived ? '取消归档' : '归档'} title={session.archived ? '取消归档' : '归档'} onClick={() => void toggleArchiveChatSession(session)}><Archive size={12} aria-hidden="true" /></button>
+              <button type="button" className="afk-recent-session-del" aria-label="删除对话" title="删除对话" onClick={() => void removeChatSession(session)}><Trash2 size={12} aria-hidden="true" /></button>
+            </div>
+          </div>
+        ))}
+        {recentSessions.length === 0 && <p className="afk-recent-empty">无匹配对话</p>}
+      </nav>}
+      {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
         const item = tasks.get(id);
         return item && <button key={id} title={item.title} aria-current={task?.id === id ? 'page' : undefined} onClick={() => openTask(id, undefined, undefined, [{ kind: 'tasks' }])}><ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /><span>{item.title}</span></button>;
       })}</nav>}
@@ -1383,6 +1487,18 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   })()}
                   {!isParent(task) && taskDetails.details && <ExecutionModeIcon mode={taskDetails.details.executionMode} eligible={taskDetails.details.eligible} active={!isDoneState(task.state) && task.state !== 'merge_ready'} />}
                   {parentTask && <button type="button" className="afk-text-button afk-task-parent-link" title={`父任务：${parentTask.title}`} onClick={() => openTask(parentTask.id)}><ArrowUpRight size={13} aria-hidden="true" /><span>{issueLabel(parentTask)}</span></button>}
+                  {linkedSessions.map(session => (
+                    <button
+                      key={session.id}
+                      type="button"
+                      className="afk-text-button afk-task-source-session"
+                      title={`来源对话：${session.title}`}
+                      onClick={() => void openChatSession(session)}
+                    >
+                      <MessageSquareText size={13} aria-hidden="true" />
+                      <span>{session.title}</span>
+                    </button>
+                  ))}
                 </div>
                 <h1 tabIndex={-1} ref={titleRef}>{task.title}</h1>
               </div>

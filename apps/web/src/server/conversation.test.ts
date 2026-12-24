@@ -401,3 +401,36 @@ it('resumes agent session on follow-up turns and forks on regenerate with transp
   expect(vi.mocked(plan).mock.calls[4][0].session).toEqual({ mode: 'new' });
   expect(r4.history[5].agentSessionId).toBe('sess-4444-dddd');
 });
+
+it('persists chat sessions with search, rename, archive, delete, activate, and linked task filtering', async () => {
+  vi.mocked(plan)
+    .mockResolvedValueOnce({ text: '已整理需求' })
+    .mockResolvedValueOnce({ text: '另一段对话' });
+  const r1 = await store.change({ ...send, references: [], message: '帮我规划登录功能' }, signal);
+  expect(r1.sessionId).toBeTruthy();
+  const s1Id = r1.sessionId!;
+  await store.change({ action: 'reset', revision: r1.revision }, signal);
+  const r2 = await store.change({ action: 'send', revision: r1.revision + 1, agent: 'claude', message: '查询本周周报', projects: [], references: [] }, signal);
+  expect(r2.sessionId).not.toBe(s1Id);
+
+  const list = store.listSessions();
+  expect(list).toHaveLength(2);
+  expect(list[0].title).toContain('查询本周周报');
+  expect(store.listSessions({ q: '登录' }).map(s => s.id)).toEqual([s1Id]);
+
+  const patched = store.patchSession(s1Id, { title: '登录功能规划', linkedTaskIds: ['github:owner/repo#42'] });
+  expect(patched?.title).toBe('登录功能规划');
+  expect(store.listSessions({ taskId: 'github:owner/repo#42' }).map(s => s.id)).toEqual([s1Id]);
+
+  store.patchSession(s1Id, { archived: true });
+  expect(store.listSessions()).toHaveLength(1);
+  expect(store.listSessions({ includeArchived: true })).toHaveLength(2);
+
+  const restored = store.activateSession(s1Id);
+  expect(restored.sessionId).toBe(s1Id);
+  expect(restored.history[0].text).toBe('帮我规划登录功能');
+  expect(restored.linkedTaskIds).toEqual(['github:owner/repo#42']);
+
+  expect(store.deleteSession(r2.sessionId!)).toBe(true);
+  expect(store.listSessions({ includeArchived: true })).toHaveLength(1);
+});

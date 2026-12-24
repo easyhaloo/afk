@@ -871,12 +871,13 @@ export function runtimeAgentConfig(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-export function Chat({ snapshot, onConnectors, template, tryConnector, resetSignal = 0, onSessionArchive, restoredSession, onNavigate, onOpenSettings }: {
+export function Chat({ snapshot, onConnectors, template, tryConnector, resetSignal = 0, onSessionArchive, onSessionChange, restoredSession, onNavigate, onOpenSettings }: {
   snapshot: Snapshot;
   template?: WorkflowTemplateSelection;
   tryConnector?: { id: string; prompt?: string };
   resetSignal?: number;
   onSessionArchive?: (session: SessionSummary) => void;
+  onSessionChange?: (sessionId?: string) => void;
   restoredSession?: SessionSummary;
   onConnectors?: SetConnectors;
   onNavigate?: (page: 'tasks' | 'projects' | 'workflow' | 'connectors') => void;
@@ -1172,6 +1173,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
         : await post<Conversation>('conversation', command, operation.controller.signal);
       if (active.current !== operation) return;
       setConversation(next);
+      onSessionChange?.(next.sessionId);
       if (command.action === 'send' || command.action === 'reset') setSelection(selectionOf(next));
       if (command.action === 'edit' || command.action === 'reset') setEditor(undefined);
       if (command.action === 'reset') {

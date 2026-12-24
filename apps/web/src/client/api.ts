@@ -30,7 +30,7 @@ export class RequestError extends Error {}
 export class RetryablePlanningError extends RequestError {}
 
 import type { Connector, ConnectorWritePayload } from '../model.js';
-import type { Conversation, StreamEvent } from '../planning.js';
+import type { ChatSessionSummary, Conversation, StreamEvent } from '../planning.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -366,4 +366,35 @@ export async function downloadWorkspaceArtifact(taskId: string, runId: string, n
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function fetchSessions(
+  params?: { taskId?: string; q?: string; includeArchived?: boolean },
+  signal?: AbortSignal,
+): Promise<ChatSessionSummary[]> {
+  const search = new URLSearchParams();
+  if (params?.taskId) search.set('taskId', params.taskId);
+  if (params?.q?.trim()) search.set('q', params.q.trim());
+  if (params?.includeArchived) search.set('includeArchived', '1');
+  const qs = search.toString();
+  const data = await query<{ sessions: ChatSessionSummary[] }>(`sessions${qs ? `?${qs}` : ''}`, signal);
+  return data.sessions ?? [];
+}
+
+export async function activateSession(id: string, signal?: AbortSignal): Promise<Conversation> {
+  const data = await post<{ conversation: Conversation }>(`sessions/${encodeURIComponent(id)}/activate`, {}, signal);
+  return data.conversation;
+}
+
+export async function patchSession(
+  id: string,
+  body: { title?: string; archived?: boolean; linkedTaskIds?: string[] },
+  signal?: AbortSignal,
+): Promise<ChatSessionSummary> {
+  const data = await query<{ session: ChatSessionSummary }>(`sessions/${encodeURIComponent(id)}`, signal, JSON.stringify(body), 'PATCH');
+  return data.session;
+}
+
+export async function deleteSession(id: string, signal?: AbortSignal): Promise<void> {
+  await query<{ deleted: boolean }>(`sessions/${encodeURIComponent(id)}`, signal, undefined, 'DELETE');
 }

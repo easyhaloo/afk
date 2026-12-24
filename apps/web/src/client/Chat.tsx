@@ -890,6 +890,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   const [request, setRequest] = useState<Request['action'] | null>('read');
   const [draft, setDraft] = useState('');
   const [pendingMessage, setPendingMessage] = useState('');
+  const [regenerating, setRegenerating] = useState(false);
   const [streamStage, setStreamStage] = useState<StreamStage>('context');
   const [streamStageText, setStreamStageText] = useState('');
   const [streamText, setStreamText] = useState('');
@@ -996,6 +997,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     active.current = null;
     setRequest(null);
     setPendingMessage('');
+    setRegenerating(false);
     setStreamStage('context');
     setStreamStageText('');
     setStreamText('');
@@ -1128,11 +1130,12 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     setFailedSend(undefined);
     if (command.action === 'send') {
       // A clarification card can send an answer unrelated to the composer draft.
-      if (command.message === composedDraft) {
+      if (!command.regenerate && command.message === composedDraft) {
         operation.submittedDraft = draft;
         setDraft('');
       }
       setPendingMessage(command.message);
+      setRegenerating(Boolean(command.regenerate));
       setStreamStage('context');
       setStreamStageText('正在整理所选仓库与引用…');
       setStreamText('');
@@ -1208,13 +1211,13 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     setIssueInput('');
   }
 
-  function sendText(rawText: string) {
+  function sendText(rawText: string, options?: { regenerate?: boolean }) {
     const text = rawText.trim();
-    const messageToSend = composeChatMessage(rawText, selectedSkills, attachedFiles);
+    const messageToSend = options?.regenerate ? text : composeChatMessage(rawText, selectedSkills, attachedFiles);
     if (!conversation || !canPlan || shrinkingScope || !messageToSend || messageToSend.length > MAX_CHAT_MESSAGE_LENGTH) return;
     setSettings(false);
     setScopeView('root');
-    if (digest && isConfirmationMessage(text)) {
+    if (!options?.regenerate && digest && isConfirmationMessage(text)) {
       setDraft('');
       void submit({ action: 'confirm', revision: conversation.revision, digest });
       return;
@@ -1224,6 +1227,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
       action: 'send', revision: conversation.revision, message: messageToSend, agent, projects: chosen, references,
       connectorIds,
       ...(agentConfig ? { agentConfig } : {}),
+      ...(options?.regenerate ? { regenerate: true } : {}),
     });
   }
 
@@ -1545,14 +1549,19 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     <div className="afk-chat-scroll">
       <div className="afk-chat-width afk-chat-thread">
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
-        {conversation?.history.map((entry, index) => {
-          const entryAgent = entry.agent ?? conversation.agent ?? agent;
-          const previous = conversation.history[index - 1];
+        {(() => {
+          const history = conversation?.history ?? [];
+          const visibleHistory = pendingMessage && regenerating && history.length >= 2
+            ? history.slice(0, -2)
+            : history;
+          return visibleHistory.map((entry, index) => {
+          const entryAgent = entry.agent ?? conversation?.agent ?? agent;
+          const previous = visibleHistory[index - 1];
           const showDivider = shouldShowDayDivider(entry.createdAt, previous?.createdAt);
           const dayLabel = showDivider ? formatMessageDayLabel(entry.createdAt) : undefined;
           const isLastAssistant = !pendingMessage
             && entry.role === 'assistant'
-            && index === conversation.history.length - 1;
+            && index === visibleHistory.length - 1;
           const hasLastTraces = isLastAssistant && connectorTraces.length > 0;
           const durationLabel = entry.role === 'assistant' ? formatDurationLabel(entry.durationMs) : undefined;
           const retryText = isLastAssistant && previous?.role === 'user' ? previous.text : undefined;
@@ -1573,7 +1582,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
                   {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
                     {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
                       disabled: !canPlan || shrinkingScope,
-                      replyText: conversation.history[index + 1]?.role === 'user' ? conversation.history[index + 1]?.text : undefined,
+                      replyText: visibleHistory[index + 1]?.role === 'user' ? visibleHistory[index + 1]?.text : undefined,
                       onClarifySubmit: answer => sendText(answer),
                     }} />)}
                   </div>}
@@ -1582,7 +1591,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
                     text={entry.text}
                     createdAt={entry.createdAt}
                     disabled={!canPlan || busy}
-                    onRetry={retryText ? () => sendText(retryText) : undefined}
+                    onRetry={retryText ? () => sendText(retryText, { regenerate: true }) : undefined}
                   />
                 </div>
               </> : <div className="afk-chat-user-wrap">
@@ -1591,7 +1600,8 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
               </div>}
             </article>
           </div>;
-        })}
+        });
+        })()}
         {pendingMessage && <div className="afk-chat-entry" data-role="user"><div className="afk-chat-user-wrap"><div className="afk-chat-user-bubble"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div></div></div>}
         {pendingMessage && (() => {
           const isPlanningMode = items.length > 0

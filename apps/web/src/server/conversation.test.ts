@@ -357,3 +357,18 @@ it('remounts only verified, selected Google apps on each chat turn', async () =>
   expect(Object.keys(b[3]!.mcpServers)).toEqual(['drive']);
   for (const call of [a, b]) expect(call[3]!.mcpServers.drive.headers.Authorization.length).toBe(0);
 });
+
+it('regenerates the last turn in place instead of appending a duplicate', async () => {
+  vi.mocked(plan)
+    .mockResolvedValueOnce({ text: '第一次回复' })
+    .mockResolvedValueOnce({ text: '重新生成后的回复' });
+  const first = await store.change({ ...send, references: [], message: '请查周报' }, signal);
+  expect(first.history).toHaveLength(2);
+  const second = await store.change({ ...send, revision: first.revision, references: [], message: '请查周报', regenerate: true }, signal);
+  expect(second.history).toHaveLength(2);
+  expect(second.history[0].text).toBe('请查周报');
+  expect(second.history[1].text).toBe('重新生成后的回复');
+  expect(second.history[0].createdAt).toBeTruthy();
+  expect(second.history[1].durationMs).toBeGreaterThanOrEqual(0);
+  expect(vi.mocked(plan).mock.calls[1][0].history).toEqual([]);
+});

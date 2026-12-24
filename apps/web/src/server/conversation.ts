@@ -162,6 +162,12 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       const connectorIds = connectors.map(c => c.id);
       const changedScope = state.projects.some(id => !projects.includes(id)) || state.references.some(id => !references.includes(id));
       check(!changedScope || !state.items.length, '当前方案已使用所选范围。缩小授权范围前请新建对话。');
+      const regenerate = command.regenerate === true
+        && history.length >= 2
+        && history.at(-1)?.role === 'assistant'
+        && history.at(-2)?.role === 'user'
+        && history.at(-2)?.text === message;
+      const baseHistory = changedScope ? [] : (regenerate ? history.slice(0, -2) : history);
       let mcp: Awaited<ReturnType<typeof openChatMcp>> | undefined;
       let reply: PlanReply;
       let items: PlanItem[];
@@ -176,7 +182,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
           message,
           projects,
           references: selected,
-          history: changedScope ? [] : history,
+          history: baseHistory,
           items: state.items,
           ...(mcp && { connectors: mcp.contexts }),
           ...(agentConfig && { agentConfig }),
@@ -193,7 +199,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       } finally {
         mcp?.close();
       }
-      const priorHistory = expireInteractiveCards(changedScope ? [] : history);
+      const priorHistory = expireInteractiveCards(baseHistory);
       const cards: UiCard[] = [];
       if (reply.clarify?.length) {
         cards.push({

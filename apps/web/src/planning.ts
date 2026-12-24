@@ -109,7 +109,7 @@ export type StreamEvent =
   | { type: 'done'; conversation: Conversation }
   | { type: 'error'; message: string; retryable?: boolean };
 export type Command = { revision: number } & (
-  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; connectorIds?: string[]; agentConfig?: AgentRuntimeConfig }
+  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; connectorIds?: string[]; agentConfig?: AgentRuntimeConfig; regenerate?: boolean }
   | { action: 'edit'; items: PlanItem[] }
   | { action: 'preview' | 'reset' }
   | { action: 'confirm'; digest: string }

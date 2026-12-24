@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Snapshot } from '../model.js';
 import { query } from './api.js';
+import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { WorkflowCanvas, computeAutoLayout, type NodePosition } from './WorkflowCanvas.js';
 import {
   cloneWorkflow,
@@ -415,6 +416,31 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
   const selectedStep = editor && selectedIndex >= 0 ? editor.template.steps[selectedIndex] : undefined;
   const otherSteps = editor && selectedStep ? editor.template.steps.filter((_, i) => i !== selectedIndex) : [];
 
+  const kindOptions: SelectOption[] = [
+    { value: 'agent', label: 'Agent 步骤' },
+    { value: 'system', label: '系统动作' },
+  ];
+  const systemActionOptions: SelectOption[] = systemActions.map(action => ({
+    value: action,
+    label: systemActionLabels[action] ?? action,
+    detail: action,
+  }));
+  const rolePresetValues = new Set<string>(rolePresets.map(preset => preset.value));
+  const roleSelectOptions: SelectOption[] = [
+    ...rolePresets.map(preset => ({ value: preset.value, label: preset.label, detail: preset.detail })),
+    ...(selectedStep?.role && !rolePresetValues.has(selectedStep.role)
+      ? [{ value: selectedStep.role, label: selectedStep.role, detail: '自定义' }]
+      : []),
+  ];
+  const whenStepOptions: SelectOption[] = [
+    { value: '', label: '始终执行' },
+    ...otherSteps.map(candidate => ({ value: candidate.id, label: candidate.id, detail: '前置步骤' })),
+  ];
+  const whenOperatorOptions: SelectOption[] = [
+    { value: 'equals', label: '等于' },
+    { value: 'notEquals', label: '不等于' },
+  ];
+
   return (
     <section className="afk-wf" ref={root} aria-label="工作流">
       {!editor ? (
@@ -607,61 +633,62 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                         onChange={event => renameStep(selectedIndex, event.target.value)}
                       />
                     </label>
-                    <label>
-                      类型
-                      <select
+                    <div className="afk-wf-field">
+                      <span>类型</span>
+                      <SearchSelect
+                        label="类型"
+                        align="end"
                         value={isSystemStep(selectedStep) ? 'system' : 'agent'}
-                        onChange={event => changeStepKind(selectedIndex, event.target.value as StepKind)}
-                      >
-                        <option value="agent">Agent 步骤</option>
-                        <option value="system">系统动作</option>
-                      </select>
-                    </label>
+                        options={kindOptions}
+                        onChange={value => changeStepKind(selectedIndex, value as StepKind)}
+                      />
+                    </div>
                   </div>
 
                   {isSystemStep(selectedStep) ? (
-                    <label>
-                      系统动作
-                      <select
+                    <div className="afk-wf-field">
+                      <span>系统动作</span>
+                      <SearchSelect
+                        label="系统动作"
                         value={selectedStep.action ?? ''}
-                        onChange={event => updateStep(selectedIndex, { action: event.target.value })}
-                      >
-                        {systemActions.map(action => (
-                          <option key={action} value={action}>
-                            {systemActionLabels[action] ?? action}（{action}）
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        options={systemActionOptions}
+                        onChange={value => updateStep(selectedIndex, { action: value })}
+                      />
+                    </div>
                   ) : (
                     <>
                       <div className="afk-wf-meta-row">
+                        <div className="afk-wf-field">
+                          <span>角色（role）</span>
+                          <SearchSelect
+                            label="角色"
+                            value={selectedStep.role ?? 'implementer'}
+                            options={roleSelectOptions}
+                            onChange={value => updateStep(selectedIndex, { role: value })}
+                          />
+                        </div>
+                        <div className="afk-wf-field">
+                          <span>执行 Agent</span>
+                          <SearchSelect
+                            label="执行 Agent"
+                            align="end"
+                            value={selectedStep.provider ?? ''}
+                            options={providerOptions}
+                            onChange={value => updateStep(selectedIndex, { provider: value || undefined })}
+                          />
+                        </div>
+                      </div>
+
+                      {selectedStep.role === 'custom' && (
                         <label>
-                          角色（role）
+                          自定义角色标识
                           <input
-                            list="afk-wf-role-presets"
-                            value={selectedStep.role ?? ''}
-                            placeholder="implementer"
+                            value={selectedStep.role}
+                            placeholder="例如：architect"
                             onChange={event => updateStep(selectedIndex, { role: event.target.value })}
                           />
-                          <datalist id="afk-wf-role-presets">
-                            {rolePresets.map(preset => (
-                              <option key={preset.value} value={preset.value}>{preset.label}</option>
-                            ))}
-                          </datalist>
                         </label>
-                        <label>
-                          执行 Agent
-                          <select
-                            value={selectedStep.provider ?? ''}
-                            onChange={event => updateStep(selectedIndex, { provider: event.target.value || undefined })}
-                          >
-                            {providerOptions.map(option => (
-                              <option key={option.value} value={option.value}>{option.label}</option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
+                      )}
 
                       <label>
                         提示词
@@ -687,19 +714,17 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                       </label>
 
                       <div className="afk-wf-meta-row">
-                        <label>
-                          执行模式
-                          <select
+                        <div className="afk-wf-field">
+                          <span>执行模式</span>
+                          <SearchSelect
+                            label="执行模式"
                             value={selectedStep.executionMode ?? ''}
-                            onChange={event => updateStep(selectedIndex, {
-                              executionMode: (event.target.value || undefined) as WorkflowStep['executionMode'],
+                            options={executionModeOptions}
+                            onChange={value => updateStep(selectedIndex, {
+                              executionMode: (value || undefined) as WorkflowStep['executionMode'],
                             })}
-                          >
-                            {executionModeOptions.map(option => (
-                              <option key={option.value} value={option.value}>{option.label}</option>
-                            ))}
-                          </select>
-                        </label>
+                          />
+                        </div>
                         <label>
                           超时（ms）
                           <input
@@ -727,60 +752,52 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
 
                   {otherSteps.length > 0 && (
                     <div className="afk-wf-when-stack">
-                      <label>
-                        条件触发（可选）
-                        <select
+                      <div className="afk-wf-field">
+                        <span>条件触发（可选）</span>
+                        <SearchSelect
+                          label="条件触发"
                           value={selectedStep.when?.step ?? ''}
-                          onChange={event => {
-                            const targetStep = event.target.value;
-                            updateStep(selectedIndex, {
-                              when: targetStep ? { step: targetStep, equals: 'completed' } : undefined,
-                            });
-                          }}
-                        >
-                          <option value="">始终执行（满足前置后）</option>
-                          {otherSteps.map(candidate => (
-                            <option key={candidate.id} value={candidate.id}>步骤：{candidate.id}</option>
-                          ))}
-                        </select>
-                      </label>
+                          options={whenStepOptions}
+                          onChange={targetStep => updateStep(selectedIndex, {
+                            when: targetStep ? { step: targetStep, equals: 'completed' } : undefined,
+                          })}
+                        />
+                      </div>
                       {selectedStep.when && (
                         <div className="afk-wf-meta-row">
-                          <label>
-                            判定
-                            <select
+                          <div className="afk-wf-field">
+                            <span>判定</span>
+                            <SearchSelect
+                              label="判定"
                               value={selectedStep.when.notEquals !== undefined ? 'notEquals' : 'equals'}
-                              onChange={event => {
+                              options={whenOperatorOptions}
+                              onChange={value => {
                                 const status = (selectedStep.when?.equals ?? selectedStep.when?.notEquals ?? 'completed') as WhenStatus;
                                 updateStep(selectedIndex, {
-                                  when: event.target.value === 'notEquals'
+                                  when: value === 'notEquals'
                                     ? { step: selectedStep.when!.step, notEquals: status }
                                     : { step: selectedStep.when!.step, equals: status },
                                 });
                               }}
-                            >
-                              <option value="equals">等于</option>
-                              <option value="notEquals">不等于</option>
-                            </select>
-                          </label>
-                          <label>
-                            状态
-                            <select
+                            />
+                          </div>
+                          <div className="afk-wf-field">
+                            <span>状态</span>
+                            <SearchSelect
+                              label="状态"
+                              align="end"
                               value={selectedStep.when.equals ?? selectedStep.when.notEquals ?? 'completed'}
-                              onChange={event => {
-                                const status = event.target.value as WhenStatus;
+                              options={whenStatusOptions}
+                              onChange={value => {
+                                const status = value as WhenStatus;
                                 updateStep(selectedIndex, {
                                   when: selectedStep.when?.notEquals !== undefined
                                     ? { step: selectedStep.when.step, notEquals: status }
                                     : { step: selectedStep.when!.step, equals: status },
                                 });
                               }}
-                            >
-                              {whenStatusOptions.map(option => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                              ))}
-                            </select>
-                          </label>
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
@@ -817,20 +834,18 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                 onChange={event => updateTemplate(prev => ({ ...prev, description: event.target.value }))}
               />
             </label>
-            <label>
-              默认执行 Agent
-              <select
+            <div className="afk-wf-field">
+              <span>默认执行 Agent</span>
+              <SearchSelect
+                label="默认执行 Agent"
                 value={editor.template.defaultProvider ?? ''}
-                onChange={event => updateTemplate(prev => ({
+                options={providerOptions}
+                onChange={value => updateTemplate(prev => ({
                   ...prev,
-                  defaultProvider: event.target.value || undefined,
+                  defaultProvider: value || undefined,
                 }))}
-              >
-                {providerOptions.map(option => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
           </div>
           <footer>
             <button type="button" className="afk-button afk-wf-primary" onClick={() => setShowMetaModal(false)}>完成</button>

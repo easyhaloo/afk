@@ -570,6 +570,9 @@ button.afk-chat-popover-row:hover:not(:disabled) {
 .afk-chat-plan-progress {
   display: grid;
   gap: 8px;
+  padding: 2px 0;
+}
+.afk-chat-plan-progress:has(.afk-chat-plan-steps) {
   padding: 12px 15px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);

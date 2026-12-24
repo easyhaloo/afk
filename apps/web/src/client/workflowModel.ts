@@ -7,23 +7,23 @@ export const providerOptions = [
 
 export const executionModeOptions = [
   { value: '', label: '默认' },
-  { value: 'interactive', label: '交互（tmux）' },
-  { value: 'batch', label: '批处理（stream-json）' },
+  { value: 'interactive', label: '交互', detail: 'tmux 会话' },
+  { value: 'batch', label: '批处理', detail: 'stream-json' },
 ] as const;
 
 export const rolePresets = [
-  { value: 'implementer', label: 'implementer · 实现' },
-  { value: 'verifier', label: 'verifier · 验证' },
-  { value: 'reviewer', label: 'reviewer · 审查' },
-  { value: 'planner', label: 'planner · 规划' },
-  { value: 'custom', label: 'custom · 自定义' },
+  { value: 'implementer', label: '实现', detail: 'implementer' },
+  { value: 'verifier', label: '验证', detail: 'verifier' },
+  { value: 'reviewer', label: '审查', detail: 'reviewer' },
+  { value: 'planner', label: '规划', detail: 'planner' },
+  { value: 'custom', label: '自定义', detail: 'custom' },
 ] as const;
 
 export const whenStatusOptions = [
-  { value: 'completed', label: '成功（completed）' },
-  { value: 'failed', label: '失败（failed）' },
-  { value: 'aborted', label: '中止（aborted）' },
-  { value: 'timed_out', label: '超时（timed_out）' },
+  { value: 'completed', label: '成功', detail: 'completed' },
+  { value: 'failed', label: '失败', detail: 'failed' },
+  { value: 'aborted', label: '中止', detail: 'aborted' },
+  { value: 'timed_out', label: '超时', detail: 'timed_out' },
 ] as const;
 
 export const systemActionLabels: Record<string, string> = {

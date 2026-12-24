@@ -352,16 +352,85 @@ export function upsertConnectorTrace(
   return traces.map((item, i) => (i === index ? next : item));
 }
 
-export function ConnectorTraces({ traces }: { traces: readonly ConnectorTrace[] }) {
-  return traces.length > 0 && <ul className="afk-chat-connector-traces" aria-label="连接器调用轨迹">
-    {traces.map(trace => (
-      <li key={trace.callId ?? `${trace.connectorId}:${trace.action}`} data-status={trace.status}>
-        <span className="afk-chat-trace-dot" aria-hidden="true" />
-        <span>{trace.displayName} · {trace.action}{trace.durationMs !== undefined ? ` · ${trace.durationMs}ms` : ''}</span>
-        {trace.message && <small>{trace.message}</small>}
-      </li>
-    ))}
-  </ul>;
+export function connectorTraceActionLabel(displayName: string, action: string): string {
+  const normalized = action.trim().toLowerCase();
+  if (normalized === 'tools/list') return `读取 ${displayName} 可用能力`;
+  if (normalized.includes('list_messages') || normalized.includes('search_messages')) return `检索 ${displayName} 邮件`;
+  if (normalized.includes('get_message') || normalized.includes('read_message')) return `读取 ${displayName} 邮件内容`;
+  if (normalized.includes('send_message')) return `发送 ${displayName} 邮件`;
+  if (normalized.includes('notion-search') || normalized.includes('search')) return `检索 ${displayName} 内容`;
+  if (normalized.includes('fetch') || normalized.includes('get_page')) return `读取 ${displayName} 页面`;
+  if (normalized.includes('calendar') || normalized.includes('event')) return `查询 ${displayName} 日程`;
+  if (normalized.includes('drive') || normalized.includes('file')) return `检索 ${displayName} 文件`;
+  return `${displayName} · ${action}`;
+}
+
+export function connectorTraceSummary(traces: readonly ConnectorTrace[]): string {
+  const names = Array.from(new Set(traces.map(trace => trace.displayName)));
+  const running = traces.some(trace => trace.status === 'running');
+  const failed = traces.filter(trace => trace.status === 'error').length;
+  const actions = traces.filter(trace => trace.action.trim().toLowerCase() !== 'tools/list');
+  const actionCount = actions.length;
+  const target = names.slice(0, 2).join('、') + (names.length > 2 ? ` 等 ${names.length} 项` : '');
+  if (running) {
+    const active = [...traces].reverse().find(trace => trace.status === 'running');
+    return active ? connectorTraceActionLabel(active.displayName, active.action) : `正在调用 ${target}…`;
+  }
+  if (failed > 0) {
+    const succeeded = traces.filter(trace => trace.status === 'done').length;
+    return `已执行 ${succeeded} 项 · ${failed} 项失败`;
+  }
+  if (actionCount > 0) {
+    return `已调用 ${target} · ${actionCount} 项操作`;
+  }
+  return `已检查 ${target} 连接`;
+}
+
+export function ConnectorTraces({ traces, defaultOpen }: { traces: readonly ConnectorTrace[]; defaultOpen?: boolean }) {
+  const hasRunning = traces.some(trace => trace.status === 'running');
+  const [expanded, setExpanded] = useState(defaultOpen ?? hasRunning);
+  useEffect(() => {
+    if (defaultOpen !== undefined) return;
+    setExpanded(hasRunning);
+  }, [hasRunning, defaultOpen]);
+
+  if (!traces.length) return null;
+  const summary = connectorTraceSummary(traces);
+  const failed = traces.some(trace => trace.status === 'error');
+  return (
+    <details
+      className="afk-chat-trace-group"
+      data-running={hasRunning || undefined}
+      data-error={failed || undefined}
+      open={expanded}
+      onToggle={event => setExpanded(event.currentTarget.open)}
+      aria-label="连接器调用过程"
+    >
+      <summary className="afk-chat-trace-summary">
+        <span className="afk-chat-trace-icon" aria-hidden="true">
+          {hasRunning ? <span className="afk-chat-thinking-dot" /> : <Wrench size={12} />}
+        </span>
+        <span className="afk-chat-trace-summary-text">{summary}</span>
+        <ChevronRight size={14} className="afk-chat-trace-chevron" aria-hidden="true" />
+      </summary>
+      <ul className="afk-chat-connector-traces" aria-label="连接器调用轨迹">
+        {traces.map(trace => (
+          <li key={trace.callId ?? `${trace.connectorId}:${trace.action}`} data-status={trace.status}>
+            <span className="afk-chat-trace-icon" aria-hidden="true">
+              {trace.status === 'running' ? <span className="afk-chat-thinking-dot" /> : <Wrench size={11} />}
+            </span>
+            <div className="afk-chat-trace-item-body">
+              <span className="afk-chat-trace-item-title">{connectorTraceActionLabel(trace.displayName, trace.action)}</span>
+              <small className="afk-chat-trace-item-meta">
+                <code>{trace.displayName} · {trace.action}{trace.durationMs !== undefined ? ` · ${trace.durationMs}ms` : ''}</code>
+                {trace.message && <span className="afk-chat-trace-item-msg">{trace.message}</span>}
+              </small>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 export function connectorSubtitleText(connector: Pick<Connector, 'subtitle' | 'host' | 'toolCount' | 'status' | 'connectorKind' | 'authStatus'>): string {
@@ -1373,11 +1442,16 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
         {conversation?.history.map((entry, index) => {
           const entryAgent = entry.agent ?? conversation.agent ?? agent;
+          const isLastAssistant = !pendingMessage
+            && connectorTraces.length > 0
+            && entry.role === 'assistant'
+            && index === conversation.history.length - 1;
           return <article key={index} className="afk-chat-entry" data-role={entry.role}>
             <span className="afk-chat-sr">{entry.role === 'user' ? '你' : agentLabel[entryAgent]}</span>
             {entry.role === 'assistant' ? <>
               <AgentAvatar agent={entryAgent} />
               <div className="afk-chat-entry-body">
+                {isLastAssistant && <ConnectorTraces traces={connectorTraces} defaultOpen={false} />}
                 <MarkdownContent source={entry.text} className="afk-chat-text" />
                 {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
                   {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
@@ -1391,14 +1465,14 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
           </article>;
         })}
         {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
-        <ConnectorTraces traces={connectorTraces} />
+        {pendingMessage && connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
         {pendingMessage && (() => {
           const isPlanningMode = items.length > 0
             || selectedSkills.includes('afk-to-prd')
             || selectedSkills.includes('afk-to-issues')
             || /(PRD|拆分|拆解|子任务|排期|验收条件|创建任务|新建任务|issue|backlog)/i.test(pendingMessage);
           return <div className="afk-chat-plan-progress" role="status">
-            <div className="afk-chat-thinking"><AgentAvatar agent={agent} /><span className="afk-chat-spinner" aria-hidden="true" />{streamStageText || `${agentLabel[agent]} ${isPlanningMode ? '正在分析需求…' : '正在思考…'}`}</div>
+            <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{streamStageText || (isPlanningMode ? '正在分析需求…' : '思考中')}</span></div>
             {isPlanningMode && <ul className="afk-chat-plan-steps">
               <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
               <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>

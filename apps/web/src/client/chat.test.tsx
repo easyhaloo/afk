@@ -483,8 +483,22 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('Notion · tools/list');
     expect(html).toContain('notion-search · 27ms');
     expect(html).toContain('工具调用失败');
+    expect(html).toContain('读取 Notion 可用能力');
+    expect(html).toContain('检索 Notion 内容');
     expect(html).toContain('data-status="running"');
     expect(html).toContain('data-status="error"');
+  });
+
+  it('collapses completed connector traces into a concise Manus-style summary', () => {
+    const traces = [
+      { callId: '1', connectorId: 'gmail', displayName: 'Gmail', action: 'tools/list', status: 'done' as const, durationMs: 110, message: '已读取 3 项能力' },
+      { callId: '2', connectorId: 'notes', displayName: 'Notion', action: 'tools/list', status: 'done' as const, durationMs: 3453, message: '已读取 5 项能力' },
+      { callId: '3', connectorId: 'gmail', displayName: 'Gmail', action: 'gmail_list_messages', status: 'done' as const, durationMs: 2414, message: '已返回 1191 个字符' },
+      { callId: '4', connectorId: 'notes', displayName: 'Notion', action: 'notion-search', status: 'done' as const, durationMs: 988, message: '已返回 594 个字符' },
+    ];
+    const html = renderToStaticMarkup(<ConnectorTraces traces={traces} />);
+    expect(html).toContain('已调用 Gmail、Notion · 2 项操作');
+    expect(html).not.toContain(' open=""');
   });
 
   it('tracks connector streaming trace events by connectorId and action', () => {

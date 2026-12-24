@@ -95,9 +95,9 @@
 .afk-chat-msg-action-btn::after {
   content: attr(aria-label);
   position: absolute;
-  bottom: calc(100% + 6px);
+  top: calc(100% + 6px);
   left: 50%;
-  transform: translateX(-50%) translateY(2px);
+  transform: translateX(-50%) translateY(-2px);
   padding: 4px 8px;
   border-radius: var(--r-xs);
   background: var(--txt);

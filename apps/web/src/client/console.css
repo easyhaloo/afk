@@ -47,7 +47,7 @@ body:has(.afk-console) { margin: 0; }
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --terminal-bg: light-dark(#f4f4f1, #1a1a19);
   --terminal-fg: light-dark(#2d2d2a, #eceee8);
-  --rail-width: 190px;
+  --rail-width: 210px;
   --room: clamp(18px, 4.5vw, 52px);
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
@@ -74,7 +74,7 @@ body:has(.afk-console) { margin: 0; }
 .afk-code { font-family: var(--mono); overflow-wrap: anywhere; }
 
 .afk-rail { overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; min-height: 0; align-items: stretch; padding: 20px 12px 10px; gap: 4px; background: var(--rail); border-inline-end: 1px solid var(--line); transition: padding-inline .24s cubic-bezier(.22, 1, .36, 1); }
-.afk-brand { position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; padding: 0 9px 17px; transition: padding .24s cubic-bezier(.22, 1, .36, 1), gap .24s cubic-bezier(.22, 1, .36, 1); }
+.afk-brand { position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; padding: 0 2px 17px 4px; transition: padding .24s cubic-bezier(.22, 1, .36, 1), gap .24s cubic-bezier(.22, 1, .36, 1); }
 .afk-brand > span { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: var(--r-sm); color: var(--onbrand); background: var(--brand); transition: opacity .16s cubic-bezier(.22, 1, .36, 1), transform .18s cubic-bezier(.22, 1, .36, 1); }
 .afk-brand strong, .afk-brand small { display: block; line-height: 1.2; }
 .afk-brand strong { font-size: var(--fs-xl); letter-spacing: .025em; }

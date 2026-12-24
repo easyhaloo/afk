@@ -352,6 +352,99 @@ export function upsertConnectorTrace(
   return traces.map((item, i) => (i === index ? next : item));
 }
 
+export function formatMessageTime(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export function formatMessageDayLabel(iso?: string, now = new Date()): string | undefined {
+  if (!iso) return undefined;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const time = formatMessageTime(iso);
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOf(now) - startOf(date)) / 86_400_000);
+  if (diffDays === 0) return `今天 ${time}`;
+  if (diffDays === 1) return `昨天 ${time}`;
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
+}
+
+export function formatDurationLabel(durationMs?: number): string | undefined {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return undefined;
+  const seconds = Math.max(1, Math.round(durationMs / 1000));
+  if (seconds < 60) return `工作了 ${seconds}s`;
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  return rem ? `工作了 ${mins}m ${rem}s` : `工作了 ${mins}m`;
+}
+
+function shouldShowDayDivider(currentIso?: string, previousIso?: string): boolean {
+  if (!currentIso) return false;
+  const cur = new Date(currentIso).getTime();
+  if (Number.isNaN(cur)) return false;
+  if (!previousIso) return true;
+  const prev = new Date(previousIso).getTime();
+  if (Number.isNaN(prev)) return true;
+  return cur - prev >= 30 * 60 * 1000;
+}
+
+export function MessageActions({
+  text,
+  createdAt,
+  role,
+  onRetry,
+  disabled,
+}: {
+  text: string;
+  createdAt?: string;
+  role: 'user' | 'assistant';
+  onRetry?: () => void;
+  disabled?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const time = formatMessageTime(createdAt);
+  async function handleCopy() {
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  }
+  return (
+    <div className="afk-chat-msg-actions" data-role={role}>
+      <button
+        type="button"
+        className="afk-chat-msg-action-btn"
+        aria-label={copied ? '已复制' : '复制'}
+        title={copied ? '已复制' : '复制'}
+        data-copied={copied || undefined}
+        onClick={() => void handleCopy()}
+      >
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      </button>
+      {onRetry && (
+        <button
+          type="button"
+          className="afk-chat-msg-action-btn"
+          aria-label="重新生成"
+          title="重新生成"
+          disabled={disabled}
+          onClick={onRetry}
+        >
+          <RotateCw size={13} aria-hidden="true" />
+        </button>
+      )}
+      {time && <time className="afk-chat-msg-time" dateTime={createdAt}>{time}</time>}
+    </div>
+  );
+}
+
 export function connectorTraceActionLabel(displayName: string, action: string): string {
   const normalized = action.trim().toLowerCase();
   if (normalized === 'tools/list') return `读取 ${displayName} 可用能力`;
@@ -1454,29 +1547,52 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
         {conversation?.history.map((entry, index) => {
           const entryAgent = entry.agent ?? conversation.agent ?? agent;
+          const previous = conversation.history[index - 1];
+          const showDivider = shouldShowDayDivider(entry.createdAt, previous?.createdAt);
+          const dayLabel = showDivider ? formatMessageDayLabel(entry.createdAt) : undefined;
           const isLastAssistant = !pendingMessage
-            && connectorTraces.length > 0
             && entry.role === 'assistant'
             && index === conversation.history.length - 1;
-          return <article key={index} className="afk-chat-entry" data-role={entry.role}>
-            <span className="afk-chat-sr">{entry.role === 'user' ? '你' : agentLabel[entryAgent]}</span>
-            {entry.role === 'assistant' ? <>
-              <AgentAvatar agent={entryAgent} />
-              <div className="afk-chat-entry-body">
-                {isLastAssistant && <ConnectorTraces traces={connectorTraces} defaultOpen={false} />}
-                <MarkdownContent source={entry.text} className="afk-chat-text" />
-                {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
-                  {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
-                    disabled: !canPlan || shrinkingScope,
-                    replyText: conversation.history[index + 1]?.role === 'user' ? conversation.history[index + 1]?.text : undefined,
-                    onClarifySubmit: answer => sendText(answer),
-                  }} />)}
-                </div>}
-              </div>
-            </> : <MarkdownContent source={entry.text} className="afk-chat-text" />}
-          </article>;
+          const hasLastTraces = isLastAssistant && connectorTraces.length > 0;
+          const durationLabel = entry.role === 'assistant' ? formatDurationLabel(entry.durationMs) : undefined;
+          const retryText = isLastAssistant && previous?.role === 'user' ? previous.text : undefined;
+          return <div key={index} className="afk-chat-turn">
+            {dayLabel && <div className="afk-chat-time-divider" role="separator"><span>{dayLabel}</span></div>}
+            <article className="afk-chat-entry" data-role={entry.role}>
+              <span className="afk-chat-sr">{entry.role === 'user' ? '你' : agentLabel[entryAgent]}</span>
+              {entry.role === 'assistant' ? <>
+                <AgentAvatar agent={entryAgent} />
+                <div className="afk-chat-entry-body">
+                  <div className="afk-chat-assistant-head">
+                    <span className="afk-chat-assistant-name">{agentLabel[entryAgent]}</span>
+                  </div>
+                  {hasLastTraces
+                    ? <ConnectorTraces traces={connectorTraces} defaultOpen={false} />
+                    : durationLabel && <p className="afk-chat-duration-note">{durationLabel}</p>}
+                  <MarkdownContent source={entry.text} className="afk-chat-text" />
+                  {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
+                    {entry.cards.map(card => <CardRenderer key={card.id} card={card} handlers={{
+                      disabled: !canPlan || shrinkingScope,
+                      replyText: conversation.history[index + 1]?.role === 'user' ? conversation.history[index + 1]?.text : undefined,
+                      onClarifySubmit: answer => sendText(answer),
+                    }} />)}
+                  </div>}
+                  <MessageActions
+                    role="assistant"
+                    text={entry.text}
+                    createdAt={entry.createdAt}
+                    disabled={!canPlan || busy}
+                    onRetry={retryText ? () => sendText(retryText) : undefined}
+                  />
+                </div>
+              </> : <div className="afk-chat-user-wrap">
+                <div className="afk-chat-user-bubble"><MarkdownContent source={entry.text} className="afk-chat-text" /></div>
+                <MessageActions role="user" text={entry.text} createdAt={entry.createdAt} />
+              </div>}
+            </article>
+          </div>;
         })}
-        {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
+        {pendingMessage && <div className="afk-chat-entry" data-role="user"><div className="afk-chat-user-wrap"><div className="afk-chat-user-bubble"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div></div></div>}
         {pendingMessage && (() => {
           const isPlanningMode = items.length > 0
             || selectedSkills.includes('afk-to-prd')

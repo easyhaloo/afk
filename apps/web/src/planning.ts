@@ -64,6 +64,7 @@ export interface HistoryEntry {
 }
 export interface Conversation {
   revision: number;
+  sessionId?: string;
   history: HistoryEntry[];
   items: PlanItem[];
   projects: string[];
@@ -71,8 +72,22 @@ export interface Conversation {
   agent: 'claude' | 'codex';
   connectorId?: string;
   connectorIds?: string[];
+  linkedTaskIds?: string[];
   receipt?: Receipt;
   digest?: string;
+}
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  agent: 'claude' | 'codex';
+  archived: boolean;
+  linkedTaskIds: string[];
+  messageCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface ChatSessionRecord extends ChatSessionSummary {
+  conversation: Conversation;
 }
 export interface AgentRuntimeConfig {
   model?: string;

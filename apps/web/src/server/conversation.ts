@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
-import type { AgentRuntimeConfig, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, UiCard } from '../planning.js';
+import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, UiCard } from '../planning.js';
 import type { ConnectorGateway } from './connectorGateway.js';
 import { isChatConnector } from '../model.js';
 import { openChatMcp } from './chatMcp.js';
@@ -109,6 +109,18 @@ function expireInteractiveCards(history: Conversation['history']): Conversation[
     : entry);
 }
 
+function deriveSessionTitle(history: Conversation['history']): string {
+  const firstUser = history.find(entry => entry.role === 'user')?.text.trim() ?? '';
+  if (!firstUser) return '新对话';
+  const singleLine = firstUser.replace(/\s+/g, ' ');
+  return singleLine.length > 26 ? `${singleLine.slice(0, 26)}…` : singleLine;
+}
+
+function createdTaskIds(receipt?: Receipt): string[] {
+  if (!receipt || receipt.status !== 'created') return [];
+  return [...new Set(receipt.entries.map(entry => entry.id).filter((id): id is string => typeof id === 'string' && !!id.trim()))];
+}
+
 // One local conversation per inventory. Immutable revisions double as a compare-and-swap
 // across separate console processes. Persist the write intent before starting the CLI.
 export function openConversation(namespace: string, options: { gateway?: ConnectorGateway; listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
@@ -117,15 +129,146 @@ export function openConversation(namespace: string, options: { gateway?: Connect
   const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
   const db = new DatabaseSync(join(root, `${namespace}.sqlite`));
   db.exec(`CREATE TABLE IF NOT EXISTS revisions (revision INTEGER PRIMARY KEY, recorded_at INTEGER NOT NULL, body TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS chat_sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    linked_task_ids TEXT NOT NULL DEFAULT '[]',
+    message_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    body TEXT NOT NULL
+  )`);
+
+  function readSessionRow(row: Record<string, unknown>): ChatSessionSummary {
+    let linkedTaskIds: string[] = [];
+    try {
+      const parsed = JSON.parse(String(row.linked_task_ids ?? '[]'));
+      if (Array.isArray(parsed)) linkedTaskIds = parsed.filter((id): id is string => typeof id === 'string');
+    } catch {
+      linkedTaskIds = [];
+    }
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      agent: row.agent === 'codex' ? 'codex' : 'claude',
+      archived: Number(row.archived) === 1,
+      linkedTaskIds,
+      messageCount: Number(row.message_count ?? 0),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  function syncSession(state: Conversation, now = Date.now()) {
+    if (!state.history.length) return;
+    const id = state.sessionId || randomUUID();
+    const existing = db.prepare('SELECT id, title, archived, linked_task_ids, created_at FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const existingLinked = existing ? readSessionRow({ ...existing, agent: state.agent, updated_at: now }).linkedTaskIds : [];
+    const linked = [...new Set([...existingLinked, ...(state.linkedTaskIds ?? []), ...createdTaskIds(state.receipt)])];
+    const title = existing ? String(existing.title) : deriveSessionTitle(state.history);
+    const archived = existing ? Number(existing.archived) : 0;
+    const createdAt = existing ? Number(existing.created_at) : now;
+    const storedState: Conversation = { ...state, sessionId: id, ...(linked.length ? { linkedTaskIds: linked } : {}) };
+    db.prepare(`INSERT OR REPLACE INTO chat_sessions (id, title, agent, archived, linked_task_ids, message_count, created_at, updated_at, body)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id,
+      title,
+      state.agent,
+      archived,
+      JSON.stringify(linked),
+      state.history.length,
+      createdAt,
+      now,
+      JSON.stringify(storedState),
+    );
+  }
+
   function current(): Conversation {
     const row = db.prepare('SELECT body FROM revisions ORDER BY revision DESC LIMIT 1').get();
     return row ? JSON.parse(String(row.body)) : initial;
   }
+
+  // Migrate the latest non-empty legacy single-conversation revision into chat_sessions once.
+  const sessionCount = Number((db.prepare('SELECT COUNT(*) AS cnt FROM chat_sessions').get() as { cnt: number } | undefined)?.cnt ?? 0);
+  if (sessionCount === 0) {
+    const latestRev = db.prepare('SELECT recorded_at, body FROM revisions ORDER BY revision DESC LIMIT 1').get() as { recorded_at: number; body: string } | undefined;
+    if (latestRev) {
+      const legacy = JSON.parse(String(latestRev.body)) as Conversation;
+      if (legacy.history?.length) {
+        const migratedId = legacy.sessionId || `legacy-${legacy.revision}`;
+        syncSession({ ...legacy, sessionId: migratedId }, Number(latestRev.recorded_at) || Date.now());
+      }
+    }
+  }
+
   function save(state: Conversation) {
-    const next = { ...state, revision: state.revision + 1 };
+    const linked = [...new Set([...(state.linkedTaskIds ?? []), ...createdTaskIds(state.receipt)])];
+    const sessionId = state.history.length > 0 ? (state.sessionId || randomUUID()) : state.sessionId;
+    const next: Conversation = {
+      ...state,
+      ...(sessionId ? { sessionId } : {}),
+      ...(linked.length ? { linkedTaskIds: linked } : {}),
+      revision: state.revision + 1,
+    };
+    const now = Date.now();
     const insert = db.prepare('INSERT OR IGNORE INTO revisions VALUES (?, ?, ?)');
-    check(insert.run(next.revision, Date.now(), JSON.stringify(next)).changes === 1, conflict);
+    check(insert.run(next.revision, now, JSON.stringify(next)).changes === 1, conflict);
+    if (next.history.length > 0) syncSession(next, now);
     return next;
+  }
+
+  function listSessions(options: { taskId?: string; includeArchived?: boolean; q?: string } = {}): ChatSessionSummary[] {
+    const rows = db.prepare('SELECT id, title, agent, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC LIMIT 100').all() as Array<Record<string, unknown>>;
+    const query = options.q?.trim().toLowerCase();
+    return rows.map(readSessionRow).filter(item => {
+      if (!options.includeArchived && item.archived) return false;
+      if (options.taskId && !item.linkedTaskIds.includes(options.taskId)) return false;
+      if (query && !item.title.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }
+
+  function getSession(id: string): ChatSessionRecord | undefined {
+    if (!string(id, 128)) return undefined;
+    const row = db.prepare('SELECT id, title, agent, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    return { ...readSessionRow(row), conversation: JSON.parse(String(row.body)) as Conversation };
+  }
+
+  function activateSession(id: string): Conversation {
+    const target = getSession(id);
+    check(target, '未找到该历史对话。');
+    const latest = current();
+    return save({ ...target.conversation, revision: latest.revision, sessionId: target.id, linkedTaskIds: target.linkedTaskIds });
+  }
+
+  function patchSession(id: string, patch: { title?: string; archived?: boolean; linkedTaskIds?: string[] }): ChatSessionSummary | undefined {
+    const existing = getSession(id);
+    if (!existing) return undefined;
+    const nextTitle = patch.title !== undefined ? patch.title.trim().slice(0, 80) : existing.title;
+    check(nextTitle.length > 0, '对话标题不能为空。');
+    const nextArchived = patch.archived !== undefined ? (patch.archived ? 1 : 0) : (existing.archived ? 1 : 0);
+    const nextLinked = patch.linkedTaskIds !== undefined ? [...new Set([...existing.linkedTaskIds, ...ids(patch.linkedTaskIds)])] : existing.linkedTaskIds;
+    const nextConversation: Conversation = { ...existing.conversation, sessionId: id, ...(nextLinked.length ? { linkedTaskIds: nextLinked } : {}) };
+    db.prepare('UPDATE chat_sessions SET title = ?, archived = ?, linked_task_ids = ?, body = ? WHERE id = ?')
+      .run(nextTitle, nextArchived, JSON.stringify(nextLinked), JSON.stringify(nextConversation), id);
+    return {
+      id,
+      title: nextTitle,
+      agent: existing.agent,
+      archived: nextArchived === 1,
+      linkedTaskIds: nextLinked,
+      messageCount: existing.messageCount,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    };
+  }
+
+  function deleteSession(id: string): boolean {
+    if (!string(id, 128)) return false;
+    return db.prepare('DELETE FROM chat_sessions WHERE id = ?').run(id).changes > 0;
   }
   async function change(command: Command, signal: AbortSignal, onEvent?: (event: StreamEvent) => void): Promise<Conversation> {
     const state = current();
@@ -273,5 +416,5 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     const receipt = await sync(normalized.items, digest, false, normalized.namespace).catch(() => pending);
     return save({ ...locked, receipt });
   }
-  return { current, change, close: () => db.close() };
+  return { current, change, listSessions, getSession, activateSession, patchSession, deleteSession, close: () => db.close() };
 }

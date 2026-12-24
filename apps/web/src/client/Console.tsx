@@ -515,7 +515,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     ? JSON.stringify([entry.kind, entry.id, entry.tab ?? 'overview', runTabs.some(([tab]) => tab === entry.tab) ? entry.runId : undefined])
     : JSON.stringify(entry);
   const scrollKey = scrollKeyFor(page);
-  const title = task?.title ?? project?.name ?? ({ chat: '新建任务', workflow: '工作流编排', tasks: '任务列表', review: '待评审', runs: '运行记录', projects: '仓库列表', connectors: '连接器', task: '任务详情', project: '仓库详情' })[page.kind];
+  const title = task?.title ?? project?.name ?? ({ chat: '新建任务', workflow: '工作流', tasks: '任务列表', review: '待评审', runs: '运行记录', projects: '仓库列表', connectors: '连接器', task: '任务详情', project: '仓库详情' })[page.kind];
 
   useLayoutEffect(() => {
     const [left, top] = scrollPositions.current.get(scrollKey) ?? [0, 0];
@@ -1169,7 +1169,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     </>;
   }
 
-  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流编排'], ['connectors', '连接器']] as const;
+  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
   const chatHome = page.kind === 'chat';
   const primaryNav = navItems.slice(0, 4);
   const managementNav = navItems.slice(4);

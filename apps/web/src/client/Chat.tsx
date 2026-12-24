@@ -268,12 +268,12 @@ export function conversationError(action: Request['action'] | 'receipt', error: 
 }
 
 export function templateDraft(template: WorkflowTemplateSelection): string {
-  const names = new Map(template.steps.map(step => [step.id, step.name]));
   const steps = template.steps.map((step, index) => {
-    const predecessors = step.dependsOn.map(id => names.get(id) ?? id);
-    return `${index + 1}. ${step.name}${predecessors.length ? `（前置：${predecessors.join('、')}）` : ''}`;
+    const label = step.kind === 'system' ? `系统动作：${step.action ?? step.id}` : `${step.id}${step.role ? `（${step.role}）` : ''}`;
+    const predecessors = step.dependsOn ?? [];
+    return `${index + 1}. ${label}${predecessors.length ? `（前置：${predecessors.join('、')}）` : ''}`;
   });
-  return [`规划参考：${template.name} · v${template.version}`, ...steps].join('\n');
+  return [`工作流参考：${template.name}`, ...(template.description ? [template.description] : []), ...steps].join('\n');
 }
 
 const NAMESPACE_PREFIX = /^[a-f\d]{64}:/;
@@ -789,7 +789,6 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     conversation.references.some(id => !references.includes(id))));
   const composedDraft = composeChatMessage(draft, selectedSkills, attachedFiles);
   const canSend = canPlan && !shrinkingScope && Boolean(composedDraft) && composedDraft.length <= MAX_CHAT_MESSAGE_LENGTH;
-  const templateProject = template && projects.find(project => project.id === template.projectId);
   const agent = resolvePlannerAgent(defaultPlannerAgent, conversation, selection?.agentOverride);
 
   useEffect(() => {
@@ -887,12 +886,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     if (!conversation || !canPlan || appliedTemplate.current === template) return;
     appliedTemplate.current = template;
     setDraft(previous => [templateDraft(template), previous].filter(Boolean).join('\n\n'));
-    if (templateProject) {
-      setSelection(previous => previous && {
-        ...previous, projects: [...new Set([...previous.projects, templateProject.id])],
-      });
-    }
-  }, [template, templateProject, conversation, canPlan]);
+  }, [template, conversation, canPlan]);
 
   useEffect(() => {
     if (!restoredSession) return;
@@ -1492,8 +1486,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
           <RotateCw size={14} aria-hidden="true" /> 重发消息
         </button>}
       </div> : message && <p className="afk-subtle" role="status">{message.text}</p>}
-      {template && composer && !editor && <p className="afk-subtle">{templateProject
-        ? '模板内容作为可编辑的规划参考。' : '模板所属仓库当前不可用，请在发送前核对范围。'}</p>}
+      {template && composer && !editor && <p className="afk-subtle">已引入工作流「{template.name}」，可按当前任务继续编辑。</p>}
       {composedDraft.length > MAX_CHAT_MESSAGE_LENGTH && <p className="afk-chat-error" role="alert">消息超过 16000 字符，请缩短后发送。</p>}
       {composer}
     </div></div>

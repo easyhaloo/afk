@@ -17,6 +17,7 @@ import { testConnectorConnection } from './connectorTest.js';
 import { getGmailConnectorStatus, invokeGmailAction, loginGmailConnector, logoutGmailConnector, type GmailAction } from './gmailConnector.js';
 import { getNotionConnectorStatus, getNotionLoginStatus, handleNotionCallback, invokeNotionAction, logoutNotionConnector, startNotionSso } from './notionConnector.js';
 import { defaultConnectorGateway, type ConnectorGateway, type GatewayInvokeRequest } from './connectorGateway.js';
+import { deleteWorkflow, getWorkflow, listWorkflows, saveWorkflow } from './workflows.js';
 
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AFK · 任务控制台</title>
@@ -134,6 +135,8 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       const isConnectorItemPath = !isSso && !googleRoute && !isNotion && !provider && url.pathname.startsWith('/api/connectors/') && url.pathname !== '/api/connectors/test';
       const isConnectorCollectionWrite = url.pathname === '/api/connectors' && req.method === 'POST';
       const isConnectorItemWrite = isConnectorItemPath && (req.method === 'PATCH' || req.method === 'DELETE');
+      const workflowRoute = /^\/api\/workflows(?:\/([^/]+))?$/.exec(url.pathname);
+      const isWorkflowWrite = !!workflowRoute && !!workflowRoute[1] && (req.method === 'PUT' || req.method === 'DELETE');
       const changes = ((url.pathname === '/api/conversation' || url.pathname === '/api/connectors/test') && req.method === 'POST')
         || isSsoStart
         || googlePost
@@ -141,6 +144,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         || oauthPost
         || isConnectorCollectionWrite
         || isConnectorItemWrite
+        || isWorkflowWrite
         || (isGatewayInvoke && req.method === 'POST');
       if (!changes && req.method !== 'GET') return reply(405);
       if (url.pathname === '/') {
@@ -221,6 +225,40 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       }
       if ((!skipAuth || isSso) && (!active || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/connectors/sso/status') return reply(200, sso.status(url.searchParams.get('flowId') ?? ''));
+      if (workflowRoute) {
+        const rawName = workflowRoute[1];
+        if (!rawName) {
+          if (req.method !== 'GET') return reply(405);
+          return reply(200, await listWorkflows());
+        }
+        let name = '';
+        try { name = decodeURIComponent(rawName); } catch { return reply(400); }
+        if (req.method === 'GET') {
+          const workflow = await getWorkflow(name);
+          return workflow ? reply(200, { workflow }) : reply(404, { message: '未找到工作流。' });
+        }
+        if (req.headers['x-afk-csrf'] !== csrf) return reply(403, skipAuth ? { code: 'stale_local_session' } : undefined);
+        if (req.method === 'DELETE') {
+          const deleted = await deleteWorkflow(name);
+          return deleted ? reply(200, { deleted: true }) : reply(404, { message: '内置工作流不可删除，或未找到自定义工作流。' });
+        }
+        if (req.method === 'PUT') {
+          if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) return reply(415);
+          let length = 0;
+          const chunks = [];
+          for await (const chunk of req) {
+            length += chunk.length;
+            if (length > 64 * 1024) return reply(413);
+            chunks.push(chunk);
+          }
+          let body: unknown;
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+          catch { return reply(400); }
+          const workflow = await saveWorkflow(name, body);
+          return reply(200, { workflow });
+        }
+        return reply(405);
+      }
       if (isSso && !isSsoStart) return reply(405);
       if (googleRoute) {
         const id = googleRoute[1];

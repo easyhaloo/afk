@@ -303,24 +303,26 @@
   display: grid;
   gap: 2px;
   min-width: 0;
+  padding-top: 1px;
+}
+.afk-chat-trace-item-line {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .afk-chat-trace-item-title {
   color: var(--body);
   font-size: var(--fs-sm);
 }
-.afk-chat-trace-item-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+.afk-chat-trace-duration {
   color: var(--muted);
   font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
-.afk-chat-trace-item-meta code {
-  padding: 0;
-  background: transparent;
-  font-size: var(--fs-xs);
+.afk-chat-trace-item-msg {
   color: var(--muted);
+  font-size: var(--fs-xs);
 }
 .afk-chat-connector-traces li[data-status='error'] .afk-chat-trace-icon {
   border-color: color-mix(in srgb, var(--bad) 28%, var(--line));

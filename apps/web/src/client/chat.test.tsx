@@ -472,19 +472,24 @@ describe('connector submenu and filtering', () => {
     expect(connectorSubtitleText(failedConnector)).toBe('认证失败 · 请前往设置');
   });
 
-  it('renders independent repeated connector calls alongside the initial probe', () => {
+  it('renders natural-language connector steps without exposing raw tool names', () => {
     const event = { type: 'connector', connectorId: 'notes', displayName: 'Notion', action: 'notion-search', status: 'running' } as const;
-    let traces = upsertConnectorTrace([], { ...event, action: 'tools/list', callId: '1', status: 'done' });
+    let traces = upsertConnectorTrace([], { ...event, action: 'tools/list', callId: '1', status: 'done', durationMs: 110, message: '已读取 3 项能力' });
     traces = upsertConnectorTrace(traces, { ...event, callId: '2' });
-    traces = upsertConnectorTrace(traces, { ...event, callId: '3' });
+    traces = upsertConnectorTrace(traces, { ...event, callId: '3', action: 'unknown_internal_rpc', status: 'done', durationMs: 2414, message: '已返回 1191 个字符' });
+    traces = upsertConnectorTrace(traces, { ...event, callId: '4' });
     traces = upsertConnectorTrace(traces, { ...event, callId: '2', status: 'error', durationMs: 27, message: '工具调用失败' });
     const html = renderToStaticMarkup(<ConnectorTraces traces={traces} />);
-    expect(html.match(/Notion · notion-search/g)).toHaveLength(2);
-    expect(html).toContain('Notion · tools/list');
-    expect(html).toContain('notion-search · 27ms');
-    expect(html).toContain('工具调用失败');
     expect(html).toContain('读取 Notion 可用能力');
     expect(html).toContain('检索 Notion 内容');
+    expect(html).toContain('调用 Notion');
+    expect(html).toContain('0.1s');
+    expect(html).toContain('2.4s');
+    expect(html).toContain('工具调用失败');
+    expect(html).not.toContain('tools/list');
+    expect(html).not.toContain('notion-search');
+    expect(html).not.toContain('unknown_internal_rpc');
+    expect(html).not.toContain('已返回 1191 个字符');
     expect(html).toContain('data-status="running"');
     expect(html).toContain('data-status="error"');
   });
@@ -498,6 +503,10 @@ describe('connector submenu and filtering', () => {
     ];
     const html = renderToStaticMarkup(<ConnectorTraces traces={traces} />);
     expect(html).toContain('已调用 Gmail、Notion · 2 项操作');
+    expect(html).not.toContain('tools/list');
+    expect(html).not.toContain('gmail_list_messages');
+    expect(html).not.toContain('notion-search');
+    expect(html).not.toContain('已返回 1191 个字符');
     expect(html).not.toContain(' open=""');
   });
 

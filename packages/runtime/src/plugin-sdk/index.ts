@@ -12,7 +12,7 @@ export { listExternalTools, diagnoseExternalTools } from '../application/plugins
 export type { ExternalToolDiagnostic, ExternalToolDiagnosticOptions, VersionProbeRequest, VersionProbeExecutor } from '../application/plugins/external-tools.js';
 export { PluginManager } from '../application/plugins/manager.js';
 export type { PluginManagerOptions, InstalledPluginRecord } from '../application/plugins/manager.js';
-export { readPluginConfiguration, validatePluginConfig } from '../application/plugins/configuration.js';
+export { pluginConfigurationPath, readPluginConfiguration, writePluginConfiguration, validatePluginConfig } from '../application/plugins/configuration.js';
 export type { InstalledPluginEntry, PluginConfiguration } from '../application/plugins/configuration.js';
 export type { PluginFactoryOptions, LoadInstalledPluginsOptions } from '../application/plugins/loader.js';
 export { createDefaultPluginRuntime } from '../application/plugins/default-runtime.js';

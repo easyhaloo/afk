@@ -8,7 +8,7 @@ CREATE TABLE sync_scopes (
  id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', host_key TEXT NOT NULL, scope_kind TEXT NOT NULL CHECK (scope_kind IN ('catalog','issues')), project_key TEXT NOT NULL DEFAULT '', attempt_seq INTEGER NOT NULL DEFAULT 0 CHECK (attempt_seq >= 0), published_seq INTEGER NOT NULL DEFAULT 0 CHECK (published_seq <= attempt_seq), last_attempt_at_ms INTEGER, last_success_at_ms INTEGER, last_status TEXT NOT NULL DEFAULT 'never' CHECK (last_status IN ('never','running','success','partial','failed','interrupted')), CHECK ((scope_kind='catalog' AND project_key='') OR (scope_kind='issues' AND project_key <> '')), UNIQUE(provider_plugin_id,connector_id,platform,host_key,scope_kind,project_key)
 ) STRICT;
 CREATE TABLE repositories (
- id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT NOT NULL, host_key TEXT NOT NULL, provider_host TEXT, provider_project_id TEXT, name TEXT NOT NULL, default_branch TEXT, web_url TEXT, catalog_scope_id INTEGER NOT NULL REFERENCES sync_scopes(id) ON DELETE RESTRICT, catalog_listed INTEGER NOT NULL DEFAULT 0 CHECK (catalog_listed IN (0,1)), last_listed_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL, UNIQUE(provider_plugin_id,connector_id,platform,project_key)
+ id INTEGER PRIMARY KEY, platform TEXT NOT NULL CHECK (platform IN ('github','gitlab','geelib')), provider_plugin_id TEXT NOT NULL DEFAULT '', connector_id TEXT NOT NULL DEFAULT '', project_key TEXT NOT NULL, host_key TEXT NOT NULL, provider_host TEXT, provider_project_id TEXT, name TEXT NOT NULL, default_branch TEXT, web_url TEXT, description TEXT, language TEXT, visibility TEXT, license TEXT, stars INTEGER, forks INTEGER, branch_count INTEGER, open_pull_count INTEGER, open_issue_count INTEGER, provider_updated_at TEXT, catalog_scope_id INTEGER NOT NULL REFERENCES sync_scopes(id) ON DELETE RESTRICT, catalog_listed INTEGER NOT NULL DEFAULT 0 CHECK (catalog_listed IN (0,1)), last_listed_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL, UNIQUE(provider_plugin_id,connector_id,platform,project_key)
 ) STRICT;
 CREATE TABLE work_items (
  row_id INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, owner_repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE RESTRICT, issue_number INTEGER NOT NULL CHECK (issue_number > 0), origin_scope_id INTEGER NOT NULL REFERENCES sync_scopes(id) ON DELETE RESTRICT, title TEXT NOT NULL CHECK (length(title)>0), description TEXT, managed INTEGER NOT NULL CHECK (managed IN (0,1)), execution_eligible INTEGER NOT NULL CHECK (execution_eligible IN (0,1) AND execution_eligible <= managed), state TEXT NOT NULL, kind TEXT, execution_mode TEXT NOT NULL, parent_id TEXT, branch_name TEXT NOT NULL, provider_ref TEXT NOT NULL, web_url TEXT, owner TEXT, priority TEXT, provider_updated_at TEXT, sort_updated_at TEXT GENERATED ALWAYS AS (coalesce(provider_updated_at,'')) STORED, sources_present INTEGER NOT NULL DEFAULT 0, repositories_present INTEGER NOT NULL DEFAULT 0, execution_plan_present INTEGER NOT NULL DEFAULT 0, runs_present INTEGER NOT NULL DEFAULT 0, is_present INTEGER NOT NULL DEFAULT 1, last_seen_seq INTEGER NOT NULL DEFAULT 0, observed_at_ms INTEGER NOT NULL
@@ -47,7 +47,7 @@ CREATE TRIGGER repositories_search_delete AFTER DELETE ON repositories BEGIN DEL
  * lifecycle position, so the mirror stores it with an empty state and the
  * role in its own column.
  */
-export const INVENTORY_SCHEMA_VERSION = 5;
+export const INVENTORY_SCHEMA_VERSION = 6;
 
 /**
  * The steps that bring an older mirror up to the current version.
@@ -122,6 +122,23 @@ export const INVENTORY_MIGRATIONS = [
     migrate: (database: SqliteDatabase): void => {
       database.exec("ALTER TABLE work_item_sources ADD COLUMN provider_plugin_id TEXT NOT NULL DEFAULT ''");
       database.exec("ALTER TABLE work_item_sources ADD COLUMN connector_id TEXT NOT NULL DEFAULT ''");
+    },
+  },
+  {
+    /** Store optional GitHub/GitLab repository metadata for richer catalog views. */
+    from: 5,
+    to: 6,
+    migrate: (database: SqliteDatabase): void => {
+      database.exec('ALTER TABLE repositories ADD COLUMN description TEXT');
+      database.exec('ALTER TABLE repositories ADD COLUMN language TEXT');
+      database.exec('ALTER TABLE repositories ADD COLUMN visibility TEXT');
+      database.exec('ALTER TABLE repositories ADD COLUMN license TEXT');
+      database.exec('ALTER TABLE repositories ADD COLUMN stars INTEGER');
+      database.exec('ALTER TABLE repositories ADD COLUMN forks INTEGER');
+      database.exec('ALTER TABLE repositories ADD COLUMN branch_count INTEGER');
+      database.exec('ALTER TABLE repositories ADD COLUMN open_pull_count INTEGER');
+      database.exec('ALTER TABLE repositories ADD COLUMN open_issue_count INTEGER');
+      database.exec('ALTER TABLE repositories ADD COLUMN provider_updated_at TEXT');
     },
   },
 ] as const satisfies readonly SqliteMigration[];

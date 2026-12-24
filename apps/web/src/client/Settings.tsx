@@ -1,7 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Activity, ArrowLeft, Bell, Bot, CheckCircle2, ChevronRight, CircleAlert, Database, Eye, EyeOff, GitBranch, Monitor, Plug, Plus, Search, Server, Settings2, UserRound, X } from 'lucide-react';
-import type { Connector, Snapshot } from '../model.js';
+import { oauthByPlugin, oauthProviders, type OAuthConnectorId } from '../builtinOAuthSpecs.js';
+import { fetchOAuthLoginStatus, fetchOAuthStatus, logoutOAuth, startOAuthLogin } from './api.js';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import { Activity, ArrowLeft, Bell, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Code2, Database, ExternalLink, Eye, EyeOff, GitBranch, Globe, KeyRound, Loader2, MessageCircle, Monitor, MoreHorizontal, Plus, Search, Send, Server, Settings2, UserRound, Wrench, X } from 'lucide-react';
+import { CustomMcpModal, type CustomMcpMode } from './CustomMcpModal.js';
+import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from './manusConnectors.js';
+import { connectorPluginId, isAddedConnector } from '../model.js';
+import { ConnectorsMarket } from './ConnectorsMarket.js';
+import type { Connector, ConnectorAccessLevel, ConnectorAuthStatus, ConnectorWritePayload, Snapshot } from '../model.js';
+import { createConnector, deleteConnector, fetchConnectors, googleAccount, fetchNotionLoginStatus, fetchNotionStatus, logoutNotion, loginConnectorSso, startNotionLogin, testConnector, updateConnector } from './api.js';
+import type { GmailStatus, GoogleAccountStatus, NotionStatus } from './api.js';
 import { initialFields, PLUGINS, pluginKindLabel, pluginScopeLabels, SLOT_LABELS, validateFields } from './pluginDeclarations.js';
 import type { Field, FieldValue, FieldValues, PluginDeclaration, Slot } from './pluginDeclarations.js';
 import {
@@ -17,7 +25,7 @@ import './settings.css';
 const NAV = [
   { group: '个人设置', items: [{ id: 'profile', label: '个人资料', icon: UserRound }, { id: 'appearance', label: '界面偏好', icon: Monitor }, { id: 'notifications', label: '通知设置', icon: Bell }] },
   { group: '智能体', items: [{ id: 'agents', label: 'Agent 配置', icon: Bot }] },
-  { group: '系统设置', items: [{ id: 'execution', label: '执行与规划', icon: Settings2 }, { id: 'connectors', label: '连接器', icon: GitBranch }, { id: 'service', label: 'Web 服务', icon: Server }, { id: 'plugins', label: '插件管理', icon: Plug }] },
+  { group: '系统设置', items: [{ id: 'execution', label: '执行与规划', icon: Settings2 }, { id: 'sources', label: '数据源', icon: Database }, { id: 'connectors', label: '连接器', icon: () => <ConsoleIcon name="connectors" /> }, { id: 'service', label: 'Web 服务', icon: Server }, { id: 'plugins', label: '插件管理', icon: Wrench }] },
 ] as const;
 type NavItem = (typeof NAV)[number]['items'][number];
 type Page = NavItem['id'];
@@ -114,22 +122,119 @@ interface SlotControlsProps extends SlotProps {
 export function filterConnectors(connectors: readonly Connector[] | undefined, query: string) {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...(connectors ?? [])];
-  return (connectors ?? []).filter(connector => [connector.label, connector.id, connector.namespace, connector.provider, connector.providerPluginId, connector.host, ...connector.sources.flatMap(source => [source.provider, source.providerPluginId, source.host])].filter(Boolean).join(' ').toLowerCase().includes(normalized));
+  return (connectors ?? []).filter(connector => [connector.label, connector.displayName, connector.description, connector.subtitle, connector.id, connector.namespace, connector.provider, connector.providerPluginId, connector.host, ...connector.sources.flatMap(source => [source.provider, source.providerPluginId, source.host])].filter(Boolean).join(' ').toLowerCase().includes(normalized));
 }
 
-export function connectorIconKind(connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host'>): 'github' | 'gitlab' | 'other' {
+export type SettingsPage = Page;
+export type ConnectorFilterTab = 'all' | 'ready' | 'code' | 'tracker' | 'mcp';
+
+export const SOURCE_FILTER_TABS: readonly { id: ConnectorFilterTab; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'ready', label: '已连接' },
+  { id: 'code', label: '代码托管' },
+  { id: 'tracker', label: '需求同步' },
+];
+
+export const CONNECTOR_FILTER_TABS: readonly { id: ConnectorFilterTab; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'ready', label: '已连接' },
+  { id: 'code', label: '代码托管' },
+  { id: 'tracker', label: '需求同步' },
+  { id: 'mcp', label: '连接器' },
+];
+
+export function connectorCategoryLabel(connector: Pick<Connector, 'category' | 'connectorKind' | 'provider' | 'providerPluginId'>): '代码托管' | '需求同步' | '连接器' {
+  if (connector.category === '代码托管' || connector.category === '需求同步' || connector.category === '连接器') {
+    return connector.category;
+  }
+  const hint = [connector.provider, connector.providerPluginId].filter(Boolean).join(' ').toLowerCase();
+  if (connector.connectorKind === 'mcp' || hint.includes('mcp') || connectorPluginId(connector).startsWith('connector.')) return '连接器';
+  if (hint.includes('linear') || hint.includes('jira') || hint.includes('geelib')) return '需求同步';
+  return '代码托管';
+}
+
+export function connectorCleanTitle(connector: Pick<Connector, 'displayName' | 'label' | 'provider' | 'providerPluginId' | 'host'>): string {
+  const explicit = connector.displayName?.trim();
+  if (explicit && !/\b(?:tracker|mcp)\.[a-z0-9._-]+/i.test(explicit)) return explicit;
+  const host = connector.host?.trim();
+  const label = connector.label.trim();
+  if (host && label.toLowerCase() === `${connector.provider} · ${host}`.toLowerCase()) {
+    return connectorProviderLabel(connector.provider, connector.providerPluginId);
+  }
+  const localMatch = label.match(/^(.+?)\s*·\s*本地数据源$/);
+  if (localMatch) return localMatch[1];
+  const cleaned = label.replace(/\b(?:tracker|mcp)\.[a-z0-9._-]+/gi, '').trim();
+  if (cleaned) return cleaned;
+  return connectorProviderLabel(connector.provider, connector.providerPluginId);
+}
+
+export function connectorCleanSubtitle(connector: Pick<Connector, 'subtitle' | 'host' | 'url' | 'toolCount' | 'category' | 'connectorKind' | 'provider' | 'providerPluginId'>): string {
+  const sub = connector.subtitle?.trim();
+  if (sub && !/\b(?:tracker|mcp)\.[a-z0-9._-]+/i.test(sub)) return sub;
+  const category = connectorCategoryLabel(connector);
+  if (category === '连接器') {
+    if (typeof connector.toolCount === 'number' && connector.toolCount > 0) return `${connector.toolCount} 个工具`;
+    if (connector.url?.trim()) return connector.url.trim();
+    return '连接器';
+  }
+  if (connector.host?.trim()) return connector.host.trim();
+  return category;
+}
+
+export function filterConnectorsByTab(connectors: readonly Connector[] | undefined, tab: ConnectorFilterTab, query: string): Connector[] {
+  const searched = filterConnectors(connectors, query);
+  if (tab === 'all') return searched;
+  if (tab === 'ready') return searched.filter(connector => connector.status === 'ready' && connector.enabled !== false);
+  const targetCategory = tab === 'code' ? '代码托管' : tab === 'tracker' ? '需求同步' : '连接器';
+  return searched.filter(connector => connectorCategoryLabel(connector) === targetCategory);
+}
+
+export function validateConnectorEditor(plugin: PluginDeclaration, values: FieldValues): string | undefined {
+  if (plugin.id === 'mcp.custom') {
+    const name = typeof values.name === 'string' ? values.name.trim() : '';
+    if (!name || name.length > 200) return '请填写有效的连接器名称（最多 200 字）。';
+    const transport = values.transport === 'stdio' ? 'stdio' : 'http';
+    if (transport === 'http') {
+      const url = typeof values.url === 'string' ? values.url.trim() : '';
+      if (!url) return '请填写连接器服务地址。';
+    } else {
+      const command = typeof values.command === 'string' ? values.command.trim() : '';
+      if (!command) return '请填写连接器启动命令。';
+    }
+    const credential = typeof values.credential === 'string' ? values.credential.trim() : '';
+    if (credential && !/^[A-Z][A-Z0-9_]{0,63}$/.test(credential)) {
+      return '凭据引用须为合法的环境变量名（大写字母、数字和下划线，如 MCP_API_KEY）。';
+    }
+    return undefined;
+  }
+  return validateFields(plugin, values);
+}
+
+export function connectorIconKind(connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host' | 'connectorKind'>): 'github' | 'gitlab' | 'gmail' | 'google-calendar' | 'google-drive' | 'notion' | 'mcp' | 'other' | OAuthConnectorId {
+  const plugin = connector.providerPluginId ?? connector.provider;
+  const oauth = googleAccount(plugin) ?? oauthByPlugin(plugin);
+  if (oauth) return oauth.id;
   const hint = [connector.provider, connector.providerPluginId, connector.host].filter(Boolean).join(' ').toLowerCase();
+  if (hint.includes('gmail')) return 'gmail';
+  if (hint.includes('notion')) return 'notion';
+  if (connector.connectorKind === 'mcp' || hint.includes('mcp')) return 'mcp';
   if (hint.includes('gitlab')) return 'gitlab';
   if (hint.includes('github')) return 'github';
   return 'other';
 }
 
 export function connectorProviderLabel(provider: string, providerPluginId?: string): string {
+  const oauth = googleAccount(providerPluginId ?? provider) ?? oauthByPlugin(providerPluginId ?? provider);
+  if (oauth) return oauth.name;
   const hint = [providerPluginId, provider].filter(Boolean).join(' ').toLowerCase();
+  if (hint.includes('gmail')) return 'Gmail';
+  if (hint.includes('notion')) return 'Notion';
+  if (hint.includes('mcp')) return '自定义连接器';
   if (hint.includes('github')) return 'GitHub';
   if (hint.includes('gitlab')) return 'GitLab';
   if (hint.includes('linear')) return 'Linear';
   if (hint.includes('jira')) return 'Jira';
+  if (hint.includes('geelib')) return 'Geelib';
   return provider;
 }
 
@@ -138,6 +243,26 @@ export function connectorDisplayTitle(connector: Pick<Connector, 'label' | 'prov
   const label = connector.label.trim();
   if (host && label.toLowerCase() === `${connector.provider} · ${host}`.toLowerCase()) return host;
   return label || host || connector.provider;
+}
+
+const DEFAULT_PROVIDER_HOSTS = new Set(['github.com', 'gitlab.com']);
+
+function connectorSummary(connector: Connector) {
+  const providerLabel = connectorProviderLabel(connector.provider, connector.providerPluginId);
+  const rawLabel = connector.label.trim();
+  const host = connector.host?.trim();
+  const isDefaultHost = Boolean(host && DEFAULT_PROVIDER_HOSTS.has(host.toLowerCase()));
+  const isAutoHostLabel = Boolean(host && rawLabel.toLowerCase() === `${connector.provider} · ${host}`.toLowerCase());
+  const localMatch = rawLabel.match(/^(.+?)\s*·\s*本地数据源$/);
+  const title = localMatch ? localMatch[1]
+    : isAutoHostLabel ? providerLabel
+    : (isDefaultHost && rawLabel.toLowerCase() === host!.toLowerCase()) ? providerLabel
+    : (rawLabel || providerLabel);
+  const metaParts: string[] = [];
+  if (localMatch) metaParts.push('本地数据源');
+  else if (host && !isDefaultHost) metaParts.push(host);
+  metaParts.push(`${connector.projectCount} 仓库`, `${connector.taskCount} 任务`, formatConnectorSyncTime(connector.lastSyncAt));
+  return { title, metaParts };
 }
 
 export function formatConnectorSyncTime(value: string | undefined): string {
@@ -150,12 +275,14 @@ export function formatConnectorSyncTime(value: string | undefined): string {
 }
 
 const PROVIDER_PLUGINS = PLUGINS.filter(plugin => plugin.kind === 'provider');
+const SOURCE_PLUGINS = PROVIDER_PLUGINS.filter(plugin => plugin.id.startsWith('tracker.'));
+const MCP_PLUGINS = PROVIDER_PLUGINS.filter(plugin => plugin.id === 'mcp.custom' || plugin.id.startsWith('connector.'));
 const PROVIDER_OPTIONS: SelectOption[] = PROVIDER_PLUGINS.map(plugin => ({ value: plugin.id, label: plugin.title }));
+const SOURCE_OPTIONS: SelectOption[] = SOURCE_PLUGINS.map(plugin => ({ value: plugin.id, label: plugin.title }));
+const MCP_OPTIONS: SelectOption[] = MCP_PLUGINS.map(plugin => ({ value: plugin.id, label: plugin.title }));
 
 function resolveProviderPlugin(connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host'>): PluginDeclaration | undefined {
-  const byId = connector.providerPluginId
-    ? PROVIDER_PLUGINS.find(plugin => plugin.id === connector.providerPluginId)
-    : undefined;
+  const byId = PROVIDER_PLUGINS.find(plugin => plugin.id === connectorPluginId(connector));
   if (byId) return byId;
   const kind = connectorIconKind(connector);
   if (kind === 'github') return PROVIDER_PLUGINS.find(plugin => plugin.id === 'tracker.github');
@@ -168,11 +295,218 @@ function createInstanceId() {
   return crypto.getRandomValues(new Uint32Array(4)).join('-');
 }
 
-function ConnectorGlyph({ connector }: { connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host'> }) {
+function ConnectorGlyph({ connector }: { connector: Pick<Connector, 'provider' | 'providerPluginId' | 'host' | 'connectorKind'> }) {
   const kind = connectorIconKind(connector);
   return <span className="afk-connector-icon" data-kind={kind} aria-hidden="true">
-    {kind === 'github' || kind === 'gitlab' ? <ConsoleIcon name={kind} size={17} /> : <GitBranch size={15} />}
+    {kind !== 'other' && kind !== 'mcp' ? <ConsoleIcon name={kind} size={18} /> : kind === 'mcp' ? <Wrench size={15} /> : <ConsoleIcon name="connectors" size={15} />}
   </span>;
+}
+
+export interface ConnectorEditorFieldsProps {
+  plugin: PluginDeclaration;
+  values: FieldValues;
+  isNew: boolean;
+  authMode: 'token' | 'env' | 'sso';
+  token: string;
+  showToken: boolean;
+  accessLevel?: ConnectorAccessLevel;
+  authStatus?: ConnectorAuthStatus;
+  lastVerifiedAt?: string;
+  gmailStatus?: GmailStatus | null;
+  providerOptions?: SelectOption[];
+  onSwitchProvider?: (pluginId: string) => void;
+  onFieldChange: (key: string, value: FieldValue) => void;
+  onAuthModeChange: (mode: 'token' | 'env' | 'sso') => void;
+  onTokenChange: (token: string) => void;
+  onToggleShowToken: () => void;
+  onAccessLevelChange?: (level: ConnectorAccessLevel) => void;
+}
+
+const AUTH_STATUS_META: Readonly<Record<ConnectorAuthStatus, { tone: HealthTone; label: string }>> = {
+  verified: { tone: 'good', label: '已认证' },
+  unverified: { tone: 'off', label: '未验证' },
+  failed: { tone: 'bad', label: '认证失败' },
+};
+
+export function ConnectorEditorFields({
+  plugin,
+  values,
+  isNew,
+  authMode,
+  token,
+  showToken,
+  accessLevel = 'readonly',
+  authStatus,
+  lastVerifiedAt,
+  gmailStatus,
+  providerOptions = PROVIDER_OPTIONS,
+  onSwitchProvider,
+  onFieldChange,
+  onAuthModeChange,
+  onTokenChange,
+  onToggleShowToken,
+  onAccessLevelChange,
+}: ConnectorEditorFieldsProps) {
+  const isMcp = plugin.id === 'mcp.custom';
+  const isGmail = plugin.id === 'connector.gmail';
+  const transport = values.transport === 'stdio' ? 'stdio' : 'http';
+  const credField = plugin.fields.find(f => f.type === 'credentialRef');
+  const credSuggestions = credField && 'options' in credField ? credField.options : [];
+  const visibleFields = plugin.fields.filter(field => {
+    if (isGmail) return field.key === 'name';
+    if (!isMcp) return true;
+    if (field.key === 'url') return transport === 'http';
+    if (field.key === 'command' || field.key === 'args') return transport === 'stdio';
+    return true;
+  });
+  const effectiveAccessLevel: ConnectorAccessLevel = accessLevel === 'readwrite' ? 'readwrite' : 'readonly';
+  const authMeta = !isNew && authStatus ? AUTH_STATUS_META[authStatus] : undefined;
+  const gmailScopesText = gmailStatus?.connected
+    ? [gmailStatus.hasReadonly && '读取邮件', gmailStatus.hasSend && '发送邮件'].filter(Boolean).join('、') || '基础信息'
+    : undefined;
+  return <div className="afk-ms-card afk-connector-editor-card">
+    <div className="afk-ms-row">
+      <span className="afk-ms-row-text"><strong>类型</strong><small>{isGmail ? '内置 Google 邮箱连接器' : isMcp ? '选择连接器接入方式' : '选择数据源同步平台'}</small></span>
+      {isNew && onSwitchProvider && providerOptions.length > 1 ? (
+        <SearchSelect label="Provider" align="end" value={plugin.id} options={providerOptions} onChange={onSwitchProvider} />
+      ) : (
+        <span className="afk-ms-row-value">{plugin.title}</span>
+      )}
+    </div>
+    {isGmail && (
+      <div className="afk-ms-row">
+        <span className="afk-ms-row-text">
+          <strong>Google 账号</strong>
+          <small>
+            {gmailStatus?.connected
+              ? `${gmailStatus.email || '已连接'}${gmailScopesText ? ` · 已授权：${gmailScopesText}` : ''}`
+              : '通过 Google SSO 在浏览器中完成授权，令牌仅保存在系统钥匙串'}
+          </small>
+        </span>
+        <StatusBadge tone={gmailStatus?.connected ? 'good' : 'off'}>
+          {gmailStatus?.connected ? '已授权' : '未授权'}
+        </StatusBadge>
+      </div>
+    )}
+    {!isGmail && authMeta && (
+      <div className="afk-ms-row">
+        <span className="afk-ms-row-text">
+          <strong>认证状态</strong>
+          {lastVerifiedAt && <small>最近验证：{formatConnectorSyncTime(lastVerifiedAt)}</small>}
+        </span>
+        <StatusBadge tone={authMeta.tone}>{authMeta.label}</StatusBadge>
+      </div>
+    )}
+    {visibleFields.map(field => {
+      if (field.type === 'enum' && field.key === 'transport') {
+        return <div className="afk-ms-row" key={field.key}>
+          <span className="afk-ms-row-text"><strong>{field.label}</strong><small>{transport === 'http' ? '通过 HTTP / SSE 连接远端服务' : '通过标准输入输出启动本地进程'}</small></span>
+          <div className="afk-connector-auth-switch" role="group" aria-label="传输方式">
+            <button type="button" aria-pressed={transport === 'http'} onClick={() => onFieldChange('transport', 'http')}>HTTP</button>
+            <button type="button" aria-pressed={transport === 'stdio'} onClick={() => onFieldChange('transport', 'stdio')}>stdio</button>
+          </div>
+        </div>;
+      }
+      if (field.type === 'credentialRef') {
+        const placeholder = credSuggestions[0] ? `如 ${credSuggestions[0]}` : '如 API_TOKEN';
+        const showTokenMode = !isMcp || transport === 'http';
+        return <div className="afk-ms-row afk-connector-cred-row" key={field.key}>
+          <span className="afk-ms-row-text">
+            <strong>{authMode === 'sso' ? 'SSO 登录' : showTokenMode && authMode === 'token' ? '访问令牌' : field.label}</strong>
+            <small>{authMode === 'sso' ? '登录时保存配置，授权仅在本次服务运行期间有效' : showTokenMode && authMode === 'token' ? '仅用于内存测试连接，不写入磁盘或浏览器存储' : '引用本机环境变量名，不保存明文密钥'}</small>
+          </span>
+          <div className="afk-connector-cred-control">
+            {showTokenMode && <div className="afk-connector-auth-switch" role="group" aria-label="凭据方式">
+              <button type="button" aria-pressed={authMode === 'token'} onClick={() => onAuthModeChange('token')}>访问令牌</button>
+              <button type="button" aria-pressed={authMode === 'env'} onClick={() => onAuthModeChange('env')}>环境变量</button>
+              {isMcp && <button type="button" aria-pressed={authMode === 'sso'} onClick={() => onAuthModeChange('sso')}>SSO 登录</button>}
+            </div>}
+            {authMode === 'sso' ? null : showTokenMode && authMode === 'token' ? (
+              <div className="afk-connector-token-wrap">
+                <input
+                  type={showToken ? 'text' : 'password'}
+                  className="afk-env-input"
+                  aria-label="访问令牌"
+                  value={token}
+                  maxLength={512}
+                  placeholder={`输入 ${plugin.title} 访问令牌`}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  onChange={event => onTokenChange(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="afk-connector-eye"
+                  aria-label={showToken ? '隐藏令牌' : '显示令牌'}
+                  onClick={onToggleShowToken}
+                >
+                  {showToken ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                </button>
+              </div>
+            ) : (
+              <>
+                <input
+                  type="text"
+                  className="afk-env-input"
+                  aria-label={field.label}
+                  list={`afk-cred-${plugin.id}`}
+                  value={String(values[field.key] ?? '')}
+                  maxLength={64}
+                  placeholder={placeholder}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={event => onFieldChange(field.key, event.target.value)}
+                />
+                {credSuggestions.length > 0 && <datalist id={`afk-cred-${plugin.id}`}>{credSuggestions.map(option => <option key={option} value={option} />)}</datalist>}
+              </>
+            )}
+          </div>
+        </div>;
+      }
+      const hint = field.key === 'host'
+        ? (plugin.id === 'tracker.gitlab' ? '如 gitlab.com 或自建私有化域名' : plugin.id === 'tracker.jira' ? '如 your-domain.atlassian.net 或自建域名' : '填写服务域名或地址')
+        : field.key === 'url'
+          ? '如 https://mcp.example.com/sse'
+          : field.key === 'command'
+            ? '如 npx 或 /usr/local/bin/mcp-server'
+            : field.key === 'args'
+              ? '多个参数用空格分隔'
+              : field.key === 'name'
+                ? '在连接器列表中展示的名称'
+                : undefined;
+      const placeholder = field.key === 'name'
+        ? plugin.title
+        : field.key === 'host'
+          ? (plugin.id === 'tracker.gitlab' ? 'gitlab.com' : plugin.id === 'tracker.jira' ? 'your-domain.atlassian.net' : '')
+          : field.key === 'url'
+            ? 'https://mcp.example.com/mcp'
+            : field.key === 'command'
+              ? 'npx'
+              : field.key === 'args'
+                ? '-y @modelcontextprotocol/server-filesystem .'
+                : undefined;
+      return <label className="afk-ms-row" key={field.key}>
+        <span className="afk-ms-row-text"><strong>{field.label}</strong>{hint && <small>{hint}</small>}</span>
+        <input
+          type="text"
+          value={String(values[field.key] ?? '')}
+          maxLength={200}
+          placeholder={placeholder}
+          onChange={event => onFieldChange(field.key, event.target.value)}
+        />
+      </label>;
+    })}
+    <div className="afk-ms-row">
+      <span className="afk-ms-row-text">
+        <strong>访问权限</strong>
+        <small>配置完成后对话中按此权限静默执行，不再重复弹窗</small>
+      </span>
+      <div className="afk-connector-auth-switch" role="group" aria-label="访问权限">
+        <button type="button" aria-pressed={effectiveAccessLevel === 'readonly'} onClick={() => onAccessLevelChange?.('readonly')}>只读</button>
+        <button type="button" aria-pressed={effectiveAccessLevel === 'readwrite'} onClick={() => onAccessLevelChange?.('readwrite')}>读写</button>
+      </div>
+    </div>
+  </div>;
 }
 
 function instanceLabel(plugin: PluginDeclaration, item: PluginInstance) {
@@ -250,21 +584,84 @@ export function PluginSlot({ slot, scope }: SlotProps) {
   </section>;
 }
 
-function FieldControl({ field, value, change }: { field: Field; value: FieldValue | undefined; change: (value: FieldValue) => void }) {
-  if (field.type === 'boolean') return <label className="afk-settings-check"><input type="checkbox" checked={value === true} onChange={event => change(event.target.checked)} />{field.label}</label>;
-  if (field.type === 'credentialRef' || field.type === 'enum') {
+const FIELD_HINTS: Record<string, { placeholder?: string; hint?: string }> = {
+  host: { placeholder: '如 build.example.com', hint: '填写服务器域名或 IP 地址' },
+  user: { placeholder: '如 runner', hint: 'SSH 登录用户名' },
+  port: { hint: '默认 22' },
+  timeout: { hint: '单位为秒' },
+};
+
+function fieldPlaceholder(plugin: PluginDeclaration, field: Field): string | undefined {
+  if (field.type === 'credentialRef') return field.options[0] ? `如 ${field.options[0]}` : '如 API_TOKEN';
+  if (field.key === 'name') return `如 常用${plugin.unit}`;
+  return FIELD_HINTS[field.key]?.placeholder;
+}
+
+function fieldHint(field: Field): string | undefined {
+  if (field.type === 'credentialRef') return '仅填写本机环境变量名，不保存明文密钥';
+  if (field.type === 'number') return FIELD_HINTS[field.key]?.hint ?? `范围 ${field.min}–${field.max}`;
+  return FIELD_HINTS[field.key]?.hint;
+}
+
+function PluginFieldRow({ plugin, field, value, change }: {
+  plugin: PluginDeclaration; field: Field; value: FieldValue | undefined; change: (value: FieldValue) => void;
+}) {
+  const datalistId = useId();
+  const hint = fieldHint(field);
+  const placeholder = fieldPlaceholder(plugin, field);
+  if (field.type === 'boolean') {
+    return <div className="afk-ms-row">
+      <span className="afk-ms-row-text"><strong>{field.label}</strong></span>
+      <ToggleSwitch checked={value === true} ariaLabel={field.label} onChange={change} />
+    </div>;
+  }
+  if (field.type === 'enum') {
     const options = field.options.map(option => ({ value: option, label: option }));
-    if (field.type === 'credentialRef') options.unshift({ value: '', label: '选择凭据引用' });
-    return <SettingsPicker label={field.label} value={String(value ?? '')} options={options} onChange={change} />;
+    return <div className="afk-ms-row">
+      <span className="afk-ms-row-text"><strong>{field.label}</strong></span>
+      <SearchSelect label={field.label} align="end" value={String(value ?? '')} options={options} onChange={change} />
+    </div>;
   }
-  let control: ReactNode;
+  if (field.type === 'credentialRef') {
+    return <label className="afk-ms-row">
+      <span className="afk-ms-row-text"><strong>{field.label}</strong>{hint && <small>{hint}</small>}</span>
+      <input
+        type="text"
+        className="afk-env-input"
+        list={field.options.length ? datalistId : undefined}
+        value={String(value ?? '')}
+        maxLength={64}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={event => change(event.target.value)}
+      />
+      {field.options.length > 0 && <datalist id={datalistId}>{field.options.map(option => <option key={option} value={option} />)}</datalist>}
+    </label>;
+  }
   if (field.type === 'number') {
-    control = <input type="number" min={field.min} max={field.max} value={value === '' ? '' : Number(value)}
-      onChange={event => change(event.target.value === '' ? '' : event.target.valueAsNumber)} />;
-  } else {
-    control = <input type="text" value={String(value ?? '')} maxLength={200} onChange={event => change(event.target.value)} />;
+    return <label className="afk-ms-row">
+      <span className="afk-ms-row-text"><strong>{field.label}</strong>{hint && <small>{hint}</small>}</span>
+      <input
+        type="number"
+        className="afk-ms-num-input"
+        min={field.min}
+        max={field.max}
+        value={value === '' ? '' : Number(value)}
+        onChange={event => change(event.target.value === '' ? '' : event.target.valueAsNumber)}
+      />
+    </label>;
   }
-  return <label>{field.label}{control}</label>;
+  return <label className="afk-ms-row">
+    <span className="afk-ms-row-text"><strong>{field.label}</strong>{hint && <small>{hint}</small>}</span>
+    <input
+      type="text"
+      value={String(value ?? '')}
+      maxLength={200}
+      placeholder={placeholder}
+      onChange={event => change(event.target.value)}
+    />
+  </label>;
 }
 
 function SettingsSearch({ label, placeholder, value, onChange }: {
@@ -289,25 +686,20 @@ function PluginCatalog({ draft, selected, select }: {
   draft: BrowserSettings; selected?: PluginDeclaration; select: (plugin: PluginDeclaration) => void;
 }) {
   const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<PluginKind>('all');
   const opener = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!selected) opener.current?.focus();
   }, [selected]);
-  const matches = filterPlugins(search, kind);
+  const matches = filterPlugins(search, 'capability');
   return <div hidden={!!selected}>
     <div className="afk-settings-toolbar">
       <SettingsSearch label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={setSearch} />
-      <div className="afk-settings-filter" role="group" aria-label="插件类型筛选">
-        {([['all', '全部'], ['provider', 'Provider'], ['capability', '能力']] as const).map(([value, label]) =>
-          <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>)}
-      </div>
     </div>
     <ul className="afk-list afk-settings-catalog" aria-label="内置插件">
       {matches.map(item => {
         const health = pluginHealth(item, pluginConfig(draft, item));
         return <li key={item.id}><button type="button" onClick={event => { opener.current = event.currentTarget; select(item); }}>
-          <span><strong>{item.title}</strong><small>{pluginKindLabel(item.kind)} · {item.category}</small></span>
+          <span><strong>{item.title}</strong><small>{item.category}</small></span>
           <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
           <ChevronRight size={16} aria-hidden="true" />
         </button></li>;
@@ -325,7 +717,7 @@ export function PluginDetails({ plugin, back, draft, update, editor, setEditor, 
 }) {
   const [error, setError] = useState<string>();
   const backButton = useRef<HTMLButtonElement>(null);
-  const editorTitle = useRef<HTMLHeadingElement>(null);
+  const editorTitle = useRef<HTMLParagraphElement>(null);
   const editing = !!editor;
   const shownError = externalError ?? error;
   useLayoutEffect(() => {
@@ -347,49 +739,67 @@ export function PluginDetails({ plugin, back, draft, update, editor, setEditor, 
     setEditor(null);
   }
   return <section className="afk-settings-stack" aria-label={plugin.title}>
-    <button type="button" className="afk-settings-back" ref={backButton} disabled={editing} onClick={back}>
-      <ArrowLeft size={15} aria-hidden="true" />返回插件列表
-    </button>
-    <div className="afk-settings-card-heading">
-      <div><h4>{plugin.title}</h4><small>控制台内置 · {pluginKindLabel(plugin.kind)} · {plugin.category} · {plugin.id}</small></div>
-      <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
-      <ToggleSwitch
-        checked={record.enabled}
-        disabled={!compatible || editing}
-        label="启用插件"
-        onChange={enabled => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled } } })}
-      />
+    <div className="afk-settings-page-head afk-settings-subhead">
+      <button type="button" className="afk-settings-head-back" ref={backButton} disabled={editing} onClick={back}>
+        <ArrowLeft size={15} aria-hidden="true" /><span>返回插件列表</span>
+      </button>
+      <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
+      <span className="afk-settings-subhead-title">{editing ? `编辑${plugin.unit}` : plugin.title}</span>
     </div>
-    <p>{plugin.kind === 'provider' ? '连接器类型 · 支持多个独立实例和数据源并存' : '能力插件 · 可绑定到任务、工作流步骤或仓库'}</p>
-    <div className="afk-settings-plugin-meta"><span><Database size={14} />作用域</span>{pluginScopeLabels(plugin).join(' · ')}</div>
-    <p className="afk-settings-diagnostic"><CircleAlert size={14} />{health.detail}</p>
-    {refs.length > 0 && <details><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
+    <div className="afk-ms-card">
+      <div className="afk-ms-row">
+        <span className="afk-ms-row-text">
+          <strong>启用插件</strong>
+          <small>{pluginScopeLabels(plugin).join(' · ')} · {health.detail}</small>
+        </span>
+        <div className="afk-ms-row-trailing">
+          <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
+          <ToggleSwitch
+            checked={record.enabled}
+            disabled={!compatible || editing}
+            ariaLabel="启用插件"
+            onChange={enabled => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled } } })}
+          />
+        </div>
+      </div>
+    </div>
+    {refs.length > 0 && <details className="afk-settings-plugin-bindings"><summary>{refs.length} 处绑定</summary><ul>{refs.map(binding => <li key={JSON.stringify([binding.slot, binding.scope])}>
       {SLOT_LABELS[binding.slot]} · {binding.slot === 'personal' ? '当前个人配置' : binding.scope}
     </li>)}</ul></details>}
-    {compatible && (editor ? <div className="afk-settings-instance afk-settings-stack">
-      <h4 ref={editorTitle} tabIndex={-1}>编辑{plugin.unit}</h4>
-      {plugin.fields.map(field => <FieldControl key={field.key} field={field} value={editor.values[field.key]}
-        change={value => { setError(undefined); setEditor({ ...editor, values: { ...editor.values, [field.key]: value } }); }} />)}
+    {compatible && (editor ? <div className="afk-ms-section">
+      <p className="afk-ms-section-label" ref={editorTitle} tabIndex={-1}>编辑{plugin.unit}</p>
+      <div className="afk-ms-card">
+        {plugin.fields.map(field => <PluginFieldRow key={field.key} plugin={plugin} field={field} value={editor.values[field.key]}
+          change={value => { setError(undefined); setEditor({ ...editor, values: { ...editor.values, [field.key]: value } }); }} />)}
+      </div>
       {shownError && <p role="alert">{shownError}</p>}
       {!hideActions && <div className="afk-settings-actions"><button type="button" onClick={() => setEditor(null)}>取消编辑</button><button type="button" onClick={finish}>完成</button></div>}
-    </div> : <>
-      {record.instances.map(instance => {
-        const count = instanceReferences(draft, plugin.id, instance.id).length;
-        return <div className="afk-settings-instance afk-settings-card-heading" key={instance.id}>
-          <div><strong>{instanceLabel(plugin, instance)}</strong><small>{instanceDetail(instance) ? ` · ${instanceDetail(instance)}` : ''} · {count} 处绑定</small></div>
-          <div className="afk-settings-actions">
-            <button type="button" onClick={() => openEditor(instance)}>编辑</button>
-            <button type="button" onClick={() => update(deleteInstance(draft, plugin, instance.id))} disabled={count > 0}
-              title={count ? '请先解除全部绑定' : undefined}>删除</button>
-          </div>
-        </div>;
-      })}
-      {(plugin.view === 'collection' || !record.instances.length) && <button type="button" className="afk-settings-inline"
-        onClick={() => openEditor({ id: plugin.view === 'settings' ? 'settings' : crypto.getRandomValues(new Uint32Array(4)).join('-'), values: initialFields(plugin) })}><Plus size={15} />
-        {plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}
-      </button>}
-    </>)}
-    {plugin.testLabel && <div className="afk-settings-actions"><button type="button" disabled>{plugin.testLabel}</button></div>}
+    </div> : <div className="afk-ms-section">
+      <div className="afk-ms-section-head">
+        <p className="afk-ms-section-label">{plugin.view === 'collection' ? `${plugin.unit}列表` : `${plugin.unit}配置`}</p>
+        {(plugin.view === 'collection' || !record.instances.length) && <button type="button" className="afk-agents-text-action afk-settings-inline"
+          onClick={() => openEditor({ id: plugin.view === 'settings' ? 'settings' : crypto.getRandomValues(new Uint32Array(4)).join('-'), values: initialFields(plugin) })}><Plus size={14} />
+          {plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}
+        </button>}
+      </div>
+      {record.instances.length > 0 ? <div className="afk-ms-card">
+        {record.instances.map(instance => {
+          const count = instanceReferences(draft, plugin.id, instance.id).length;
+          const detail = instanceDetail(instance);
+          return <div className="afk-ms-row" key={instance.id}>
+            <span className="afk-ms-row-text">
+              <strong>{instanceLabel(plugin, instance)}</strong>
+              <small>{detail ? `${detail} · ` : ''}{count} 处绑定</small>
+            </span>
+            <div className="afk-settings-actions">
+              <button type="button" className="afk-agents-text-action" onClick={() => openEditor(instance)}>编辑</button>
+              <button type="button" className="afk-agents-text-action afk-connector-delete" onClick={() => update(deleteInstance(draft, plugin, instance.id))} disabled={count > 0}
+                title={count ? '请先解除全部绑定' : undefined}>删除</button>
+            </div>
+          </div>;
+        })}
+      </div> : <div className="afk-ms-card"><div className="afk-ms-row"><span className="afk-ms-row-text"><small>暂无{plugin.unit}，点击右上角「{plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}」开始添加。</small></span></div></div>}
+    </div>)}
   </section>;
 }
 
@@ -400,7 +810,7 @@ function ToggleSwitch({ checked, onChange, disabled, label, ariaLabel }: {
   label?: string;
   ariaLabel?: string;
 }) {
-  return <label className="afk-switch">
+  return <label className="afk-switch" onClick={event => event.stopPropagation()}>
     <input
       type="checkbox"
       role="switch"
@@ -415,6 +825,35 @@ function ToggleSwitch({ checked, onChange, disabled, label, ariaLabel }: {
   </label>;
 }
 
+export type SetConnectors = Dispatch<SetStateAction<Connector[]>>;
+
+export function ConnectorToggle({ connector, setConnectors, onError, onEnabled }: {
+  connector: Connector;
+  setConnectors: SetConnectors;
+  onError: (error?: string) => void;
+  onEnabled?: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  async function toggle(enabled: boolean) {
+    setSaving(true);
+    onError();
+    const replace = (next: Connector) => setConnectors(list => list.map(item => item.id === next.id ? next : item));
+    if (!enabled) replace({ ...connector, enabled });
+    try {
+      const updated = await updateConnector(connector.id, { enabled });
+      replace(updated);
+      if (enabled && updated.enabled) onEnabled?.();
+    } catch {
+      if (!enabled) replace(connector);
+      onError('更新连接器状态失败，请重试。');
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <ToggleSwitch checked={connector.enabled !== false} disabled={saving}
+    ariaLabel={`启用 ${connectorCleanTitle(connector)}`} onChange={toggle} />;
+}
+
 function SettingsPicker(props: Parameters<typeof SearchSelect>[0]) {
   return <div className="afk-settings-picker"><span>{props.label}</span><SearchSelect {...props} /></div>;
 }
@@ -426,8 +865,14 @@ function AgentPicker({ label, value, onChange }: { label: string; value: Agent; 
   }} />;
 }
 
-export function Settings({ snapshot, theme, onTheme, close }: {
-  snapshot: Snapshot; theme: Theme; onTheme: (theme: Theme) => void; close: () => void;
+export function Settings({ snapshot, theme, onTheme, close, onConnectors, onTryConnector, onBrowseMarket, onManageConnectors, marketTitleRef, initialConnector, initialPage = 'profile' }: {
+  onConnectors?: SetConnectors;
+  onBrowseMarket?: () => void;
+  onManageConnectors?: () => void;
+  marketTitleRef?: React.Ref<HTMLHeadingElement>;
+  initialConnector?: Connector;
+  onTryConnector?: (connectorId: string, prompt?: string) => void;
+  snapshot: Snapshot; theme: Theme; onTheme: (theme: Theme) => void; close: () => void; initialPage?: Page;
 }) {
   const raw = useSettingsRaw();
   const [editing, setEditing] = useState<{ base: string | null; draft: BrowserSettings }>();
@@ -435,15 +880,39 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   const [editor, setEditor] = useState<PluginInstance | null>(null);
   const [pluginEditorError, setPluginEditorError] = useState<string>();
   const [selectedPlugin, setSelectedPlugin] = useState<PluginDeclaration>();
-  const [page, setPage] = useState<Page>('profile');
+  const [page, setPage] = useState<Page>(initialPage);
   const [editingAgentId, setEditingAgentId] = useState<string>();
   const [showApiKey, setShowApiKey] = useState(false);
+  const [localConnectors, setLocalConnectors] = useState(snapshot.connectors ?? []);
+  const allConnectors = onConnectors ? snapshot.connectors ?? [] : localConnectors;
+  const setConnectors = onConnectors ?? setLocalConnectors;
+  const market = Boolean(onManageConnectors);
+  const [accounts, setAccounts] = useState<Record<string, GoogleAccountStatus>>({});
+  const saveAccount = (pluginId: string, status: GoogleAccountStatus) => setAccounts(prev => ({ ...prev, [pluginId]: status }));
+  const [googleSsoBusy, setGoogleSsoBusy] = useState(false);
+  const [googleAccountMenuOpen, setGoogleAccountMenuOpen] = useState(false);
+  const [notionStatus, setNotionStatus] = useState<NotionStatus | null>(null);
+  const [oauthBusy, setOAuthBusy] = useState<OAuthConnectorId | 'notion'>();
+  const [oauthConnected, setOAuthConnected] = useState<Partial<Record<OAuthConnectorId, boolean>>>({});
+  const [oauthMenuOpen, setOAuthMenuOpen] = useState(false);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [customMcpModal, setCustomMcpModal] = useState<CustomMcpMode | null>(null);
+  const [selectedCatalogEntry, setSelectedCatalogEntry] = useState<ManusConnectorEntry | null>(null);
+  const [catalogCategory, setCatalogCategory] = useState('全部');
+  const [catalogLimit, setCatalogLimit] = useState<number>(40);
+  const [connectorSaving, setConnectorSaving] = useState(false);
   const [connectorSearch, setConnectorSearch] = useState('');
-  const [connectorStatus, setConnectorStatus] = useState<'all' | Connector['status']>('all');
-  const [connectorEditor, setConnectorEditor] = useState<{ pluginId: string; instance: PluginInstance; isNew: boolean } | null>(null);
+  const [connectorTab, setConnectorTab] = useState<ConnectorFilterTab>('all');
+  const [connectorEditor, setConnectorEditor] = useState<{ pluginId: string; instance: PluginInstance; isNew: boolean; backendId?: string; enabled?: boolean; accessLevel?: ConnectorAccessLevel; authStatus?: ConnectorAuthStatus; lastVerifiedAt?: string } | null>(null);
   const [connectorError, setConnectorError] = useState<string>();
-  const [confirm, setConfirm] = useState(false);
+  const [connectorAuthMode, setConnectorAuthMode] = useState<'token' | 'env' | 'sso'>('token');
+  const [connectorToken, setConnectorToken] = useState('');
+  const [showConnectorToken, setShowConnectorToken] = useState(false);
+  const [connectorTesting, setConnectorTesting] = useState(false);
+  const [connectorTestResult, setConnectorTestResult] = useState<{ ok: boolean; message: string; latencyMs?: number; toolCount?: number }>();
+  const [confirm, setConfirm] = useState<'close' | 'market' | false>(false);
   const [mobilePaired, setMobilePaired] = useState(true);
+  const [timezone, setTimezone] = useState('Asia/Shanghai');
   const [error, setError] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
   const keepEditing = useRef<HTMLButtonElement>(null);
@@ -465,16 +934,22 @@ export function Settings({ snapshot, theme, onTheme, close }: {
   function reset() {
     setEditing(undefined); setDraftTheme(undefined); setEditor(null); setPluginEditorError(undefined); setConnectorEditor(null); setConnectorError(undefined); setConfirm(false); setError(undefined);
   }
-  function closeRequested() { if (dirty) setConfirm(true); else close(); }
+  function closeRequested() { if (dirty) setConfirm('close'); else close(); }
   useEffect(() => {
     const dialog = root.current?.closest('dialog');
-    if (!dialog) return;
     const cancel = (event: Event) => {
       event.preventDefault();
-      if (confirm) setConfirm(false);
+      if (customMcpModal) setCustomMcpModal(null);
+      else if (googleAccountMenuOpen || oauthMenuOpen || createMenuOpen) {
+        setGoogleAccountMenuOpen(false);
+        setOAuthMenuOpen(false);
+        setCreateMenuOpen(false);
+      }
+      else if (confirm) setConfirm(false);
       else if (page === 'plugins' && editor) { setEditor(null); setPluginEditorError(undefined); }
       else if (page === 'plugins' && selectedPlugin) setSelectedPlugin(undefined);
-      else if (page === 'connectors' && connectorEditor) { setConnectorEditor(null); setConnectorError(undefined); }
+      else if ((page === 'sources' || page === 'connectors') && selectedCatalogEntry) setSelectedCatalogEntry(null);
+      else if ((page === 'sources' || page === 'connectors') && connectorEditor) { setConnectorEditor(null); setConnectorError(undefined); }
       else if (page === 'agents' && editingAgentId) { setEditingAgentId(undefined); setShowApiKey(false); }
       else closeRequested();
     };
@@ -482,6 +957,13 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       if (event.target === dialog) { event.stopPropagation(); closeRequested(); }
     };
     const closed = () => { reset(); setSelectedPlugin(undefined); setEditingAgentId(undefined); setPage('profile'); };
+    if (!dialog) {
+      const escape = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && !document.querySelector('dialog[open]')) cancel(event);
+      };
+      document.addEventListener('keydown', escape);
+      return () => document.removeEventListener('keydown', escape);
+    }
     dialog.addEventListener('cancel', cancel);
     dialog.addEventListener('click', backdrop, true);
     dialog.addEventListener('close', closed);
@@ -491,7 +973,226 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       dialog.removeEventListener('close', closed);
     };
   });
+  const openEditBackendConnector = (connector: Connector) => {
+    const target = resolveProviderPlugin(connector) ?? (isAddedConnector(connector) ? MCP_PLUGINS : SOURCE_PLUGINS)[0];
+    if (!target) return;
+    setConnectorError(undefined);
+    setConnectorTestResult(undefined);
+    setConnectorToken('');
+    setShowConnectorToken(false);
+    setConnectorAuthMode(connector.authMode ?? 'env');
+    setConnectorEditor({
+      pluginId: target.id,
+      backendId: connector.id,
+      enabled: connector.enabled !== false,
+      accessLevel: connector.accessLevel === 'readwrite' ? 'readwrite' : 'readonly',
+      authStatus: connector.authStatus,
+      lastVerifiedAt: connector.lastVerifiedAt,
+      instance: {
+        id: connector.id,
+        values: {
+          ...initialFields(target),
+          name: connectorCleanTitle(connector),
+          ...(connector.host ? { host: connector.host } : {}),
+          ...(connector.transport ? { transport: connector.transport } : {}),
+          ...(connector.url ? { url: connector.url } : {}),
+          ...(connector.command ? { command: connector.command } : {}),
+          ...(connector.args?.length ? { args: connector.args.join(' ') } : {}),
+          ...(connector.credentialRef ? { credential: connector.credentialRef } : {}),
+        },
+      },
+      isNew: false,
+    });
+  };
+  useEffect(() => {
+    setPage(initialPage);
+    setConnectorSearch('');
+    setConnectorEditor(null);
+    setConnectorError(undefined);
+    setConnectorTab('all');
+    setGoogleAccountMenuOpen(false);
+    setOAuthMenuOpen(false);
+    setCreateMenuOpen(false);
+    setSelectedCatalogEntry(null);
+    if (initialConnector && initialPage === 'connectors') openEditBackendConnector(initialConnector);
+  }, [initialPage, initialConnector]);
+  useEffect(() => {
+    if (!googleAccountMenuOpen && !oauthMenuOpen && !createMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest('.afk-gmail-account-menu-wrap')) return;
+      setGoogleAccountMenuOpen(false);
+      setOAuthMenuOpen(false);
+      setCreateMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setGoogleAccountMenuOpen(false);
+      setOAuthMenuOpen(false);
+      setCreateMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [googleAccountMenuOpen, oauthMenuOpen, createMenuOpen]);
+  const refreshRemoteConnectors = async () => {
+    try {
+      const list = await fetchConnectors();
+      setConnectors(list);
+    } catch {
+      // Gracefully fall back to snapshot.connectors when API is unavailable.
+    }
+  };
+  const refreshNotionStatus = async () => {
+    try {
+      const status = await fetchNotionStatus();
+      setNotionStatus(status);
+    } catch {
+      // Ignore status probe error when offline.
+    }
+  };
+  useEffect(() => {
+    if (page !== 'sources' && page !== 'connectors') return;
+    let alive = true;
+    fetchConnectors().then(list => {
+      if (!alive) return;
+      // A switch may have been saved while this initial request was in flight.
+      setConnectors(current => current === allConnectors ? list : current);
+      if (page === 'connectors') for (const connector of list) {
+        const google = googleAccount(connectorPluginId(connector));
+        if (google && isAddedConnector(connector)) {
+          google.status().then(status => {
+            if (alive) setAccounts(prev => prev[google.pluginId] !== accounts[google.pluginId] ? prev : { ...prev, [google.pluginId]: status });
+          }).catch(() => { /* Retain the persisted status when offline. */ });
+        }
+        const provider = oauthByPlugin(connector.providerPluginId);
+        if (provider && connector.authStatus === 'verified') {
+          fetchOAuthStatus(provider.id).then(({ connected }) => {
+            if (alive) setOAuthConnected(prev => ({ ...prev, [provider.id]: connected }));
+          }).catch(() => { /* Retain the persisted status when offline. */ });
+        }
+      }
+    }).catch(() => {
+      // Keep fallback snapshot.connectors.
+    });
+    if (page === 'connectors') {
+      fetchNotionStatus().then(status => {
+        if (alive) setNotionStatus(status);
+      }).catch(() => {
+        // Ignore status probe error when offline.
+      });
+    }
+    return () => { alive = false; };
+  }, [page]);
   useEffect(() => { if (confirm) keepEditing.current?.focus(); }, [confirm]);
+  function buildConnectorWritePayload(
+    activePlugin: PluginDeclaration,
+    values: FieldValues,
+    enabled = true,
+    existingId?: string,
+    accessLevel: ConnectorAccessLevel = 'readonly',
+  ): ConnectorWritePayload {
+    const isMcp = activePlugin.id === 'mcp.custom';
+    const name = typeof values.name === 'string' && values.name.trim() ? values.name.trim() : activePlugin.title;
+    const credentialRef = typeof values.credential === 'string' && values.credential.trim() ? values.credential.trim() : undefined;
+    const host = typeof values.host === 'string' && values.host.trim() ? values.host.trim() : undefined;
+    if (isMcp) {
+      const transport: 'http' | 'stdio' = values.transport === 'stdio' ? 'stdio' : 'http';
+      const url = transport === 'http' && typeof values.url === 'string' && values.url.trim() ? values.url.trim() : undefined;
+      const command = transport === 'stdio' && typeof values.command === 'string' && values.command.trim() ? values.command.trim() : undefined;
+      const rawArgs = transport === 'stdio' && typeof values.args === 'string' ? values.args.trim() : '';
+      const args = rawArgs ? rawArgs.split(/\s+/).filter(Boolean) : undefined;
+      return {
+        ...(existingId ? { id: existingId } : {}),
+        pluginId: activePlugin.id,
+        name,
+        enabled,
+        accessLevel,
+        transport,
+        ...(url ? { url } : {}),
+        ...(command ? { command } : {}),
+        ...(args?.length ? { args } : {}),
+        ...(credentialRef ? { credentialRef } : {}),
+      };
+    }
+    return {
+      ...(existingId ? { id: existingId } : {}),
+      pluginId: activePlugin.id,
+      name,
+      enabled,
+      accessLevel,
+      ...(host ? { host } : {}),
+      ...(credentialRef ? { credentialRef } : {}),
+    };
+  }
+  const loginWindow = useRef<Window | null>(null);
+  const editingConnector = Boolean(connectorEditor);
+  useEffect(() => () => {
+    loginWindow.current?.close();
+    loginWindow.current = null;
+  }, [editingConnector]);
+  async function saveConnectorToBackend(login = false) {
+    if (!connectorEditor) return;
+    const activePlugin = PROVIDER_PLUGINS.find(item => item.id === connectorEditor.pluginId) ?? PROVIDER_PLUGINS[0];
+    if (!activePlugin) return;
+    const values = connectorAuthMode === 'sso' ? { ...connectorEditor.instance.values, credential: '' } : connectorEditor.instance.values;
+    const problem = validateConnectorEditor(activePlugin, values);
+    if (problem) { setConnectorError(problem); return; }
+    const payload = buildConnectorWritePayload(
+      activePlugin,
+      values,
+      connectorEditor.enabled ?? true,
+      connectorEditor.backendId,
+      connectorEditor.accessLevel ?? 'readonly',
+    );
+    const google = googleAccount(payload.pluginId);
+    if (google) {
+      payload.authMode = 'sso';
+      delete payload.credentialRef;
+    } else if (payload.transport) {
+      payload.authMode = connectorAuthMode === 'sso' ? 'sso' : 'env';
+      payload.credentialRef ??= '';
+    }
+    const isGenericSso = login && !google;
+    const popup = isGenericSso ? window.open('about:blank', '_blank', 'popup,width=540,height=700') : null;
+    if (isGenericSso && !popup) { setConnectorError('请允许打开 SSO 登录窗口。'); return; }
+    if (popup) popup.opener = null;
+    loginWindow.current = popup;
+    setConnectorSaving(true);
+    setConnectorError(undefined);
+    try {
+      const saved = connectorEditor.backendId
+        ? await updateConnector(connectorEditor.backendId, payload)
+        : await createConnector(payload);
+      if (login && google) {
+        saveAccount(google.pluginId, await google.login({ connectorId: saved.id, accessLevel: payload.accessLevel ?? 'readonly' }));
+      } else if (popup) {
+        if (loginWindow.current !== popup) return;
+        setConnectorEditor({ ...connectorEditor, isNew: false, backendId: saved.id, authStatus: undefined });
+        await loginConnectorSso(saved.id, popup);
+        if (loginWindow.current !== popup) return;
+      }
+      await refreshRemoteConnectors();
+      setEditing(undefined);
+      setDraftTheme(undefined);
+      setError(undefined);
+      setConnectorEditor(null);
+      setConnectorToken('');
+      setConnectorTestResult(undefined);
+    } catch (err) {
+      if (popup) await refreshRemoteConnectors();
+      setConnectorError(err instanceof Error ? err.message : '保存连接器失败，请稍后重试。');
+    } finally {
+      popup?.close();
+      loginWindow.current = null;
+      setConnectorSaving(false);
+    }
+  }
   function save() {
     if (conflict) return;
     if (page === 'plugins' && selectedPlugin && editor) {
@@ -508,29 +1209,8 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       setPluginEditorError(undefined);
       return;
     }
-    if (page === 'connectors' && connectorEditor) {
-      const activePlugin = PROVIDER_PLUGINS.find(item => item.id === connectorEditor.pluginId) ?? PROVIDER_PLUGINS[0];
-      if (!activePlugin) return;
-      const problem = validateFields(activePlugin, connectorEditor.instance.values);
-      if (problem) { setConnectorError(problem); return; }
-      const record = pluginConfig(draft, activePlugin);
-      const updatedDraft = updateInstance(draft, activePlugin, connectorEditor.instance);
-      const nextRecord = pluginConfig(updatedDraft, activePlugin);
-      const nextDraft: BrowserSettings = {
-        ...updatedDraft,
-        plugins: {
-          ...updatedDraft.plugins,
-          [activePlugin.id]: { ...nextRecord, enabled: record.enabled },
-        },
-      };
-      const saveProblem = saveSettings(nextDraft, base);
-      if (saveProblem) { setConnectorError(saveProblem); return; }
-      if (draftTheme !== undefined) onTheme(draftTheme);
-      setEditing(undefined);
-      setDraftTheme(undefined);
-      setError(undefined);
-      setConnectorEditor(null);
-      setConnectorError(undefined);
+    if ((page === 'sources' || page === 'connectors') && connectorEditor) {
+      void saveConnectorToBackend();
       return;
     }
     if (page === 'agents' && editingAgentId) {
@@ -574,7 +1254,17 @@ export function Settings({ snapshot, theme, onTheme, close }: {
             </label>
             <div className="afk-ms-row">
               <span className="afk-ms-row-text"><strong>显示时区</strong><small>用于查看运行记录和通知时间</small></span>
-              <select aria-label="显示时区" defaultValue="Asia/Shanghai"><option>Asia/Shanghai</option><option>UTC</option><option>America/New_York</option></select>
+              <SearchSelect
+                label="显示时区"
+                align="end"
+                value={timezone}
+                onChange={setTimezone}
+                options={[
+                  { value: 'Asia/Shanghai', label: 'Asia/Shanghai' },
+                  { value: 'UTC', label: 'UTC' },
+                  { value: 'America/New_York', label: 'America/New_York' },
+                ]}
+              />
             </div>
           </div>
         </div>
@@ -677,9 +1367,13 @@ export function Settings({ snapshot, theme, onTheme, close }: {
         if (selectedAgent) {
           const cfg = getAgentConfig(draft, selectedAgent);
           return <section className="afk-agent-detail" aria-label={`${selectedAgent.label} 配置`}>
-            <button type="button" className="afk-settings-back" onClick={() => { setEditingAgentId(undefined); setShowApiKey(false); }}>
-              <ArrowLeft size={15} aria-hidden="true" />返回 Agent 列表
-            </button>
+            <div className="afk-settings-page-head afk-settings-subhead">
+              <button type="button" className="afk-settings-head-back" onClick={() => { setEditingAgentId(undefined); setShowApiKey(false); }}>
+                <ArrowLeft size={15} aria-hidden="true" /><span>Agent 配置</span>
+              </button>
+              <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
+              <span className="afk-settings-subhead-title">{selectedAgent.label}</span>
+            </div>
             <div className="afk-agent-detail-head">
               <span className="afk-agent-icon afk-agent-icon-lg" data-tone={selectedAgent.tone} aria-hidden="true">
                 <AgentGlyph id={selectedAgent.id} />
@@ -823,33 +1517,422 @@ export function Settings({ snapshot, theme, onTheme, close }: {
           </div>
         </div>
       </div>;
+      case 'sources':
       case 'connectors': {
+        const isSourcePage = page === 'sources';
+        const entityLabel = isSourcePage ? '数据源' : '连接器';
+        const pagePlugins = isSourcePage ? SOURCE_PLUGINS : MCP_PLUGINS;
+        const pageOptions = isSourcePage ? SOURCE_OPTIONS : MCP_OPTIONS;
         const openNewConnector = (plugin?: PluginDeclaration, preset?: FieldValues) => {
-          const target = plugin ?? PROVIDER_PLUGINS[0];
+          const target = plugin ?? pagePlugins[0];
           if (!target) return;
           setConnectorError(undefined);
+          setConnectorTestResult(undefined);
+          setConnectorToken('');
+          setShowConnectorToken(false);
+          setConnectorAuthMode(target.id.startsWith('connector.') ? 'sso' : 'token');
           setConnectorEditor({
             pluginId: target.id,
             instance: { id: createInstanceId(), values: { ...initialFields(target), ...preset } },
             isNew: true,
+            enabled: true,
+            accessLevel: 'readonly',
           });
         };
-        const openEditConnector = (plugin: PluginDeclaration, instance: PluginInstance) => {
+        const existingOAuth = (pluginId: string) => allConnectors.find(c => connectorPluginId(c) === pluginId);
+        const existingNotionConnector = existingOAuth('connector.notion');
+        const connectedOAuth = (provider: typeof oauthProviders[number]) =>
+          existingOAuth(provider.pluginId)?.authStatus === 'verified' && oauthConnected[provider.id] !== false;
+        const startBuiltinLogin = async (provider?: typeof oauthProviders[number]) => {
+          const id = provider?.id ?? 'notion';
+          const name = provider?.name ?? 'Notion';
+          const pluginId = provider?.pluginId ?? 'connector.notion';
           setConnectorError(undefined);
-          setConnectorEditor({
-            pluginId: plugin.id,
-            instance: { id: instance.id, values: { ...instance.values } },
-            isNew: false,
-          });
+          const popup = window.open('about:blank', '_blank', 'popup,width=560,height=740');
+          if (!popup) return setConnectorError(`请允许浏览器打开 ${name} 登录窗口。`);
+          popup.opener = null;
+          setOAuthBusy(id);
+          try {
+            const existing = provider ? existingOAuth(pluginId) : existingNotionConnector;
+            const connector = existing ?? await createConnector({ pluginId, name, enabled: true, accessLevel: 'readonly', authMode: 'sso' });
+            setConnectorEditor(prev => prev?.pluginId === pluginId ? { ...prev, backendId: connector.id, isNew: false } : prev);
+            const flow = provider ? await startOAuthLogin(provider.id, connector.id) : await startNotionLogin(connector.id);
+            popup.location.replace(flow.authorizationUrl);
+            const deadline = Date.now() + 5 * 60_000;
+            while (Date.now() < deadline) {
+              await new Promise(resolve => setTimeout(resolve, 900));
+              const result = provider ? await fetchOAuthLoginStatus(provider.id, flow.flowId) : await fetchNotionLoginStatus(flow.flowId);
+              if (result.status === 'verified') {
+                if (provider) setOAuthConnected(prev => ({ ...prev, [provider.id]: true }));
+                return;
+              }
+              if (result.status === 'failed') throw new Error(result.message);
+              if (popup.closed) throw new Error(`${name} 授权窗口已关闭，请重试。`);
+            }
+            throw new Error(`${name} 授权已超时，请重试。`);
+          } catch (err) {
+            setConnectorError(err instanceof Error ? err.message : `${name} 授权未完成，请重试。`);
+          } finally {
+            popup.close();
+            if (!provider) await refreshNotionStatus();
+            await refreshRemoteConnectors();
+            setOAuthBusy(undefined);
+          }
+        };
+        const startGoogleSso = async (app: NonNullable<ReturnType<typeof googleAccount>>) => {
+          setConnectorError(undefined);
+          setGoogleSsoBusy(true);
+          try {
+            const current = existingOAuth(app.pluginId) ?? await createConnector({
+              pluginId: app.pluginId, name: app.name, enabled: true, accessLevel: 'readonly', authMode: 'sso',
+            });
+            saveAccount(app.pluginId, await app.login({ connectorId: current.id, accessLevel: current.accessLevel ?? 'readonly' }));
+            setConnectorEditor(prev => prev?.pluginId === app.pluginId ? { ...prev, backendId: current.id, isNew: false } : prev);
+          } catch (err) {
+            setConnectorError(err instanceof Error ? err.message : 'Google SSO 授权未完成，请重试。');
+          } finally {
+            await refreshRemoteConnectors();
+            setGoogleSsoBusy(false);
+          }
         };
         if (connectorEditor) {
-          const activePlugin = PROVIDER_PLUGINS.find(item => item.id === connectorEditor.pluginId) ?? PROVIDER_PLUGINS[0];
+          const activePlugin = pagePlugins.find(item => item.id === connectorEditor.pluginId)
+            ?? PROVIDER_PLUGINS.find(item => item.id === connectorEditor.pluginId)
+            ?? pagePlugins[0];
+          const isMcp = activePlugin.id === 'mcp.custom';
+          const google = googleAccount(activePlugin.id);
+          const isNotion = activePlugin.id === 'connector.notion';
+          const oauth = oauthByPlugin(activePlugin.id);
+          if (isNotion || oauth) {
+            const name = activePlugin.title;
+            const connected = oauth ? connectedOAuth(oauth) : existingNotionConnector?.authStatus === 'verified' && notionStatus?.connected !== false;
+            const canTry = connected && connectorEditor.enabled !== false;
+            const samplePrompts = oauth?.samplePrompts ?? [
+              '在我的 Notion 工作区中搜索关于兴趣爱好的笔记或清单，并总结主要内容和下一步…',
+              '在 Notion 中更新我的每日日志页，记录今天的亮点、挑战和计划。',
+              '找出我的 Notion 中过时或重复的页面，并建议整理或归档的方法。',
+              '为学习会议创建一个新的 Notion 页面，包含主题、重点和后续任务。',
+            ];
+            const persistBuiltinPatch = async (patchData: Partial<ConnectorWritePayload>) => {
+              if (!connectorEditor.backendId) return;
+              setConnectorSaving(true);
+              setConnectorError(undefined);
+              try {
+                const updated = await updateConnector(connectorEditor.backendId, patchData);
+                setConnectorEditor(prev => prev ? {
+                  ...prev,
+                  enabled: updated.enabled !== false,
+                  accessLevel: updated.accessLevel === 'readwrite' ? 'readwrite' : 'readonly',
+                } : null);
+                await refreshRemoteConnectors();
+              } catch (err) {
+                setConnectorError(err instanceof Error ? err.message : `更新 ${name} 设置失败。`);
+              } finally {
+                setConnectorSaving(false);
+              }
+            };
+            const tryBuiltin = (prompt?: string) => {
+              const targetId = connectorEditor.backendId;
+              if (!targetId || !canTry) return;
+              if (onTryConnector) onTryConnector(targetId, prompt);
+              else close();
+            };
+            return <section inert={connectorSaving} className="afk-gmail-detail" aria-label={`${name} 连接器详情`}>
+              <div className="afk-gmail-hero">
+                <div className="afk-gmail-hero-icon" aria-hidden="true">
+                  <ConsoleIcon name={oauth?.id ?? 'notion'} size={32} />
+                </div>
+                <h4>{name}</h4>
+                <p>{oauth ? `${oauth.shortDescription}。${oauth.authorizationNote}` : '连接到你的 Notion 工作区，以创建、编辑、搜索和整理页面、数据库及内容。'}</p>
+                <div className="afk-gmail-hero-actions">
+                  <button type="button" className="afk-gmail-try-btn" disabled={connected ? !canTry : !!oauthBusy} onClick={() => connected ? tryBuiltin() : void startBuiltinLogin(oauth)}>
+                    <Send size={14} aria-hidden="true" />
+                    <span>{connected ? '试一下' : oauthBusy === (oauth?.id ?? 'notion') ? '等待授权…' : `连接 ${name}`}</span>
+                  </button>
+                  <div className="afk-gmail-account-menu-wrap">
+                    <button
+                      type="button"
+                      className="afk-connector-manage-btn"
+                      aria-expanded={oauthMenuOpen}
+                      disabled={!!oauthBusy || !connectorEditor.backendId}
+                      onClick={() => setOAuthMenuOpen(open => !open)}
+                    >
+                      {oauthBusy && <Loader2 size={13} className="afk-spin" aria-hidden="true" />}
+                      <span>管理</span>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </button>
+                    {oauthMenuOpen && (
+                      <div className="afk-gmail-account-menu afk-connector-manage-menu" role="menu">
+                        <button type="button" role="menuitem" onClick={() => {
+                          setOAuthMenuOpen(false);
+                          void startBuiltinLogin(oauth);
+                        }}>重新授权</button>
+                        <button type="button" role="menuitem" onClick={() => {
+                          setOAuthMenuOpen(false);
+                          void persistBuiltinPatch({ enabled: connectorEditor.enabled === false });
+                        }}>{connectorEditor.enabled !== false ? '停用连接器' : '启用连接器'}</button>
+                        <button type="button" role="menuitem" data-danger="true" onClick={() => {
+                          setOAuthMenuOpen(false);
+                          void (async () => {
+                            setConnectorSaving(true);
+                            setConnectorError(undefined);
+                            try {
+                              if (oauth) {
+                                await logoutOAuth(oauth.id, connectorEditor.backendId);
+                                setOAuthConnected(prev => ({ ...prev, [oauth.id]: false }));
+                              } else {
+                                await logoutNotion(connectorEditor.backendId);
+                                await refreshNotionStatus();
+                              }
+                              await refreshRemoteConnectors();
+                              setConnectorEditor(null);
+                            } catch (err) {
+                              setConnectorError(err instanceof Error ? err.message : `退出 ${name} 登录失败。`);
+                            } finally {
+                              setConnectorSaving(false);
+                            }
+                          })();
+                        }}>断开连接</button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="afk-ms-section">
+                <p className="afk-ms-section-label">示例提示词</p>
+                <div className="afk-gmail-prompts-grid">
+                  {samplePrompts.map(prompt => (
+                    <button key={prompt} type="button" className="afk-gmail-prompt-card" disabled={!canTry} onClick={() => tryBuiltin(prompt)}>
+                      <MessageCircle size={15} aria-hidden="true" />
+                      <span>{prompt}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="afk-ms-section">
+                <p className="afk-ms-section-label">详情</p>
+                <div className="afk-ms-card afk-connector-meta-card">
+                  <div className="afk-connector-meta-grid">
+                    <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">分类</span>
+                      <span className="afk-connector-meta-value">{oauth?.category ?? '效率'}</span>
+                    </div>
+                    <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">作者</span>
+                      <span className="afk-connector-meta-value">{oauth?.author ?? name}</span>
+                    </div>
+                    <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">认证方式</span>
+                      <span className="afk-connector-meta-value">{name} OAuth 2.0 (PKCE)</span>
+                    </div>
+                    <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">访问权限</span>
+                      <div className="afk-connector-auth-switch" role="group" aria-label="访问权限">
+                        <button
+                          type="button"
+                          disabled={!connectorEditor.backendId}
+                          aria-pressed={(connectorEditor.accessLevel ?? 'readonly') === 'readonly'}
+                          onClick={() => void persistBuiltinPatch({ accessLevel: 'readonly' })}
+                        >只读</button>
+                        <button
+                          type="button"
+                          disabled={!connectorEditor.backendId}
+                          aria-pressed={connectorEditor.accessLevel === 'readwrite'}
+                          onClick={() => void persistBuiltinPatch({ accessLevel: 'readwrite' })}
+                        >读写</button>
+                      </div>
+                    </div>
+                    <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">更多信息</span>
+                      <div className="afk-connector-meta-links">
+                        <a href={oauth?.websiteUrl ?? 'https://www.notion.so'} target="_blank" rel="noreferrer">网站 <ExternalLink size={12} aria-hidden="true" /></a>
+                        <a href={oauth?.docsUrl ?? 'https://developers.notion.com/docs/mcp'} target="_blank" rel="noreferrer">文档 <ExternalLink size={12} aria-hidden="true" /></a>
+                        <a href={oauth?.privacyUrl ?? 'https://www.notion.so/Privacy-Policy-3468d120cf614d4c9014c09f6adc9091'} target="_blank" rel="noreferrer">隐私政策 <ExternalLink size={12} aria-hidden="true" /></a>
+                      </div>
+                    </div>
+                    {oauth && <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">授权状态</span>
+                      <span className="afk-connector-meta-value">{oauthBusy === oauth.id ? '等待授权' : connected ? (connectorEditor.enabled ? '已授权' : '已授权 · 已停用') : '未授权'}</span>
+                    </div>}
+                    {isNotion && notionStatus?.workspaceName && (
+                      <div className="afk-connector-meta-item">
+                        <span className="afk-connector-meta-label">工作区</span>
+                        <span className="afk-connector-meta-value">{notionStatus.workspaceName}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {connectorError && <p role="alert">{connectorError}</p>}
+            </section>;
+          }
+          if (google) {
+            const entry = MANUS_CONNECTOR_CATALOG.find(item => item.pluginId === google.pluginId)!;
+            const account = accounts[google.pluginId];
+            const email = account?.email || '已连接账户';
+            const initial = (account?.email?.trim()[0] || 'G').toUpperCase();
+            const canWrite = account && ('hasSend' in account ? account.hasSend : account.hasWrite);
+            const scopesText = account?.connected
+              ? [account.hasReadonly && google.read, canWrite && google.write].filter(Boolean).join('、') || '基础信息'
+              : '未授权';
+            const canTry = account?.connected && account.hasReadonly && connectorEditor.enabled !== false;
+            const persistGooglePatch = async (patchData: Partial<ConnectorWritePayload>) => {
+              if (!connectorEditor.backendId) return;
+              setConnectorSaving(true);
+              setConnectorError(undefined);
+              try {
+                if (patchData.accessLevel === 'readwrite' && !canWrite) {
+                  const status = await google.login({ connectorId: connectorEditor.backendId, accessLevel: 'readwrite' });
+                  saveAccount(google.pluginId, status);
+                }
+                const updated = await updateConnector(connectorEditor.backendId, patchData);
+                setConnectorEditor(prev => prev && prev.backendId === updated.id ? {
+                  ...prev,
+                  enabled: updated.enabled !== false,
+                  accessLevel: updated.accessLevel === 'readwrite' ? 'readwrite' : 'readonly',
+                } : prev);
+                await refreshRemoteConnectors();
+              } catch (err) {
+                setConnectorError(err instanceof Error ? err.message : `更新 ${google.name} 设置失败。`);
+              } finally {
+                setConnectorSaving(false);
+              }
+            };
+            const handleTryGoogle = (prompt?: string) => {
+              const targetId = connectorEditor.backendId;
+              if (!targetId || !canTry) return;
+              if (onTryConnector) onTryConnector(targetId, prompt);
+              else close();
+            };
+            return <section inert={connectorSaving || googleSsoBusy} className="afk-gmail-detail" aria-label={`${google.name} 连接器详情`}>
+              <div className="afk-gmail-hero">
+                <div className="afk-gmail-hero-icon" aria-hidden="true">
+                  <ConsoleIcon name={google.id} size={34} />
+                </div>
+                <h4>{google.name}</h4>
+                <p>{entry.detailDescription}</p>
+                <button type="button" className="afk-gmail-try-btn" disabled={!canTry} onClick={() => handleTryGoogle()}>
+                  <Send size={14} aria-hidden="true" />
+                  <span>试一下</span>
+                </button>
+              </div>
+              <div className="afk-ms-section">
+                <p className="afk-ms-section-label">账户</p>
+                <div className="afk-ms-card afk-gmail-accounts-card">
+                  {account?.connected && (
+                    <div className="afk-gmail-account-row">
+                      <span className="afk-gmail-avatar" aria-hidden="true">{initial}</span>
+                      <span className="afk-gmail-account-email">{email}</span>
+                      <div className="afk-gmail-account-menu-wrap">
+                        <button
+                          type="button"
+                          className="afk-builtin-connector-action"
+                          aria-label="账户操作"
+                          aria-expanded={googleAccountMenuOpen}
+                          onClick={() => setGoogleAccountMenuOpen(open => !open)}
+                        >
+                          <MoreHorizontal size={16} aria-hidden="true" />
+                        </button>
+                        {googleAccountMenuOpen && (
+                          <div className="afk-gmail-account-menu" role="menu">
+                            <button type="button" role="menuitem" onClick={() => {
+                              setGoogleAccountMenuOpen(false);
+                              void startGoogleSso(google);
+                            }}>重新授权</button>
+                            <button type="button" role="menuitem" data-danger="true" onClick={() => {
+                              setGoogleAccountMenuOpen(false);
+                              void (async () => {
+                                setConnectorSaving(true);
+                                setConnectorError(undefined);
+                                try {
+                                  await google.logout(connectorEditor.backendId);
+                                  setAccounts(prev => {
+                                    const next = { ...prev };
+                                    delete next[google.pluginId];
+                                    return next;
+                                  });
+                                  await refreshRemoteConnectors();
+                                  setConnectorEditor(null);
+                                } catch (err) {
+                                  setConnectorError(err instanceof Error ? err.message : '退出 Google 登录失败。');
+                                } finally {
+                                  setConnectorSaving(false);
+                                }
+                              })();
+                            }}>断开连接</button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="afk-gmail-add-account"
+                    title={`重新授权将替换当前 ${google.name} 账户`}
+                    disabled={googleSsoBusy}
+                    onClick={() => void startGoogleSso(google)}
+                  >
+                    {googleSsoBusy ? <Loader2 size={15} className="afk-spin" aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}
+                    <span>{googleSsoBusy ? '正在打开浏览器完成 Google SSO 授权…' : '连接另一个账户'}</span>
+                  </button>
+                </div>
+              </div>
+              <div className="afk-ms-section">
+                <p className="afk-ms-section-label">示例提示词</p>
+                <div className="afk-gmail-prompts-grid">
+                  {entry.samplePrompts?.map(prompt => (
+                    <button key={prompt} type="button" className="afk-gmail-prompt-card" disabled={!canTry} onClick={() => handleTryGoogle(prompt)}>
+                      <MessageCircle size={15} aria-hidden="true" />
+                      <span>{prompt}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="afk-ms-section">
+                <p className="afk-ms-section-label">详情</p>
+                <div className="afk-ms-card afk-connector-meta-grid afk-connector-meta-card">
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-ms-row-text"><strong>分类</strong></span>
+                    <span className="afk-connector-meta-value">{entry.category}</span>
+                  </div>
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-ms-row-text"><strong>已授权权限</strong></span>
+                    <span className="afk-connector-meta-value">{scopesText}</span>
+                  </div>
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-ms-row-text"><strong>访问权限</strong><small>控制对话中是否允许{google.write}</small></span>
+                    <div className="afk-connector-auth-switch" role="group" aria-label="访问权限">
+                      <button
+                        type="button"
+                        aria-pressed={(connectorEditor.accessLevel ?? 'readonly') === 'readonly'}
+                        onClick={() => void persistGooglePatch({ accessLevel: 'readonly' })}
+                      >只读</button>
+                      <button
+                        type="button"
+                        aria-pressed={connectorEditor.accessLevel === 'readwrite'}
+                        onClick={() => void persistGooglePatch({ accessLevel: 'readwrite' })}
+                      >读写</button>
+                    </div>
+                  </div>
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-ms-row-text"><strong>启用 {google.name}</strong><small>停用后无法在对话中使用</small></span>
+                    <ToggleSwitch
+                      checked={connectorEditor.enabled !== false}
+                      ariaLabel={`启用 ${google.name}`}
+                      onChange={enabled => void persistGooglePatch({ enabled })}
+                    />
+                  </div>
+                </div>
+              </div>
+              {connectorError && <p role="alert">{connectorError}</p>}
+            </section>;
+          }
           const switchProvider = (nextPluginId: string) => {
-            const nextPlugin = PROVIDER_PLUGINS.find(item => item.id === nextPluginId);
+            const nextPlugin = pagePlugins.find(item => item.id === nextPluginId);
             if (!nextPlugin || !connectorEditor.isNew) return;
             const prevName = typeof connectorEditor.instance.values.name === 'string' ? connectorEditor.instance.values.name : '';
-            const prevHost = typeof connectorEditor.instance.values.host === 'string' ? connectorEditor.instance.values.host : '';
             setConnectorError(undefined);
+            setConnectorTestResult(undefined);
             setConnectorEditor({
               ...connectorEditor,
               pluginId: nextPlugin.id,
@@ -858,178 +1941,352 @@ export function Settings({ snapshot, theme, onTheme, close }: {
                 values: {
                   ...initialFields(nextPlugin),
                   ...(prevName ? { name: prevName } : {}),
-                  ...(prevHost ? { host: prevHost } : {}),
                 },
               },
             });
           };
-          const existingRefCount = !connectorEditor.isNew
-            ? instanceReferences(draft, activePlugin.id, connectorEditor.instance.id).length
-            : 0;
-          return <section className="afk-settings-stack afk-connector-editor" aria-label={connectorEditor.isNew ? '新建连接器' : '编辑连接器'}>
-            <div className="afk-connector-editor-card afk-settings-stack">
-              {connectorEditor.isNew ? (
-                <SettingsPicker label="Provider" value={activePlugin.id} options={PROVIDER_OPTIONS} onChange={switchProvider} />
-              ) : (
-                <div className="afk-settings-plugin-meta"><span>Provider</span><strong>{activePlugin.title}</strong></div>
-              )}
-              {activePlugin.fields.map(field => <FieldControl
-                key={field.key}
-                field={field}
-                value={connectorEditor.instance.values[field.key]}
-                change={value => {
-                  setConnectorError(undefined);
-                  setConnectorEditor({
-                    ...connectorEditor,
-                    instance: { ...connectorEditor.instance, values: { ...connectorEditor.instance.values, [field.key]: value } },
-                  });
-                }}
-              />)}
-              {!connectorEditor.isNew && (
-                <div className="afk-connector-editor-danger">
-                  <button
-                    type="button"
-                    className="afk-agents-text-action afk-connector-delete"
-                    disabled={existingRefCount > 0}
-                    title={existingRefCount ? '请先解除全部绑定' : undefined}
-                    onClick={() => {
-                      update(deleteInstance(draft, activePlugin, connectorEditor.instance.id));
-                      setConnectorEditor(null);
-                      setConnectorError(undefined);
-                    }}
-                  >
-                    删除此连接器
-                  </button>
+          const updateEditorField = (key: string, value: FieldValue) => {
+            if (key === 'transport' && value === 'stdio') setConnectorAuthMode('env');
+            setConnectorError(undefined);
+            setConnectorTestResult(undefined);
+            setConnectorEditor({
+              ...connectorEditor,
+              instance: { ...connectorEditor.instance, values: { ...connectorEditor.instance.values, [key]: value } },
+            });
+          };
+          const runConnectorTest = async () => {
+            const values = connectorEditor.instance.values;
+            const host = typeof values.host === 'string' ? values.host : undefined;
+            const credentialRef = typeof values.credential === 'string' ? values.credential.trim() : '';
+            const transport = isMcp ? (values.transport === 'stdio' ? 'stdio' : 'http') : undefined;
+            const url = isMcp && transport === 'http' && typeof values.url === 'string' ? values.url.trim() : undefined;
+            const command = isMcp && transport === 'stdio' && typeof values.command === 'string' ? values.command.trim() : undefined;
+            const rawArgs = isMcp && transport === 'stdio' && typeof values.args === 'string' ? values.args.trim() : '';
+            const args = rawArgs ? rawArgs.split(/\s+/).filter(Boolean) : undefined;
+            const useToken = (!isMcp || transport === 'http') && connectorAuthMode === 'token';
+            if (useToken && !connectorToken.trim()) {
+              setConnectorTestResult({ ok: false, message: '请先输入访问令牌。' });
+              return;
+            }
+            setConnectorTesting(true);
+            setConnectorTestResult(undefined);
+            try {
+              const result = await testConnector({
+                provider: activePlugin.id,
+                ...(host ? { host } : {}),
+                ...(transport ? { transport } : {}),
+                ...(url ? { url } : {}),
+                ...(command ? { command } : {}),
+                ...(args?.length ? { args } : {}),
+                ...(useToken ? { token: connectorToken } : credentialRef ? { credentialRef } : {}),
+              });
+              const message = result.ok && typeof result.toolCount === 'number'
+                ? `${result.message || '连接成功'} · 发现 ${result.toolCount} 个工具`
+                : result.message;
+              setConnectorTestResult({ ...result, message });
+            } catch (err) {
+              setConnectorTestResult({ ok: false, message: err instanceof Error ? err.message : '测试请求失败，请稍后重试。' });
+            } finally {
+              setConnectorTesting(false);
+            }
+          };
+          const handleDelete = async () => {
+            if (!connectorEditor.backendId) return;
+            setConnectorSaving(true);
+            setConnectorError(undefined);
+            try {
+              await deleteConnector(connectorEditor.backendId);
+              await refreshRemoteConnectors();
+              setConnectorEditor(null);
+              setConnectorTestResult(undefined);
+            } catch (err) {
+              setConnectorError(err instanceof Error ? err.message : '删除连接器失败，请稍后重试。');
+            } finally {
+              setConnectorSaving(false);
+            }
+          };
+          return <section inert={connectorSaving} className="afk-settings-stack afk-connector-editor" aria-label={connectorEditor.isNew ? `新建${entityLabel}` : `编辑${entityLabel}`}>
+            <ConnectorEditorFields
+              plugin={activePlugin}
+              values={connectorEditor.instance.values}
+              isNew={connectorEditor.isNew}
+              authMode={connectorAuthMode}
+              token={connectorToken}
+              showToken={showConnectorToken}
+              accessLevel={connectorEditor.accessLevel ?? 'readonly'}
+              authStatus={connectorEditor.authStatus}
+              lastVerifiedAt={connectorEditor.lastVerifiedAt}
+              providerOptions={pageOptions}
+              onSwitchProvider={switchProvider}
+              onFieldChange={updateEditorField}
+              onAuthModeChange={mode => {
+                if (mode !== 'token') { setConnectorToken(''); setShowConnectorToken(false); }
+                setConnectorAuthMode(mode);
+                setConnectorTestResult(undefined);
+              }}
+              onTokenChange={value => { setConnectorToken(value); setConnectorTestResult(undefined); }}
+              onToggleShowToken={() => setShowConnectorToken(prev => !prev)}
+              onAccessLevelChange={level => setConnectorEditor({ ...connectorEditor, accessLevel: level })}
+            />
+            {!connectorEditor.isNew && (
+              <div className="afk-ms-card">
+                <div className="afk-ms-row">
+                  <span className="afk-ms-row-text"><strong>启用此{entityLabel}</strong><small>{isSourcePage ? '停用后不会在对话筛选或同步中展示' : '停用后不会在对话菜单中展示'}</small></span>
+                  <ToggleSwitch
+                    checked={connectorEditor.enabled !== false}
+                    ariaLabel={`启用此${entityLabel}`}
+                    onChange={enabled => setConnectorEditor({ ...connectorEditor, enabled })}
+                  />
                 </div>
+              </div>
+            )}
+            <div className="afk-connector-editor-actions">
+              <button
+                type="button"
+                className="afk-button afk-connector-test-btn"
+                disabled={connectorTesting || connectorSaving}
+                onClick={() => void (connectorAuthMode === 'sso' ? saveConnectorToBackend(true) : runConnectorTest())}
+              >
+                {connectorTesting ? <Loader2 size={14} className="afk-spin" aria-hidden="true" /> : <Activity size={14} aria-hidden="true" />}
+                <span>{connectorAuthMode === 'sso' ? (connectorSaving ? '等待 SSO 授权…' : '使用 SSO 登录') : connectorTesting ? '测试中…' : '测试连接'}</span>
+              </button>
+              {!connectorEditor.isNew && connectorEditor.backendId && (
+                <button
+                  type="button"
+                  className="afk-agents-text-action afk-connector-delete"
+                  disabled={connectorSaving}
+                  onClick={() => void handleDelete()}
+                >
+                  删除此{entityLabel}
+                </button>
               )}
-              {connectorError && <p role="alert">{connectorError}</p>}
+            </div>
+            {connectorTestResult && (
+              <div className="afk-connector-test-result" data-ok={connectorTestResult.ok ? 'true' : 'false'} role="status">
+                {connectorTestResult.ok ? <CheckCircle2 size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}
+                <span>{connectorTestResult.message}</span>
+                {connectorTestResult.latencyMs !== undefined && <small>{connectorTestResult.latencyMs} ms</small>}
+              </div>
+            )}
+            {connectorError && <p role="alert">{connectorError}</p>}
+          </section>;
+        }
+        if (selectedCatalogEntry && !isSourcePage) {
+          const entry = selectedCatalogEntry;
+          return <section className="afk-gmail-detail" aria-label={`${entry.name} 连接器详情`}>
+            <div className="afk-gmail-hero">
+              <div className="afk-gmail-hero-icon afk-catalog-monogram" style={{ background: entry.brandColor, color: '#fff', borderColor: 'transparent' }} aria-hidden="true">
+                {entry.monogram}
+              </div>
+              <h4>{entry.name}</h4>
+              <p>{entry.detailDescription || entry.shortDescription}</p>
+              <div className="afk-gmail-hero-actions">
+                <span className="afk-catalog-pending-pill">待接入 · 仅目录预览</span>
+                <button type="button" className="afk-connector-manage-btn" onClick={() => { setSelectedCatalogEntry(null); setCustomMcpModal('url'); }}>
+                  通过 URL 接入 MCP
+                </button>
+              </div>
+            </div>
+            {entry.samplePrompts && entry.samplePrompts.length > 0 && (
+              <div className="afk-ms-section">
+                <p className="afk-ms-section-label">示例提示词</p>
+                <div className="afk-gmail-prompts-grid">
+                  {entry.samplePrompts.map(prompt => (
+                    <div key={prompt} className="afk-gmail-prompt-card afk-catalog-prompt-readonly">
+                      <MessageCircle size={15} aria-hidden="true" />
+                      <span>{prompt}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="afk-ms-section">
+              <p className="afk-ms-section-label">详情</p>
+              <div className="afk-ms-card afk-connector-meta-card">
+                <div className="afk-connector-meta-grid">
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-connector-meta-label">分类</span>
+                    <span className="afk-connector-meta-value">{entry.category}</span>
+                  </div>
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-connector-meta-label">连接器类型</span>
+                    <span className="afk-connector-meta-value">{entry.kind}</span>
+                  </div>
+                  <div className="afk-connector-meta-item">
+                    <span className="afk-connector-meta-label">作者</span>
+                    <span className="afk-connector-meta-value">{entry.author}</span>
+                  </div>
+                  {(entry.websiteUrl || entry.docsUrl || entry.privacyUrl) && (
+                    <div className="afk-connector-meta-item">
+                      <span className="afk-connector-meta-label">更多信息</span>
+                      <div className="afk-connector-meta-links">
+                        {entry.websiteUrl && <a href={entry.websiteUrl} target="_blank" rel="noreferrer">网站 <ExternalLink size={12} aria-hidden="true" /></a>}
+                        {entry.docsUrl && <a href={entry.docsUrl} target="_blank" rel="noreferrer">文档 <ExternalLink size={12} aria-hidden="true" /></a>}
+                        {entry.privacyUrl && <a href={entry.privacyUrl} target="_blank" rel="noreferrer">隐私政策 <ExternalLink size={12} aria-hidden="true" /></a>}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </section>;
         }
-        const connectors = snapshot.connectors ?? [];
-        const searched = filterConnectors(connectors, connectorSearch);
-        const matches = connectorStatus === 'all' ? searched : searched.filter(connector => connector.status === connectorStatus);
-        const normalizedQuery = connectorSearch.trim().toLowerCase();
-        const configuredItems = PROVIDER_PLUGINS.flatMap(plugin => {
-          const record = pluginConfig(draft, plugin);
-          return record.instances.map(instance => ({ plugin, record, instance }));
-        }).filter(({ plugin, instance }) => {
-          if (connectorStatus !== 'all') return false;
-          if (!normalizedQuery) return true;
-          const haystack = [plugin.title, plugin.id, instance.values.name, instance.values.host, instance.values.credential].filter(Boolean).join(' ').toLowerCase();
-          return haystack.includes(normalizedQuery);
-        });
-        const ready = connectors.filter(connector => connector.status === 'ready').length;
-        const partial = connectors.filter(connector => connector.status === 'partial').length;
-        const errors = connectors.filter(connector => connector.status === 'error').length;
-        const statusLabel = (status: Connector['status']) => status === 'ready' ? '已连接' : status === 'partial' ? '部分同步' : '连接异常';
-        const filters: { id: 'all' | Connector['status']; label: string; count: number; tone?: HealthTone }[] = [
-          { id: 'all', label: '全部', count: connectors.length + configuredItems.length },
-          { id: 'ready', label: '已连接', count: ready, tone: ready > 0 ? 'good' : undefined },
-          { id: 'partial', label: '部分同步', count: partial, tone: partial > 0 ? 'warn' : undefined },
-          { id: 'error', label: '异常', count: errors, tone: errors > 0 ? 'bad' : undefined },
-        ];
+        if (!isSourcePage) {
+          const added = allConnectors.filter(c => isAddedConnector(c) && accounts[connectorPluginId(c)]?.connected !== false);
+          const matches = filterConnectors(added, connectorSearch);
+          const browse = () => { if (dirty) setConfirm('market'); else onBrowseMarket?.(); };
+          const openEntry = (entry: ManusConnectorEntry) => {
+            if (!entry.pluginId) return setSelectedCatalogEntry(entry);
+            const current = existingOAuth(entry.pluginId);
+            const app = googleAccount(entry.pluginId);
+            if (app && (!current || !added.includes(current))) {
+              if (!googleSsoBusy) void startGoogleSso(app);
+              return;
+            }
+            if (current) openEditBackendConnector(current);
+            else openNewConnector(pagePlugins.find(plugin => plugin.id === entry.pluginId));
+          };
+          return <>
+            <div className="afk-settings-toolbar afk-connectors-actions">
+              {market && <h1 tabIndex={-1} ref={marketTitleRef}>连接器</h1>}
+              <SettingsSearch label="搜索连接器" placeholder="搜索连接器" value={connectorSearch}
+                onChange={value => { setConnectorSearch(value); setCatalogLimit(40); }} />
+              <button type="button" className="afk-connector-manage-btn" onClick={onManageConnectors ?? browse}>
+                {market ? '我的连接器' : '更多连接器'}
+              </button>
+              <div className="afk-gmail-account-menu-wrap">
+                <button
+                  type="button"
+                  className="afk-connector-create-btn"
+                  aria-expanded={createMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setCreateMenuOpen(open => !open)}
+                >
+                  <span>创建</span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                {createMenuOpen && (
+                  <div className="afk-gmail-account-menu afk-connector-create-menu" role="menu" aria-label="创建连接器">
+                    <p className="afk-connector-create-menu-label">连接器</p>
+                    <button type="button" role="menuitem" onClick={() => { setCreateMenuOpen(false); setCustomMcpModal('api'); }}>
+                      <KeyRound size={15} aria-hidden="true" />
+                      <span>自定义 API</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setCreateMenuOpen(false); setCustomMcpModal('mcp'); }}>
+                      <Server size={15} aria-hidden="true" />
+                      <span>自定义 MCP</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setCreateMenuOpen(false); setCustomMcpModal('json'); }}>
+                      <Code2 size={15} aria-hidden="true" />
+                      <span>通过 JSON 导入 MCP</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setCreateMenuOpen(false); setCustomMcpModal('url'); }}>
+                      <Globe size={15} aria-hidden="true" />
+                      <span>通过 URL 添加 MCP</span>
+                      <span className="afk-mcp-beta-badge">Beta</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+            {connectorError && <p role="alert">{connectorError}</p>}
+            {googleSsoBusy && <p role="status">正在等待 Google 授权…</p>}
+            {market ? <ConnectorsMarket added={added} query={connectorSearch} category={catalogCategory} limit={catalogLimit}
+              onCategory={value => { setCatalogCategory(value); setCatalogLimit(40); }}
+              onMore={() => setCatalogLimit(limit => limit + 60)} onOpen={openEntry} /> : <section aria-label="已添加连接器">
+              <h3 className="afk-ms-section-label">已添加</h3>
+              {matches.length ? <div className="afk-added-connectors">{matches.map(connector => {
+                const entry = MANUS_CONNECTOR_CATALOG.find(item => item.pluginId === connectorPluginId(connector));
+                const name = connectorCleanTitle(connector);
+                return <article key={connector.id} className="afk-builtin-connector-card">
+                  <button type="button" className="afk-oauth-card-details" aria-label={`管理 ${name} 连接器`}
+                    onClick={() => openEditBackendConnector(connector)}>
+                    <ConnectorGlyph connector={connector} />
+                    <span className="afk-builtin-connector-text">
+                      <strong>{name}</strong>
+                      <small>{connector.description || entry?.shortDescription || connectorCleanSubtitle(connector)}</small>
+                    </span>
+                  </button>
+                  <ConnectorToggle connector={connector} setConnectors={setConnectors} onError={setConnectorError} />
+                </article>;
+              })}</div> : added.length ? <p role="status">没有匹配的连接器。</p> : <div className="afk-connectors-empty">
+                <p role="status">还没有添加连接器</p>
+                <button type="button" className="afk-connector-manage-btn" onClick={browse}>浏览连接器市场</button>
+              </div>}
+            </section>}
+          </>;
+        }
+        const connectors = allConnectors.filter(connector => connectorCategoryLabel(connector) !== '连接器');
+        const matches = filterConnectorsByTab(connectors, connectorTab, connectorSearch);
+        const toggleConnectorEnabled = async (connector: Connector, enabled: boolean) => {
+          setConnectorError(undefined);
+          try {
+            await updateConnector(connector.id, { enabled });
+            await refreshRemoteConnectors();
+          } catch (err) {
+            setConnectorError(err instanceof Error ? err.message : `更新${entityLabel}状态失败。`);
+          }
+        };
+        const statusDotTone = (connector: Connector): HealthTone => {
+          if (connector.enabled === false) return 'off';
+          if (connector.status === 'ready') return 'good';
+          if (connector.status === 'partial') return 'warn';
+          return 'bad';
+        };
+        const statusDotLabel = (connector: Connector) => {
+          if (connector.enabled === false) return '已停用';
+          if (connector.status === 'ready') return '已连接';
+          if (connector.status === 'partial') return '待同步';
+          return '未连接';
+        };
         return <>
           <div className="afk-connector-toolbar">
-            <div className="afk-connector-filters" role="group" aria-label="连接器状态筛选">
-              {filters.map(item => <button
-                key={item.id}
-                type="button"
-                className="afk-connector-filter"
-                data-tone={item.tone}
-                aria-pressed={connectorStatus === item.id}
-                onClick={() => setConnectorStatus(item.id)}
-              >
-                {item.tone && <span className="afk-status-dot" aria-hidden="true" />}
-                <span>{item.label}</span>
-                <strong>{item.count}</strong>
-              </button>)}
+            <div className="afk-connector-filters-row">
+              <div className="afk-connector-filters" role="tablist" aria-label="数据源分类筛选">
+                {SOURCE_FILTER_TABS.map(item => <button key={item.id} type="button" role="tab" className="afk-connector-filter"
+                  aria-selected={connectorTab === item.id} aria-pressed={connectorTab === item.id}
+                  onClick={() => setConnectorTab(item.id)}>{item.label}</button>)}
+              </div>
+              {pagePlugins[0] && <button type="button" className="afk-icon afk-connector-add" aria-label="新建数据源"
+                title="新建数据源" onClick={() => openNewConnector(pagePlugins[0])}><Plus size={15} aria-hidden="true" /></button>}
             </div>
-            <SettingsSearch label="搜索连接器" placeholder="搜索名称、Provider 或地址" value={connectorSearch} onChange={setConnectorSearch} />
+            <SettingsSearch label="搜索数据源" placeholder="搜索名称、地址或分类" value={connectorSearch} onChange={setConnectorSearch} />
           </div>
-          {configuredItems.length > 0 && <div className="afk-ms-section">
-            {matches.length > 0 && <p className="afk-ms-section-label">已配置</p>}
-            <div className="afk-connector-list" aria-label="已配置连接器">{configuredItems.map(({ plugin, record, instance }) => {
-              const invalid = !!validateFields(plugin, instance.values);
-              const tone: HealthTone = !record.enabled ? 'off' : invalid ? 'bad' : 'good';
-              const badge = !record.enabled ? '已停用' : invalid ? '需修复' : '已配置';
-              const hostText = typeof instance.values.host === 'string' ? instance.values.host : '';
-              const credText = typeof instance.values.credential === 'string' ? instance.values.credential : '';
-              return <article className="afk-connector-row" key={`${plugin.id}:${instance.id}`}>
-                <button type="button" className="afk-connector-row-trigger" onClick={() => openEditConnector(plugin, instance)}>
-                  <ConnectorGlyph connector={{ provider: plugin.title, providerPluginId: plugin.id, host: hostText }} />
+          {connectorError && <p role="alert">{connectorError}</p>}
+          {matches.length ? <div className="afk-connector-list" aria-label={`${entityLabel}列表`}>{matches.map(connector => {
+            const title = connectorCleanTitle(connector);
+            const subtitle = connectorCleanSubtitle(connector);
+            const tone = statusDotTone(connector);
+            const label = statusDotLabel(connector);
+            return <article className="afk-connector-row" key={connector.id} data-disabled={connector.enabled === false || undefined}>
+              <div className="afk-connector-row-shell">
+                <button type="button" className="afk-connector-row-trigger" onClick={() => openEditBackendConnector(connector)}>
+                  <ConnectorGlyph connector={connector} />
                   <div className="afk-connector-body">
                     <div className="afk-connector-title-line">
-                      <h4>{instanceLabel(plugin, instance)}</h4>
-                      <span className="afk-connector-provider-tag">{plugin.title}</span>
+                      <h4>{title}</h4>
+                      {connector.authMode === 'sso' && connector.authStatus === 'verified' && <StatusBadge tone="good">已认证</StatusBadge>}
                     </div>
-                    <p className="afk-connector-meta">
-                      {hostText && <span>{hostText}</span>}
-                      {hostText && credText && <span aria-hidden="true">·</span>}
-                      {credText && <span>{credText}</span>}
-                    </p>
+                    <p className="afk-connector-meta"><span>{subtitle}</span></p>
                   </div>
                   <div className="afk-connector-row-trailing">
-                    <StatusBadge tone={tone}>{badge}</StatusBadge>
+                    <span className="afk-connector-dot-status" data-tone={tone} title={label}>
+                      <span className="afk-status-dot" aria-hidden="true" />
+                      <span className="afk-visually-hidden">{label}</span>
+                    </span>
                     <ChevronRight size={15} className="afk-connector-chevron" aria-hidden="true" />
                   </div>
                 </button>
-              </article>;
-            })}</div>
-          </div>}
-          {matches.length ? <div className="afk-ms-section">
-            {configuredItems.length > 0 && <p className="afk-ms-section-label">已发现数据源</p>}
-            <div className="afk-connector-list">{matches.map(connector => {
-              const title = connectorDisplayTitle(connector);
-              const providerLabel = connectorProviderLabel(connector.provider, connector.providerPluginId);
-              const syncLabel = formatConnectorSyncTime(connector.lastSyncAt);
-              const targetPlugin = resolveProviderPlugin(connector);
-              const existingInstance = targetPlugin
-                ? pluginConfig(draft, targetPlugin).instances.find(item => {
-                    const hostVal = typeof item.values.host === 'string' ? item.values.host.trim().toLowerCase() : '';
-                    const connHost = (connector.host ?? '').trim().toLowerCase();
-                    return connHost && hostVal === connHost;
-                  })
-                : undefined;
-              const openConnector = targetPlugin ? () => {
-                if (existingInstance) openEditConnector(targetPlugin, existingInstance);
-                else openNewConnector(targetPlugin, { name: title, host: connector.host ?? '' });
-              } : undefined;
-              const content = <>
-                <ConnectorGlyph connector={connector} />
-                <div className="afk-connector-body">
-                  <div className="afk-connector-title-line">
-                    <h4>{title}</h4>
-                    <span className="afk-connector-provider-tag">{providerLabel}</span>
-                    {connector.sources.length > 1 && <span className="afk-connector-shard-tag">{connector.sources.length} 分片</span>}
-                  </div>
-                  <p className="afk-connector-meta" title={connector.lastSyncAt ? `最近同步 ${connector.lastSyncAt}` : undefined}>
-                    <span>{connector.projectCount} 仓库</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{connector.taskCount} 任务</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{syncLabel}</span>
-                  </p>
+                <div className="afk-connector-row-toggle">
+                  <ToggleSwitch
+                    checked={connector.enabled !== false}
+                    ariaLabel={`启用 ${title}`}
+                    onChange={enabled => void toggleConnectorEnabled(connector, enabled)}
+                  />
                 </div>
-                <div className="afk-connector-row-trailing">
-                  <StatusBadge tone={connector.status === 'ready' ? 'good' : connector.status === 'partial' ? 'warn' : 'bad'}>{statusLabel(connector.status)}</StatusBadge>
-                  {openConnector && <ChevronRight size={15} className="afk-connector-chevron" aria-hidden="true" />}
-                </div>
-              </>;
-              return <article className="afk-connector-row" key={connector.id}>
-                {openConnector ? (
-                  <button type="button" className="afk-connector-row-trigger" onClick={openConnector}>{content}</button>
-                ) : (
-                  <div className="afk-connector-row-main">{content}</div>
-                )}
-                {connector.sources.length > 1 && <details className="afk-connector-sources">
-                  <summary><ChevronRight size={13} aria-hidden="true" />来源明细</summary>
-                  <ul className="afk-settings-source-list">{connector.sources.map((source, index) => <li key={`${source.provider}:${source.host ?? ''}:${index}`}><span>{connectorProviderLabel(source.provider, source.providerPluginId)}{source.host ? ` · ${source.host}` : ''}</span><small>{source.projectCount} 仓库 · {source.taskCount} 任务</small></li>)}</ul>
-                </details>}
-              </article>;
-            })}</div>
-          </div> : !configuredItems.length ? <p role="status">{connectors.length ? '没有匹配的连接器。' : '当前没有可用连接器。'}</p> : null}
-          {snapshot.providers?.length ? <section className="afk-settings-card afk-settings-provider-panel"><div className="afk-settings-card-heading"><h4>Provider 能力</h4><small>{snapshot.providers.length} 个已发现 Provider</small></div><div className="afk-settings-provider-list">{snapshot.providers.map(provider => <div key={`${provider.id}:${provider.connectorId ?? ''}`}><span>{provider.label}</span><StatusBadge tone={provider.configured ? 'good' : 'warn'}>{provider.configured ? '已配置' : '待配置'}</StatusBadge><small>{provider.capabilities.join(' · ') || '暂无能力声明'}</small></div>)}</div></section> : null}
+              </div>
+            </article>;
+          })}</div> : <p role="status">{connectors.length ? '没有匹配的数据源。' : '当前没有已配置数据源，点击右上角 + 添加 GitHub、GitLab、Linear 或 Jira。'}</p>}
         </>;
       }
       case 'service': return <div className="afk-ms-section">
@@ -1048,6 +2305,16 @@ export function Settings({ snapshot, theme, onTheme, close }: {
       case 'plugins': return null;
     }
   }
+  const customModal = customMcpModal && <CustomMcpModal mode={customMcpModal}
+    onClose={() => setCustomMcpModal(null)} onSaved={refreshRemoteConnectors} />;
+  if (market) return <div className="afk-settings afk-connectors-market" ref={root}>
+    {(connectorEditor || selectedCatalogEntry) && <button type="button" className="afk-settings-back"
+      onClick={() => { setConnectorEditor(null); setSelectedCatalogEntry(null); setConnectorError(undefined); }}>
+      <ArrowLeft size={16} /> 返回连接器市场
+    </button>}
+    {renderPage()}
+    {customModal}
+  </div>;
   return <div className="afk-settings" ref={root}>
     <header className="afk-settings-header">
       <h2 id="afk-settings-title">设置</h2>
@@ -1056,46 +2323,36 @@ export function Settings({ snapshot, theme, onTheme, close }: {
     <div className="afk-settings-main">
       <nav aria-label="设置分类" className="afk-settings-nav">{NAV.map(group => <div key={group.group}>
         <h3>{group.group}</h3>{group.items.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={page === id ? 'page' : undefined}
-          onClick={() => setPage(id)}><Icon size={16} />{label}</button>)}
+          onClick={() => { setPage(id); setConnectorEditor(null); setConnectorError(undefined); setConnectorTab('all'); setConnectorSearch(''); }}><Icon size={16} />{label}</button>)}
       </div>)}</nav>
       <label className="afk-settings-mobile-nav">设置分类<select aria-label="设置分类" value={page} onChange={event => setPage(event.target.value as Page)}>
         {NAV.map(group => <optgroup key={group.group} label={group.group}>{group.items.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
       </select></label>
       <section className="afk-settings-page afk-settings-stack" aria-labelledby="afk-settings-page-title">
-        <div className="afk-settings-page-head">
-          {page === 'connectors' && connectorEditor ? (
+        {(page === 'sources' || page === 'connectors') && (connectorEditor || selectedCatalogEntry) ? (
+          <div className="afk-settings-page-head afk-settings-subhead">
             <button
               type="button"
               className="afk-settings-head-back"
-              aria-label="返回连接器列表"
-              onClick={() => { setConnectorEditor(null); setConnectorError(undefined); }}
+              aria-label={page === 'sources' ? '返回数据源列表' : '返回连接器列表'}
+              onClick={() => { setConnectorEditor(null); setSelectedCatalogEntry(null); setConnectorError(undefined); }}
             >
-              <ArrowLeft size={16} aria-hidden="true" />
-              <h3 id="afk-settings-page-title">{connectorEditor.isNew ? '新建连接器' : '编辑连接器'}</h3>
+              <ArrowLeft size={15} aria-hidden="true" />
+              <span>{page === 'sources' ? '数据源' : '连接器'}</span>
             </button>
-          ) : (
-            <h3 id="afk-settings-page-title">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
-          )}
-          {page === 'agents' && <span className="afk-settings-instance-tag">当前 AFK 实例</span>}
-          {page === 'connectors' && !connectorEditor && PROVIDER_PLUGINS[0] && (
-            <button
-              type="button"
-              className="afk-icon afk-connector-add"
-              aria-label="新建连接器"
-              title="新建连接器"
-              onClick={() => {
-                setConnectorError(undefined);
-                setConnectorEditor({
-                  pluginId: PROVIDER_PLUGINS[0].id,
-                  instance: { id: createInstanceId(), values: initialFields(PROVIDER_PLUGINS[0]) },
-                  isNew: true,
-                });
-              }}
-            >
-              <Plus size={16} aria-hidden="true" />
-            </button>
-          )}
-        </div>
+            <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
+            <h3 id="afk-settings-page-title">{selectedCatalogEntry ? selectedCatalogEntry.name : MANUS_CONNECTOR_CATALOG.find(entry => entry.pluginId && entry.pluginId === connectorEditor?.pluginId)?.name ?? (connectorEditor?.isNew ? (page === 'sources' ? '新建数据源' : '新建连接器') : (page === 'sources' ? '编辑数据源' : '编辑连接器'))}</h3>
+          </div>
+        ) : (
+          <>
+            <h3 id="afk-settings-page-title" className="afk-visually-hidden">{PAGE_ITEMS.find(item => item.id === page)?.label}</h3>
+            {page === 'agents' && (
+              <div className="afk-settings-page-head" data-actions-only="true">
+                <span className="afk-settings-instance-tag">当前 AFK 实例</span>
+              </div>
+            )}
+          </>
+        )}
         {renderPage()}
         <div hidden={page !== 'plugins'}>
           <PluginCatalog draft={draft} selected={selectedPlugin} select={setSelectedPlugin} />
@@ -1105,17 +2362,19 @@ export function Settings({ snapshot, theme, onTheme, close }: {
         </div>
       </section>
     </div>
+    {customModal}
+    {(page !== 'connectors' || confirm || (dirty && !connectorEditor?.pluginId.startsWith('connector.'))) && (
     <footer className="afk-settings-footer">
       {confirm ? <div className="afk-settings-confirm" role="group" aria-label="确认放弃设置更改">
         <p>放弃尚未保存的更改？</p><div className="afk-settings-actions"><button type="button" ref={keepEditing} onClick={() => setConfirm(false)}>继续编辑</button>
-          <button type="button" onClick={() => { reset(); close(); }}>放弃更改</button></div>
+          <button type="button" onClick={() => { reset(); if (confirm === 'market') onBrowseMarket?.(); else close(); }}>放弃更改</button></div>
       </div> : <>
         {conflict && <div className="afk-settings-confirm"><p role="alert">其他页面已更新{changedSections ? `「${changedSections}」` : '配置'}。载入新配置会丢弃此处的草稿。</p>
           <button type="button" onClick={reset}>载入新配置</button></div>}
         {error && <p role="alert">{error}</p>}
         <div className="afk-settings-actions">
           <button type="button" onClick={() => {
-            if (page === 'connectors' && connectorEditor) {
+            if ((page === 'sources' || page === 'connectors') && connectorEditor) {
               setConnectorEditor(null);
               setConnectorError(undefined);
             } else if (page === 'plugins' && editor) {
@@ -1132,16 +2391,18 @@ export function Settings({ snapshot, theme, onTheme, close }: {
             type="button"
             className="afk-settings-save"
             disabled={
-              (page === 'connectors' && connectorEditor) || (page === 'plugins' && editor)
-                ? conflict
-                : page === 'agents' && editingAgentId
-                  ? !dirty || conflict
-                  : !dirty || !!editor || conflict
+              ((page === 'sources' || page === 'connectors') && connectorEditor)
+                ? conflict || connectorSaving || (connectorAuthMode === 'sso' && connectorEditor.authStatus !== 'verified')
+                : (page === 'plugins' && editor)
+                  ? conflict
+                  : page === 'agents' && editingAgentId
+                    ? !dirty || conflict
+                    : !dirty || !!editor || conflict
             }
             onClick={save}
           >
-            {page === 'connectors' && connectorEditor
-              ? (connectorEditor.isNew ? '添加' : '保存')
+            {(page === 'sources' || page === 'connectors') && connectorEditor
+              ? (connectorSaving ? '保存中…' : connectorEditor.isNew ? '添加' : '保存')
               : (page === 'plugins' && editor) || (page === 'agents' && editingAgentId)
                 ? '保存'
                 : '保存更改'}
@@ -1149,5 +2410,6 @@ export function Settings({ snapshot, theme, onTheme, close }: {
         </div>
       </>}
     </footer>
+    )}
   </div>;
 }

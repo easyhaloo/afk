@@ -1,5 +1,6 @@
 import { createDefaultPluginRuntime } from '@afk/runtime/plugin-sdk';
 import { readInventory, taskDetails } from './inventory.js';
+import { readRepositoryAsset, readRepositoryDetails } from './repository.js';
 import { readWorkspace, readWorkspaceArtifact } from './workspace.js';
 import { readContent } from './content.js';
 import { openConversation } from './conversation.js';
@@ -19,6 +20,16 @@ const skipAuth = process.env.AFK_WEB_SKIP_AUTH !== '0';
 const { url, server } = await startConsole({
   namespace,
   taskDetails: task => taskDetails(task),
+  repositoryDetails: async id => {
+    const snap = await readInventory();
+    const project = snap.projects.find(item => item.id === id);
+    return project ? readRepositoryDetails(project) : undefined;
+  },
+  repositoryAsset: async (id, path) => {
+    const snap = await readInventory();
+    const project = snap.projects.find(item => item.id === id);
+    return project ? readRepositoryAsset(project, path) : undefined;
+  },
   snapshot: readInventory,
   workspace: readWorkspace,
   workspaceArtifact: readWorkspaceArtifact,

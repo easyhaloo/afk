@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlannerInput } from '../planning.js';
 import { InputError } from './http.js';
-import { extractJsonTextPrefix, plan } from './planner.js';
+import { buildMcpGatewayConfig, extractJsonTextPrefix, plan } from './planner.js';
 
 const project = 'github:sample/web';
 const existing = 'github:sample/web#7';
@@ -54,7 +55,7 @@ const argv = process.argv.slice(2);
 const schema = argv.includes('--output-schema')
   ? JSON.parse(fs.readFileSync(argv[argv.indexOf('--output-schema') + 1], 'utf8')) : undefined;
 const input = fs.readFileSync(0, 'utf8');
-fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ argv, input, cwd: process.cwd(), env: process.env, schema }));
+fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ argv, input, cwd: process.cwd(), env: { ...process.env, AFK_MCP_SESSION: undefined }, schema }));
 ${body}
 `, { mode: 0o700 });
 }
@@ -170,11 +171,52 @@ base_url = "https://example.invalid/v1"`);
       '--no-session-persistence', '--no-chrome',
     ]));
     expect(call.argv[call.argv.indexOf('--tools') + 1]).toBe('');
+    expect(call.argv).not.toContain('--mcp-config');
+    expect(call.argv[call.argv.indexOf('--system-prompt') + 1]).toContain('Do not use tools, inspect files or repositories, run commands, or create or update work items.');
     expect(call.argv[call.argv.indexOf('--setting-sources') + 1]).toBe('');
     expect(call.env.CLAUDE_CONFIG_DIR).toBe(call.env.HOME);
     expect(call.env.ANTHROPIC_API_KEY).toBe('claude-fixture-key');
     for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'CODEX_HOME', 'CODEX_API_KEY']) expect(call.env).not.toHaveProperty(key);
     await expectCleaned(call.cwd);
+  });
+
+  it.each(['claude', 'codex'] as const)('mounts only this turn’s MCP servers for %s and removes temporary files', async agent => {
+    const session = randomUUID();
+    const gateway = buildMcpGatewayConfig([{ id: 'notes', displayName: 'Notes', kind: 'mcp', authStatus: 'verified' }],
+      'http://127.0.0.1:41234', session);
+    const reply = { text: '已查询', items: null, clarify: null };
+    const body = agent === 'claude' ? `
+      const file = argv[argv.indexOf('--mcp-config') + 1];
+      const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if ((fs.statSync(file).mode & 0o777) !== 0o600 || !config.mcpServers.notes.headers.Authorization.startsWith('Bearer ')) process.exit(1);
+      ${replyWith(claudeReply(reply))}` : `
+      const file = JSON.parse(argv.find(a => a.startsWith('model_instructions_file=')).split('=')[1]);
+      if (!process.env.AFK_MCP_SESSION || !fs.readFileSync(file, 'utf8').includes('mounted connector MCP tools')) process.exit(1);
+      ${replyWith(codexReply(reply, ...['item.started', 'item.completed'].map(type => ({ type, item: { type: 'mcp_tool_call', server: 'notes' } }))))}`;
+    await fixture(agent, body);
+    const agentConfig = { baseUrl: 'http://127.0.0.1:1', model: 'local', apiKey: randomUUID() };
+    await expect(plan({ ...request, agent, agentConfig }, new AbortController().signal, vi.fn(), gateway)).resolves.toEqual({ text: '已查询' });
+    const { argv, input, cwd } = await invocation();
+    expect(JSON.stringify({ argv, input }).includes(session)).toBe(false);
+    if (agent === 'claude') {
+      expect(argv).toEqual(expect.arrayContaining(['--strict-mcp-config', '--mcp-config', '--allowedTools']));
+      expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('mcp__notes');
+      expect(argv[argv.indexOf('--system-prompt') + 1]).toContain('mounted connector MCP tools');
+      await expect(readFile(argv[argv.indexOf('--mcp-config') + 1])).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      expect(argv).toContain('mcp_servers.notes={url="http://127.0.0.1:41234/mcp/notes",bearer_token_env_var="AFK_MCP_SESSION",required=true,default_tools_approval_mode="approve"}');
+      expect(argv).toContain('approval_policy="never"');
+      expect(argv).not.toContain('mcp_servers={}');
+    }
+    await expectCleaned(cwd);
+  });
+
+  it('rejects Codex calls to servers outside the mount', async () => {
+    const gateway = buildMcpGatewayConfig([{ id: 'notes', displayName: 'Notes', kind: 'mcp' }], 'http://127.0.0.1:41234', randomUUID());
+    await fixture('codex', replyWith(codexReply({ text: 'ok', items: null },
+      { type: 'item.completed', item: { type: 'mcp_tool_call', server: 'other' } })));
+    await expect(plan(request, new AbortController().signal, undefined, gateway)).rejects.toThrow('格式无效');
+    await expectCleaned((await invocation()).cwd);
   });
 
   it('reads only the active Claude Code connection fields from settings.json and isolates unrelated config', async () => {
@@ -738,5 +780,53 @@ experimental_bearer_token = "direct-secret"`);
       },
     }, new AbortController().signal)).rejects.toThrow('API Key');
     await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('serializes connector accessLevel and authStatus into planner stdin payload', async () => {
+    await fixture('codex', replyWith(codexReply({ text: '已接收连接器上下文', items: null })));
+    await expect(plan({
+      ...request,
+      connectors: [
+        { id: 'mcp-figma', displayName: 'Figma', kind: 'mcp', toolCount: 5, accessLevel: 'readonly', authStatus: 'verified' },
+        { id: 'conn-gh', displayName: 'GitHub', kind: 'tracker', accessLevel: 'readwrite', authStatus: 'failed' },
+      ],
+    }, new AbortController().signal)).resolves.toEqual({ text: '已接收连接器上下文' });
+    const call = await invocation();
+    expect(JSON.parse(call.input).connectors).toEqual([
+      { id: 'mcp-figma', displayName: 'Figma', kind: 'mcp', toolCount: 5, accessLevel: 'readonly', authStatus: 'verified' },
+      { id: 'conn-gh', displayName: 'GitHub', kind: 'tracker', accessLevel: 'readwrite', authStatus: 'failed' },
+    ]);
+    expect(call.argv).toContain('mcp_servers={}');
+    await expectCleaned(call.cwd);
+  });
+});
+
+describe('buildMcpGatewayConfig', () => {
+  it('builds ephemeral HTTP gateway config only for active verified/unverified MCP connectors without external secrets', () => {
+    const config = buildMcpGatewayConfig([
+      { id: 'mcp.figma/design', displayName: 'Figma', kind: 'mcp', accessLevel: 'readonly', authStatus: 'verified' },
+      { id: 'mcp:figma/design', displayName: 'Figma 2', kind: 'mcp', accessLevel: 'readwrite', authStatus: 'unverified' },
+      { id: 'mcp-failed', displayName: 'Failed MCP', kind: 'mcp', authStatus: 'failed' },
+      { id: 'mcp-disabled', displayName: 'Disabled MCP', kind: 'mcp', enabled: false, authStatus: 'verified' },
+      { id: 'tracker-gh', displayName: 'GitHub', kind: 'tracker', authStatus: 'verified' },
+    ], 'http://127.0.0.1:4321/', 'ephemeral-session-token');
+
+    expect(config).toEqual({
+      mcpServers: {
+        'mcp-figma-design': {
+          type: 'http',
+          url: 'http://127.0.0.1:4321/mcp/mcp.figma%2Fdesign',
+          headers: { Authorization: 'Bearer ephemeral-session-token' },
+        },
+        'mcp-figma-design-2': {
+          type: 'http',
+          url: 'http://127.0.0.1:4321/mcp/mcp%3Afigma%2Fdesign',
+          headers: { Authorization: 'Bearer ephemeral-session-token' },
+        },
+      },
+    });
+    expect(JSON.stringify(config)).not.toContain('AFK_PROVIDER_TOKEN');
+    expect(JSON.stringify(config)).not.toContain('codex-fixture-key');
+    expect(JSON.stringify(config)).not.toContain('claude-fixture-key');
   });
 });

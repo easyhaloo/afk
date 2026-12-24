@@ -205,10 +205,12 @@ describe('normalized inventory', () => {
     // The mirror is a cache: it is migrated forward, not thrown away.
     expect(store.databasePath).toBe(file);
     expect((await store.get('github:acme/api#1'))?.title).toBe('kept');
-    const inspect = openSqlite({ file, schema: LEGACY_SCHEMA, version: 5 });
+    const inspect = openSqlite({ file, schema: LEGACY_SCHEMA, version: 6 });
     const columns = inspect.prepare('SELECT name FROM pragma_table_info(\'work_items\')').all();
+    const repoColumns = inspect.prepare('SELECT name FROM pragma_table_info(\'repositories\')').all();
     inspect.close();
     expect(columns.map(column => column.name)).toContain('kind');
+    expect(repoColumns.map(column => column.name)).toEqual(expect.arrayContaining(['language', 'description', 'visibility', 'license', 'stars', 'forks', 'branch_count', 'provider_updated_at']));
   });
 
   it('keeps the same project and item identity isolated per connector mirror', async () => {

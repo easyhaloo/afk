@@ -25,7 +25,7 @@ export class GoogleOAuthError extends Error {
   readonly missingPermissions: readonly string[];
 
   constructor(readonly code: keyof typeof oauthErrors, missingScopes: readonly string[] = []) {
-    const permissions = code === 'token.scope' ? requestedScopes.filter(scope => missingScopes.includes(scope)).map(scope => scopeLabels[scope]) : [];
+    const permissions = code === 'token.scope' ? missingScopes.map(scope => scopeLabels[scope] ?? scope) : [];
     super(`${oauthErrors[code]}${permissions.length ? `. Missing: ${permissions.join(', ')}` : ''}`);
     this.name = 'GoogleOAuthError';
     this.missingPermissions = permissions;
@@ -37,8 +37,15 @@ const tokenEndpoint = 'https://oauth2.googleapis.com/token';
 const userinfoEndpoint = 'https://openidconnect.googleapis.com/v1/userinfo';
 const revokeEndpoint = 'https://oauth2.googleapis.com/revoke';
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
-const requestedScopes = ['openid', 'email', GMAIL_SEND_SCOPE];
-const scopeLabels: Readonly<Record<string, string>> = { openid: 'Google account identity', email: 'Google account email', [GMAIL_SEND_SCOPE]: 'Send email on your behalf (gmail.send)' };
+export const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+export const GMAIL_DEFAULT_SCOPES = ['openid', 'email', GMAIL_SEND_SCOPE] as const;
+const requestedScopes: readonly string[] = GMAIL_DEFAULT_SCOPES;
+const scopeLabels: Readonly<Record<string, string>> = {
+  openid: 'Google account identity',
+  email: 'Google account email',
+  [GMAIL_SEND_SCOPE]: 'Send email on your behalf (gmail.send)',
+  [GMAIL_READONLY_SCOPE]: 'Read email messages and labels (gmail.readonly)',
+};
 const invalidAccountRecord = 'Google OAuth account record is invalid; sign in again';
 const secretText = z.string().min(1).max(16384).regex(/^[^\s\0]+$/);
 const clientSchema = z.object({
@@ -68,6 +75,20 @@ export interface GoogleOAuthOptions {
   readonly callbackTimeoutMs?: number;
   readonly now?: () => number;
   readonly homeDir?: string;
+  readonly scopes?: readonly string[];
+  readonly returnUrl?: string;
+}
+
+function safeLoopbackReturnUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' || parsed.username || parsed.password) return undefined;
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
 }
 
 function normalizeScope(scope: string): string {
@@ -85,6 +106,7 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
   private readonly store: OAuthSecretStore;
   private readonly now: () => number;
   private readonly fetch: FetchTransport;
+  private readonly requiredScopes: readonly string[];
   // ponytail: one default account; partition locks when multiple accounts are supported.
   private static tail: Promise<unknown> = Promise.resolve();
 
@@ -92,6 +114,7 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
     this.store = options.store ?? new OAuthKeychainStore();
     this.now = options.now ?? Date.now;
     this.fetch = options.fetch ?? systemProxyFetch;
+    this.requiredScopes = options.scopes?.length ? [...new Set(options.scopes)] : requestedScopes;
   }
 
   private locked<Result>(operation: () => Promise<Result>, options?: ProviderOperationOptions): Promise<Result> {
@@ -135,11 +158,11 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
         access_token: secretText, refresh_token: secretText.optional(), token_type: z.string().regex(/^bearer$/i),
         expires_in: z.number().int().positive().max(31_536_000), scope: z.string().optional(),
       }).parse(body);
-      const scopes = payload.scope?.split(' ').filter(Boolean) ?? previous?.scopes ?? requestedScopes;
-      if (!hasScopes(scopes, requestedScopes)) throw new GoogleOAuthError('token.scope', requestedScopes.filter(scope => !hasScopes(scopes, [scope])));
+      const scopes = payload.scope?.split(' ').filter(Boolean) ?? previous?.scopes ?? this.requiredScopes;
+      if (!hasScopes(scopes, this.requiredScopes)) throw new GoogleOAuthError('token.scope', this.requiredScopes.filter(scope => !hasScopes(scopes, [scope])));
       const refreshToken = payload.refresh_token ?? previous?.refreshToken;
       if (!refreshToken) throw new GoogleOAuthError('token.offline');
-      return { accessToken: payload.access_token, refreshToken, expiresAt: this.now() + payload.expires_in * 1000, scopes };
+      return { accessToken: payload.access_token, refreshToken, expiresAt: this.now() + payload.expires_in * 1000, scopes: [...scopes] };
     } catch (error) {
       checkAbort(options);
       if (error instanceof GoogleOAuthError) throw error;
@@ -215,7 +238,13 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
         catch { checkAbort(operation); throw new GoogleOAuthError('account.storage'); }
         return account;
       })().then(account => {
-        response.end('Google sign-in completed. You can close this tab and return to AFK.');
+        const returnTo = safeLoopbackReturnUrl(this.options.returnUrl);
+        if (returnTo) {
+          response.writeHead(302, { Location: returnTo });
+          response.end();
+        } else {
+          response.end('Google sign-in completed. You can close this tab and return to AFK.');
+        }
         complete(account);
       }, error => {
         const diagnostic = error instanceof GoogleOAuthError ? error : new GoogleOAuthError('token.exchange');
@@ -238,7 +267,7 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
       const authorization = new URL(authorizationEndpoint);
       authorization.search = new URLSearchParams({
         client_id: client.client_id, redirect_uri: redirectUri, response_type: 'code',
-        scope: requestedScopes.join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        scope: this.requiredScopes.join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
         code_challenge_method: 'S256', access_type: 'offline', prompt: 'consent select_account',
       }).toString();
       const opening = (this.options.openBrowser ?? openInBrowser)(authorization.toString()).catch(() => {
@@ -258,6 +287,11 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
   async status(): Promise<{ connected: boolean; email?: string; expiresAt?: string }> {
     const session = await this.session();
     return session ? { connected: true, email: session.email, expiresAt: new Date(session.expiresAt).toISOString() } : { connected: false };
+  }
+
+  async grantedScopes(): Promise<readonly string[]> {
+    const session = await this.session();
+    return session ? [...session.scopes] : [];
   }
 
   async health(options?: ProviderOperationOptions): Promise<ProviderHealth> {
@@ -281,7 +315,7 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
     }
     checkAbort(options);
     if (!session) return [{ check: 'account', ok: false, detail: 'No saved Google account; run plugin auth login google --client <desktop-client.json>' }];
-    const permissions = hasScopes(session.scopes, requestedScopes);
+    const permissions = hasScopes(session.scopes, this.requiredScopes);
     const fresh = session.expiresAt > this.now() + 60_000;
     return [
       { check: 'account', ok: true, detail: 'A saved Google account is present; live authentication has not been validated' },
@@ -300,8 +334,8 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
     return { secret: session.accessToken, expiresAt: new Date(session.expiresAt).toISOString() };
   }
 
-  async resolveAccount(options?: ProviderOperationOptions): Promise<CredentialValue & GoogleAccount> {
-    const session = await this.authorizedSession(GMAIL_SEND_SCOPE, options);
+  async resolveAccount(options?: ProviderOperationOptions, requiredScope?: string): Promise<CredentialValue & GoogleAccount> {
+    const session = await this.authorizedSession(requiredScope ?? GMAIL_SEND_SCOPE, options);
     return { secret: session.accessToken, expiresAt: new Date(session.expiresAt).toISOString(), subject: session.subject, email: session.email };
   }
 
@@ -310,7 +344,8 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
       checkAbort(options);
       let session = await this.session(options);
       if (!session) throw new Error('Google account is not connected; run plugin auth login google');
-      if (!hasScopes(session.scopes, requestedScopes) || (scope && !hasScopes(session.scopes, scope.split(' ').filter(Boolean)))) {
+      const needed = scope ? scope.split(' ').filter(Boolean) : this.requiredScopes;
+      if (!hasScopes(session.scopes, needed)) {
         throw new Error('Google account does not grant the requested scope; sign in again');
       }
       if (session.expiresAt <= this.now() + 60_000) {

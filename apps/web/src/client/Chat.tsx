@@ -1,14 +1,16 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Paperclip, Plug, Plus, Puzzle, RotateCw, Search, Square, X } from 'lucide-react';
-import type { Project, Snapshot, Task } from '../model.js';
-import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamStage } from '../planning.js';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Paperclip, Plus, Puzzle, RotateCw, Search, Settings2, SlidersHorizontal, Square, Wrench, X } from 'lucide-react';
+import { connectorPluginId, isAddedConnector, isChatConnector } from '../model.js';
+import { MANUS_CONNECTOR_CATALOG } from './manusConnectors.js';
+import type { Connector, Project, Snapshot, Task } from '../model.js';
+import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamEvent, StreamStage } from '../planning.js';
 import { CardRenderer } from './cards/CardRenderer.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { MarkdownContent } from './MarkdownContent.js';
-import { post, query, RequestError, RetryablePlanningError, streamConversation } from './api.js';
+import { fetchConnectors, googleAccount, type GoogleAccountStatus, post, query, RequestError, RetryablePlanningError, streamConversation } from './api.js';
 import { parseSettings, useSettingsRaw } from './pluginSettings.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
-import { useDefaultPlannerAgent } from './Settings.js';
+import { ConnectorToggle, connectorIconKind, filterConnectors, type SetConnectors, useDefaultPlannerAgent } from './Settings.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import './chat.css';
 
@@ -240,7 +242,7 @@ export function retryAfterFailure(command: Command, error: unknown): Extract<Com
 
 export function retryPlanningCommand(
   _failed: Extract<Command, { action: 'send' }>,
-  current: Pick<Extract<Command, { action: 'send' }>, 'revision' | 'agent' | 'message' | 'projects' | 'references' | 'agentConfig'>,
+  current: Pick<Extract<Command, { action: 'send' }>, 'revision' | 'agent' | 'message' | 'projects' | 'references' | 'connectorIds' | 'agentConfig'>,
 ): Extract<Command, { action: 'send' }> {
   return {
     action: 'send',
@@ -249,6 +251,7 @@ export function retryPlanningCommand(
     message: current.message,
     projects: [...current.projects],
     references: [...current.references],
+    ...(current.connectorIds?.length ? { connectorIds: [...current.connectorIds] } : {}),
     ...(current.agentConfig ? { agentConfig: current.agentConfig } : {}),
   };
 }
@@ -276,6 +279,357 @@ export function templateDraft(template: WorkflowTemplateSelection): string {
 const NAMESPACE_PREFIX = /^[a-f\d]{64}:/;
 export function displayRepoId(id: string): string {
   return id.replace(NAMESPACE_PREFIX, '').replace(/^(github|gitlab):/, '$1 · ');
+}
+
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  linear: 'Linear',
+  jira: 'Jira',
+  geelib: 'Geelib',
+};
+const INTERNAL_PLUGIN_ID = /\b(?:tracker|mcp|host|notification|verification|policy|artifact|trigger)\.[a-z0-9._-]+/gi;
+
+function stripInternalPluginIds(text: string): string {
+  return text.replace(INTERNAL_PLUGIN_ID, '').replace(/\s*[·\-–—]\s*$/, '').trim();
+}
+
+export function connectorDisplayName(connector: Pick<Connector, 'provider' | 'providerPluginId' | 'displayName' | 'label' | 'host'>): string {
+  const explicit = connector.displayName?.trim();
+  if (explicit && !INTERNAL_PLUGIN_ID.test(explicit)) {
+    INTERNAL_PLUGIN_ID.lastIndex = 0;
+    return explicit;
+  }
+  INTERNAL_PLUGIN_ID.lastIndex = 0;
+  const providerKey = connector.provider.trim().toLowerCase();
+  const mapped = PROVIDER_DISPLAY_NAMES[providerKey]
+    ?? (providerKey.includes('github') ? 'GitHub'
+      : providerKey.includes('gitlab') ? 'GitLab'
+        : providerKey.includes('linear') ? 'Linear'
+          : providerKey.includes('jira') ? 'Jira'
+            : providerKey.includes('geelib') ? 'Geelib'
+              : providerKey.includes('mcp') ? '连接器'
+                : undefined);
+  const rawLabel = connector.label.trim();
+  const cleanedLabel = stripInternalPluginIds(rawLabel);
+  if (cleanedLabel && !/^(github|gitlab|linear|jira|geelib)\s*·\s*/i.test(cleanedLabel)) {
+    return cleanedLabel;
+  }
+  return mapped ?? (cleanedLabel || connector.host?.trim() || '连接器');
+}
+
+export function connectorStatusText(status: Connector['status']): string {
+  if (status === 'ready') return '已连接';
+  if (status === 'partial') return '待同步';
+  return '未连接';
+}
+
+export interface ConnectorTrace {
+  callId?: string;
+  connectorId: string;
+  displayName: string;
+  action: string;
+  status: 'running' | 'done' | 'error';
+  durationMs?: number;
+  message?: string;
+}
+
+export function upsertConnectorTrace(
+  traces: readonly ConnectorTrace[],
+  event: Extract<StreamEvent, { type: 'connector' }>,
+): ConnectorTrace[] {
+  const next: ConnectorTrace = {
+    callId: event.callId,
+    connectorId: event.connectorId,
+    displayName: event.displayName,
+    action: event.action,
+    status: event.status,
+    ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+    ...(event.message !== undefined ? { message: event.message } : {}),
+  };
+  const index = traces.findIndex(item => item.callId === event.callId && item.connectorId === event.connectorId && item.action === event.action);
+  if (index === -1) return [...traces, next];
+  return traces.map((item, i) => (i === index ? next : item));
+}
+
+export function ConnectorTraces({ traces }: { traces: readonly ConnectorTrace[] }) {
+  return traces.length > 0 && <ul className="afk-chat-connector-traces" aria-label="连接器调用轨迹">
+    {traces.map(trace => (
+      <li key={trace.callId ?? `${trace.connectorId}:${trace.action}`} data-status={trace.status}>
+        <span className="afk-chat-trace-dot" aria-hidden="true" />
+        <span>{trace.displayName} · {trace.action}{trace.durationMs !== undefined ? ` · ${trace.durationMs}ms` : ''}</span>
+        {trace.message && <small>{trace.message}</small>}
+      </li>
+    ))}
+  </ul>;
+}
+
+export function connectorSubtitleText(connector: Pick<Connector, 'subtitle' | 'host' | 'toolCount' | 'status' | 'connectorKind' | 'authStatus'>): string {
+  if (connector.authStatus === 'failed') return '认证失败 · 请前往设置';
+  const parts: string[] = [];
+  const sub = connector.subtitle?.trim();
+  if (sub) {
+    const cleaned = stripInternalPluginIds(sub);
+    if (cleaned) parts.push(cleaned);
+  } else if (connector.host?.trim()) {
+    parts.push(connector.host.trim());
+  } else if (typeof connector.toolCount === 'number' && connector.toolCount > 0) {
+    parts.push(`${connector.toolCount} 个工具`);
+  } else if (connector.connectorKind === 'mcp') {
+    parts.push('连接器');
+  }
+  parts.push(connectorStatusText(connector.status));
+  return parts.join(' · ');
+}
+
+export function normalizeConnectors(connectors: readonly Connector[] | undefined): Connector[] {
+  if (!connectors?.length) return [];
+  const byKey = new Map<string, Connector>();
+  const byId = new Set<string>();
+  for (const item of connectors) {
+    if (item.enabled === false) continue;
+    if (byId.has(item.id)) continue;
+    const providerKey = item.provider.trim().toLowerCase();
+    const hostKey = (item.host ?? item.providerHost ?? 'local').trim().toLowerCase();
+    const dedupeKey = item.connectorKind === 'mcp' ? `mcp:${item.id}` : `${providerKey}:${hostKey}`;
+    const existing = byKey.get(dedupeKey);
+    if (!existing) {
+      byId.add(item.id);
+      byKey.set(dedupeKey, {
+        ...item,
+        sources: [...(item.sources ?? [])],
+      });
+      continue;
+    }
+    byId.add(item.id);
+    const mergedStatus: Connector['status'] = existing.status === 'ready' || item.status === 'ready'
+      ? 'ready'
+      : existing.status === 'partial' || item.status === 'partial'
+        ? 'partial'
+        : existing.status;
+    byKey.set(dedupeKey, {
+      ...existing,
+      displayName: existing.displayName || item.displayName,
+      subtitle: existing.subtitle || item.subtitle,
+      status: mergedStatus,
+      projectCount: (existing.projectCount ?? 0) + (item.projectCount ?? 0),
+      taskCount: (existing.taskCount ?? 0) + (item.taskCount ?? 0),
+      toolCount: typeof existing.toolCount === 'number' || typeof item.toolCount === 'number'
+        ? (existing.toolCount ?? 0) + (item.toolCount ?? 0)
+        : undefined,
+      sources: [...(existing.sources ?? []), ...(item.sources ?? [])],
+    });
+  }
+  return [...byKey.values()];
+}
+
+export function isTrackerConnector(connector: Pick<Connector, 'connectorKind' | 'provider'>): boolean {
+  if (connector.connectorKind) return connector.connectorKind !== 'mcp';
+  return !connector.provider.toLowerCase().includes('mcp');
+}
+
+export function projectMatchesConnectors(project: Project, selectedConnectors: readonly Connector[]): boolean {
+  const trackers = selectedConnectors.filter(isTrackerConnector);
+  if (trackers.length === 0) return true;
+  return trackers.some(connector => {
+    if (project.connectorId && project.connectorId === connector.id) return true;
+    if (project.sourceIds?.includes(connector.id)) return true;
+    const providerKey = connector.provider.trim().toLowerCase();
+    const platformKey = project.platform.trim().toLowerCase();
+    if (providerKey && platformKey && (platformKey === providerKey || providerKey.includes(platformKey))) {
+      const connectorHost = (connector.host ?? connector.providerHost ?? '').trim().toLowerCase();
+      const projectHost = (project.host ?? project.providerHost ?? '').trim().toLowerCase();
+      if (!connectorHost || !projectHost || connectorHost === projectHost) return true;
+    }
+    return false;
+  });
+}
+
+function ConnectorIcon({ connector }: { connector: Pick<Connector, 'provider' | 'connectorKind' | 'providerPluginId'> }) {
+  const kind = connectorIconKind(connector);
+  if (kind === 'mcp' || kind === 'other') return <Wrench size={15} aria-hidden="true" />;
+  return <ConsoleIcon name={kind} size={16} />;
+}
+
+export function GoogleAccounts({ connector, account, selected, onToggle, setConnectors, onManage, onLogin, busy, onClose }: {
+  connector: Connector;
+  account?: GoogleAccountStatus | null;
+  selected: boolean;
+  onToggle: () => void;
+  setConnectors: SetConnectors;
+  onManage: () => void;
+  onLogin: () => void;
+  busy: boolean;
+  onClose: () => void;
+}) {
+  const card = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string>();
+  useLayoutEffect(() => {
+    const panel = card.current!;
+    const row = panel.parentElement!;
+    const menu = row.closest('.afk-chat-connectors')!;
+    function position() {
+      const { left, right } = menu.getBoundingClientRect();
+      const { top, bottom } = row.getBoundingClientRect();
+      const maxX = window.innerWidth - panel.offsetWidth - 8;
+      const maxY = window.innerHeight - panel.offsetHeight - 8;
+      const x = right <= maxX ? right : left - panel.offsetWidth;
+      // When neither side fits, leave the row and its management button accessible.
+      const y = x >= 8 ? top - 6 : bottom <= maxY ? bottom : top - panel.offsetHeight;
+      panel.style.left = `${Math.max(8, Math.min(x < 8 ? left : x, maxX))}px`;
+      panel.style.top = `${Math.max(8, Math.min(y, maxY))}px`;
+    }
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !row.contains(event.target)) onClose();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.stopPropagation();
+      row.querySelector<HTMLButtonElement>('[aria-haspopup]')?.focus({ preventScroll: true });
+      onClose();
+    }
+    panel.showPopover();
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(panel);
+    observer.observe(menu.closest('.afk-chat') ?? menu);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [onClose]);
+  const name = connectorDisplayName(connector);
+  const email = account?.email?.trim();
+  return <div ref={card} popover="manual" role="dialog" aria-label={`${name} 账户`} className="afk-chat-accounts">
+    <header><ConnectorIcon connector={connector} /><strong>{name}</strong>
+      <ConnectorToggle connector={connector} setConnectors={setConnectors} onError={setError} onEnabled={selected ? undefined : onToggle} />
+    </header>
+    {account?.connected ? <button type="button" className="afk-chat-popover-action" disabled={!isChatConnector(connector)}
+      aria-pressed={selected} onClick={onToggle}>
+      <span className="afk-gmail-avatar" aria-hidden="true">{email?.[0]?.toUpperCase() || 'G'}</span>
+      <span className="afk-gmail-account-email">{email || '已授权账户'}</span>
+      {selected && <Check size={16} aria-hidden="true" />}
+    </button> : <p className="afk-subtle">{account === null ? `无法读取 ${name} 账户，请重试。` : account ? `请重新授权 ${name}` : '正在读取账户…'}</p>}
+    {error && <p role="alert">{error}</p>}
+    <footer>
+      <button type="button" className="afk-chat-popover-action" disabled={busy} onClick={onLogin} title={`重新授权将替换当前 ${name} 账户`}>
+        <Plus size={16} aria-hidden="true" />{busy ? '正在授权…' : '连接另一个账户'}
+      </button>
+      <button type="button" className="afk-chat-popover-action" onClick={onManage}>
+        <Settings2 size={16} aria-hidden="true" />管理连接器
+      </button>
+    </footer>
+  </div>;
+}
+
+export function ConnectorSubmenu({ connectors, selectedIds, onToggle, setConnectors, onAdd, onManage }: {
+  connectors: readonly Connector[];
+  selectedIds: readonly string[];
+  onToggle: (id: string) => void;
+  setConnectors: SetConnectors;
+  onAdd: () => void;
+  onManage: (connector?: Connector) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState<string>();
+  const added = connectors.filter(isAddedConnector);
+  const configured = new Set(added.map(connectorPluginId));
+  const remaining = MANUS_CONNECTOR_CATALOG.filter(entry => entry.pluginId && !configured.has(entry.pluginId));
+  const [accounts, setAccounts] = useState<Record<string, GoogleAccountStatus | null>>({});
+  const [busy, setBusy] = useState(false);
+  const [openId, setOpenId] = useState<string>();
+  const closeAccounts = useCallback(() => setOpenId(undefined), []);
+  useEffect(() => {
+    if (busy) return;
+    const controller = new AbortController();
+    for (const connector of connectors) {
+      const app = googleAccount(connectorPluginId(connector));
+      if (!app || !isChatConnector(connector)) continue;
+      app.status(controller.signal).catch(() => null).then(account => {
+        if (!controller.signal.aborted) setAccounts(prev => ({ ...prev, [connector.id]: account }));
+      });
+    }
+    return () => controller.abort();
+  }, [connectors, busy]);
+  async function authorize(connector: Connector) {
+    const app = googleAccount(connectorPluginId(connector));
+    if (!app || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const account = await app.login({ connectorId: connector.id, accessLevel: connector.accessLevel ?? 'readonly' });
+      setAccounts(prev => ({ ...prev, [connector.id]: account }));
+      setConnectors(await fetchConnectors());
+    } catch {
+      setError('Google 授权未完成，请重试。');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const visible = added.filter(c => !googleAccount(connectorPluginId(c)) || isChatConnector(c));
+  const matches = filterConnectors(visible, search);
+  return <div className="afk-chat-submenu-panel afk-chat-connectors" aria-label="连接器">
+    <div className="afk-chat-connector-actions">
+      <button type="button" className="afk-chat-popover-action" onClick={onAdd}>
+        <Plus size={16} aria-hidden="true" />添加连接器
+        <span className="afk-chat-connector-preview">
+          {remaining.slice(0, 2).map(entry => <ConnectorIcon key={entry.id} connector={{ provider: entry.pluginId! }} />)}
+          <small>+{remaining.length}</small>
+        </span>
+      </button>
+      <button type="button" className="afk-chat-popover-action" onClick={() => onManage()}>
+        <Settings2 size={16} aria-hidden="true" />管理连接器
+      </button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <div className="afk-chat-submenu-scroll">
+      {matches.length ? <ul className="afk-list afk-chat-submenu-list">
+        {matches.map(connector => {
+          const available = isChatConnector(connector);
+          const checked = available && selectedIds.includes(connector.id);
+          const failed = connector.authStatus === 'failed';
+          const hasAccounts = !!googleAccount(connectorPluginId(connector));
+          const account = accounts[connector.id];
+          const accountsOpen = openId === connector.id;
+          return <li key={connector.id} onMouseEnter={() => setOpenId(hasAccounts ? connector.id : undefined)}>
+            <button type="button" className="afk-chat-popover-row" aria-pressed={checked} data-checked={checked || undefined}
+              disabled={!available && !hasAccounts} data-auth-failed={failed || undefined}
+              onClick={() => hasAccounts ? setOpenId(connector.id) : onToggle(connector.id)}>
+              <ConnectorIcon connector={connector} />
+              <span className="afk-chat-popover-row-text">
+                <strong>{connectorDisplayName(connector)}</strong>
+                {failed && <small>{connectorSubtitleText(connector)}</small>}
+              </span>
+            </button>
+            <button type="button" className="afk-chat-connector-manage" aria-label={`管理 ${connectorDisplayName(connector)}`}
+              onClick={() => onManage(connector)}><SlidersHorizontal size={15} aria-hidden="true" /></button>
+            {hasAccounts ? <>
+              <button type="button" className="afk-chat-account-count" aria-haspopup="dialog" aria-expanded={accountsOpen}
+                aria-label={`${connectorDisplayName(connector)} 账户`} onClick={() => setOpenId(connector.id)}>
+                {account === null ? '—' : account ? Number(account.connected) : '…'}<ChevronRight size={14} aria-hidden="true" />
+              </button>
+              {accountsOpen && <GoogleAccounts connector={connector} account={account} selected={checked} busy={busy}
+                onToggle={() => onToggle(connector.id)} setConnectors={setConnectors} onClose={closeAccounts}
+                onLogin={() => authorize(connector)} onManage={() => onManage()} />}
+            </> : <ConnectorToggle connector={connector} setConnectors={setConnectors} onError={setError} />}
+          </li>;
+        })}
+      </ul> : <p className="afk-subtle afk-chat-popover-empty">{visible.length ? '没有匹配的连接器' : '暂未添加连接器'}</p>}
+    </div>
+    <div className="afk-chat-bottom-search">
+      <Search size={14} aria-hidden="true" />
+      <input type="search" aria-label="搜索连接器" placeholder="搜索连接器" value={search}
+        onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
+        onChange={event => setSearch(event.target.value)} />
+    </div>
+  </div>;
 }
 
 function ProviderIcon({ platform }: { platform: string }) {
@@ -343,13 +697,16 @@ export function runtimeAgentConfig(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, restoredSession, onNavigate }: {
+export function Chat({ snapshot, onConnectors, template, tryConnector, resetSignal = 0, onSessionArchive, restoredSession, onNavigate, onOpenSettings }: {
   snapshot: Snapshot;
   template?: WorkflowTemplateSelection;
+  tryConnector?: { id: string; prompt?: string };
   resetSignal?: number;
   onSessionArchive?: (session: SessionSummary) => void;
   restoredSession?: SessionSummary;
-  onNavigate?: (page: 'tasks' | 'projects' | 'workflow') => void;
+  onConnectors?: SetConnectors;
+  onNavigate?: (page: 'tasks' | 'projects' | 'workflow' | 'connectors') => void;
+  onOpenSettings?: (section: string, connector?: Connector) => void;
 }) {
   const settingsRaw = useSettingsRaw();
   const browserSettings = parseSettings(settingsRaw);
@@ -362,9 +719,11 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const [streamStage, setStreamStage] = useState<StreamStage>('context');
   const [streamStageText, setStreamStageText] = useState('');
   const [streamText, setStreamText] = useState('');
+  const [connectorTraces, setConnectorTraces] = useState<ConnectorTrace[]>([]);
   const [settings, setSettings] = useState(false);
-  const [scopeView, setScopeView] = useState<'root' | 'repos' | 'issues' | 'skills' | 'connectors'>('root');
+  const [scopeView, setScopeView] = useState<'root' | 'repos' | 'issues' | 'skills' | 'connectors' | 'picker'>('root');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [selectedConnectors, setSelectedConnectors] = useState<string[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; size: number }>>([]);
   const [skillSearch, setSkillSearch] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
@@ -380,19 +739,37 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
   const active = useRef<Request | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const tail = useRef<HTMLDivElement>(null);
+  const appliedConnector = useRef<typeof tryConnector>(undefined);
   const appliedTemplate = useRef<WorkflowTemplateSelection | undefined>(undefined);
   const lastResetSignal = useRef(resetSignal);
   const editorForm = useId();
   const messageId = useId();
   const settingsId = useId();
 
-  const projects = snapshot.projects.filter(project => project.platform === 'github' || project.platform === 'gitlab');
-  const selectable = new Set(projects.map(project => project.id));
+  const [localConnectors, setLocalConnectors] = useState(snapshot.connectors ?? []);
+  const allConnectors = onConnectors ? snapshot.connectors ?? [] : localConnectors;
+  const connectors = normalizeConnectors(allConnectors.filter(isChatConnector));
+  const activeConnectors = connectors.filter(connector => selectedConnectors.includes(connector.id));
+  const connectorIds = activeConnectors.map(connector => connector.id);
+  useEffect(() => {
+    if (connectorIds.length !== selectedConnectors.length) setSelectedConnectors(connectorIds);
+  }, [allConnectors, selectedConnectors]);
+  const toggleConnector = (id: string) => setSelectedConnectors(previous =>
+    previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
+
+  const allProjects = snapshot.projects.filter(project => project.platform === 'github' || project.platform === 'gitlab');
+  const projects = allProjects.filter(project => projectMatchesConnectors(project, activeConnectors));
+  const selectable = new Set(allProjects.map(project => project.id));
   const chosen = selection?.projects.filter(project => selectable.has(project)) ?? [];
-  const scopedTasks = snapshot.tasks.filter(task => chosen.includes(task.projectId));
-  const availableReferences = new Set(scopedTasks.map(task => task.id));
+  const filteredChosen = chosen.filter(id => {
+    const proj = allProjects.find(item => item.id === id);
+    return proj ? projectMatchesConnectors(proj, activeConnectors) : true;
+  });
+  const issueScopeIds = activeConnectors.some(isTrackerConnector) ? filteredChosen : chosen;
+  const scopedTasks = snapshot.tasks.filter(task => issueScopeIds.includes(task.projectId));
+  const availableReferences = new Set(snapshot.tasks.filter(task => chosen.includes(task.projectId)).map(task => task.id));
   const references = selection?.references.filter(ref => availableReferences.has(ref)) ?? [];
-  const savedProjects = projects.filter(project => conversation?.projects.includes(project.id));
+  const savedProjects = allProjects.filter(project => conversation?.projects.includes(project.id));
   const savedReferences = snapshot.tasks.filter(task => conversation?.references.includes(task.id) && savedProjects.some(project => project.id === task.projectId));
   const inScope = Boolean(conversation && selection && sameSelection(chosen, conversation.projects) && sameSelection(references, conversation.references));
   const items = conversation?.items ?? [];
@@ -449,6 +826,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     setStreamStage('context');
     setStreamStageText('');
     setStreamText('');
+    if (operation.action === 'reset') setConnectorTraces([]);
   }
 
   async function load(initial: boolean) {
@@ -459,8 +837,10 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
       const next = await query<Conversation>('conversation', operation.controller.signal);
       if (active.current !== operation) return;
       setConversation(next);
-      if (initial) setSelection(selectionOf(next));
-      else if (conversation) {
+      if (initial) {
+        setSelection(selectionOf(next));
+        if (next.connectorIds?.length) setSelectedConnectors(next.connectorIds);
+      } else if (conversation) {
         setSelection(previous => previous && {
           projects: sameSelection(previous.projects, conversation.projects) ? next.projects : previous.projects,
           references: sameSelection(previous.references, conversation.references) ? next.references : previous.references,
@@ -516,13 +896,23 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
 
   useEffect(() => {
     if (!restoredSession) return;
+    setConnectorTraces([]);
     setConversation(restoredSession.conversation);
     setSelection(selectionOf(restoredSession.conversation));
+    setSelectedConnectors(restoredSession.conversation.connectorIds ?? []);
     setEditor(undefined);
     setFailedSend(undefined);
     setSettings(false);
     setMessage(undefined);
   }, [restoredSession]);
+
+  useEffect(() => {
+    if (!conversation || !tryConnector || appliedConnector.current === tryConnector) return;
+    appliedConnector.current = tryConnector;
+    const { id, prompt } = tryConnector;
+    setSelectedConnectors(previous => previous.includes(id) ? previous : [...previous, id]);
+    if (prompt) setDraft(previous => [prompt, previous].filter(Boolean).join('\n\n'));
+  }, [conversation, tryConnector]);
 
   const pendingResetRef = useRef(false);
 
@@ -578,6 +968,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
       setStreamStage('context');
       setStreamStageText('正在整理所选仓库与引用…');
       setStreamText('');
+      setConnectorTraces([]);
     }
     try {
       const next = command.action === 'send'
@@ -586,6 +977,8 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
             if (event.type === 'stage') {
               setStreamStage(event.stage);
               setStreamStageText(event.message);
+            } else if (event.type === 'connector') {
+              setConnectorTraces(previous => upsertConnectorTrace(previous, event));
             } else if (event.type === 'delta') {
               setStreamText(event.text);
             }
@@ -599,6 +992,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         setDraft('');
         setIssueInput('');
         setIssueError('');
+        setSelectedConnectors([]);
         setSettings(false);
       }
       if (command.action === 'confirm' && (!next.receipt || next.receipt.status === 'preview')) setVerifyConfirm(command);
@@ -660,6 +1054,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     const agentConfig = runtimeAgentConfig(browserSettings, agent);
     void submit({
       action: 'send', revision: conversation.revision, message: messageToSend, agent, projects: chosen, references,
+      connectorIds,
       ...(agentConfig ? { agentConfig } : {}),
     });
   }
@@ -698,6 +1093,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     message: composedDraft,
     projects: chosen,
     references,
+    connectorIds,
     agentConfig: runtimeAgentConfig(browserSettings, agent),
   }) : undefined;
   const inlineEditorActions = editor && <div className="afk-chat-inline-edit-actions" onKeyDown={event => {
@@ -715,14 +1111,14 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     </div>
   </div>;
 
-  const connectors = snapshot.connectors ?? [];
   const skillFilter = skillSearch.trim().toLowerCase();
   const matchingSkills = BUILTIN_SKILLS.filter(skill => `${skill.label} ${skill.detail}`.toLowerCase().includes(skillFilter));
   const toggleSkill = (id: string) => setSelectedSkills(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
   const activeSubmenu = scopeView !== 'root' ? scopeView : undefined;
-  const scopeCard = settings && selection && conversation && <div id={settingsId} className="afk-chat-popover-wrap" role="dialog" aria-label="添加上下文与能力"
-    onMouseLeave={() => setScopeView('root')}>
-    <div className="afk-chat-menu-panel" role="menu">
+  const picker = scopeView === 'picker';
+  const scopeCard = settings && selection && conversation && <div id={settingsId} className="afk-chat-popover-wrap" role="dialog" aria-label={picker ? '连接器' : '添加上下文与能力'}
+    onMouseLeave={picker ? undefined : () => setScopeView('root')}>
+    {!picker && <div className="afk-chat-menu-panel" role="menu">
       <button type="button" className="afk-chat-menu-item" role="menuitem" data-active={activeSubmenu === 'repos' || undefined}
         onMouseEnter={() => { setProjectSearch(''); setScopeView('repos'); }}
         onFocus={() => { setProjectSearch(''); setScopeView('repos'); }}
@@ -736,9 +1132,9 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         onMouseEnter={() => setScopeView('connectors')}
         onFocus={() => setScopeView('connectors')}
         onClick={() => setScopeView('connectors')}>
-        <Plug size={16} aria-hidden="true" />
-        <span>连接器 / MCP</span>
-        {connectors.length > 0 && <small className="afk-chat-menu-count">{connectors.length}</small>}
+        <ConsoleIcon name="connectors" />
+        <span>连接器</span>
+        {(activeConnectors.length > 0 || connectors.length > 0) && <small className="afk-chat-menu-count">{activeConnectors.length || connectors.length}</small>}
         <ChevronRight size={14} className="afk-chat-menu-arrow" aria-hidden="true" />
       </button>
       <div className="afk-chat-menu-sep" role="separator" />
@@ -768,7 +1164,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         <Paperclip size={16} aria-hidden="true" />
         <span>本地文件</span>
       </button>
-    </div>
+    </div>}
     {activeSubmenu === 'repos' && <div key="repos" className="afk-chat-submenu-panel" aria-label="代码仓库列表">
       <div className="afk-chat-submenu-scroll">
         {matchingProjects.length ? <ul className="afk-list afk-chat-submenu-list">
@@ -860,19 +1256,12 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         {issueSearch && <button type="submit" className="afk-chat-popover-apply">引用</button>}
       </form>
     </div>}
-    {activeSubmenu === 'connectors' && <div key="connectors" className="afk-chat-submenu-panel" aria-label="连接器与 MCP">
-      <div className="afk-chat-submenu-scroll">
-        {connectors.length > 0 ? <ul className="afk-list afk-chat-submenu-list">
-          {connectors.map(connector => <li key={connector.id} className="afk-chat-popover-row">
-            <Plug size={15} aria-hidden="true" />
-            <span className="afk-chat-popover-row-text">
-              <strong>{connector.label}</strong>
-              <small>{connector.providerPluginId ?? connector.provider} · {connector.status === 'ready' ? '已连接' : '待同步'}</small>
-            </span>
-          </li>)}
-        </ul> : <p className="afk-subtle afk-chat-popover-empty">暂未连接外部 MCP / 数据源连接器，可在“设置 → 插件管理”中添加。</p>}
-      </div>
-    </div>}
+    {(picker || activeSubmenu === 'connectors') && <ConnectorSubmenu
+      connectors={allConnectors} selectedIds={connectorIds} onToggle={toggleConnector}
+      setConnectors={onConnectors ?? setLocalConnectors}
+      onAdd={() => { setSettings(false); onNavigate?.('connectors'); }}
+      onManage={connector => { setSettings(false); onOpenSettings?.('connectors', connector); }}
+    />}
   </div>;
 
   const hasContextChips = Boolean(chosen.length || references.length || selectedSkills.length || attachedFiles.length);
@@ -895,7 +1284,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
     <form onSubmit={event => { event.preventDefault(); send(); }}>
       {hasContextChips && <div className="afk-chat-context-bar" aria-label="已选上下文">
         {chosen.map(id => {
-          const project = projects.find(item => item.id === id);
+          const project = allProjects.find(item => item.id === id);
           if (!project) return null;
           const lockedProject = items.length > 0 && conversation.projects.includes(id);
           return <span className="afk-chat-ctx-chip" key={id} title={id}>
@@ -949,16 +1338,20 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
         <div className="afk-chat-tool-anchor" ref={scopeAnchor}>
           {scopeCard}
           <button type="button" className="afk-chat-plus-btn" aria-label="添加上下文与能力" title="添加上下文、技能或文件"
-            aria-controls={settings ? settingsId : undefined} aria-expanded={settings} disabled={locked}
+            aria-controls={settings && !picker ? settingsId : undefined} aria-expanded={settings && !picker} disabled={locked}
             onClick={() => {
-              if (!settings) { setProjectSearch(''); setScopeView('root'); }
-              setSettings(!settings);
+              setProjectSearch(''); setScopeView('root');
+              setSettings(!settings || picker);
             }}>
             <Plus size={16} aria-hidden="true" />
           </button>
-          <button type="button" className="afk-chat-plus-btn" aria-label="连接器与 MCP" title="连接器 / MCP"
-            disabled={locked} onClick={() => { setScopeView('connectors'); setSettings(true); }}>
-            <Plug size={15} aria-hidden="true" />
+          <button type="button" className="afk-chat-plus-btn afk-chat-connector-pill" aria-label="连接器"
+            aria-expanded={settings && picker} aria-controls={settings && picker ? settingsId : undefined}
+            title={connectors.map(connectorDisplayName).join('、') || '连接器'} disabled={locked}
+            onClick={() => { setScopeView('picker'); setSettings(!settings || !picker); }}>
+            {connectors.length ? connectors.slice(0, 4).map(connector => <ConnectorIcon key={connector.id} connector={connector} />)
+              : <ConsoleIcon name="connectors" size={15} />}
+            {connectors.length > 4 && <small>+{connectors.length - 4}</small>}
           </button>
         </div>
         <fieldset className="afk-chat-agent" disabled={locked}>
@@ -1004,6 +1397,7 @@ export function Chat({ snapshot, template, resetSignal = 0, onSessionArchive, re
           </article>;
         })}
         {pendingMessage && <div className="afk-chat-entry" data-role="user"><MarkdownContent source={pendingMessage} className="afk-chat-text" /></div>}
+        <ConnectorTraces traces={connectorTraces} />
         {pendingMessage && (() => {
           const isPlanningMode = items.length > 0
             || selectedSkills.includes('afk-to-prd')

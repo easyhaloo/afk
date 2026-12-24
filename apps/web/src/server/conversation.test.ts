@@ -1,18 +1,42 @@
+import { getGoogleCalendarStatus } from './googleCalendarConnector.js';
+import { getGoogleDriveStatus } from './googleDriveConnector.js';
+import { invoke as invokeOAuth } from './builtinOAuthMcp.js';
+import { oauthProviders } from '../builtinOAuthSpecs.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
+import { createConnectorGateway } from './connectorGateway.js';
+import { getGmailConnectorStatus, invokeGmailAction } from './gmailConnector.js';
+import { invokeNotionAction } from './notionConnector.js';
 import { openConversation } from './conversation.js';
 import { InputError, RetryablePlanningError } from './http.js';
 import { plan } from './planner.js';
 import { syncManifest } from './manifest.js';
 import type { PlanItem } from '../planning.js';
 
-vi.mock('./planner.js', () => ({ plan: vi.fn() }));
+vi.mock('./googleCalendarConnector.js', () => ({ getGoogleCalendarStatus: vi.fn(), invokeGoogleCalendarAction: vi.fn() }));
+vi.mock('./googleDriveConnector.js', () => ({ getGoogleDriveStatus: vi.fn(), invokeGoogleDriveAction: vi.fn() }));
+vi.mock('./builtinOAuthMcp.js', () => ({ invoke: vi.fn() }));
+vi.mock('./gmailConnector.js', () => ({ getGmailConnectorStatus: vi.fn(), invokeGmailAction: vi.fn() }));
+vi.mock('./notionConnector.js', async original => ({ ...await original<typeof import('./notionConnector.js')>(), invokeNotionAction: vi.fn() }));
+vi.mock('./planner.js', async original => ({ ...await original<typeof import('./planner.js')>(), plan: vi.fn() }));
 vi.mock('./manifest.js', () => ({ syncManifest: vi.fn() }));
 vi.mock('./inventory.js', () => ({ readInventory: async () => ({
   projects: projects.flatMap(id => [
     { id, platform: id.split(':')[0] },
     { id: `${namespace}:${id}`, platform: id.split(':')[0], connectorId: id },
   ]),
+  connectors: [
+    ...['calendar', 'drive'].map(id => ({ id, providerPluginId: `connector.google-${id}`, connectorKind: 'mcp', authStatus: 'verified', enabled: true, accessLevel: 'readonly', displayName: id })),
+    { id: 'pending', providerPluginId: 'connector.google-drive', connectorKind: 'mcp', authStatus: 'unverified', credentialConfigured: true, displayName: 'Drive' },
+    { id: 'mail', connectorKind: 'mcp', authStatus: 'verified', providerPluginId: 'connector.gmail', enabled: true, accessLevel: 'readonly', displayName: 'Gmail' },
+    { id: 'off', providerPluginId: 'connector.gmail', enabled: false },
+    ...oauthProviders.map(p => ({ id: p.id, connectorKind: 'mcp', providerPluginId: p.pluginId, enabled: true, accessLevel: 'readonly', authStatus: 'verified', displayName: p.name })),
+    { id: 'notes', connectorKind: 'mcp', authStatus: 'verified', providerPluginId: 'connector.notion', enabled: true, accessLevel: 'readwrite', displayName: 'Notion' },
+    ...['docs', 'failed', 'disabled', 'unselected'].map(id => ({
+      id, displayName: id, connectorKind: 'mcp', transport: 'http', url: 'https://docs.example/rpc',
+      enabled: id !== 'disabled', authStatus: id === 'failed' ? 'failed' : 'verified',
+    })),
+  ],
   providers: projects.map(connectorId => ({ connectorId })),
   tasks: ['', `${namespace}:`].map(prefix => ({ id: prefix + existing, title: 'ready', projectId: prefix + projects[0] })),
 }) }));
@@ -34,6 +58,82 @@ beforeEach(() => {
 });
 afterEach(() => { store.close(); vi.resetAllMocks(); });
 const start = () => store.change({ ...send, references: [...send.references] }, signal);
+
+it('probes capabilities without reading mail, mounts them only while planning and then revokes access', async () => {
+  const emit = vi.fn();
+  vi.mocked(getGmailConnectorStatus).mockResolvedValue({ connected: true, scopes: [], hasReadonly: true, hasSend: false });
+  let url = '';
+  vi.mocked(plan).mockImplementationOnce(async (_input, _signal, _emit, config) => {
+    const { mail } = config!.mcpServers;
+    url = mail.url;
+    const response = await fetch(url, { method: 'POST', headers: { ...mail.headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+    expect(response.status).toBe(200);
+    return { text: 'ok' };
+  });
+  vi.mocked(invokeNotionAction).mockResolvedValue({ ok: true, status: 200, data: { result: {
+    tools: [{ name: 'search', description: 'hidden' }, { name: 'ntn_hidden' }],
+  } } });
+  const result = await store.change({ ...send, references: [existing], connectorIds: ['mail', 'off', 'notes'] }, signal, emit);
+  expect(result.connectorIds).toEqual(['mail', 'notes']);
+  await expect(fetch(url)).rejects.toThrow();
+  expect(invokeGmailAction).not.toHaveBeenCalled();
+  expect(invokeNotionAction).toHaveBeenCalledWith('tools/list', {}, 'readwrite', expect.any(Object));
+  const contexts = vi.mocked(plan).mock.calls[0][0].connectors!;
+  expect(contexts).toHaveLength(2);
+  expect(contexts[0].summary).toContain('gmail_list_messages');
+  expect(contexts[1]).toMatchObject({ toolCount: 1, summary: expect.stringContaining('search') });
+  expect(JSON.stringify(contexts)).not.toContain('hidden');
+  const traces = emit.mock.calls.flat().filter(e => e.type === 'connector');
+  for (const [connectorId, displayName, action] of [['mail', 'Gmail', 'tools/list'], ['notes', 'Notion', 'tools/list']]) {
+    expect(traces.filter(e => e.connectorId === connectorId)).toEqual(['running', 'done'].map(status =>
+      expect.objectContaining({ displayName, action, status, summary: expect.any(String) })));
+  }
+  expect(JSON.stringify([traces, store.current()])).not.toMatch(/hidden|sender|report|search/);
+});
+
+it('revokes the mounted session even when the planner fails', async () => {
+  vi.mocked(getGmailConnectorStatus).mockResolvedValue({ connected: true, scopes: [], hasReadonly: true, hasSend: false });
+  vi.mocked(plan).mockRejectedValueOnce(new InputError('cancelled'));
+  await expect(store.change({ ...send, references: [], connectorIds: ['mail'] }, signal)).rejects.toThrow(RetryablePlanningError);
+  const { mail } = vi.mocked(plan).mock.calls[0][3]!.mcpServers;
+  expect(mail.headers.Authorization.length).toBe(0);
+  await expect(fetch(mail.url)).rejects.toThrow();
+});
+
+it('keeps provider exceptions and JSON-RPC errors private and still plans', async () => {
+  const emit = vi.fn();
+  vi.mocked(getGmailConnectorStatus).mockRejectedValue(new Error('hidden'));
+  vi.mocked(invokeNotionAction).mockResolvedValue({ ok: true, status: 200, data: { error: { message: 'hidden' } } });
+  await store.change({ ...send, references: [existing], connectorIds: ['mail', 'notes'] }, signal, emit);
+  const contexts = vi.mocked(plan).mock.calls[0][0].connectors!;
+  expect(contexts.map(c => c.summary)).toEqual([expect.stringContaining('失败'), expect.stringContaining('失败')]);
+  expect(emit.mock.calls.flat().filter(e => e.status === 'error')).toHaveLength(2);
+  expect(JSON.stringify([contexts, emit.mock.calls])).not.toContain('hidden');
+});
+
+it('reports only a safe failed probe summary and revokes the session before planning', async () => {
+  const detail = randomBytes(32).toString('hex');
+  const fetchImpl = vi.fn(async () => Response.json({ error: detail }, { status: 503 }));
+  const gateway = createConnectorGateway({ fetchImpl });
+  store.close();
+  store = openConversation(namespace, { gateway });
+  const emit = vi.fn();
+  vi.mocked(plan).mockImplementationOnce(async input => {
+    expect(gateway.activeSessions()).toBe(0);
+    expect(input.connectors).toMatchObject([{ id: 'docs', summary: '读取失败（HTTP 503）' }]);
+    expect(JSON.stringify(input).includes(detail)).toBe(false);
+    return { text: 'ok' };
+  });
+  const saved = await store.change({ ...send, references: [], connectorIds: ['docs', 'failed', 'disabled'] }, signal, emit);
+  expect(saved.connectorIds).toEqual(['docs']);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(invokeGmailAction).not.toHaveBeenCalled();
+  expect(invokeNotionAction).not.toHaveBeenCalled();
+  const traces = emit.mock.calls.flat().filter(event => event.type === 'connector');
+  expect(traces.map(event => event.status)).toEqual(['running', 'error']);
+  expect(JSON.stringify(traces).includes(detail)).toBe(false);
+});
 
 it('allows questions across connectors without granting a write target', async () => {
   vi.mocked(plan).mockResolvedValueOnce({ text: '在的' });
@@ -215,8 +315,45 @@ it('forwards normalized runtime agentConfig in memory without persisting it to S
     }),
     signal,
     undefined,
+    undefined,
   );
   expect(JSON.stringify(next)).not.toContain('runtime-only-secret');
   expect(JSON.stringify(store.current())).not.toContain('runtime-only-secret');
   expect(JSON.stringify(store.current())).not.toContain('agentConfig');
+});
+
+it('streams only selected OAuth probes and exposes only authorized tool names to the planner', async () => {
+  const emit = vi.fn();
+  vi.mocked(invokeOAuth).mockImplementation(async id => id === 'stripe'
+    ? { ok: false, status: 401, error: 'hidden' }
+    : { ok: true, status: 200, data: { result: { tools: [
+      { name: 'list_issues', description: 'hidden' }, { name: 'update_issue' }, { name: 'hidden' },
+    ] } } });
+  await store.change({ ...send, references: [existing], connectorIds: ['linear', 'stripe'] }, signal, emit);
+  expect(vi.mocked(invokeOAuth).mock.calls.map(call => call.slice(0, 4))).toEqual([['linear', 'tools/list', {}, 'readonly'], ['stripe', 'tools/list', {}, 'readonly']]);
+  const contexts = vi.mocked(plan).mock.calls[0][0].connectors!;
+  expect(contexts[0].summary).toContain('list_issues');
+  expect(contexts[1].summary).toContain('重新授权 Stripe');
+  expect(JSON.stringify(contexts)).not.toMatch(/hidden|update_issue/);
+  const traces = emit.mock.calls.flat().filter(e => e.type === 'connector');
+  for (const [id, end] of [['linear', 'done'], ['stripe', 'error']]) {
+    expect(traces.filter(t => t.connectorId === id).map(t => t.status)).toEqual(['running', end]);
+  }
+  expect(JSON.stringify([store.current(), traces])).not.toMatch(/hidden|list_issues|update_issue/);
+});
+
+it('remounts only verified, selected Google apps on each chat turn', async () => {
+  const grant = { connected: true, hasReadonly: true, hasWrite: false, scopes: [] };
+  vi.mocked(getGoogleCalendarStatus).mockResolvedValue(grant);
+  vi.mocked(getGoogleDriveStatus).mockResolvedValue(grant);
+  vi.mocked(plan).mockResolvedValue({ text: 'ok' });
+  const first = await store.change({ ...send, references: [], connectorIds: ['calendar', 'drive', 'pending'] }, signal);
+  expect(first.connectorIds).toEqual(['calendar', 'drive']);
+  const second = await store.change({ ...send, revision: first.revision, references: [], connectorIds: ['drive'] }, signal);
+  expect(second.connectorIds).toEqual(['drive']);
+  const [a, b] = vi.mocked(plan).mock.calls;
+  expect(a[0].connectors?.map(c => c.toolCount)).toEqual([3, 4]);
+  expect(b[0].connectors?.map(c => c.toolCount)).toEqual([4]);
+  expect(Object.keys(b[3]!.mcpServers)).toEqual(['drive']);
+  for (const call of [a, b]) expect(call[3]!.mcpServers.drive.headers.Authorization.length).toBe(0);
 });

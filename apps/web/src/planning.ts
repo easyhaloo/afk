@@ -67,6 +67,7 @@ export interface Conversation {
   references: string[];
   agent: 'claude' | 'codex';
   connectorId?: string;
+  connectorIds?: string[];
   receipt?: Receipt;
   digest?: string;
 }
@@ -77,9 +78,20 @@ export interface AgentRuntimeConfig {
   command?: string;
   args?: string;
 }
+export interface PlannerConnectorContext {
+  id: string;
+  displayName: string;
+  kind: 'tracker' | 'mcp' | 'action';
+  subtitle?: string;
+  toolCount?: number;
+  summary?: string;
+  accessLevel?: 'readonly' | 'readwrite';
+  authStatus?: 'verified' | 'unverified' | 'failed';
+}
 export type PlannerInput = Pick<Conversation, 'agent' | 'projects' | 'items' | 'history'> & {
   message: string;
   references: { id: string; title: string }[];
+  connectors?: PlannerConnectorContext[];
   agentConfig?: AgentRuntimeConfig;
 };
 export interface PlanReply {
@@ -87,14 +99,15 @@ export interface PlanReply {
   items?: PlanItem[];
   clarify?: ClarifyQuestion[];
 }
-export type StreamStage = 'context' | 'thinking' | 'planning' | 'validating';
+export type StreamStage = 'context' | 'thinking' | 'planning' | 'validating' | 'connector';
 export type StreamEvent =
   | { type: 'stage'; stage: StreamStage; message: string }
+  | { type: 'connector'; callId?: string; connectorId: string; displayName: string; action: string; status: 'running' | 'done' | 'error'; durationMs?: number; message?: string; summary?: string }
   | { type: 'delta'; text: string }
   | { type: 'done'; conversation: Conversation }
   | { type: 'error'; message: string; retryable?: boolean };
 export type Command = { revision: number } & (
-  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; agentConfig?: AgentRuntimeConfig }
+  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; connectorIds?: string[]; agentConfig?: AgentRuntimeConfig }
   | { action: 'edit'; items: PlanItem[] }
   | { action: 'preview' | 'reset' }
   | { action: 'confirm'; digest: string }

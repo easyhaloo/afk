@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { load } from 'js-yaml';
+import { dirname, join } from 'node:path';
+import { dump, load } from 'js-yaml';
 import { Ajv } from 'ajv';
 import { z } from 'zod';
 import { validatePluginId, type PluginConfigSchema, type PluginConfigValue } from '../../plugin-sdk/profile.js';
@@ -52,6 +52,14 @@ export function readPluginConfiguration(homeDir = homedir()): PluginConfiguratio
   const result = z.object({ plugins: z.array(entrySchema).default([]) }).passthrough().safeParse(parsed);
   if (!result.success) throw new Error(`Invalid plugin configuration: ${result.error.issues.map(issue => issue.path.join('.')).join(', ')}`);
   return result.data;
+}
+
+export function writePluginConfiguration(config: PluginConfiguration, homeDir = homedir()): void {
+  const path = pluginConfigurationPath(homeDir);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temp, dump(config), { encoding: 'utf8', mode: 0o600 });
+  renameSync(temp, path);
 }
 
 export function validatePluginConfig(schema: PluginConfigSchema | undefined, value: unknown): void {

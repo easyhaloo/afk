@@ -9,6 +9,14 @@ export interface GitHubCatalogProject {
   disabled?: boolean;
   defaultBranch?: string;
   webUrl?: string;
+  description?: string;
+  language?: string;
+  visibility?: 'public' | 'private' | 'internal';
+  license?: string;
+  stars?: number;
+  forks?: number;
+  openIssueCount?: number;
+  updatedAt?: string;
 }
 
 export interface GitHubCatalogIssue {
@@ -48,6 +56,14 @@ export class GitHubProviderCatalog implements ProviderCatalog {
       name: project.name,
       defaultBranch: project.defaultBranch,
       webUrl: project.webUrl,
+      ...(project.description ? { description: project.description } : {}),
+      ...(project.language ? { language: project.language } : {}),
+      ...(project.visibility ? { visibility: project.visibility } : {}),
+      ...(project.license ? { license: project.license } : {}),
+      ...(typeof project.stars === 'number' ? { stars: project.stars } : {}),
+      ...(typeof project.forks === 'number' ? { forks: project.forks } : {}),
+      ...(typeof project.openIssueCount === 'number' ? { openIssueCount: project.openIssueCount } : {}),
+      ...(project.updatedAt ? { updatedAt: project.updatedAt } : {}),
     }));
   }
 
@@ -74,6 +90,14 @@ export interface GitLabCatalogProject {
   name: string;
   defaultBranch?: string;
   webUrl?: string;
+  description?: string;
+  language?: string;
+  visibility?: 'public' | 'private' | 'internal';
+  license?: string;
+  stars?: number;
+  forks?: number;
+  openIssueCount?: number;
+  updatedAt?: string;
 }
 
 export interface GitLabCatalogIssue {
@@ -114,6 +138,14 @@ export class GitLabProviderCatalog implements ProviderCatalog {
       name: project.name,
       defaultBranch: project.defaultBranch,
       webUrl: project.webUrl,
+      ...(project.description ? { description: project.description } : {}),
+      ...(project.language ? { language: project.language } : {}),
+      ...(project.visibility ? { visibility: project.visibility } : {}),
+      ...(project.license ? { license: project.license } : {}),
+      ...(typeof project.stars === 'number' ? { stars: project.stars } : {}),
+      ...(typeof project.forks === 'number' ? { forks: project.forks } : {}),
+      ...(typeof project.openIssueCount === 'number' ? { openIssueCount: project.openIssueCount } : {}),
+      ...(project.updatedAt ? { updatedAt: project.updatedAt } : {}),
     }));
   }
 

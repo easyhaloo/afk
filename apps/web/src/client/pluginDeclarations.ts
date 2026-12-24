@@ -1,3 +1,5 @@
+import { googleApps, oauthProviders } from '../builtinOAuthSpecs.js';
+
 export type Slot = 'personal' | 'task' | 'step' | 'repository';
 export const SLOT_LABELS: Record<Slot, string> = { personal: '个人通知', task: '任务', step: '工作流步骤', repository: '仓库' };
 export const PLUGIN_KIND_LABELS = { provider: 'Provider 插件', capability: '能力插件' } as const;
@@ -35,28 +37,53 @@ const name = (label: string): Field => ({ key: 'name', label, type: 'text', requ
 // These bundled UI declarations contain only data and never execute plugin code.
 export const PLUGINS: readonly PluginDeclaration[] = [
   {
-    id: 'tracker.github', kind: 'provider', title: 'GitHub', category: '数据源',
+    id: 'tracker.github', kind: 'provider', title: 'GitHub', category: '代码托管',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
-    fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
+    fields: [name('连接器名称'),
       { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['GITHUB_TOKEN'] }],
   },
   {
-    id: 'tracker.gitlab', kind: 'provider', title: 'GitLab', category: '数据源',
+    id: 'tracker.gitlab', kind: 'provider', title: 'GitLab', category: '代码托管',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
     fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
       { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['GITLAB_TOKEN'] }],
   },
   {
-    id: 'tracker.linear', kind: 'provider', title: 'Linear', category: '数据源',
+    id: 'tracker.linear', kind: 'provider', title: 'Linear', category: '需求同步',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
-    fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
+    fields: [name('连接器名称'),
       { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['LINEAR_API_KEY'] }],
   },
   {
-    id: 'tracker.jira', kind: 'provider', title: 'Jira', category: '数据源',
+    id: 'tracker.jira', kind: 'provider', title: 'Jira', category: '需求同步',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['repository', 'task'],
     fields: [name('连接器名称'), { key: 'host', label: '服务地址', type: 'text', required: true },
       { key: 'credential', label: '凭据引用', type: 'credentialRef', required: true, options: ['JIRA_API_TOKEN'] }],
+  },
+  {
+    id: 'connector.gmail', kind: 'provider', title: 'Gmail', category: '连接器', testLabel: '检查登录状态',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
+    fields: [name('连接器名称'),
+      { key: 'clientFile', label: 'Google OAuth 客户端 JSON 路径', type: 'text' }],
+  },
+  {
+    id: 'connector.notion', kind: 'provider', title: 'Notion', category: '连接器', testLabel: '检查登录状态',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
+    fields: [name('连接器名称')],
+  },
+  ...[...googleApps, ...oauthProviders].map<PluginDeclaration>(p => ({
+    id: p.pluginId, kind: 'provider', title: p.name, category: '连接器', testLabel: '检查登录状态',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'], fields: [name('连接器名称')],
+  })),
+  {
+    id: 'mcp.custom', kind: 'provider', title: '自定义连接器', category: '连接器', testLabel: '测试连接',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
+    fields: [name('连接器名称'),
+      { key: 'transport', label: '传输方式', type: 'enum', options: ['http', 'stdio'] },
+      { key: 'url', label: '服务地址', type: 'text' },
+      { key: 'command', label: '启动命令', type: 'text' },
+      { key: 'args', label: '启动参数（空格分隔）', type: 'text' },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', options: ['MCP_API_KEY'] }],
   },
   {
     id: 'host.ssh', kind: 'capability', title: 'SSH 主机', category: '执行环境', testLabel: '测试连接',
@@ -102,6 +129,8 @@ export function initialFields(plugin: PluginDeclaration): FieldValues {
   }));
 }
 
+export const ENV_VAR_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+
 export function validateFields(plugin: PluginDeclaration, values: FieldValues): string | undefined {
   for (const field of plugin.fields) {
     const value = values[field.key];
@@ -111,7 +140,12 @@ export function validateFields(plugin: PluginDeclaration, values: FieldValues): 
     if (field.type === 'text' && (typeof value !== 'string' || (field.required && !value.trim()) || value.length > 200)) {
       return `请填写有效的${field.label}（最多 200 字）。`;
     }
-    if ((field.type === 'credentialRef' || field.type === 'enum') && !field.options.some(option => option === value)) {
+    if (field.type === 'credentialRef') {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed && field.required) return `请填写${field.label}。`;
+      if (trimmed && !ENV_VAR_PATTERN.test(trimmed)) return `${field.label}须为合法的环境变量名（大写字母、数字和下划线，如 ${field.options[0] ?? 'API_TOKEN'}）。`;
+    }
+    if (field.type === 'enum' && !field.options.some(option => option === value)) {
       return `请选择${field.label}。`;
     }
     if (field.type === 'boolean' && typeof value !== 'boolean') return `${field.label}须为开关值。`;

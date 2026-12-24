@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
 import {
-  clampWorkspaceRatio, compactRunId, Console, ExecutionModeIcon, formatRunDuration,
+  clampWorkspaceRatio, compactRunId, Console, ExecutionModeIcon, formatRelativeTime, formatRunDuration,
   readSplitOpen, readSplitRatio, refreshErrorMessage, resolveRun,
   SPLIT_OPEN_KEY, SPLIT_RATIO_DEFAULT, SPLIT_RATIO_KEY, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN,
   TaskDescription, writeSplitOpen, writeSplitRatio,
@@ -17,7 +17,7 @@ const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Tas
 });
 const snapshot: Snapshot = { projects: [], tasks: [], runs: [], updatedAt: '' };
 
-function render(data: Snapshot, initialPage: 'tasks' | 'review' | 'runs' | 'projects' = 'tasks') {
+function render(data: Snapshot, initialPage: 'tasks' | 'review' | 'runs' | 'projects' | 'connectors' = 'tasks') {
   return renderToStaticMarkup(<Console snapshot={data} initialPage={initialPage} />);
 }
 
@@ -38,7 +38,8 @@ describe('Console shell and runs', () => {
     const html = render({ ...snapshot, tasks: [child, parent, child], projects: [{ id: child.projectId, name: 'acme/docs', platform: 'gitlab' }] });
     expect(html).toContain('任务筛选：全部 (2)');
     expect(html.indexOf('发布控制台</span>')).toBeLessThan(html.indexOf('写接入说明</span>'));
-    expect(html).toContain('gitlab:acme/docs#2');
+    expect(html).toContain('title="acme/docs #2"');
+    expect(html).not.toContain('gitlab:acme/docs#2');
     expect(html).toContain('1/1<span class="afk-visually-hidden"> 已完成');
     expect(html).toContain('class="afk-task-repos" title="acme/docs"');
     expect(html).toContain('data-state="done"');
@@ -420,4 +421,64 @@ describe('split workspace preferences', () => {
     expect(store.get(SPLIT_RATIO_KEY)).toBe('60');
     expect(readSplitRatio()).toBe(60);
   });
+});
+
+describe('repository list projection', () => {
+  it('filters out non-repository spaces and renders GitHub-style metadata sorted by task count', () => {
+    const data: Snapshot = {
+      projects: [
+        { id: 'geelib:6909', name: 'SAAS项目管理', platform: 'geelib', kind: 'space', path: '6909', taskCount: 682 },
+        { id: 'gitlab:w.src.corp.qihoo.net/fang/ops/empty-repo', name: 'empty-repo', platform: 'gitlab', kind: 'repository', host: 'w.src.corp.qihoo.net', path: 'fang/ops/empty-repo', namespace: 'fang/ops', taskCount: 0, issueCount: 0, pullCount: 0 },
+        { id: 'gitlab:w.src.corp.qihoo.net/fang/services/active-repo', name: 'active-repo', platform: 'gitlab', kind: 'repository', host: 'w.src.corp.qihoo.net', path: 'fang/services/active-repo', namespace: 'fang/services', language: 'TypeScript', visibility: 'private', license: 'MIT', stars: 4, forks: 1, activeBranchCount: 2, taskCount: 17, issueCount: 15, pullCount: 2, updatedAt: '2026-12-23T06:00:00Z' },
+      ],
+      tasks: [],
+      runs: [],
+      updatedAt: '',
+    };
+    const html = render(data, 'projects');
+    expect(html).not.toContain('SAAS项目管理');
+    expect(html).not.toContain('6909');
+    expect(html.indexOf('active-repo')).toBeLessThan(html.indexOf('empty-repo'));
+    expect(html).toContain('fang/services/');
+    expect(html).toContain('TypeScript');
+    expect(html).toContain('Private');
+    expect(html).toContain('MIT');
+    expect(html).toContain('2 活跃分支');
+    expect(html).toContain('data-empty="true"');
+  });
+
+  it('formats relative update times concisely', () => {
+    const now = Date.parse('2026-12-23T08:00:00Z');
+    expect(formatRelativeTime('2026-12-23T07:59:30Z', now)).toBe('刚刚更新');
+    expect(formatRelativeTime('2026-12-23T07:45:00Z', now)).toBe('15 分钟前');
+    expect(formatRelativeTime('2026-12-23T04:00:00Z', now)).toBe('4 小时前');
+    expect(formatRelativeTime('2026-12-20T08:00:00Z', now)).toBe('3 天前');
+    expect(formatRelativeTime('2026-12-09T08:00:00Z', now)).toBe('2 周前');
+    expect(formatRelativeTime('2026-09-29T08:00:00Z', now)).toBe('2026-09-29');
+    expect(formatRelativeTime(undefined, now)).toBeUndefined();
+  });
+});
+
+
+it('opens the independent market with popular cards, categories and configured markers', () => {
+  const html = render({ ...snapshot, connectors: [{ id: 'mail', provider: 'connector.gmail', authStatus: 'verified', enabled: false,
+    label: 'Gmail', namespace: 'mail', status: 'disconnected', lastSyncAt: '', projectCount: 0, taskCount: 0, sources: [] }] }, 'connectors');
+  expect(html).toContain('aria-label="连接器" aria-current="page"');
+  const nav = html.split('aria-label="连接器" aria-current="page"')[1].split('</button>')[0];
+  expect(nav).toContain('viewBox="0 0 24 24"');
+  expect(nav).toContain('fill="none" stroke="currentColor"');
+  expect(nav).toContain('M5 3v3m4-3v3');
+  expect(html).toContain('我的连接器');
+  for (const name of ['Hugging Face', 'Airtable', 'GitLab', 'Railway', 'ClickUp', 'Sanity', 'Amplitude', 'Grafana']) {
+    const cards = html.split(`aria-label="添加 ${name} 连接器"`);
+    expect(cards).toHaveLength(2);
+    expect(cards[1].split('</svg>')[0]).toContain('<path');
+  }
+  const popular = html.split('aria-label="热门连接器"')[1].split('</section>')[0];
+  expect(popular).toMatch(/管理 Gmail 连接器[^]*?lucide-check/);
+  expect(popular).toMatch(/添加 Notion 连接器[^]*?lucide-plus/);
+  expect(popular.match(/class="afk-builtin-connector-card"/g)).toHaveLength(10);
+  for (const category of ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康']) expect(html).toContain(`>${category}</button>`);
+  expect(html).toContain('显示更多连接器');
+  expect(html).not.toContain('MCP 工具');
 });

@@ -6,6 +6,9 @@ import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
 import type { AgentRuntimeConfig, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, UiCard } from '../planning.js';
+import type { ConnectorGateway } from './connectorGateway.js';
+import { isChatConnector } from '../model.js';
+import { openChatMcp } from './chatMcp.js';
 import { readInventory } from './inventory.js';
 import { syncManifest } from './manifest.js';
 import { plan } from './planner.js';
@@ -108,7 +111,7 @@ function expireInteractiveCards(history: Conversation['history']): Conversation[
 
 // One local conversation per inventory. Immutable revisions double as a compare-and-swap
 // across separate console processes. Persist the write intent before starting the CLI.
-export function openConversation(namespace: string, options: { listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
+export function openConversation(namespace: string, options: { gateway?: ConnectorGateway; listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
   const root = join(localStoragePaths().root, 'web');
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
@@ -154,14 +157,28 @@ export function openConversation(namespace: string, options: { listProviderCatal
       const { agent, message } = command;
       check((agent === 'claude' || agent === 'codex') && string(message, 16000), '请选择规划 Agent 并输入有效消息。');
       const agentConfig = normalizeAgentConfig(command.agentConfig);
+      const requested = new Set(ids(command.connectorIds ?? []));
+      const connectors = (snapshot.connectors ?? []).filter(c => requested.has(c.id) && isChatConnector(c));
+      const connectorIds = connectors.map(c => c.id);
       const changedScope = state.projects.some(id => !projects.includes(id)) || state.references.some(id => !references.includes(id));
       check(!changedScope || !state.items.length, '当前方案已使用所选范围。缩小授权范围前请新建对话。');
+      let mcp: Awaited<ReturnType<typeof openChatMcp>> | undefined;
       let reply: PlanReply;
       let items: PlanItem[];
       let connectorId: string | undefined;
       try {
         onEvent?.({ type: 'stage', stage: 'context', message: '正在整理所选仓库与引用…' });
-        reply = await plan({ agent, message, projects, references: selected, history: changedScope ? [] : history, items: state.items, ...(agentConfig && { agentConfig }) }, signal, onEvent);
+        if (connectors.length) mcp = await openChatMcp(connectors, signal, onEvent, options.gateway);
+        reply = await plan({
+          agent,
+          message,
+          projects,
+          references: selected,
+          history: changedScope ? [] : history,
+          items: state.items,
+          ...(mcp && { connectors: mcp.contexts }),
+          ...(agentConfig && { agentConfig }),
+        }, signal, onEvent, mcp?.config);
         signal.throwIfAborted();
         check(string(reply.text, 32000), '没有收到有效的规划答复。');
         items = reply.items ? validate(reply.items, projects, references) : state.items;
@@ -171,6 +188,8 @@ export function openConversation(namespace: string, options: { listProviderCatal
         if (!(error instanceof InputError)) throw error;
         check(current().revision === revision, conflict);
         throw new RetryablePlanningError(error.message);
+      } finally {
+        mcp?.close();
       }
       const priorHistory = expireInteractiveCards(changedScope ? [] : history);
       const cards: UiCard[] = [];
@@ -185,7 +204,9 @@ export function openConversation(namespace: string, options: { listProviderCatal
         });
       }
       return save({
-        revision, agent, projects, references, connectorId, items,
+        revision, agent, projects, references, connectorId,
+        ...(connectorIds.length ? { connectorIds } : {}),
+        items,
         history: [
           ...priorHistory,
           { role: 'user', text: message },

@@ -36,6 +36,7 @@ export const CORE_CAPABILITIES = [
   'notification.provider',
   'trigger.provider',
   'context.provider',
+  'mcp.provider',
   'credential.provider',
   'artifact.provider',
   'repository.provider',

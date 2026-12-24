@@ -1,7 +1,9 @@
+import { oauthProviders } from '../builtinOAuthSpecs.js';
+import { ConsoleIcon } from './ConsoleIcon.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
-import { connectorDisplayTitle, connectorIconKind, connectorProviderLabel, filterConnectors, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent } from './Settings.js';
+import { CONNECTOR_FILTER_TABS, ConnectorEditorFields, connectorCleanSubtitle, connectorCleanTitle, connectorDisplayTitle, connectorIconKind, connectorProviderLabel, filterConnectors, filterConnectorsByTab, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent, validateConnectorEditor } from './Settings.js';
 import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
@@ -52,7 +54,7 @@ describe('browser settings', () => {
     expect(connectorIconKind({ provider: 'linear', providerPluginId: 'tracker.linear' })).toBe('other');
     expect(connectorProviderLabel('github', 'tracker.github')).toBe('GitHub');
     expect(connectorProviderLabel('gitlab', 'tracker.gitlab')).toBe('GitLab');
-    expect(connectorProviderLabel('geelib')).toBe('geelib');
+    expect(connectorProviderLabel('geelib')).toBe('Geelib');
     expect(connectorDisplayTitle({ label: 'gitlab · w.src.corp.qihoo.net', provider: 'gitlab', host: 'w.src.corp.qihoo.net' })).toBe('w.src.corp.qihoo.net');
     expect(connectorDisplayTitle({ label: 'Acme GitHub', provider: 'github', host: 'github.com' })).toBe('Acme GitHub');
     expect(formatConnectorSyncTime('')).toBe('暂无同步');
@@ -75,10 +77,12 @@ describe('browser settings', () => {
   it('uses the shared search and a single list of plugin buttons without a preselected configuration', () => {
     const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="dark" onTheme={vi.fn()} close={vi.fn()} />);
     expect(html).toMatch(/<div class="afk-search"><svg[^>]*aria-hidden="true".*?<\/svg><input[^>]*aria-label="搜索插件"/);
-    expect(html).toContain('role="group" aria-label="插件类型筛选"');
+    expect(html).not.toContain('role="group" aria-label="插件类型筛选"');
     const list = html.match(/<ul[^>]*aria-label="内置插件">(.*?)<\/ul>/)?.[1];
-    expect(list?.match(/<li><button type="button">/g)).toHaveLength(PLUGINS.length);
+    expect(list?.match(/<li><button type="button">/g)).toHaveLength(PLUGINS.filter(item => item.kind === 'capability').length);
     expect(list).toContain(ssh.title);
+    expect(list).not.toContain('Provider 插件');
+    expect(list).not.toContain('GitHub');
     expect(html).not.toContain('启用插件');
   });
 
@@ -236,4 +240,188 @@ describe('browser settings', () => {
     expect(saveSettings(cleared, persistedRaw)).toBeUndefined();
     expect(parseSettings(storage.getItem(SETTINGS_KEY)).agentConfigs?.claude?.apiKey).toBe('');
   });
+
+  it('renders connector category tabs and filters connectors by category', () => {
+    const list = [
+      { id: 'gh', provider: 'github', providerPluginId: 'tracker.github', label: 'tracker.github', displayName: 'GitHub', namespace: 'github:a', host: 'github.com', category: '代码托管' as const, status: 'ready' as const, lastSyncAt: '', projectCount: 1, taskCount: 1, sources: [] },
+      { id: 'ln', provider: 'linear', providerPluginId: 'tracker.linear', label: 'tracker.linear', displayName: 'Linear', namespace: 'linear:a', category: '需求同步' as const, status: 'partial' as const, lastSyncAt: '', projectCount: 0, taskCount: 2, sources: [] },
+      { id: 'mc', provider: 'mcp', providerPluginId: 'mcp.custom', connectorKind: 'mcp' as const, label: 'mcp.custom', displayName: 'Docs MCP', url: 'https://docs.example.org/rpc', namespace: 'mcp:docs', category: '连接器' as const, toolCount: 8, status: 'ready' as const, lastSyncAt: '', projectCount: 0, taskCount: 0, sources: [] },
+    ];
+    expect(CONNECTOR_FILTER_TABS.map(tab => tab.label)).toEqual(['全部', '已连接', '代码托管', '需求同步', '连接器']);
+    expect(filterConnectorsByTab(list, 'all', '')).toHaveLength(3);
+    expect(filterConnectorsByTab(list, 'ready', '')).toHaveLength(2);
+    expect(filterConnectorsByTab(list, 'code', '')).toHaveLength(1);
+    expect(filterConnectorsByTab(list, 'tracker', '')).toHaveLength(1);
+    expect(filterConnectorsByTab(list, 'mcp', '')).toHaveLength(1);
+    expect(connectorCleanTitle(list[0])).toBe('GitHub');
+    expect(connectorCleanSubtitle(list[2])).toBe('8 个工具');
+
+    const sourcesHtml = renderToStaticMarkup(<Settings snapshot={{ ...snapshot, connectors: list }} theme="system" onTheme={vi.fn()} close={vi.fn()} initialPage="sources" />);
+    expect(sourcesHtml).toContain('代码托管');
+    expect(sourcesHtml).toContain('需求同步');
+    expect(sourcesHtml).not.toContain('MCP 工具');
+    expect(sourcesHtml).toContain('GitHub');
+    expect(sourcesHtml).not.toContain('Docs MCP');
+
+    const connectorsHtml = renderToStaticMarkup(<Settings snapshot={{ ...snapshot, connectors: list }} theme="system" onTheme={vi.fn()} close={vi.fn()} initialPage="connectors" />);
+    expect(connectorsHtml).not.toContain('MCP 工具');
+    expect(connectorsHtml).not.toContain('代码托管');
+    expect(connectorsHtml).not.toContain('需求同步');
+    expect(connectorsHtml).toContain('Docs MCP');
+    expect(connectorsHtml).not.toContain('tracker.github');
+    expect(connectorsHtml).not.toContain('tracker.linear');
+    expect(connectorsHtml).not.toContain('mcp.custom');
+  });
+
+  it('switches custom MCP form fields dynamically between http and stdio transports', () => {
+    const mcpPlugin = PLUGINS.find(plugin => plugin.id === 'mcp.custom')!;
+    const httpHtml = renderToStaticMarkup(
+      <ConnectorEditorFields
+        plugin={mcpPlugin}
+        values={{ ...initialFields(mcpPlugin), name: 'Docs MCP', transport: 'http', url: 'https://mcp.example.com' }}
+        isNew
+        authMode="env"
+        token=""
+        showToken={false}
+        onFieldChange={vi.fn()}
+        onAuthModeChange={vi.fn()}
+        onTokenChange={vi.fn()}
+        onToggleShowToken={vi.fn()}
+      />,
+    );
+    expect(httpHtml).toContain('传输方式');
+    expect(httpHtml).toContain('服务地址');
+    expect(httpHtml).not.toContain('启动命令');
+
+    const stdioHtml = renderToStaticMarkup(
+      <ConnectorEditorFields
+        plugin={mcpPlugin}
+        values={{ ...initialFields(mcpPlugin), name: 'Local MCP', transport: 'stdio', command: 'npx', args: '-y server' }}
+        isNew
+        authMode="env"
+        token=""
+        showToken={false}
+        onFieldChange={vi.fn()}
+        onAuthModeChange={vi.fn()}
+        onTokenChange={vi.fn()}
+        onToggleShowToken={vi.fn()}
+      />,
+    );
+    expect(stdioHtml).toContain('启动命令');
+    expect(stdioHtml).toContain('启动参数');
+    expect(stdioHtml).not.toContain('服务地址');
+
+    expect(validateConnectorEditor(mcpPlugin, { name: 'Docs', transport: 'http', url: '' })).toContain('服务地址');
+    expect(validateConnectorEditor(mcpPlugin, { name: 'Local', transport: 'stdio', command: '' })).toContain('启动命令');
+    expect(validateConnectorEditor(mcpPlugin, { name: 'Docs', transport: 'http', url: 'https://mcp.example.com', credential: 'MCP_API_KEY' })).toBeUndefined();
+    expect(validateConnectorEditor(mcpPlugin, { name: 'Local', transport: 'stdio', command: 'npx', args: '-y srv' })).toBeUndefined();
+  });
+
+  it('renders access level segmented switch and auth status in ConnectorEditorFields', () => {
+    const mcpPlugin = PLUGINS.find(plugin => plugin.id === 'mcp.custom')!;
+    const defaultHtml = renderToStaticMarkup(
+      <ConnectorEditorFields
+        plugin={mcpPlugin}
+        values={{ ...initialFields(mcpPlugin), name: 'Docs MCP', transport: 'http', url: 'https://mcp.example.com' }}
+        isNew
+        authMode="env"
+        token=""
+        showToken={false}
+        onFieldChange={vi.fn()}
+        onAuthModeChange={vi.fn()}
+        onTokenChange={vi.fn()}
+        onToggleShowToken={vi.fn()}
+      />,
+    );
+    expect(defaultHtml).toContain('访问权限');
+    expect(defaultHtml).toContain('配置完成后对话中按此权限静默执行，不再重复弹窗');
+    expect(defaultHtml).toMatch(/<button[^>]*aria-pressed="true"[^>]*>只读<\/button>/);
+    expect(defaultHtml).toMatch(/<button[^>]*aria-pressed="false"[^>]*>读写<\/button>/);
+    expect(defaultHtml).not.toContain('认证状态');
+
+    const editHtml = renderToStaticMarkup(
+      <ConnectorEditorFields
+        plugin={mcpPlugin}
+        values={{ ...initialFields(mcpPlugin), name: 'Docs MCP', transport: 'http', url: 'https://mcp.example.com' }}
+        isNew={false}
+        authMode="env"
+        token=""
+        showToken={false}
+        accessLevel="readwrite"
+        authStatus="verified"
+        lastVerifiedAt="2026-12-23T09:50:00.000Z"
+        onFieldChange={vi.fn()}
+        onAuthModeChange={vi.fn()}
+        onTokenChange={vi.fn()}
+        onToggleShowToken={vi.fn()}
+      />,
+    );
+    expect(editHtml).toMatch(/<button[^>]*aria-pressed="false"[^>]*>只读<\/button>/);
+    expect(editHtml).toMatch(/<button[^>]*aria-pressed="true"[^>]*>读写<\/button>/);
+    expect(editHtml).toContain('认证状态');
+    expect(editHtml).toContain('已认证');
+    expect(editHtml).toContain('最近验证：');
+  });
+});
+
+it('keeps supported OAuth cards out of sources and distinct from preview entries', () => {
+  const render = (initialPage: 'sources' | 'connectors') => renderToStaticMarkup(
+    <Settings snapshot={snapshot} theme="system" onTheme={vi.fn()} close={vi.fn()} initialPage={initialPage} />);
+  const sources = render('sources');
+  const connectors = render('connectors');
+  for (const p of oauthProviders) {
+    expect(connectorProviderLabel(p.pluginId)).toBe(p.name);
+    expect(renderToStaticMarkup(<ConsoleIcon name={p.id} />)).toMatch(/<(path|rect|circle)\b/);
+    expect(connectorIconKind({ provider: p.pluginId })).toBe(p.id);
+    expect(PLUGINS.find(plugin => plugin.id === p.pluginId)?.fields.map(field => field.key)).toEqual(['name']);
+    expect(connectors.includes(`添加 ${p.name} 连接器`)).toBe(false);
+    expect(connectors.includes(`查看 ${p.name} 连接器`)).toBe(false);
+    expect(sources.includes(`添加 ${p.name} 连接器`)).toBe(false);
+    expect(p.samplePrompts).toHaveLength(4);
+  }
+  expect(connectors).toContain('浏览连接器市场');
+  expect(connectors).not.toContain('连接器目录');
+  expect(connectors.includes('MCP 工具')).toBe(false);
+});
+
+
+it('shows only added connectors with persisted switch values, including disabled authorizations', () => {
+  const base = { ...snapshot.connectors![0], connectorKind: 'mcp' as const, sources: [] };
+  const connectors = [
+    { ...base, id: 'mail', providerPluginId: 'connector.gmail', displayName: 'Gmail', enabled: false, authStatus: 'verified' as const },
+    { ...base, id: 'notes', providerPluginId: 'connector.notion', displayName: 'Notion', authStatus: 'unverified' as const },
+    { ...base, id: 'custom', providerPluginId: 'mcp.custom', displayName: '文档', credentialConfigured: true },
+    { ...base, id: 'blank', providerPluginId: 'mcp.custom', displayName: '空配置' },
+  ];
+  const html = renderToStaticMarkup(<Settings snapshot={{ ...snapshot, connectors }} theme="system" onTheme={vi.fn()} close={vi.fn()} initialPage="connectors" />);
+  expect(html).toContain('已添加');
+  expect(html).toContain('更多连接器');
+  expect(html.match(/role="switch"/g)).toHaveLength(2);
+  expect(html).toContain('aria-label="启用 Gmail"/>');
+  expect(html).toContain('aria-label="启用 文档" checked=""');
+  expect(html).not.toContain('空配置');
+  expect(html).not.toContain('管理 Notion 连接器');
+});
+
+it.each([['google-drive', 'Google Drive'], ['google-calendar', 'Google Calendar']])('lists %s in the market and only after verification in settings', (id, name) => {
+  const pluginId = `connector.${id}`;
+  expect(connectorIconKind({ provider: pluginId })).toBe(id);
+  expect(connectorProviderLabel(pluginId)).toBe(name);
+  expect(PLUGINS.find(plugin => plugin.id === pluginId)?.fields.map(field => field.key)).toEqual(['name']);
+  const render = (authStatus: 'verified' | 'unverified', market = false, page: 'sources' | 'connectors' = 'connectors') => {
+    const connector = { ...snapshot.connectors![0], connectorKind: 'mcp' as const, provider: pluginId, providerPluginId: pluginId, displayName: name,
+      enabled: true, authStatus, credentialConfigured: authStatus === 'verified', sources: [] };
+    return renderToStaticMarkup(<Settings snapshot={{ ...snapshot, connectors: [connector] }} theme="system" onTheme={vi.fn()} close={vi.fn()}
+      onManageConnectors={market ? vi.fn() : undefined} initialPage={page} />);
+  };
+  expect(render('unverified')).not.toContain(name);
+  expect(render('verified')).toContain(`启用 ${name}`);
+  expect(render('verified', false, 'sources')).not.toContain(name);
+  for (const auth of ['unverified', 'verified'] as const) {
+    const popular = render(auth, true).split('aria-label="热门连接器"')[1].split('</section>')[0];
+    const label = `${auth === 'verified' ? '管理' : '添加'} ${name} 连接器`;
+    const card = popular.split(label)[1]?.split('</button>')[0];
+    expect(card).toContain('fill="#4285F4"');
+    expect(card).toContain(auth === 'verified' ? 'lucide-check' : 'lucide-plus');
+  }
 });

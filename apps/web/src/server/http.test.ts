@@ -1,3 +1,5 @@
+import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
@@ -31,6 +33,23 @@ afterEach(() => {
 function exchange() {
   return fetch(`${origin}/api/session`, { method: 'POST', headers: { origin, authorization: invite } });
 }
+
+it('cannot upgrade built-in connector permissions with a request field', async () => {
+  const { session, csrf } = await (await exchange()).json();
+  for (const [provider, request] of Object.entries({
+    'oauth/context7': { method: 'tools/call', params: { name: 'unknown' } },
+    'oauth/linear': { method: 'tools/call', params: { name: 'create_issue' } },
+    'google-calendar': { action: 'create_event' }, 'google-drive': { action: 'create_folder' },
+    gmail: { action: 'send_message' }, notion: { method: 'tools/call', params: { name: 'notion-create-pages' } },
+  })) {
+    const response = await fetch(`${origin}/api/connectors/${provider}/invoke`, {
+      method: 'POST', headers: { origin, authorization: `Bearer ${session}`, 'x-afk-csrf': csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...request, accessLevel: 'readwrite' }),
+    });
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain('只读');
+  }
+});
 
 it('can skip the one-time invitation for local development', async () => {
   const skipped = await startConsole({ taskDetails: async () => undefined, snapshot, workspace, content }, 0, {
@@ -150,4 +169,68 @@ it('requires a same-origin JSON write with session and CSRF proof, and limits th
   expect(await rejected.json()).toEqual({ message: 'planner unavailable', retryable: true });
   change.mockRejectedValueOnce(new InputError('stale'));
   expect(await (await send()).json()).toEqual({ message: 'stale' });
+});
+
+it.each(['linear', 'hugging-face'])('routes %s OAuth with session and CSRF checks, provider-bound callbacks and persisted write access', async id => {
+  const { session, csrf } = await (await exchange()).json();
+  const api = `${origin}/api/connectors/oauth/${id}`;
+  const headers = { origin, authorization: `Bearer ${session}`, 'x-afk-csrf': csrf, 'content-type': 'application/json' };
+  const post = (path: string, body = {}) => fetch(`${api}/${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  let saved: string | undefined;
+  vi.spyOn(ConnectorKeychainStore.prototype, 'read').mockImplementation(async () => saved);
+  vi.spyOn(ConnectorKeychainStore.prototype, 'write').mockImplementation(async value => { saved = value; });
+  vi.spyOn(ConnectorKeychainStore.prototype, 'remove').mockImplementation(async () => { saved = undefined; });
+  const local = globalThis.fetch;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (String(input).startsWith(origin)) return local(input, init);
+    if (String(input).includes('.well-known')) return Response.json({ issuer: id === 'linear' ? 'https://mcp.linear.app' : 'https://huggingface.co' });
+    if (String(input).endsWith('/register')) return Response.json({ client_id: 'public' }, { status: 201 });
+    if (String(input).endsWith('/token')) return Response.json({ access_token: randomUUID(), expires_in: 3600 });
+    const request = JSON.parse(String(init?.body));
+    if (request.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    return Response.json({ id: request.id, result: { protocolVersion: '2025-06-18', content: [] } });
+  });
+  expect((await fetch(`${api}/status`)).status).toBe(401);
+  expect((await fetch(`${origin}/api/connectors/oauth/unknown/status`, { headers })).status).toBe(404);
+  expect((await fetch(`${api}/login/start`, { method: 'POST', headers: { ...headers, 'x-afk-csrf': '' } })).status).toBe(403);
+  expect((await post('login/start', { connectorId: 'wrong' })).status).toBe(400);
+  expect((await post('login/start', [])).status).toBe(400);
+  const start = await post('login/start');
+  expect(start.status).toBe(200);
+  const { authorizationUrl, flowId } = await start.json();
+  const state = new URL(authorizationUrl).searchParams.get('state');
+  const redirect = `${api}/callback?code=code&state=${state}`;
+  expect((await fetch(redirect.replace(`/${id}/`, '/stripe/'))).status).toBe(400);
+  expect((await fetch(redirect)).status).toBe(200);
+  expect((await fetch(redirect)).status).toBe(400);
+  const get = async (path: string) => (await fetch(`${api}/${path}`, { headers })).json();
+  expect((await get(`login/status?flowId=${flowId}`)).status).toBe('verified');
+  expect((await get('status')).connected).toBe(true);
+  const { connectors } = await (await fetch(`${origin}/api/connectors`, { headers })).json();
+  const connectorId = connectors.find((c: { providerPluginId: string }) => c.providerPluginId === `connector.${id}`).id;
+  const write = { connectorId, method: 'tools/call', params: { name: 'create_issue' }, accessLevel: 'readwrite' };
+  expect((await post('invoke', write)).status).toBe(403);
+  const patch = (body: object) => fetch(`${origin}/api/connectors/${connectorId}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+  expect((await patch({ accessLevel: 'readwrite' })).status).toBe(200);
+  expect((await post('invoke', write)).status).toBe(200);
+  await patch({ enabled: false });
+  expect((await post('invoke', {})).status).toBe(403);
+  expect((await post('logout', { connectorId })).status).toBe(200);
+  expect((await get('status')).connected).toBe(false);
+});
+
+it.each(['google-calendar', 'google-drive'])('routes %s status, login and logout behind the console session', async id => {
+  const { session, csrf } = await (await exchange()).json();
+  const headers = { origin, authorization: `Bearer ${session}`, 'x-afk-csrf': csrf, 'content-type': 'application/json' };
+  const url = `${origin}/api/connectors/${id}/`;
+  vi.spyOn(ConnectorKeychainStore.prototype, 'read').mockResolvedValue(undefined);
+  const remove = vi.spyOn(ConnectorKeychainStore.prototype, 'remove').mockResolvedValue();
+  expect((await fetch(url + 'status')).status).toBe(401);
+  expect(await (await fetch(url + 'status', { headers })).json()).toMatchObject({ connected: false });
+  const post = (path: string, body: object) => fetch(url + path, { method: 'POST', headers, body: JSON.stringify(body) });
+  expect((await post('login', { clientFile: '' })).status).toBe(400);
+  expect((await post('logout', { connectorId: 'unrelated' })).status).not.toBe(200);
+  expect(remove).not.toHaveBeenCalled();
+  expect((await post('logout', {})).status).toBe(200);
+  expect(remove).toHaveBeenCalledTimes(1);
 });

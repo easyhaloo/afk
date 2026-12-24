@@ -359,6 +359,16 @@ function createGitHubProviderCatalog(token: string): ProviderCatalog {
         disabled: project.disabled,
         defaultBranch: project.default_branch,
         webUrl: project.html_url,
+        ...(project.description ? { description: project.description } : {}),
+        ...(project.language ? { language: project.language } : {}),
+        visibility: project.private ? 'private' : 'public',
+        ...(project.license?.spdx_id && project.license.spdx_id !== 'NOASSERTION'
+          ? { license: project.license.spdx_id }
+          : project.license?.name ? { license: project.license.name } : {}),
+        ...(typeof project.stargazers_count === 'number' ? { stars: project.stargazers_count } : {}),
+        ...(typeof project.forks_count === 'number' ? { forks: project.forks_count } : {}),
+        ...(typeof project.open_issues_count === 'number' ? { openIssueCount: project.open_issues_count } : {}),
+        ...(project.pushed_at ?? project.updated_at ? { updatedAt: String(project.pushed_at ?? project.updated_at) } : {}),
       }));
     },
     async listIssuesPage(projectKey, page, perPage): Promise<GitHubCatalogIssue[]> {
@@ -411,13 +421,21 @@ function createGitLabProviderCatalog(host: string, url: string, token: string): 
       baseUrl,
       token,
       '/api/v4/projects',
-      { membership: 'true', simple: 'true', order_by: 'path', sort: 'asc', page: String(page), per_page: String(perPage) },
+      { membership: 'true', order_by: 'path', sort: 'asc', page: String(page), per_page: String(perPage) },
     ).then(projects => projects.map(project => ({
       id: project.id,
       pathWithNamespace: project.path_with_namespace,
       name: project.name,
       defaultBranch: project.default_branch ?? undefined,
       webUrl: project.web_url,
+      ...(project.description ? { description: project.description } : {}),
+      ...(project.visibility === 'public' || project.visibility === 'private' || project.visibility === 'internal'
+        ? { visibility: project.visibility }
+        : {}),
+      ...(typeof project.star_count === 'number' ? { stars: project.star_count } : {}),
+      ...(typeof project.forks_count === 'number' ? { forks: project.forks_count } : {}),
+      ...(typeof project.open_issues_count === 'number' ? { openIssueCount: project.open_issues_count } : {}),
+      ...(project.last_activity_at ? { updatedAt: project.last_activity_at } : {}),
     }))),
     listIssuesPage: (projectId, page, perPage) => fetchGitLabPage<GitLabIssueResponse>(
       baseUrl,
@@ -467,6 +485,12 @@ interface GitLabProjectResponse {
   name: string;
   default_branch: string | null;
   web_url: string;
+  description?: string | null;
+  visibility?: 'public' | 'internal' | 'private';
+  star_count?: number;
+  forks_count?: number;
+  open_issues_count?: number;
+  last_activity_at?: string;
 }
 
 interface GitLabIssueResponse {

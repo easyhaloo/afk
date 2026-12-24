@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Snapshot, Task } from '../model.js';
+import { isChatConnector } from '../model.js';
+import type { Connector, Project, Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
-import { post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, composeChatMessage, displayRepoId, isConfirmationMessage, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft } from './Chat.js';
+import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError } from './api.js';
+import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, composeChatMessage, connectorDisplayName, connectorSubtitleText, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -97,6 +99,17 @@ describe('Chat', () => {
     expect(resolvePlannerAgent('claude', empty)).toBe('claude');
     expect(resolvePlannerAgent('codex', { ...empty, revision: 5, agent: 'claude' })).toBe('codex');
     expect(resolvePlannerAgent('claude', empty, 'codex')).toBe('codex');
+  });
+
+  it('keeps Google authorization errors separate from the local console session', async () => {
+    const removeItem = vi.fn();
+    vi.stubGlobal('sessionStorage', { getItem: () => 'local', removeItem });
+    vi.stubGlobal('fetch', async (path: string) => Response.json({ error: '请重新授权' }, { status: path.includes('calendar') ? 401 : 403 }));
+    try {
+      await expect(invokeGoogleCalendar({ action: 'list_events' })).rejects.toThrow('请重新授权');
+      await expect(invokeGoogleDrive({ action: 'create_folder' })).rejects.toThrow('请重新授权');
+      expect(removeItem).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('renews a stale local session and replays the send once', async () => {
@@ -291,4 +304,225 @@ it('builds sparse runtime agentConfig from browser settings', () => {
       claude: { model: 'z-ai/glm-5.3-flash', baseUrl: 'https://llm.example.invalid', apiKey: 'temp-key', command: '', args: '', enabled: false },
     },
   }, 'claude')).toBeUndefined();
+});
+
+describe('connector submenu and filtering', () => {
+  const ghConnector: Connector = {
+    id: 'conn-gh-1',
+    provider: 'github',
+    providerPluginId: 'tracker.github',
+    connectorKind: 'tracker',
+    displayName: 'GitHub',
+    label: 'tracker.github',
+    namespace: 'github:acme',
+    host: 'github.com',
+    status: 'ready',
+    lastSyncAt: '刚刚',
+    projectCount: 2,
+    taskCount: 5,
+    sources: [],
+  };
+  const ghDuplicate: Connector = {
+    ...ghConnector,
+    id: 'conn-gh-2',
+    label: 'github · github.com',
+    projectCount: 1,
+    taskCount: 3,
+  };
+  const glDisabled: Connector = {
+    id: 'conn-gl-off',
+    provider: 'gitlab',
+    providerPluginId: 'tracker.gitlab',
+    connectorKind: 'tracker',
+    label: 'tracker.gitlab',
+    namespace: 'gitlab:corp',
+    host: 'gitlab.example.com',
+    enabled: false,
+    status: 'disconnected',
+    lastSyncAt: '',
+    projectCount: 0,
+    taskCount: 0,
+    sources: [],
+  };
+  const mcpConnector: Connector = {
+    id: 'mcp-docs',
+    url: 'https://docs.example.org/rpc',
+    provider: 'mcp',
+    providerPluginId: 'mcp.custom',
+    connectorKind: 'mcp',
+    displayName: '内部文档 MCP',
+    label: '内部文档 MCP',
+    namespace: 'mcp:docs',
+    toolCount: 12,
+    status: 'ready',
+    lastSyncAt: '',
+    projectCount: 0,
+    taskCount: 0,
+    sources: [],
+  };
+
+  it('deduplicates connectors by provider/host and filters out disabled ones', () => {
+    const normalized = normalizeConnectors([ghConnector, ghDuplicate, glDisabled, mcpConnector]);
+    expect(normalized).toHaveLength(2);
+    expect(normalized[0].projectCount).toBe(3);
+    expect(normalized[0].taskCount).toBe(8);
+    expect(normalized[1].id).toBe('mcp-docs');
+  });
+
+  it('separates visible switches from selectable connectors and keeps sources and unverified OAuth out', () => {
+    const off = { ...mcpConnector, id: 'off', displayName: '已关闭', enabled: false };
+    const pending = { ...mcpConnector, id: 'pending', displayName: 'Notion', providerPluginId: 'connector.notion' };
+    const connectors = [ghConnector, mcpConnector, off, pending];
+    expect(connectors.filter(isChatConnector)).toEqual([mcpConnector]);
+    const html = renderToStaticMarkup(<ConnectorSubmenu connectors={connectors} selectedIds={['mcp-docs', 'off']}
+      onToggle={vi.fn()} onAdd={vi.fn()} setConnectors={vi.fn()} onManage={vi.fn()} />);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html.match(/role="switch"/g)).toHaveLength(2);
+    expect(html).toContain('启用 已关闭');
+    expect(html).toContain('内部文档 MCP');
+    expect(html).toContain('添加连接器');
+    expect(html).toContain('管理连接器');
+    expect(html).toContain('搜索连接器');
+    expect(html).not.toContain('GitHub');
+    expect(html).not.toContain('Notion');
+    expect(html).not.toContain('mcp.custom');
+    expect(connectorDisplayName({ ...ghConnector, displayName: undefined })).toBe('GitHub');
+    expect(connectorSubtitleText(ghConnector)).toBe('github.com · 已连接');
+  });
+
+  it.each([['google-calendar', 'Google Calendar'], ['google-drive', 'Google Drive']])('provides a separate %s account menu', (id, name) => {
+    const connector = { ...mcpConnector, id, providerPluginId: `connector.${id}`, displayName: name, authStatus: 'verified' as const };
+    const actions = { onToggle: vi.fn(), setConnectors: vi.fn(), onManage: vi.fn() };
+    const menu = (enabled: boolean) => renderToStaticMarkup(<ConnectorSubmenu connectors={[{ ...connector, enabled }]} selectedIds={[id]} onAdd={vi.fn()} {...actions} />);
+    expect(menu(true)).toContain(`aria-label="${name} 账户"`);
+    expect(menu(false)).not.toContain(`aria-label="${name} 账户"`);
+    const card = renderToStaticMarkup(<GoogleAccounts connector={connector} selected busy={false} onClose={vi.fn()} onLogin={vi.fn()}
+      account={{ connected: true, email: 'dev@example.org', scopes: [], hasReadonly: true, hasWrite: false }} {...actions} />);
+    for (const label of [`启用 ${name}`, `${name} 账户`, 'dev@example.org', 'lucide-check', '连接另一个账户', '管理连接器']) expect(card).toContain(label);
+    expect(card).not.toContain('Gmail');
+  });
+
+  it('keeps account and hover management actions separate from the row and switch', () => {
+    const gmail = { ...mcpConnector, id: 'mail', providerPluginId: 'connector.gmail', displayName: 'Gmail', authStatus: 'verified' as const };
+    const actions = { onToggle: vi.fn(), setConnectors: vi.fn(), onManage: vi.fn() };
+    const menu = renderToStaticMarkup(<ConnectorSubmenu connectors={[gmail, ghConnector]} selectedIds={['mail']} onAdd={vi.fn()} {...actions} />);
+    const previews = menu.split('afk-chat-connector-preview')[1].split('</button>')[0];
+    expect(previews.match(/<svg /g)).toHaveLength(2);
+    expect(previews).toContain('+33');
+    expect(menu).toMatch(/<\/button><button[^>]+aria-label="管理 Gmail"[^>]*><svg[^>]+lucide-sliders-horizontal/);
+    const css = readFileSync(new URL('./chat.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/li:is\(:hover, :focus-within\) \.afk-chat-connector-manage\s*\{\s*opacity: 1/);
+    expect(menu).toContain('aria-haspopup="dialog" aria-expanded="false"');
+    expect(menu).not.toContain('role="switch"');
+    const card = renderToStaticMarkup(<GoogleAccounts connector={gmail} selected busy={false} onClose={vi.fn()} onLogin={vi.fn()}
+      account={{ connected: true, email: 'alex@example.org', scopes: [], hasReadonly: true, hasSend: false }} {...actions} />);
+    expect(card).toContain('aria-label="Gmail 账户"');
+    expect(card).toContain('aria-label="启用 Gmail"');
+    expect(card).toContain('>A</span>');
+    expect(card).toContain('alex@example.org');
+    expect(card).toContain('lucide-check');
+    expect(card).toContain('连接另一个账户');
+    expect(card).toContain('管理连接器');
+  });
+
+  it('filters repositories by selected tracker connectors while keeping MCP neutral', () => {
+    const ghProject: Project = { id: 'github:acme/web', name: 'web', platform: 'github', host: 'github.com', connectorId: 'conn-gh-1' };
+    const glProject: Project = { id: 'gitlab:corp/api', name: 'api', platform: 'gitlab', host: 'gitlab.example.com' };
+    expect(projectMatchesConnectors(ghProject, [ghConnector])).toBe(true);
+    expect(projectMatchesConnectors(glProject, [ghConnector])).toBe(false);
+    expect(projectMatchesConnectors(ghProject, [mcpConnector])).toBe(true);
+    expect(projectMatchesConnectors(glProject, [mcpConnector])).toBe(true);
+  });
+
+  it('preserves connectorIds when rebuilding a retry send command', () => {
+    const failed = { action: 'send' as const, revision: 1, agent: 'codex' as const, message: 'old', projects: [repo], references: [], connectorIds: ['conn-gh-1'] };
+    expect(retryPlanningCommand(failed, {
+      revision: 2, agent: 'codex', message: 'new', projects: [repo], references: [], connectorIds: ['conn-gh-1', 'mcp-docs'],
+    })).toMatchObject({ connectorIds: ['conn-gh-1', 'mcp-docs'] });
+    expect(retryPlanningCommand(failed, { ...failed, connectorIds: [] })).not.toHaveProperty('connectorIds');
+  });
+
+  it('shows auth failure hint without leaking internal IDs and keeps manage action available', () => {
+    const failedConnector: Connector = {
+      ...mcpConnector,
+      id: 'mcp-figma',
+      providerPluginId: 'mcp.figma.internal',
+      displayName: 'Figma',
+      authStatus: 'failed',
+      status: 'error',
+    };
+    const html = renderToStaticMarkup(
+      <ConnectorSubmenu
+        connectors={[failedConnector]}
+        selectedIds={[]}
+        onToggle={() => {}}
+        onAdd={vi.fn()} setConnectors={vi.fn()} onManage={vi.fn()}
+      />,
+    );
+    expect(html).toContain('data-auth-failed="true"');
+    expect(html).toContain('认证失败 · 请前往设置');
+    expect(html).toContain('管理连接器');
+    expect(html).not.toContain('mcp.figma.internal');
+    expect(html).not.toContain('mcp-figma');
+    expect(connectorSubtitleText(failedConnector)).toBe('认证失败 · 请前往设置');
+  });
+
+  it('renders independent repeated connector calls alongside the initial probe', () => {
+    const event = { type: 'connector', connectorId: 'notes', displayName: 'Notion', action: 'notion-search', status: 'running' } as const;
+    let traces = upsertConnectorTrace([], { ...event, action: 'tools/list', callId: '1', status: 'done' });
+    traces = upsertConnectorTrace(traces, { ...event, callId: '2' });
+    traces = upsertConnectorTrace(traces, { ...event, callId: '3' });
+    traces = upsertConnectorTrace(traces, { ...event, callId: '2', status: 'error', durationMs: 27, message: '工具调用失败' });
+    const html = renderToStaticMarkup(<ConnectorTraces traces={traces} />);
+    expect(html.match(/Notion · notion-search/g)).toHaveLength(2);
+    expect(html).toContain('Notion · tools/list');
+    expect(html).toContain('notion-search · 27ms');
+    expect(html).toContain('工具调用失败');
+    expect(html).toContain('data-status="running"');
+    expect(html).toContain('data-status="error"');
+  });
+
+  it('tracks connector streaming trace events by connectorId and action', () => {
+    const started = upsertConnectorTrace([], {
+      type: 'connector',
+      connectorId: 'mcp-figma',
+      displayName: 'Figma',
+      action: '读取设计稿',
+      status: 'running',
+    });
+    expect(started).toEqual([
+      { connectorId: 'mcp-figma', displayName: 'Figma', action: '读取设计稿', status: 'running' },
+    ]);
+
+    const completed = upsertConnectorTrace(started, {
+      type: 'connector',
+      connectorId: 'mcp-figma',
+      displayName: 'Figma',
+      action: '读取设计稿',
+      status: 'done',
+      durationMs: 320,
+    });
+    expect(completed).toEqual([
+      { connectorId: 'mcp-figma', displayName: 'Figma', action: '读取设计稿', status: 'done', durationMs: 320 },
+    ]);
+
+    const withError = upsertConnectorTrace(completed, {
+      type: 'connector',
+      connectorId: 'mcp-figma',
+      displayName: 'Figma',
+      action: '读取组件树',
+      status: 'error',
+      durationMs: 120,
+      message: '请求超时',
+    });
+    expect(withError).toHaveLength(2);
+    expect(withError[1]).toEqual({
+      connectorId: 'mcp-figma',
+      displayName: 'Figma',
+      action: '读取组件树',
+      status: 'error',
+      durationMs: 120,
+      message: '请求超时',
+    });
+  });
 });

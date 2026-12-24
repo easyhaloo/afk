@@ -6,7 +6,7 @@ import { TaskRuntimeStore, type TaskRuntimeRecord } from '@afk/runtime/applicati
 import { executionWorkspacePath, workspaceDataDirectory } from '@afk/runtime/infrastructure/workspace';
 import { localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readInventory, resolveRun, taskDetails } from './inventory.js';
+import { canonicalProjectMeta, classifyProjectKind, readInventory, resolveRun, taskDetails } from './inventory.js';
 
 let root: string;
 const namespace = 'a'.repeat(64);
@@ -113,9 +113,23 @@ describe('local inventory adapter', () => {
     expect(snapshot.updatedAt).toBe(new Date(lastSuccessAt!).toISOString());
     expect(snapshot.projects).toHaveLength(203);
     expect(snapshot.tasks).toHaveLength(203);
-    expect(snapshot.projects).toContainEqual({ id: `${namespace}:github:group/repo`, name: projects.github.name, platform: 'github', connectorId: namespace, providerPluginId: 'tracker.github', providerHost: undefined });
-    expect(snapshot.tasks).toContainEqual({ id: `${namespace}:${parent.id}`, title: parent.title, projectId: `${namespace}:github:group/repo`, issueNumber: 1, state: '', dependsOn: [], connectorId: namespace, providerPluginId: 'tracker.github', providerRef: parent.providerRef, kind: 'prd' });
-    expect(snapshot.tasks).toContainEqual({ id: `${namespace}:${child.id}`, title: child.title, projectId: `${namespace}:gitlab:group/repo`, issueNumber: 7, state: 'ready', dependsOn: [`${namespace}:${parent.id}`], connectorId: namespace, providerPluginId: 'tracker.gitlab', providerRef: child.providerRef, parentId: `${namespace}:${parent.id}` });
+    expect(snapshot.projects).toContainEqual({
+      id: 'github:github.com/group/repo',
+      name: projects.github.name,
+      platform: 'github',
+      kind: 'repository',
+      path: 'group/repo',
+      namespace: 'group',
+      webUrl: 'https://github.com/group/repo',
+      taskCount: 1,
+      issueCount: 1,
+      pullCount: 0,
+      connectorId: namespace,
+      providerPluginId: 'tracker.github',
+      sourceIds: [`${namespace}:github:group/repo`],
+    });
+    expect(snapshot.tasks).toContainEqual({ id: `${namespace}:${parent.id}`, title: parent.title, projectId: 'github:github.com/group/repo', issueNumber: 1, state: '', dependsOn: [], connectorId: namespace, providerPluginId: 'tracker.github', providerRef: parent.providerRef, kind: 'prd' });
+    expect(snapshot.tasks).toContainEqual({ id: `${namespace}:${child.id}`, title: child.title, projectId: 'gitlab:gitlab.com/group/repo', issueNumber: 7, state: 'ready', dependsOn: [`${namespace}:${parent.id}`], connectorId: namespace, providerPluginId: 'tracker.gitlab', providerRef: child.providerRef, parentId: `${namespace}:${parent.id}` });
     expect(snapshot.runs).toEqual([{ id: 'receipt', taskId: `${namespace}:${child.id}`, startedAt, completedAt, status: 'completed', branch: 'afk/7' }]);
     expect(JSON.stringify(snapshot)).not.toContain('private-');
     expect(await taskDetails(`${namespace}:${child.id}`)).toEqual({ description: 'private-task password=[redacted]', executionMode: 'afk', eligible: true, connectorId: namespace, providerPluginId: 'tracker.gitlab', provider: 'gitlab', providerRef: child.providerRef });
@@ -221,5 +235,50 @@ describe('local inventory adapter', () => {
     vi.stubEnv('AFK_INVENTORY_NAMESPACE', '../local-config');
     expect(await readInventory()).toMatchObject({ tasks: [], warning: expect.stringContaining('64') });
     expect((await readdir(localStoragePaths().inventory)).filter(name => name.endsWith('.sqlite'))).toHaveLength(2);
+  });
+
+  it('classifies code repositories separately from issue/project spaces and derives canonical metadata', () => {
+    expect(classifyProjectKind('github', 'tracker.github')).toBe('repository');
+    expect(classifyProjectKind('gitlab', 'tracker.gitlab')).toBe('repository');
+    expect(classifyProjectKind('geelib')).toBe('space');
+    expect(classifyProjectKind('jira', 'tracker.jira')).toBe('space');
+
+    expect(canonicalProjectMeta({ platform: 'gitlab', projectKey: 'w.src.corp.qihoo.net/fang/services/llm-wiki' })).toEqual({
+      id: 'gitlab:w.src.corp.qihoo.net/fang/services/llm-wiki',
+      kind: 'repository',
+      path: 'fang/services/llm-wiki',
+      namespace: 'fang/services',
+      host: 'w.src.corp.qihoo.net',
+      webUrl: 'https://w.src.corp.qihoo.net/fang/services/llm-wiki',
+      providerPluginId: 'tracker.gitlab',
+    });
+
+    expect(canonicalProjectMeta({ platform: 'geelib', projectKey: '6909' })).toEqual({
+      id: 'geelib:6909',
+      kind: 'space',
+      path: '6909',
+    });
+  });
+
+  it('merges duplicate repository projections across storage slices while keeping task ids isolated', async () => {
+    const repo: InventoryProject = { platform: 'gitlab', projectKey: 'fang/services/llm-wiki', name: 'llm-wiki', providerHost: 'w.src.corp.qihoo.net' };
+    const first = task(repo, 1);
+    const second = task(repo, 2);
+    await publish(namespace, [repo], [first]);
+    await publish(otherNamespace, [repo], [second]);
+
+    const snapshot = await readInventory();
+    expect(snapshot.projects).toHaveLength(1);
+    expect(snapshot.projects[0]).toMatchObject({
+      id: 'gitlab:w.src.corp.qihoo.net/fang/services/llm-wiki',
+      kind: 'repository',
+      host: 'w.src.corp.qihoo.net',
+      path: 'fang/services/llm-wiki',
+      namespace: 'fang/services',
+      taskCount: 2,
+    });
+    expect(snapshot.projects[0].sourceIds).toHaveLength(2);
+    expect(snapshot.tasks.map(item => item.id).sort()).toEqual([`${namespace}:${first.id}`, `${otherNamespace}:${second.id}`].sort());
+    expect(snapshot.tasks.every(item => item.projectId === 'gitlab:w.src.corp.qihoo.net/fang/services/llm-wiki')).toBe(true);
   });
 });

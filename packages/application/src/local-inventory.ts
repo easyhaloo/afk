@@ -13,6 +13,16 @@ export interface InventoryProject {
   name: string;
   defaultBranch?: string;
   webUrl?: string;
+  description?: string;
+  language?: string;
+  visibility?: 'public' | 'private' | 'internal';
+  license?: string;
+  stars?: number;
+  forks?: number;
+  branchCount?: number;
+  openPullCount?: number;
+  openIssueCount?: number;
+  updatedAt?: string;
 }
 
 export interface InventorySource {

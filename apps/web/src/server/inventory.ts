@@ -8,7 +8,8 @@ import type { ProviderIdentity } from '@afk/runtime/domain/work-item/provider-ty
 import { localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
 import { listPluginInventory } from '@afk/runtime/plugin-sdk';
 import { redact } from './redact.js';
-import type { Connector, ProviderPlugin, Run, Snapshot, TaskDetails } from '../model.js';
+import { mergeConnectors, readConfiguredConnectors } from './connectors.js';
+import type { Connector, Project, ProjectKind, ProviderPlugin, Run, Snapshot, TaskDetails } from '../model.js';
 
 const namespacePattern = /^[a-f\d]{64}$/;
 const noSyncTime = '';
@@ -101,6 +102,50 @@ function splitSourceId(id: string): { namespace: string; id: string } | undefine
 
 function providerPluginId(platform: string): string | undefined {
   return platform === 'github' || platform === 'gitlab' ? `tracker.${platform}` : undefined;
+}
+
+const REPOSITORY_PLATFORMS = new Set(['github', 'gitlab', 'gitea', 'bitbucket']);
+const REPOSITORY_PLUGINS = new Set(['tracker.github', 'tracker.gitlab', 'tracker.gitea', 'tracker.bitbucket']);
+
+export function classifyProjectKind(platform: string, pluginId?: string): ProjectKind {
+  const normalized = platform.trim().toLowerCase();
+  if (REPOSITORY_PLATFORMS.has(normalized)) return 'repository';
+  if (pluginId && REPOSITORY_PLUGINS.has(pluginId.toLowerCase())) return 'repository';
+  return 'space';
+}
+
+export function canonicalProjectMeta(project: Pick<InventoryProject, 'platform' | 'projectKey' | 'providerHost' | 'providerPluginId'>) {
+  const platform = project.platform.trim().toLowerCase();
+  const pluginId = project.providerPluginId ?? providerPluginId(platform);
+  const kind = classifyProjectKind(platform, pluginId);
+  const rawKey = project.projectKey.trim();
+  const slash = rawKey.indexOf('/');
+  const firstSegment = slash > 0 ? rawKey.slice(0, slash) : '';
+  const looksLikeHost = kind === 'repository' && firstSegment.includes('.') && !firstSegment.startsWith('.');
+  const rawHost = project.providerHost?.trim()
+    || (looksLikeHost ? firstSegment : '')
+    || (platform === 'github' ? 'github.com' : platform === 'gitlab' ? 'gitlab.com' : '');
+  const cleanPath = looksLikeHost ? rawKey.slice(slash + 1) : rawKey;
+  const hostLower = rawHost.toLowerCase();
+  const isDefaultHost = hostLower === 'github.com' || hostLower === 'gitlab.com';
+  const id = kind === 'repository' && hostLower
+    ? `${platform}:${hostLower}/${cleanPath}`
+    : `${platform}:${cleanPath}`;
+  const namespace = kind === 'repository' && cleanPath.includes('/')
+    ? cleanPath.slice(0, cleanPath.lastIndexOf('/'))
+    : undefined;
+  const webUrl = kind === 'repository' && rawHost && cleanPath && (platform === 'github' || platform === 'gitlab')
+    ? `https://${rawHost}/${cleanPath}`
+    : undefined;
+  return {
+    id,
+    kind,
+    path: cleanPath,
+    ...(namespace ? { namespace } : {}),
+    ...(isDefaultHost || !rawHost ? {} : { host: rawHost }),
+    ...(webUrl ? { webUrl } : {}),
+    ...(pluginId ? { providerPluginId: pluginId } : {}),
+  };
 }
 
 function connectorFor(namespace: string, projects: InventoryProject[], items: InventoryItem[], lastSyncAt?: number, partial = false): Connector {
@@ -276,7 +321,8 @@ function configuredConnectorId(project: Pick<InventoryProject, 'platform' | 'pro
 }
 
 export async function readInventory(): Promise<Snapshot> {
-  const empty = { connectors: [], providers: [], projects: [], tasks: [], runs: [], updatedAt: noSyncTime };
+  const configuredConnectors = readConfiguredConnectors();
+  const empty = { connectors: mergeConnectors([], configuredConnectors), providers: [], projects: [], tasks: [], runs: [], updatedAt: noSyncTime };
   let namespaces: string[];
   try { namespaces = await inventoryNamespaces(); }
   catch (error) { return { ...empty, warning: error instanceof Error ? error.message : '无法发现连接器。' }; }
@@ -290,17 +336,91 @@ export async function readInventory(): Promise<Snapshot> {
   const directories = new Set((await readdir(workspaces, { withFileTypes: true }).catch(error => isMissing(error) ? [] : Promise.reject(error)))
     .filter(entry => entry.isDirectory()).map(entry => join(workspaces, entry.name)));
   const providers = await providerPlugins();
-  const connectors = slices.map(slice => connectorFor(slice.namespace, slice.projects, slice.items, slice.lastSuccessAt, slice.partial));
-  const projects = slices.flatMap(slice => slice.projects.map(project => ({ id: projectId(slice.namespace, project), name: project.name, platform: project.platform, connectorId: configuredConnectorId(project, slice.namespace, providers), ...(project.providerPluginId ?? providerPluginId(project.platform) ? { providerPluginId: project.providerPluginId ?? providerPluginId(project.platform) } : {}), providerHost: project.providerHost })));
+  const rawConnectors = slices.map(slice => connectorFor(slice.namespace, slice.projects, slice.items, slice.lastSuccessAt, slice.partial));
+  const connectors = mergeConnectors(rawConnectors, configuredConnectors);
+  const projectsByCanonical = new Map<string, Project>();
+  const sliceProjectToCanonical = new Map<string, string>();
+  const branchesByCanonical = new Map<string, Set<string>>();
+  const isPullItem = (webUrl?: string) => Boolean(webUrl && /(?:\/pull\/|\/-\/merge_requests\/)[1-9]\d*(?:[/?#]|$)/i.test(webUrl));
+  const newerIso = (current: string | undefined, candidate: string | undefined): string | undefined => {
+    if (!candidate) return current;
+    const candidateMs = Date.parse(candidate);
+    if (!Number.isFinite(candidateMs)) return current;
+    if (!current) return candidate;
+    const currentMs = Date.parse(current);
+    return !Number.isFinite(currentMs) || candidateMs > currentMs ? candidate : current;
+  };
+  const mergeProjectMeta = (target: Project, source: InventoryProject) => {
+    if (!target.defaultBranch && source.defaultBranch) target.defaultBranch = source.defaultBranch;
+    if (!target.description && source.description) target.description = source.description;
+    if (!target.language && source.language) target.language = source.language;
+    if (!target.visibility && source.visibility) target.visibility = source.visibility;
+    if (!target.license && source.license) target.license = source.license;
+    if (target.stars === undefined && typeof source.stars === 'number') target.stars = source.stars;
+    if (target.forks === undefined && typeof source.forks === 'number') target.forks = source.forks;
+    if (target.branchCount === undefined && typeof source.branchCount === 'number') target.branchCount = source.branchCount;
+    const updatedAt = newerIso(target.updatedAt, source.updatedAt);
+    if (updatedAt) target.updatedAt = updatedAt;
+  };
+  const registerProject = (namespace: string, project: InventoryProject): string => {
+    const sliceKey = projectId(namespace, project);
+    const existingCanonical = sliceProjectToCanonical.get(sliceKey);
+    if (existingCanonical) {
+      const target = projectsByCanonical.get(existingCanonical);
+      if (target) mergeProjectMeta(target, project);
+      return existingCanonical;
+    }
+    const meta = canonicalProjectMeta(project);
+    sliceProjectToCanonical.set(sliceKey, meta.id);
+    const existing = projectsByCanonical.get(meta.id);
+    if (existing) {
+      if (!existing.sourceIds?.includes(sliceKey)) existing.sourceIds = [...(existing.sourceIds ?? []), sliceKey];
+      mergeProjectMeta(existing, project);
+      return meta.id;
+    }
+    const connectorId = configuredConnectorId(project, namespace, providers);
+    const created: Project = {
+      id: meta.id,
+      name: project.name,
+      platform: project.platform,
+      kind: meta.kind,
+      path: meta.path,
+      ...(meta.namespace ? { namespace: meta.namespace } : {}),
+      ...(meta.host ? { host: meta.host } : {}),
+      ...(meta.webUrl ? { webUrl: meta.webUrl } : {}),
+      taskCount: 0,
+      issueCount: 0,
+      pullCount: 0,
+      connectorId,
+      ...(meta.providerPluginId ? { providerPluginId: meta.providerPluginId } : {}),
+      ...(project.providerHost ? { providerHost: project.providerHost } : {}),
+      sourceIds: [sliceKey],
+    };
+    mergeProjectMeta(created, project);
+    projectsByCanonical.set(meta.id, created);
+    return meta.id;
+  };
+  for (const slice of slices) {
+    for (const project of slice.projects) registerProject(slice.namespace, project);
+  }
   const tasks: Snapshot['tasks'] = [];
   const runs: Run[] = [];
   for (const slice of slices) {
     const known = new Set(slice.items.map(item => item.id));
     for (const item of slice.items) {
       const publicId = taskId(slice.namespace, item.id);
+      const canonicalProjectId = registerProject(slice.namespace, item.project);
+      const canonicalProject = projectsByCanonical.get(canonicalProjectId);
+      if (canonicalProject) {
+        canonicalProject.taskCount = (canonicalProject.taskCount ?? 0) + 1;
+        if (isPullItem(item.webUrl)) canonicalProject.pullCount = (canonicalProject.pullCount ?? 0) + 1;
+        else canonicalProject.issueCount = (canonicalProject.issueCount ?? 0) + 1;
+        const nextUpdated = newerIso(canonicalProject.updatedAt, item.updatedAt);
+        if (nextUpdated) canonicalProject.updatedAt = nextUpdated;
+      }
       const deps = item.dependsOn.map(dep => known.has(dep) ? taskId(slice.namespace, dep) : dep);
       const parentId = item.parentId && known.has(item.parentId) ? taskId(slice.namespace, item.parentId) : item.parentId;
-      tasks.push({ id: publicId, title: item.title, projectId: projectId(slice.namespace, item.project), issueNumber: item.issueNumber, state: item.state ?? '', dependsOn: deps, connectorId: configuredConnectorId(item.project, slice.namespace, providers), ...(item.project.providerPluginId ?? providerPluginId(item.project.platform) ? { providerPluginId: item.project.providerPluginId ?? providerPluginId(item.project.platform) } : {}), providerRef: item.providerRef, ...(item.webUrl ? { webUrl: item.webUrl } : {}), ...(parentId === undefined ? {} : { parentId }), ...(item.kind === 'prd' ? { kind: item.kind } : {}) });
+      tasks.push({ id: publicId, title: item.title, projectId: canonicalProjectId, issueNumber: item.issueNumber, state: item.state ?? '', dependsOn: deps, connectorId: configuredConnectorId(item.project, slice.namespace, providers), ...(item.project.providerPluginId ?? providerPluginId(item.project.platform) ? { providerPluginId: item.project.providerPluginId ?? providerPluginId(item.project.platform) } : {}), providerRef: item.providerRef, ...(item.webUrl ? { webUrl: item.webUrl } : {}), ...(parentId === undefined ? {} : { parentId }), ...(item.kind === 'prd' ? { kind: item.kind } : {}) });
       const key = runtimeKeyForItem(item);
       const records = runtimeKeyCounts.get(key) === 1 ? runtime.get(key) : undefined;
       const agents = new Map(records?.map(record => [record.runId, record.agentProvider]));
@@ -309,9 +429,23 @@ export async function readInventory(): Promise<Snapshot> {
         const agent = agents.get(projected.id);
         if (typeof agent === 'string' && /^[a-z][a-z0-9._-]{0,48}$/i.test(agent)) projected.agent = agent;
         runs.push(projected);
+        if (projected.branch) {
+          const branchSet = branchesByCanonical.get(canonicalProjectId) ?? new Set<string>();
+          branchSet.add(projected.branch);
+          branchesByCanonical.set(canonicalProjectId, branchSet);
+        }
+        if (canonicalProject) {
+          const nextUpdated = newerIso(canonicalProject.updatedAt, projected.completedAt ?? projected.startedAt);
+          if (nextUpdated) canonicalProject.updatedAt = nextUpdated;
+        }
       }
     }
   }
+  for (const [canonicalId, branchSet] of branchesByCanonical) {
+    const project = projectsByCanonical.get(canonicalId);
+    if (project && branchSet.size > 0) project.activeBranchCount = branchSet.size;
+  }
+  const projects = [...projectsByCanonical.values()];
   const lastSync = slices.map(slice => slice.lastSuccessAt ?? 0).filter(Boolean);
   return { connectors, providers, projects, tasks, runs, ...(slices.some(slice => slice.partial) && { warning: '部分连接器尚未同步完整，任务、依赖和统计可能有缺失。' }), updatedAt: lastSync.length ? new Date(Math.max(...lastSync)).toISOString() : noSyncTime };
 }

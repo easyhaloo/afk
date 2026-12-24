@@ -144,16 +144,57 @@ export function buildMcpGatewayConfig(
   return { mcpServers };
 }
 
-async function cliArgs(agent: PlannerInput['agent'], root: string, connectionArgs: string[], servers: McpGatewayConfig['mcpServers']): Promise<string[]> {
+const SAFE_SESSION_ID = /^[0-9a-z-]{8,64}$/i;
+
+function safeSessionId(raw: unknown): string | undefined {
+  return typeof raw === 'string' && SAFE_SESSION_ID.test(raw.trim()) ? raw.trim() : undefined;
+}
+
+export function extractSessionId(agent: PlannerInput['agent'], stdout: string): string | undefined {
+  const trimmed = stdout.trim();
+  if (!trimmed) return undefined;
+  for (const line of trimmed.split('\n')) {
+    if (!line.trim()) continue;
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!object(event)) continue;
+    if (agent === 'claude' && (event.type === 'result' || event.type === 'system')) {
+      const id = safeSessionId(event.session_id);
+      if (id) return id;
+    }
+    if (agent === 'codex' && event.type === 'thread.started') {
+      const id = safeSessionId(event.thread_id);
+      if (id) return id;
+    }
+  }
+  return undefined;
+}
+
+async function cliArgs(
+  agent: PlannerInput['agent'],
+  root: string,
+  connectionArgs: string[],
+  servers: McpGatewayConfig['mcpServers'],
+  session?: PlannerInput['session'],
+): Promise<string[]> {
   const keys = Object.keys(servers);
   const system = instructions(keys.length > 0);
+  const persistSession = Boolean(session);
+  const sessionId = session && (session.mode === 'resume' || session.mode === 'fork') ? safeSessionId(session.id) : undefined;
   if (agent === 'claude') {
     const file = join(root, 'mcp.json');
     if (keys.length) await writeFile(file, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
     return [
       '--print', '--bare', '--setting-sources', '', '--tools', '', '--strict-mcp-config',
       '--disable-slash-commands', '--no-chrome', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-      '--settings', '{"disableAllHooks":true}', '--no-session-persistence',
+      '--settings', '{"disableAllHooks":true}',
+      ...(persistSession ? [] : ['--no-session-persistence']),
+      ...(sessionId && session?.mode === 'resume' ? ['--resume', sessionId] : []),
+      ...(sessionId && session?.mode === 'fork' ? ['--resume', sessionId, '--fork-session'] : []),
       '--input-format', 'text', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       ...(keys.length ? ['--mcp-config', file, '--allowedTools', ...keys.map(key => `mcp__${key}`)] : []),
       '--system-prompt', system, ...connectionArgs,
@@ -183,8 +224,16 @@ async function cliArgs(agent: PlannerInput['agent'], root: string, connectionArg
     'include_collaboration_mode_instructions=false', 'include_permissions_instructions=false',
     'check_for_update_on_startup=false', `model_instructions_file=${JSON.stringify(instructionsFile)}`,
   ];
+  if (sessionId && (session?.mode === 'resume' || session?.mode === 'fork')) {
+    return [
+      '--no-daemon', 'exec', session.mode, '--ignore-user-config', '--skip-git-repo-check',
+      '--strict-config', '--json', '--output-schema', schemaFile,
+      ...disabledFeatures.flatMap(feature => ['--disable', feature]),
+      ...config.flatMap(value => ['--config', value]), ...connectionArgs, sessionId, '-',
+    ];
+  }
   return [
-    '--no-daemon', 'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
+    '--no-daemon', 'exec', ...(persistSession ? [] : ['--ephemeral']), '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
     '--strict-config', '--json', '--color', 'never', '--output-schema', schemaFile,
     ...disabledFeatures.flatMap(feature => ['--disable', feature]),
     ...config.flatMap(value => ['--config', value]), ...connectionArgs, '-',
@@ -918,9 +967,11 @@ export async function plan(input: PlannerInput, signal: AbortSignal, onEvent?: (
   try {
     root = await mkdtemp(join(await realpath(tmpdir()), 'afk-planner-'));
     const cwd = join(root, 'workspace');
-    const home = join(root, 'home');
-    await Promise.all([mkdir(cwd), mkdir(home)]);
-    const args = await cliArgs(agent, root, [...connection.args, ...connection.extraArgs], servers);
+    const home = input.session
+      ? join(homedir(), '.afk', 'storage', 'web', 'agent-sessions', agent)
+      : join(root, 'home');
+    await Promise.all([mkdir(cwd), mkdir(home, { recursive: true, mode: 0o700 })]);
+    const args = await cliArgs(agent, root, [...connection.args, ...connection.extraArgs], servers, input.session);
     const env = {
       PATH: (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).join(delimiter) || '/usr/bin:/bin',
       HOME: home, USERPROFILE: home, TMPDIR: root, CI: '1',
@@ -932,7 +983,9 @@ export async function plan(input: PlannerInput, signal: AbortSignal, onEvent?: (
     const output = await runCli(agent, connection.command, args, cwd, env, request, signal, onEvent);
     if (signal.aborted) throw cancelled();
     onEvent?.({ type: 'stage', stage: 'validating', message: '正在校验依赖与卡片协议…' });
-    return decode(replyText(agent, output, servers));
+    const decoded = decode(replyText(agent, output, servers));
+    const sessionId = input.session ? extractSessionId(agent, output) : undefined;
+    return sessionId ? { ...decoded, sessionId } : decoded;
   } catch (error) {
     if (error instanceof InputError) throw error;
     throw new InputError('无法准备规划 Agent 的隔离环境。');

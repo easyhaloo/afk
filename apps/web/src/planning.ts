@@ -60,6 +60,7 @@ export interface HistoryEntry {
   cards?: UiCard[];
   createdAt?: string;
   durationMs?: number;
+  agentSessionId?: string;
 }
 export interface Conversation {
   revision: number;
@@ -90,16 +91,22 @@ export interface PlannerConnectorContext {
   accessLevel?: 'readonly' | 'readwrite';
   authStatus?: 'verified' | 'unverified' | 'failed';
 }
+export interface AgentSessionOptions {
+  mode: 'new' | 'resume' | 'fork';
+  id?: string;
+}
 export type PlannerInput = Pick<Conversation, 'agent' | 'projects' | 'items' | 'history'> & {
   message: string;
   references: { id: string; title: string }[];
   connectors?: PlannerConnectorContext[];
   agentConfig?: AgentRuntimeConfig;
+  session?: AgentSessionOptions;
 };
 export interface PlanReply {
   text: string;
   items?: PlanItem[];
   clarify?: ClarifyQuestion[];
+  sessionId?: string;
 }
 export type StreamStage = 'context' | 'thinking' | 'planning' | 'validating' | 'connector';
 export type StreamEvent =

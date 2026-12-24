@@ -17,11 +17,12 @@ const parent: PlanItem = { ref: 'P', title: '计划', project: repo, description
 const child = (ref: string, dependsOn: string[] = [], project = repo): PlanItem => ({ ...parent, ref, parentId: 'P', dependsOn, project });
 
 const template: WorkflowTemplateSelection = {
-  templateId: 'test-template', name: '开发和并行验证', version: 3, projectId: repo,
+  name: 'parallel-verification',
+  description: '开发和并行验证',
   steps: [
-    { id: 'build', name: '实现', role: 'implementation', agent: '', dependsOn: [], prompt: '具体实现细节' },
-    { id: 'test', name: '回归', role: 'test', agent: '', dependsOn: ['build'], prompt: '' },
-    { id: 'review', name: '审查', role: 'review', agent: '', dependsOn: ['build'], prompt: '' },
+    { id: 'build', kind: 'agent', role: 'implementer', prompt: '具体实现细节' },
+    { id: 'test', kind: 'agent', role: 'verifier', dependsOn: ['build'], prompt: '运行验证' },
+    { id: 'review', kind: 'agent', role: 'reviewer', dependsOn: ['build'], prompt: '审查变更' },
   ],
 };
 
@@ -192,9 +193,13 @@ describe('Chat', () => {
     expect(html).not.toContain('确认创建');
   });
 
-  it('formats the exact template version with dependencies as editable planning text', () => {
+  it('formats the workflow template with dependencies as editable planning text', () => {
     expect(templateDraft(template)).toBe([
-      '规划参考：开发和并行验证 · v3', '1. 实现', '2. 回归（前置：实现）', '3. 审查（前置：实现）',
+      '工作流参考：parallel-verification',
+      '开发和并行验证',
+      '1. build（implementer）',
+      '2. test（verifier）（前置：build）',
+      '3. review（reviewer）（前置：build）',
     ].join('\n'));
   });
 });

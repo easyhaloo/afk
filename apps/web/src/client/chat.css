@@ -65,12 +65,21 @@
   margin-top: 6px;
   color: var(--muted);
   font-size: var(--fs-xs);
-  opacity: .72;
-  transition: opacity .16s ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s ease;
 }
-.afk-chat-msg-actions[data-role='user'] { margin-top: 0; opacity: .55; }
-.afk-chat-entry:is(:hover, :focus-within) .afk-chat-msg-actions { opacity: 1; }
+.afk-chat-msg-actions[data-role='user'] { margin-top: 0; }
+.afk-chat-entry:is(:hover, :focus-within) .afk-chat-msg-actions,
+.afk-chat-msg-actions:has([data-copied='true']) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .afk-chat-msg-actions { opacity: .8; pointer-events: auto; }
+}
 .afk-chat-msg-action-btn {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 24px;
@@ -82,6 +91,28 @@
   color: var(--muted);
   cursor: pointer;
   transition: background-color .14s ease, color .14s ease;
+}
+.afk-chat-msg-action-btn::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(2px);
+  padding: 4px 8px;
+  border-radius: var(--r-xs);
+  background: var(--txt);
+  color: var(--panel);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .12s ease, transform .12s ease;
+}
+.afk-chat-msg-action-btn:not(:disabled):is(:hover, :focus-visible)::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 .afk-chat-msg-action-btn:hover:not(:disabled) {
   background: var(--hover);

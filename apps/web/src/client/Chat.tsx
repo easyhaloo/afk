@@ -1641,19 +1641,29 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
             || selectedSkills.includes('afk-to-prd')
             || selectedSkills.includes('afk-to-issues')
             || /(PRD|拆分|拆解|子任务|排期|验收条件|创建任务|新建任务|issue|backlog)/i.test(pendingMessage);
+          const hasRunningConnector = connectorTraces.some(trace => trace.status === 'running');
+          const stageLabel = (streamStageText || '').replace(/^(Claude Code|Codex|OpenCode)\s+/, '').trim()
+            || (isPlanningMode ? '正在分析需求…' : '思考中');
           return <article className="afk-chat-entry" data-role="assistant" aria-live="polite">
             <AgentAvatar agent={agent} />
             <div className="afk-chat-entry-body">
-              {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
-              <div className="afk-chat-plan-progress" role="status">
-                <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{streamStageText || (isPlanningMode ? '正在分析需求…' : '思考中')}</span></div>
-                {isPlanningMode && <ul className="afk-chat-plan-steps">
-                  <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
-                  <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
-                  <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
-                </ul>}
-                {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
+              <div className="afk-chat-assistant-head">
+                <span className="afk-chat-assistant-name">{agentLabel[agent]}</span>
               </div>
+              {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
+              {(!hasRunningConnector || isPlanningMode || streamText) && (
+                <div className="afk-chat-plan-progress" role="status">
+                  {!hasRunningConnector && (
+                    <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{stageLabel}</span></div>
+                  )}
+                  {isPlanningMode && <ul className="afk-chat-plan-steps">
+                    <li data-active={streamStage === 'context' || undefined}>1. 整理上下文与引用</li>
+                    <li data-active={(streamStage === 'thinking' || streamStage === 'planning') || undefined}>2. 识别澄清项或拆解任务</li>
+                    <li data-active={streamStage === 'validating' || undefined}>3. 校验依赖与卡片协议</li>
+                  </ul>}
+                  {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
+                </div>
+              )}
             </div>
           </article>;
         })()}

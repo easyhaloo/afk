@@ -128,14 +128,14 @@
   line-height: 1;
 }
 .afk-chat-text { line-height: 1.65; }
-.afk-chat-thinking { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: var(--fs-md); }
+.afk-chat-thinking { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-md); }
 .afk-chat-thinking-dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   flex: none;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--run) 45%, #fff), var(--run));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--run) 14%, transparent);
+  background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--run) 35%, #fff), color-mix(in srgb, var(--run) 85%, #fff));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--run) 10%, transparent);
   animation: afk-chat-pulse 1.6s ease-in-out infinite;
 }
 @keyframes afk-chat-pulse {
@@ -370,13 +370,10 @@
 .afk-chat-trace-icon {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
   flex: none;
-  border: 1px solid var(--line);
-  border-radius: var(--r-xs);
-  background: var(--low);
-  color: var(--sub);
+  color: var(--muted);
 }
 .afk-chat-trace-icon .afk-chat-thinking-dot {
   width: 8px;

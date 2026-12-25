@@ -14,8 +14,9 @@
   overflow-wrap: anywhere;
 }
 .afk-chat-width { width: min(100%, var(--chat-width)); margin-inline: auto; }
-.afk-chat-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 28px var(--chat-gutter) 0; }
+.afk-chat-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 28px var(--chat-gutter) 24px; }
 .afk-chat-thread { display: flex; flex-direction: column; gap: 16px; }
+.afk-chat-stream-text { margin-top: 6px; }
 .afk-chat-footer { flex: none; padding: 12px var(--chat-gutter) clamp(16px, 3vh, 30px); background: var(--canvas); }
 .afk-chat-footer > div { display: grid; gap: 9px; }
 .afk-chat[data-landing='true'] .afk-chat-scroll { flex: none; overflow: visible; padding-top: clamp(46px, 20vh, 198px); }

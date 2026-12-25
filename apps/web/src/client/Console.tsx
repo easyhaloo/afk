@@ -39,6 +39,26 @@ type TaskRow = {
 
 const TASK_PAGE_SIZE = 100;
 const recentTasksKey = () => preferenceKey('afk.console.recent-tasks');
+const railSessionsCollapsedKey = () => preferenceKey('afk.console.rail.sessions-collapsed');
+const railRecentTasksCollapsedKey = () => preferenceKey('afk.console.rail.recent-tasks-collapsed');
+
+function readBoolPref(key: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
 export const SPLIT_OPEN_KEY = 'afk.workspace.split.open';
 export const SPLIT_RATIO_KEY = 'afk.workspace.split.ratio';
 export const SPLIT_RATIO_MIN = 32;
@@ -428,10 +448,28 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [sessionSearch, setSessionSearch] = useState('');
   const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string>();
+  const [sessionsCollapsed, setSessionsCollapsed] = useState<boolean>(() => readBoolPref(railSessionsCollapsedKey()));
+  const [recentTasksCollapsed, setRecentTasksCollapsed] = useState<boolean>(() => readBoolPref(railRecentTasksCollapsedKey()));
   const [sessionMenu, setSessionMenu] = useState<{ session: ChatSessionSummary; top: number; left: number }>();
   const sessionMenuRef = useRef<HTMLDivElement>(null);
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
   const [linkedSessions, setLinkedSessions] = useState<ChatSessionSummary[]>([]);
+
+  const toggleSessionsCollapsed = () => {
+    setSessionsCollapsed(prev => {
+      const next = !prev;
+      writeBoolPref(railSessionsCollapsedKey(), next);
+      if (next) setSessionMenu(undefined);
+      return next;
+    });
+  };
+  const toggleRecentTasksCollapsed = () => {
+    setRecentTasksCollapsed(prev => {
+      const next = !prev;
+      writeBoolPref(railRecentTasksCollapsedKey(), next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!sessionMenu) return;
@@ -1320,82 +1358,129 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     }
     else if (kind === 'review' && review.length === 1 && (section !== 'review' || task?.id !== review[0].id)) openTask(review[0].id, 'review', undefined, [{ kind }]);
     else navigate([{ kind }]);
-  }}>{kind === 'chat' ? <SquarePen size={19} aria-hidden="true" /> : <ConsoleIcon name={kind} size={19} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
+  }}>{kind === 'chat' ? <SquarePen size={16} aria-hidden="true" /> : <ConsoleIcon name={kind} size={16} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
   return <div className="afk-console" data-theme={theme} data-rail-collapsed={railCollapsed || undefined}>
     <aside className="afk-rail" onScroll={() => { setRailTip(undefined); setSessionMenu(undefined); }}>
-      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title={railCollapsed ? undefined : '切换深浅外观'} aria-label="切换深浅外观" {...railTipHandlers('切换深浅外观')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button></div>
+      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title={railCollapsed ? undefined : '切换深浅外观'} aria-label="切换深浅外观" {...railTipHandlers('切换深浅外观')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}</button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
-      {(recentSessions.length > 0 || sessionSearch || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话" onScroll={() => setSessionMenu(undefined)}>
-        <div className="afk-recent-head">
-          <h2>历史对话</h2>
-          <button
-            type="button"
-            className="afk-recent-head-btn"
-            aria-label={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
-            title={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
-            aria-pressed={showArchivedSessions}
-            onClick={() => setShowArchivedSessions(v => !v)}
-          ><Archive size={13} aria-hidden="true" /></button>
-        </div>
-        {(recentSessions.length > 4 || sessionSearch) && (
-          <div className="afk-recent-search">
-            <Search size={12} aria-hidden="true" />
-            <input
-              type="search"
-              value={sessionSearch}
-              onChange={event => setSessionSearch(event.target.value)}
-              placeholder="搜索对话…"
-              aria-label="搜索历史对话"
-            />
+      <div className="afk-rail-scroll" onScroll={() => setSessionMenu(undefined)}>
+        {(recentSessions.length > 0 || sessionSearch || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话" data-collapsed={sessionsCollapsed || undefined}>
+          <div className="afk-recent-head">
+            <button
+              type="button"
+              className="afk-recent-toggle"
+              aria-expanded={!sessionsCollapsed}
+              aria-controls="afk-rail-sessions-list"
+              onClick={toggleSessionsCollapsed}
+            >
+              {sessionsCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+              <span>历史对话</span>
+              {sessionsCollapsed && recentSessions.length > 0 && <small className="afk-recent-group-count">{recentSessions.length}</small>}
+            </button>
+            {!sessionsCollapsed && (
+              <button
+                type="button"
+                className="afk-recent-head-btn"
+                aria-label={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
+                title={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
+                aria-pressed={showArchivedSessions}
+                onClick={() => setShowArchivedSessions(v => !v)}
+              ><Archive size={13} aria-hidden="true" /></button>
+            )}
           </div>
-        )}
-        {recentSessions.map(session => {
-          const menuOpen = sessionMenu?.session.id === session.id;
-          return (
-            <div key={session.id} className="afk-recent-session-row" data-active={activeSessionId === session.id || undefined} data-archived={session.archived || undefined} data-menu-open={menuOpen || undefined}>
-              <button
-                type="button"
-                className="afk-recent-session-main"
-                title={session.title}
-                aria-current={activeSessionId === session.id ? 'page' : undefined}
-                onClick={() => void openChatSession(session)}
-              >
-                <MessageSquareText size={14} aria-hidden="true" />
-                <span>{session.title}</span>
-                {session.linkedTaskIds.length > 0 && <small className="afk-recent-linked-count" title={`关联 ${session.linkedTaskIds.length} 个任务`}>{session.linkedTaskIds.length}</small>}
-              </button>
-              <button
-                type="button"
-                className="afk-recent-more-btn"
-                aria-label="更多操作"
-                title="更多操作"
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={event => {
-                  event.stopPropagation();
-                  if (menuOpen) {
-                    setSessionMenu(undefined);
-                    return;
-                  }
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const menuHeight = 112;
-                  const top = rect.bottom + 4 + menuHeight > window.innerHeight
-                    ? Math.max(8, rect.top - menuHeight - 4)
-                    : rect.bottom + 4;
-                  const left = Math.max(8, Math.min(rect.right - 136, window.innerWidth - 144));
-                  setSessionMenu({ session, top, left });
-                }}
-              ><MoreHorizontal size={14} aria-hidden="true" /></button>
+          {!sessionsCollapsed && (
+            <div id="afk-rail-sessions-list" className="afk-recent-body">
+              {(recentSessions.length > 4 || sessionSearch) && (
+                <div className="afk-recent-search">
+                  <Search size={12} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={sessionSearch}
+                    onChange={event => setSessionSearch(event.target.value)}
+                    placeholder="搜索对话…"
+                    aria-label="搜索历史对话"
+                  />
+                </div>
+              )}
+              {recentSessions.map(session => {
+                const menuOpen = sessionMenu?.session.id === session.id;
+                return (
+                  <div key={session.id} className="afk-recent-session-row" data-active={activeSessionId === session.id || undefined} data-archived={session.archived || undefined} data-menu-open={menuOpen || undefined}>
+                    <button
+                      type="button"
+                      className="afk-recent-session-main"
+                      title={session.title}
+                      aria-current={activeSessionId === session.id ? 'page' : undefined}
+                      onClick={() => void openChatSession(session)}
+                    >
+                      <MessageSquareText size={14} aria-hidden="true" />
+                      <span>{session.title}</span>
+                      {session.linkedTaskIds.length > 0 && <small className="afk-recent-linked-count" title={`关联 ${session.linkedTaskIds.length} 个任务`}>{session.linkedTaskIds.length}</small>}
+                    </button>
+                    <button
+                      type="button"
+                      className="afk-recent-more-btn"
+                      aria-label="更多操作"
+                      title="更多操作"
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      onClick={event => {
+                        event.stopPropagation();
+                        if (menuOpen) {
+                          setSessionMenu(undefined);
+                          return;
+                        }
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        const menuHeight = 112;
+                        const top = rect.bottom + 4 + menuHeight > window.innerHeight
+                          ? Math.max(8, rect.top - menuHeight - 4)
+                          : rect.bottom + 4;
+                        const left = Math.max(8, Math.min(rect.right - 136, window.innerWidth - 144));
+                        setSessionMenu({ session, top, left });
+                      }}
+                    ><MoreHorizontal size={14} aria-hidden="true" /></button>
+                  </div>
+                );
+              })}
+              {recentSessions.length === 0 && <p className="afk-recent-empty">无匹配对话</p>}
             </div>
+          )}
+        </nav>}
+        {(() => {
+          const visibleRecentTasks = recent.map(id => tasks.get(id)).filter((item): item is Task => Boolean(item));
+          if (visibleRecentTasks.length === 0) return null;
+          return (
+            <nav className="afk-recent afk-recent-tasks" aria-label="最近任务" data-collapsed={recentTasksCollapsed || undefined}>
+              <div className="afk-recent-head">
+                <button
+                  type="button"
+                  className="afk-recent-toggle"
+                  aria-expanded={!recentTasksCollapsed}
+                  aria-controls="afk-rail-recent-tasks-list"
+                  onClick={toggleRecentTasksCollapsed}
+                >
+                  {recentTasksCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                  <span>最近任务</span>
+                  {recentTasksCollapsed && <small className="afk-recent-group-count">{visibleRecentTasks.length}</small>}
+                </button>
+              </div>
+              {!recentTasksCollapsed && (
+                <div id="afk-rail-recent-tasks-list" className="afk-recent-body">
+                  {visibleRecentTasks.map(item => (
+                    <button key={item.id} title={item.title} aria-current={task?.id === item.id ? 'page' : undefined} onClick={() => openTask(item.id, undefined, undefined, [{ kind: 'tasks' }])}>
+                      <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={14} />
+                      <span>{item.title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </nav>
           );
-        })}
-        {recentSessions.length === 0 && <p className="afk-recent-empty">无匹配对话</p>}
-      </nav>}
-      {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
-        const item = tasks.get(id);
-        return item && <button key={id} title={item.title} aria-current={task?.id === id ? 'page' : undefined} onClick={() => openTask(id, undefined, undefined, [{ kind: 'tasks' }])}><ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /><span>{item.title}</span></button>;
-      })}</nav>}
-      <button className="afk-settings-trigger" ref={settingsButton} title={railCollapsed ? undefined : '设置'} aria-label="设置" {...railTipHandlers('设置')} onClick={() => { setRailTip(undefined); dialog.current?.showModal(); }}><Settings size={19} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
+        })()}
+      </div>
+      <div className="afk-rail-footer">
+        <button className="afk-settings-trigger" ref={settingsButton} title={railCollapsed ? undefined : '设置'} aria-label="设置" {...railTipHandlers('设置')} onClick={() => { setRailTip(undefined); dialog.current?.showModal(); }}><Settings size={16} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
+      </div>
     </aside>
     {railCollapsed && railTip && <div className="afk-rail-tooltip" role="tooltip" style={{ top: railTip.top, left: railTip.left }}>{railTip.label}</div>}
     {sessionMenu && (

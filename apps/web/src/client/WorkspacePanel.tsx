@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Bot, Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDot, Clock3, Container, Copy, Download, Eye,
-  FileText, FolderGit2, GitBranch, HeartPulse, Lock, Maximize2, Minimize2,
+  FileText, FolderGit2, GitBranch, HeartPulse, Lock, Maximize, Minimize,
   PanelLeftClose, PanelLeftOpen, PanelRightClose, RefreshCw, Terminal, Unplug,
 } from 'lucide-react';
 import type { Run, Task, Workspace, WorkspaceStep } from '../model.js';
@@ -272,7 +272,7 @@ export function WorkspacePanel({
           <div className="afk-workspace-chrome-right">
             <span className={`afk-live-indicator afk-live-indicator-${status}`} role="status"><i />{statusLabel}</span>
             {connected && !error && <button type="button" className="afk-icon afk-chrome-btn" onClick={disconnect} title="断开查看" aria-label="断开查看"><Unplug size={14} aria-hidden="true" /></button>}
-            {onToggleFullscreen && <button type="button" className="afk-icon afk-chrome-btn" onClick={onToggleFullscreen} title={fullscreen ? '退出全屏' : '全屏查看'} aria-label={fullscreen ? '退出全屏' : '全屏查看'}>{fullscreen ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}</button>}
+            {onToggleFullscreen && <button type="button" className="afk-icon afk-chrome-btn" onClick={onToggleFullscreen} title={fullscreen ? '退出全屏' : '全屏查看'} aria-label={fullscreen ? '退出全屏' : '全屏查看'}>{fullscreen ? <Minimize size={14} aria-hidden="true" /> : <Maximize size={14} aria-hidden="true" />}</button>}
             {onClose && <button type="button" className="afk-icon afk-chrome-btn" onClick={onClose} title="收起工作区" aria-label="收起工作区"><PanelRightClose size={14} aria-hidden="true" /></button>}
           </div>
         </header>

@@ -432,3 +432,49 @@ it('persists chat sessions with search, rename, archive, delete, activate, and l
   expect(store.deleteSession(r2.sessionId!)).toBe(true);
   expect(store.listSessions({ includeArchived: true })).toHaveLength(1);
 });
+
+it('persists toolCalls with input and output onto historical assistant entries', async () => {
+  vi.mocked(plan).mockImplementationOnce(async (_input, _signal, emit) => {
+    emit?.({
+      type: 'connector',
+      callId: '1',
+      connectorId: 'notes',
+      displayName: 'Notion',
+      action: 'notion-search',
+      status: 'running',
+      input: '{\n  "query": "周报"\n}',
+    });
+    emit?.({
+      type: 'connector',
+      callId: '1',
+      connectorId: 'notes',
+      displayName: 'Notion',
+      action: 'notion-search',
+      status: 'done',
+      durationMs: 420,
+      input: '{\n  "query": "周报"\n}',
+      output: '找到 2 条周报页面',
+    });
+    return { text: '已找到周报' };
+  });
+  const emit = vi.fn();
+  const next = await store.change({ ...send, references: [], message: '查周报' }, signal, emit);
+  expect(next.history[1].toolCalls).toEqual([
+    expect.objectContaining({
+      callId: '1',
+      connectorId: 'notes',
+      displayName: 'Notion',
+      action: 'notion-search',
+      status: 'done',
+      durationMs: 420,
+      input: '{\n  "query": "周报"\n}',
+      output: '找到 2 条周报页面',
+    }),
+  ]);
+  const reopened = openConversation(namespace);
+  try {
+    expect(reopened.current().history[1].toolCalls?.[0]?.output).toBe('找到 2 条周报页面');
+  } finally {
+    reopened.close();
+  }
+});

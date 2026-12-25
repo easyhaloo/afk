@@ -110,7 +110,7 @@ describe('plan', () => {
     ]));
     expect(call.argv.at(-1)).toBe('-');
     expect(call.argv).not.toContain(request.message);
-    expect(call.schema.properties.items.anyOf[1].items.additionalProperties).toBe(false);
+    expect(call.argv).not.toContain('--output-schema');
     expect(call.env.PATH).toBe(fixtureDir);
     expect(call.env.HOME).toBe(join(dirname(call.cwd), 'home'));
     expect(call.env.CODEX_HOME).toBe(call.env.HOME);
@@ -305,11 +305,12 @@ base_url = "https://example.invalid/v1"`);
     await expect(plan(request, new AbortController().signal)).rejects.toThrow(new InputError('规划 Agent 返回的答复或方案格式无效，请重试。'));
   });
 
-  it.each([
-    ['malformed model JSON', JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'opaque secret' })],
-    ['CLI error envelope', JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['opaque secret'] })],
-  ])('handles %s with a safe InputError', async (_label, output) => {
-    await fixture('claude', replyWith(output));
+  it('accepts autonomous plain Markdown replies and handles CLI error envelopes safely', async () => {
+    await fixture('claude', replyWith(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '# 自主答复\n\n直接输出 Markdown。' })));
+    await expect(plan({ ...request, agent: 'claude' }, new AbortController().signal)).resolves.toEqual({
+      text: '# 自主答复\n\n直接输出 Markdown。',
+    });
+    await fixture('claude', replyWith(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['opaque secret'] })));
     const result = plan({ ...request, agent: 'claude' }, new AbortController().signal);
     await expect(result).rejects.toBeInstanceOf(InputError);
     await expect(result).rejects.not.toThrow(/opaque secret/);
@@ -396,7 +397,7 @@ base_url = "https://example.invalid/v1"`);
       ],
     });
     const call = await invocation();
-    expect(call.schema.properties.clarify.anyOf[1].items.additionalProperties).toBe(false);
+    expect(call.argv).not.toContain('--output-schema');
     await expectCleaned(call.cwd);
   });
 
@@ -427,7 +428,6 @@ base_url = "https://example.invalid/v1"`);
     expect(events.some(event => event.type === 'stage' && event.stage === 'thinking')).toBe(true);
     expect(events.some(event => event.type === 'stage' && event.stage === 'planning')).toBe(true);
     expect(events.some(event => event.type === 'delta' && event.text === '流式回复完成')).toBe(true);
-    expect(events.some(event => event.type === 'stage' && event.stage === 'validating')).toBe(true);
     await expectCleaned((await invocation()).cwd);
   });
 
@@ -475,7 +475,6 @@ base_url = "https://example.invalid/v1"`);
     })).resolves.toEqual({ text: 'Claude 流式答复' });
     expect(stages).toContain('thinking');
     expect(stages).toContain('planning');
-    expect(stages).toContain('validating');
     expect(deltas).toEqual(['Claude ', 'Claude 流式', 'Claude 流式答复']);
     const call = await invocation();
     expect(call.argv).toContain('stream-json');
@@ -556,15 +555,11 @@ experimental_bearer_token = "direct-secret"`);
         expect(deltas).toEqual(['正在', '正在逐字流式', '正在逐字流式输出']);
         expect(stages).toContain('thinking');
         expect(stages).toContain('planning');
-        expect(stages).toContain('validating');
         expect(capturedAuth).toBe('Bearer direct-secret');
         expect(capturedBody?.model).toBe('direct-model');
         expect(capturedBody?.stream).toBe(true);
         expect(capturedBody?.store).toBe(false);
-        expect((capturedBody?.text as { format?: { type?: string; strict?: boolean } } | undefined)?.format).toMatchObject({
-          type: 'json_schema',
-          strict: true,
-        });
+        expect(capturedBody?.text).toBeUndefined();
       } finally {
         await server.close();
       }
@@ -695,7 +690,7 @@ experimental_bearer_token = "direct-secret"`);
       try {
         const cfg = { model: 'runtime-codex-model', baseUrl: server.url, apiKey: 'runtime-codex-secret' };
         await expect(plan({ ...request, message: 'missing-fields', agentConfig: cfg }, new AbortController().signal, () => {}))
-          .rejects.toThrow('格式无效');
+          .resolves.toEqual({ text: '缺少字段' });
         await expect(plan({ ...request, message: 'incomplete', agentConfig: cfg }, new AbortController().signal, () => {}))
           .rejects.toThrow('规划失败');
         await expect(plan({ ...request, message: 'truncated', agentConfig: cfg }, new AbortController().signal, () => {}))

@@ -63,7 +63,12 @@ it('authenticates each loopback request, filters paged Notion tools and streams 
   const traces = events.filter(e => e.type === 'connector' && e.action === 'notion-search');
   expect(traces.map(e => e.type === 'connector' && e.status)).toEqual(['running', 'done', 'running', 'error']);
   expect(JSON.stringify({ reply, failure, events }).includes(sensitive)).toBe(false);
-  expect(JSON.stringify(events)).not.toContain('周报');
+  const doneTrace = traces.find(e => e.type === 'connector' && e.status === 'done');
+  expect(doneTrace?.type === 'connector' && doneTrace.input).toContain('周报');
+  expect(doneTrace?.type === 'connector' && doneTrace.output).toContain('[redacted]');
+  expect(doneTrace?.type === 'connector' && doneTrace.output?.endsWith('[truncated]')).toBe(true);
+  const errorTrace = traces.find(e => e.type === 'connector' && e.status === 'error');
+  expect(errorTrace?.type === 'connector' && errorTrace.output).toBe('工具调用失败');
   expect(gateway.activeSessions()).toBe(1);
   controller.abort();
   mcp.close();

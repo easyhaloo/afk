@@ -1071,19 +1071,22 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
       let next = await query<Conversation>('conversation', operation.controller.signal);
       if (active.current !== operation) return;
       if (initial && hasConversationContent(next) && next.receipt?.status !== 'uncertain') {
-        try {
-          const fresh = await query<Conversation>(
-            'conversation',
-            operation.controller.signal,
-            JSON.stringify({ action: 'reset', revision: next.revision }),
-          );
-          if (active.current !== operation) return;
-          next = fresh;
-          setConnectorTraces([]);
-          onSessionChange?.(undefined);
-        } catch {
-          // Keep the loaded conversation if reset fails (e.g. conflict or transient network error).
-        }
+        // Keep the landing view empty locally without bumping the server revision for other open tabs.
+        needsFreshResetRef.current = true;
+        next = {
+          ...next,
+          history: [],
+          items: [],
+          digest: undefined,
+          receipt: undefined,
+          references: [],
+          connectorIds: undefined,
+          sessionId: undefined,
+        };
+        setConnectorTraces([]);
+        onSessionChange?.(undefined);
+      } else {
+        needsFreshResetRef.current = false;
       }
       setConversation(next);
       if (initial) {
@@ -1140,6 +1143,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
 
   useEffect(() => {
     if (!restoredSession) return;
+    needsFreshResetRef.current = false;
     setConnectorTraces([]);
     setConversation(restoredSession.conversation);
     setSelection(selectionOf(restoredSession.conversation));
@@ -1159,6 +1163,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   }, [conversation, tryConnector]);
 
   const pendingResetRef = useRef(false);
+  const needsFreshResetRef = useRef(false);
 
   useEffect(() => {
     if (resetSignal === lastResetSignal.current) return;
@@ -1218,8 +1223,23 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
       setConnectorTraces([]);
     }
     try {
-      const next = command.action === 'send'
-        ? await streamConversation(command, operation.controller.signal, event => {
+      let effectiveCommand = command;
+      if (command.action === 'send' && needsFreshResetRef.current) {
+        const latest = await query<Conversation>('conversation', operation.controller.signal);
+        if (active.current !== operation) return;
+        let baseRevision = latest.revision;
+        if (hasConversationContent(latest) && latest.receipt?.status !== 'uncertain') {
+          const fresh = await post<Conversation>('conversation', { action: 'reset', revision: latest.revision }, operation.controller.signal);
+          if (active.current !== operation) return;
+          baseRevision = fresh.revision;
+        }
+        needsFreshResetRef.current = false;
+        effectiveCommand = { ...command, revision: baseRevision };
+      } else if (command.action === 'reset') {
+        needsFreshResetRef.current = false;
+      }
+      const next = effectiveCommand.action === 'send'
+        ? await streamConversation(effectiveCommand, operation.controller.signal, event => {
             if (active.current !== operation) return;
             if (event.type === 'stage') {
               setStreamStage(event.stage);

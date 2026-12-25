@@ -1151,8 +1151,10 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   }, [resetSignal, conversation, busy, checkingOutcome, needsSync]);
 
   useEffect(() => {
-    if (pendingMessage || conversation?.history.length || receipt) tail.current?.scrollIntoView({ block: 'end' });
-  }, [conversation?.history.length, pendingMessage, receipt]);
+    if (pendingMessage || streamText || connectorTraces.length || conversation?.history.length || receipt) {
+      tail.current?.scrollIntoView({ block: 'end' });
+    }
+  }, [conversation?.history.length, pendingMessage, streamText, connectorTraces.length, receipt]);
 
   async function submit(command: Command) {
     const operation = begin(command.action);

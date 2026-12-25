@@ -18,9 +18,21 @@ function createComponents(resolveUrl?: (url: string, kind: 'image' | 'link') => 
         </a>
       );
     },
-    img({ src, alt, node: _node, ...props }) {
+    img({ src, alt, onError, node: _node, ...props }) {
       const resolved = src && resolveUrl && isRelativeUrl(src) ? resolveUrl(src, 'image') : src;
-      return <img src={resolved} alt={alt ?? ''} loading="lazy" {...props} />;
+      return (
+        <img
+          src={resolved}
+          alt={alt ?? ''}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={event => {
+            event.currentTarget.style.display = 'none';
+            onError?.(event);
+          }}
+          {...props}
+        />
+      );
     },
     input({ type, checked, node: _node, ...props }) {
       if (type === 'checkbox') {

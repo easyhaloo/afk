@@ -5,7 +5,7 @@ import {
   FlaskConical,
   GitPullRequest,
   LayoutGrid,
-  Maximize2,
+  Maximize,
   Minus,
   Plus,
   ShieldCheck,
@@ -472,7 +472,7 @@ export function WorkflowCanvas({
           <Plus size={14} />
         </button>
         <button type="button" className="afk-icon" aria-label="适应画布" title="适应画布" onClick={() => fitView(drawerOpen)}>
-          <Maximize2 size={14} />
+          <Maximize size={14} />
         </button>
       </div>
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Check, Code2, Copy, Eye, Maximize2, X } from 'lucide-react';
+import { Check, Code2, Copy, Eye, Maximize, X } from 'lucide-react';
 import mermaid from 'mermaid';
 
 function detectDiagramLabel(code: string): string {
@@ -259,7 +259,7 @@ export function MermaidDiagram({ code }: { code: string }) {
                 aria-label="放大查看图表"
                 title="放大查看"
               >
-                <Maximize2 size={13} aria-hidden="true" />
+                <Maximize size={13} aria-hidden="true" />
               </button>
               <button
                 type="button"

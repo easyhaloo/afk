@@ -67,6 +67,17 @@ interface Mount {
 
 // A private session, separate from the console's general-purpose HTTP proxy. Only successful
 // probes become routes. The filtered catalog is also the immutable call allowlist for this turn.
+const TOOLS_CACHE_TTL_MS = 5 * 60_000;
+const toolsCache = new Map<string, { tools: Mount['tools']; expiresAt: number }>();
+
+export function clearChatMcpToolsCache(): void {
+  toolsCache.clear();
+}
+
+function toolsCacheKey(c: Connector, plugin: string | undefined, access: 'readonly' | 'readwrite'): string {
+  return JSON.stringify([c.id, plugin ?? '', access, c.url ?? '', c.authStatus ?? '', c.toolCount ?? '']);
+}
+
 export async function openChatMcp(connectors: Connector[], signal: AbortSignal, onEvent?: (event: StreamEvent) => void,
   gateway: ConnectorGateway = createConnectorGateway({ streamableMcp: true, timeoutMs: 20_000 })) {
   signal.throwIfAborted();
@@ -104,7 +115,7 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
     const notion = plugin === 'connector.notion';
     const oauth = oauthByPlugin(plugin);
     const access = c.accessLevel === 'readwrite' ? 'readwrite' : 'readonly';
-    const finish = trace(context, 'tools/list', '正在读取连接器能力…');
+    const cacheKey = toolsCacheKey(c, plugin, access);
     const invoke = async (method: 'tools/list' | 'tools/call', params: Record<string, unknown>) => {
       const result = oauth ? await invokeOAuth(oauth.id, method, params, access, deps)
         : notion ? await invokeNotionAction(method, params, access, deps)
@@ -115,39 +126,44 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
       return data.result;
     };
     try {
-      const tools: Mount['tools'] = [];
-      if (google) {
-        const status = await google.status();
-        if (!status.connected || !status.hasReadonly) throw 401;
-        tools.push(...google.tools.filter(tool => tool.name !== google.write || (access === 'readwrite' && status.hasWrite)));
-      } else if (gmail) {
-        const status = await getGmailConnectorStatus();
-        if (!status.connected || !status.hasReadonly) throw 401;
-        tools.push(...gmailTools.filter(tool => tool.name !== 'gmail_send_message' || (access === 'readwrite' && status.hasSend)));
-      } else {
-        let cursor: string | undefined;
-        const seen = new Set<string>();
-        do {
-          const page = await invoke('tools/list', cursor ? { cursor } : {});
-          if (!Array.isArray(page.tools)) throw new Error();
-          for (const tool of page.tools) {
-            const name = tool?.name;
-            if (typeof name !== 'string' || !/^[\w.-]{1,128}$/.test(name) || redact(name) !== name) continue;
-            if (access === 'readonly' && !(notion ? NOTION_READONLY_TOOLS.has(name) : oauth ? oauth.readonlyTools.includes(name)
-              : tool.annotations?.destructiveHint !== true && tool.annotations?.readOnlyHint !== false
-                && !isWriteRequest({ action: 'tools/call', params: { name } }))) continue;
-            tools.push({ name, description: typeof tool.description === 'string' ? redact(tool.description).slice(0, 2048) : undefined,
-              inputSchema: object(tool.inputSchema) ? tool.inputSchema : { type: 'object' } });
-          }
-          cursor = typeof page.nextCursor === 'string' ? page.nextCursor : undefined;
-          if (cursor && (seen.has(cursor) || seen.size >= 10)) throw new Error();
-          if (cursor) seen.add(cursor);
-        } while (cursor);
+      const cached = toolsCache.get(cacheKey);
+      const tools: Mount['tools'] = cached && cached.expiresAt > Date.now() ? [...cached.tools] : [];
+      if (!cached || cached.expiresAt <= Date.now()) {
+        if (google) {
+          const status = await google.status();
+          if (!status.connected || !status.hasReadonly) throw 401;
+          tools.push(...google.tools.filter(tool => tool.name !== google.write || (access === 'readwrite' && status.hasWrite)));
+        } else if (gmail) {
+          const status = await getGmailConnectorStatus();
+          if (!status.connected || !status.hasReadonly) throw 401;
+          tools.push(...gmailTools.filter(tool => tool.name !== 'gmail_send_message' || (access === 'readwrite' && status.hasSend)));
+        } else {
+          let cursor: string | undefined;
+          const seen = new Set<string>();
+          do {
+            const page = await invoke('tools/list', cursor ? { cursor } : {});
+            if (!Array.isArray(page.tools)) throw new Error();
+            for (const tool of page.tools) {
+              const name = tool?.name;
+              if (typeof name !== 'string' || !/^[\w.-]{1,128}$/.test(name) || redact(name) !== name) continue;
+              if (access === 'readonly' && !(notion ? NOTION_READONLY_TOOLS.has(name) : oauth ? oauth.readonlyTools.includes(name)
+                : tool.annotations?.destructiveHint !== true && tool.annotations?.readOnlyHint !== false
+                  && !isWriteRequest({ action: 'tools/call', params: { name } }))) continue;
+              tools.push({ name, description: typeof tool.description === 'string' ? redact(tool.description).slice(0, 2048) : undefined,
+                inputSchema: object(tool.inputSchema) ? tool.inputSchema : { type: 'object' } });
+            }
+            cursor = typeof page.nextCursor === 'string' ? page.nextCursor : undefined;
+            if (cursor && (seen.has(cursor) || seen.size >= 10)) throw new Error();
+            if (cursor) seen.add(cursor);
+          } while (cursor);
+        }
+        if (tools.length > 0) {
+          toolsCache.set(cacheKey, { tools: [...tools], expiresAt: Date.now() + TOOLS_CACHE_TTL_MS });
+        }
       }
       controller.signal.throwIfAborted();
       context.toolCount = tools.length;
       context.summary = `已读取 ${tools.length} 项能力`;
-      finish('done', context.summary);
       if (!tools.length) return;
       context.summary += `：${tools.map(t => t.name).join('、').slice(0, 1024)}`;
       mounts.set(`/mcp/${encodeURIComponent(c.id)}`, {
@@ -181,7 +197,6 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
       context.toolCount = undefined;
       context.summary = error === 401 ? `读取失败，请在设置中重新授权 ${context.displayName}。`
         : typeof error === 'number' ? `读取失败（HTTP ${error}）` : '读取失败';
-      finish('error', context.summary);
     }
   }
 

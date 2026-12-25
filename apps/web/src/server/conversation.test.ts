@@ -5,6 +5,7 @@ import { oauthProviders } from '../builtinOAuthSpecs.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { createConnectorGateway } from './connectorGateway.js';
+import { clearChatMcpToolsCache } from './chatMcp.js';
 import { getGmailConnectorStatus, invokeGmailAction } from './gmailConnector.js';
 import { invokeNotionAction } from './notionConnector.js';
 import { openConversation } from './conversation.js';
@@ -51,6 +52,7 @@ let store: ReturnType<typeof openConversation>;
 let namespace: string;
 const signal = new AbortController().signal;
 beforeEach(() => {
+  clearChatMcpToolsCache();
   namespace = randomBytes(32).toString('hex');
   store = openConversation(namespace);
   vi.mocked(plan).mockResolvedValue({ text: 'proposal', items });
@@ -85,10 +87,7 @@ it('probes capabilities without reading mail, mounts them only while planning an
   expect(contexts[1]).toMatchObject({ toolCount: 1, summary: expect.stringContaining('search') });
   expect(JSON.stringify(contexts)).not.toContain('hidden');
   const traces = emit.mock.calls.flat().filter(e => e.type === 'connector');
-  for (const [connectorId, displayName, action] of [['mail', 'Gmail', 'tools/list'], ['notes', 'Notion', 'tools/list']]) {
-    expect(traces.filter(e => e.connectorId === connectorId)).toEqual(['running', 'done'].map(status =>
-      expect.objectContaining({ displayName, action, status, summary: expect.any(String) })));
-  }
+  expect(traces).toEqual([]);
   expect(JSON.stringify([traces, store.current()])).not.toMatch(/hidden|sender|report|search/);
 });
 
@@ -108,7 +107,7 @@ it('keeps provider exceptions and JSON-RPC errors private and still plans', asyn
   await store.change({ ...send, references: [existing], connectorIds: ['mail', 'notes'] }, signal, emit);
   const contexts = vi.mocked(plan).mock.calls[0][0].connectors!;
   expect(contexts.map(c => c.summary)).toEqual([expect.stringContaining('失败'), expect.stringContaining('失败')]);
-  expect(emit.mock.calls.flat().filter(e => e.status === 'error')).toHaveLength(2);
+  expect(emit.mock.calls.flat().filter(e => e.type === 'connector')).toEqual([]);
   expect(JSON.stringify([contexts, emit.mock.calls])).not.toContain('hidden');
 });
 
@@ -131,7 +130,7 @@ it('reports only a safe failed probe summary and revokes the session before plan
   expect(invokeGmailAction).not.toHaveBeenCalled();
   expect(invokeNotionAction).not.toHaveBeenCalled();
   const traces = emit.mock.calls.flat().filter(event => event.type === 'connector');
-  expect(traces.map(event => event.status)).toEqual(['running', 'error']);
+  expect(traces).toEqual([]);
   expect(JSON.stringify(traces).includes(detail)).toBe(false);
 });
 
@@ -336,9 +335,7 @@ it('streams only selected OAuth probes and exposes only authorized tool names to
   expect(contexts[1].summary).toContain('重新授权 Stripe');
   expect(JSON.stringify(contexts)).not.toMatch(/hidden|update_issue/);
   const traces = emit.mock.calls.flat().filter(e => e.type === 'connector');
-  for (const [id, end] of [['linear', 'done'], ['stripe', 'error']]) {
-    expect(traces.filter(t => t.connectorId === id).map(t => t.status)).toEqual(['running', end]);
-  }
+  expect(traces).toEqual([]);
   expect(JSON.stringify([store.current(), traces])).not.toMatch(/hidden|list_issues|update_issue/);
 });
 

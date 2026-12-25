@@ -159,6 +159,6 @@ it.each([
     expect((await call(rw, `${id}_${action}`)).result.content[0].text).toContain('safe');
     expect(invoke).toHaveBeenLastCalledWith(action, {}, 'readwrite', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   }
-  expect(events.filter(e => e.type === 'connector' && e.connectorId === 'rw' && e.status === 'done')).toHaveLength(3);
+  expect(events.filter(e => e.type === 'connector' && e.connectorId === 'rw' && e.status === 'done')).toHaveLength(2);
   mcp.close();
 });

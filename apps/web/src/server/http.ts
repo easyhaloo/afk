@@ -18,6 +18,7 @@ import { getGmailConnectorStatus, invokeGmailAction, loginGmailConnector, logout
 import { getNotionConnectorStatus, getNotionLoginStatus, handleNotionCallback, invokeNotionAction, logoutNotionConnector, startNotionSso } from './notionConnector.js';
 import { defaultConnectorGateway, type ConnectorGateway, type GatewayInvokeRequest } from './connectorGateway.js';
 import { deleteWorkflow, getWorkflow, listWorkflows, saveWorkflow } from './workflows.js';
+import { listArtifacts, readArtifact } from './artifacts.js';
 
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AFK · 任务控制台</title>
@@ -236,6 +237,27 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       }
       if ((!skipAuth || isSso) && (!active || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/connectors/sso/status') return reply(200, sso.status(url.searchParams.get('flowId') ?? ''));
+      const artifactRoute = /^\/api\/artifacts(?:\/([^/]+))?$/.exec(url.pathname);
+      if (artifactRoute) {
+        if (req.method !== 'GET') return reply(405);
+        const rawName = artifactRoute[1];
+        if (!rawName) return reply(200, { artifacts: listArtifacts() });
+        let filename = '';
+        try { filename = decodeURIComponent(rawName); } catch { return reply(400); }
+        let file;
+        try { file = readArtifact(filename); } catch { return reply(400, { message: '不支持的产物文件名或类型。' }); }
+        if (!file) return reply(404, { message: '未找到产物文件。' });
+        const download = url.searchParams.get('download') === '1';
+        res.statusCode = 200;
+        res.setHeader('Content-Type', file.mime);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(file.name)}"`);
+        if (file.sandbox) {
+          res.setHeader('Content-Security-Policy', "sandbox allow-scripts; default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline'");
+        }
+        res.end(file.bytes);
+        return;
+      }
       if (sessionRoute) {
         if (!queries.conversation?.listSessions) return reply(404);
         const rawId = sessionRoute[1];

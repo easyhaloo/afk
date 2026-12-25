@@ -447,6 +447,17 @@ body:has(.afk-console) { margin: 0; }
 .afk-markdown a { color: var(--run); text-decoration: underline; text-underline-offset: 3px; }
 .afk-markdown a:hover { text-decoration-thickness: 2px; }
 .afk-markdown img { max-width: 100%; height: auto; border-radius: var(--r-xs); }
+.afk-mermaid-card { margin: 12px 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
+.afk-mermaid-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); background: var(--low); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.afk-mermaid-label { display: inline-flex; align-items: center; gap: 6px; }
+.afk-mermaid-actions { display: inline-flex; align-items: center; gap: 4px; }
+.afk-mermaid-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--sub); font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color .14s ease, color .14s ease; }
+.afk-mermaid-btn:hover { background: var(--hover); color: var(--txt); }
+.afk-mermaid-btn[data-copied='true'] { color: var(--good); }
+.afk-mermaid-canvas { display: flex; justify-content: center; padding: 18px 16px; overflow-x: auto; }
+.afk-mermaid-canvas svg { display: block; max-width: 100%; height: auto; }
+.afk-mermaid-error { margin: 0; padding: 8px 12px 0; color: var(--warn); font-size: var(--fs-xs); }
+.afk-mermaid-source { margin: 0; padding: 12px 14px; border: 0; border-radius: 0; background: transparent; overflow-x: auto; }
 .afk-markdown del { color: var(--sub); }
 
 .afk-notice { display: flex; align-items: start; gap: 8px; margin-bottom: 14px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: var(--r-sm); color: var(--warn); background: color-mix(in srgb, var(--warn) 4%, var(--panel)); overflow-wrap: anywhere; }

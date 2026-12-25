@@ -1,12 +1,31 @@
+import { isValidElement } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MermaidDiagram } from './MermaidDiagram.js';
 
 function isRelativeUrl(value: string): boolean {
   return !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value.trim());
 }
 
+function extractMermaidCode(children: unknown): string | undefined {
+  if (!isValidElement<{ className?: string; children?: unknown }>(children)) return undefined;
+  const className = children.props?.className ?? '';
+  if (!/\blanguage-mermaid(?:chart)?\b/i.test(className)) return undefined;
+  const raw = children.props?.children;
+  if (typeof raw === 'string') return raw.replace(/\n$/, '');
+  if (Array.isArray(raw)) return raw.join('').replace(/\n$/, '');
+  return undefined;
+}
+
 function createComponents(resolveUrl?: (url: string, kind: 'image' | 'link') => string): Components {
   return {
+    pre({ children, node: _node, ...props }) {
+      const mermaidCode = extractMermaidCode(children);
+      if (mermaidCode !== undefined) {
+        return <MermaidDiagram code={mermaidCode} />;
+      }
+      return <pre {...props}>{children}</pre>;
+    },
     a({ href, children, node: _node, ...props }) {
       if (!href) {
         return <span {...props}>{children}</span>;

@@ -1025,8 +1025,23 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     if (!operation) return;
     setMessage(undefined);
     try {
-      const next = await query<Conversation>('conversation', operation.controller.signal);
+      let next = await query<Conversation>('conversation', operation.controller.signal);
       if (active.current !== operation) return;
+      if (initial && hasConversationContent(next) && next.receipt?.status !== 'uncertain') {
+        try {
+          const fresh = await query<Conversation>(
+            'conversation',
+            operation.controller.signal,
+            JSON.stringify({ action: 'reset', revision: next.revision }),
+          );
+          if (active.current !== operation) return;
+          next = fresh;
+          setConnectorTraces([]);
+          onSessionChange?.(undefined);
+        } catch {
+          // Keep the loaded conversation if reset fails (e.g. conflict or transient network error).
+        }
+      }
       setConversation(next);
       if (initial) {
         setSelection(selectionOf(next));

@@ -60,6 +60,23 @@ function toolText(value: unknown, token: string) {
   return text.length > 16_000 ? `${text.slice(0, 16_000)}…[truncated]` : text;
 }
 
+const TRACE_IO_MAX_CHARS = 8_000;
+
+function formatTracePayload(value: unknown, token: string): string {
+  const safe = sanitizeValue(value, token);
+  let text: string;
+  if (typeof safe === 'string') {
+    text = redact(safe);
+  } else {
+    try {
+      text = redact(JSON.stringify(safe, null, 2) ?? '');
+    } catch {
+      text = '';
+    }
+  }
+  return text.length > TRACE_IO_MAX_CHARS ? `${text.slice(0, TRACE_IO_MAX_CHARS)}…[truncated]` : text;
+}
+
 interface Mount {
   tools: { name: string; description?: string; inputSchema: unknown }[];
   call(name: string, args: Record<string, unknown>): Promise<unknown>;
@@ -92,12 +109,14 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
   const deps = { fetch: ((url, init) => fetch(url, { ...init, signal: init?.signal
     ? AbortSignal.any([controller.signal, init.signal]) : controller.signal })) as typeof fetch };
   let sequence = 0;
-  function trace(context: PlannerConnectorContext, action: string, message: string) {
+  function trace(context: PlannerConnectorContext, action: string, message: string, input?: string) {
     const callId = String(++sequence);
     const start = Date.now();
-    const emit = (status: 'running' | 'done' | 'error', summary: string) => onEvent?.({
+    const emit = (status: 'running' | 'done' | 'error', summary: string, output?: string) => onEvent?.({
       type: 'connector', connectorId: context.id, displayName: context.displayName, action, callId,
       status, durationMs: Date.now() - start, summary, message: summary,
+      ...(input !== undefined ? { input } : {}),
+      ...(output !== undefined ? { output } : {}),
     });
     emit('running', message);
     return emit;
@@ -170,9 +189,10 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
         tools,
         async call(name, args) {
           const allowed = tools.some(tool => tool.name === name);
-          const finishCall = trace(context, allowed ? name : String(sanitizeValue(name, session.token)), '正在调用…');
+          const input = formatTracePayload(args, session.token);
+          const finishCall = trace(context, allowed ? name : String(sanitizeValue(name, session.token)), '正在调用…', input);
           if (!allowed) {
-            finishCall('error', '未授权的工具');
+            finishCall('error', '未授权的工具', '未授权的工具');
             throw 403;
           }
           try {
@@ -185,10 +205,11 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
               data = result.data;
             } else data = await invoke('tools/call', { name, arguments: args });
             const text = toolText(data, session.token);
-            finishCall('done', `已返回 ${text.length} 个字符`);
+            const output = formatTracePayload(text, session.token);
+            finishCall('done', `已返回 ${text.length} 个字符`, output);
             return { content: [{ type: 'text', text }] };
           } catch {
-            finishCall('error', '工具调用失败');
+            finishCall('error', '工具调用失败', '工具调用失败');
             return { isError: true, content: [{ type: 'text', text: '工具调用失败' }] };
           }
         },

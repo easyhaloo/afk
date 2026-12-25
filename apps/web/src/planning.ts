@@ -53,11 +53,24 @@ export type ReceiptCardData = UiCardBase<'receipt', {
   digest?: string;
 }>;
 export type UiCard = ClarifyCardData | PlanCardData | ConfirmCardData | ReceiptCardData;
+export interface ToolCallTrace {
+  callId?: string;
+  connectorId: string;
+  displayName: string;
+  action: string;
+  status: 'running' | 'done' | 'error';
+  durationMs?: number;
+  message?: string;
+  summary?: string;
+  input?: string;
+  output?: string;
+}
 export interface HistoryEntry {
   role: 'user' | 'assistant';
   text: string;
   agent?: 'claude' | 'codex';
   cards?: UiCard[];
+  toolCalls?: ToolCallTrace[];
   createdAt?: string;
   durationMs?: number;
   agentSessionId?: string;
@@ -127,7 +140,7 @@ export interface PlanReply {
 export type StreamStage = 'context' | 'thinking' | 'planning' | 'validating' | 'connector';
 export type StreamEvent =
   | { type: 'stage'; stage: StreamStage; message: string }
-  | { type: 'connector'; callId?: string; connectorId: string; displayName: string; action: string; status: 'running' | 'done' | 'error'; durationMs?: number; message?: string; summary?: string }
+  | { type: 'connector'; callId?: string; connectorId: string; displayName: string; action: string; status: 'running' | 'done' | 'error'; durationMs?: number; message?: string; summary?: string; input?: string; output?: string }
   | { type: 'delta'; text: string }
   | { type: 'done'; conversation: Conversation }
   | { type: 'error'; message: string; retryable?: boolean };

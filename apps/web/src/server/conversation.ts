@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
-import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, UiCard } from '../planning.js';
+import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, ToolCallTrace, UiCard } from '../planning.js';
 import type { ConnectorGateway } from './connectorGateway.js';
 import { isChatConnector } from '../model.js';
 import { openChatMcp } from './chatMcp.js';
@@ -352,9 +352,30 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       let connectorId: string | undefined;
       const startedAt = Date.now();
       const sentAt = new Date(startedAt).toISOString();
+      const recordedTraces: ToolCallTrace[] = [];
+      const emitTrace = (event: StreamEvent) => {
+        if (event.type === 'connector') {
+          const trace: ToolCallTrace = {
+            callId: event.callId,
+            connectorId: event.connectorId,
+            displayName: event.displayName,
+            action: event.action,
+            status: event.status,
+            ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+            ...(event.message !== undefined ? { message: event.message } : {}),
+            ...(event.summary !== undefined ? { summary: event.summary } : {}),
+            ...(event.input !== undefined ? { input: event.input } : {}),
+            ...(event.output !== undefined ? { output: event.output } : {}),
+          };
+          const index = recordedTraces.findIndex(item => item.callId === event.callId && item.connectorId === event.connectorId && item.action === event.action);
+          if (index === -1) recordedTraces.push(trace);
+          else recordedTraces[index] = trace;
+        }
+        onEvent?.(event);
+      };
       try {
-        onEvent?.({ type: 'stage', stage: 'context', message: '正在整理所选仓库与引用…' });
-        if (connectors.length) mcp = await openChatMcp(connectors, signal, onEvent, options.gateway);
+        emitTrace({ type: 'stage', stage: 'context', message: '正在准备上下文…' });
+        if (connectors.length) mcp = await openChatMcp(connectors, signal, emitTrace, options.gateway);
         const parentAssistant = [...baseHistory].reverse().find(entry => entry.role === 'assistant');
         const canContinueSession = Boolean(parentAssistant?.agentSessionId && parentAssistant.agent === agent);
         const session = canContinueSession
@@ -371,11 +392,11 @@ export function openConversation(namespace: string, options: { gateway?: Connect
           ...(agentConfig && { agentConfig }),
         };
         try {
-          reply = await plan({ ...baseInput, session }, signal, onEvent, mcp?.config);
+          reply = await plan({ ...baseInput, session }, signal, onEvent ? emitTrace : undefined, mcp?.config);
         } catch (sessionError) {
           if (session.mode === 'new' || signal.aborted || !(sessionError instanceof InputError)) throw sessionError;
           // Transparently fall back to a fresh session if the persisted CLI session expired or is missing.
-          reply = await plan({ ...baseInput, session: { mode: 'new' } }, signal, onEvent, mcp?.config);
+          reply = await plan({ ...baseInput, session: { mode: 'new' } }, signal, onEvent ? emitTrace : undefined, mcp?.config);
         }
         signal.throwIfAborted();
         check(string(reply.text, 32000), '没有收到有效的规划答复。');
@@ -413,6 +434,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
             agent,
             text: reply.text,
             ...(cards.length ? { cards } : {}),
+            ...(recordedTraces.length ? { toolCalls: recordedTraces } : {}),
             createdAt: new Date().toISOString(),
             durationMs: Math.max(0, Date.now() - startedAt),
             ...(reply.sessionId ? { agentSessionId: reply.sessionId } : {}),

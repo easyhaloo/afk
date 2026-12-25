@@ -571,4 +571,30 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('aria-label="重新生成"');
     expect(html).toContain('11:40');
   });
+
+  it('renders expandable tool-call Input and Output drawers inside ConnectorTraces', () => {
+    const html = renderToStaticMarkup(
+      <ConnectorTraces
+        defaultOpen
+        traces={[
+          {
+            callId: '1',
+            connectorId: 'gmail',
+            displayName: 'Gmail',
+            action: 'gmail_list_messages',
+            status: 'done',
+            durationMs: 380,
+            input: '{\n  "query": "is:unread"\n}',
+            output: '找到 3 封未读邮件',
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('afk-chat-trace-step');
+    expect(html).toContain('输入');
+    expect(html).toContain('输出');
+    expect(html).toContain('is:unread');
+    expect(html).toContain('找到 3 封未读邮件');
+    expect(html).toContain('0.4s');
+  });
 });

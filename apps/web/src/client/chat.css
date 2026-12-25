@@ -14,8 +14,8 @@
   overflow-wrap: anywhere;
 }
 .afk-chat-width { width: min(100%, var(--chat-width)); margin-inline: auto; }
-.afk-chat-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 28px var(--chat-gutter) 24px; }
-.afk-chat-thread { display: flex; flex-direction: column; gap: 16px; }
+.afk-chat-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 30px var(--chat-gutter) 28px; }
+.afk-chat-thread { display: flex; flex-direction: column; gap: 22px; }
 .afk-chat-stream-text { margin-top: 6px; }
 .afk-chat-footer { flex: none; padding: 12px var(--chat-gutter) clamp(16px, 3vh, 30px); background: var(--canvas); }
 .afk-chat-footer > div { display: grid; gap: 9px; }
@@ -38,13 +38,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 3px;
+  margin-bottom: 5px;
 }
 .afk-chat-assistant-name {
   color: var(--txt);
   font-size: var(--fs-base);
   font-weight: var(--fw-semibold);
   line-height: 1.4;
+}
+.afk-chat-duration-pill {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
 .afk-chat-duration-note {
   margin: 0 0 8px;
@@ -398,7 +404,8 @@
 }
 .afk-chat-trace-item-body {
   display: grid;
-  gap: 2px;
+  gap: 4px;
+  flex: 1 1 auto;
   min-width: 0;
   padding-top: 1px;
 }
@@ -407,6 +414,101 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
+}
+.afk-chat-trace-step {
+  min-width: 0;
+}
+.afk-chat-trace-step-head {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 6px 2px 0;
+  border-radius: var(--r-xs);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  transition: color .14s ease, background-color .14s ease;
+}
+.afk-chat-trace-step-head::-webkit-details-marker { display: none; }
+.afk-chat-trace-step-head:hover {
+  color: var(--txt);
+}
+.afk-chat-trace-step-head:hover .afk-chat-trace-item-title {
+  color: var(--txt);
+}
+.afk-chat-trace-step-chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform .16s ease, color .14s ease;
+}
+.afk-chat-trace-step[open] .afk-chat-trace-step-chevron {
+  transform: rotate(90deg);
+  color: var(--txt);
+}
+.afk-chat-trace-io {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--low);
+}
+.afk-chat-trace-io-block {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.afk-chat-trace-io-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+.afk-chat-trace-io-block[data-error='true'] .afk-chat-trace-io-head > span {
+  color: var(--bad);
+}
+.afk-chat-trace-io-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+.afk-chat-trace-io-copy:hover {
+  background: var(--hover);
+  color: var(--txt);
+}
+.afk-chat-trace-io-pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.afk-chat-trace-io-block[data-error='true'] .afk-chat-trace-io-pre {
+  border-color: color-mix(in srgb, var(--bad) 26%, var(--line));
+  color: var(--bad);
 }
 .afk-chat-trace-item-title {
   color: var(--body);
@@ -422,8 +524,6 @@
   font-size: var(--fs-xs);
 }
 .afk-chat-connector-traces li[data-status='error'] .afk-chat-trace-icon {
-  border-color: color-mix(in srgb, var(--bad) 28%, var(--line));
-  background: color-mix(in srgb, var(--bad) 6%, var(--panel));
   color: var(--bad);
 }
 .afk-chat-connector-traces li[data-status='error'] .afk-chat-trace-item-title,

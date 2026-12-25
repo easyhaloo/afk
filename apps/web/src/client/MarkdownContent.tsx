@@ -2,15 +2,16 @@ import { isValidElement } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidDiagram } from './MermaidDiagram.js';
+import { HtmlPreview } from './HtmlPreview.js';
 
 function isRelativeUrl(value: string): boolean {
   return !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value.trim());
 }
 
-function extractMermaidCode(children: unknown): string | undefined {
+function extractCodeBlock(children: unknown, pattern: RegExp): string | undefined {
   if (!isValidElement<{ className?: string; children?: unknown }>(children)) return undefined;
   const className = children.props?.className ?? '';
-  if (!/\blanguage-mermaid(?:chart)?\b/i.test(className)) return undefined;
+  if (!pattern.test(className)) return undefined;
   const raw = children.props?.children;
   if (typeof raw === 'string') return raw.replace(/\n$/, '');
   if (Array.isArray(raw)) return raw.join('').replace(/\n$/, '');
@@ -20,9 +21,13 @@ function extractMermaidCode(children: unknown): string | undefined {
 function createComponents(resolveUrl?: (url: string, kind: 'image' | 'link') => string): Components {
   return {
     pre({ children, node: _node, ...props }) {
-      const mermaidCode = extractMermaidCode(children);
+      const mermaidCode = extractCodeBlock(children, /\blanguage-mermaid(?:chart)?\b/i);
       if (mermaidCode !== undefined) {
         return <MermaidDiagram code={mermaidCode} />;
+      }
+      const htmlCode = extractCodeBlock(children, /\blanguage-html?\b/i);
+      if (htmlCode !== undefined) {
+        return <HtmlPreview code={htmlCode} />;
       }
       return <pre {...props}>{children}</pre>;
     },

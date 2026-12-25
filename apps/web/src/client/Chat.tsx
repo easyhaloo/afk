@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, GitBranch, ListChecks, Paperclip, Plus, Puzzle, RotateCw, Search, Settings2, SlidersHorizontal, Square, Wrench, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, FileDown, GitBranch, ListChecks, Paperclip, Plus, Puzzle, RotateCw, Search, Settings2, SlidersHorizontal, Square, Wrench, X } from 'lucide-react';
 import { connectorPluginId, isAddedConnector, isChatConnector } from '../model.js';
 import { MANUS_CONNECTOR_CATALOG } from './manusConnectors.js';
 import type { Connector, Project, Snapshot, Task } from '../model.js';
@@ -392,6 +392,35 @@ function shouldShowDayDivider(currentIso?: string, previousIso?: string): boolea
   return cur - prev >= 30 * 60 * 1000;
 }
 
+function exportElementToPdf(source: HTMLElement | null) {
+  if (!source || typeof window === 'undefined') return;
+  const clone = source.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('.afk-mermaid-bar, .afk-mermaid-modal-backdrop, .afk-chat-msg-actions').forEach(node => node.remove());
+  const popup = window.open('', '_blank', 'width=960,height=780');
+  if (!popup) return;
+  const doc = popup.document;
+  doc.open();
+  doc.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>导出 PDF</title><style>
+    @page { margin: 16mm 14mm; }
+    body { margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; color: #1d1d1b; line-height: 1.65; font-size: 13px; }
+    h1, h2, h3, h4 { margin: 1.2em 0 .5em; line-height: 1.35; break-after: avoid; }
+    p, ul, ol, pre, blockquote, table, figure { margin: 0 0 .85em; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #d7d7d2; padding: 6px 8px; text-align: left; }
+    th { background: #f5f5f2; }
+    pre { padding: 10px 12px; border: 1px solid #e5e5e0; border-radius: 8px; background: #fafaf8; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+    img { max-width: 100%; height: auto; }
+    .afk-mermaid-card { border: 1px solid #e5e5e0; border-radius: 10px; padding: 12px; break-inside: avoid; }
+    .afk-mermaid-canvas { display: flex; justify-content: center; }
+    .afk-mermaid-canvas svg { max-width: 100%; height: auto; }
+  </style></head><body></body></html>`);
+  doc.close();
+  doc.body.appendChild(doc.importNode(clone, true));
+  popup.focus();
+  window.setTimeout(() => popup.print(), 250);
+}
+
 export function MessageActions({
   text,
   createdAt,
@@ -428,6 +457,20 @@ export function MessageActions({
       >
         {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
       </button>
+      {role === 'assistant' && (
+        <button
+          type="button"
+          className="afk-chat-msg-action-btn"
+          aria-label="导出 PDF"
+          title="导出 PDF"
+          onClick={event => {
+            const target = event.currentTarget.closest('.afk-chat-entry-body')?.querySelector<HTMLElement>('.afk-markdown') ?? null;
+            exportElementToPdf(target);
+          }}
+        >
+          <FileDown size={14} aria-hidden="true" />
+        </button>
+      )}
       {onRetry && (
         <button
           type="button"

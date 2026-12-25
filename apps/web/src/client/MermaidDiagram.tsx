@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Check, Code2, Copy, Eye } from 'lucide-react';
+import { Check, Code2, Copy, Eye, Maximize2, X } from 'lucide-react';
 import mermaid from 'mermaid';
 
 function detectDiagramLabel(code: string): string {
@@ -162,8 +162,18 @@ export function MermaidDiagram({ code }: { code: string }) {
   const [svg, setSvg] = useState<string>('');
   const [error, setError] = useState<string>();
   const [showSource, setShowSource] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const label = useMemo(() => detectDiagramLabel(code), [code]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expanded]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -241,16 +251,27 @@ export function MermaidDiagram({ code }: { code: string }) {
         <span className="afk-mermaid-label">{label}</span>
         <div className="afk-mermaid-actions">
           {!error && svg && (
-            <button
-              type="button"
-              className="afk-mermaid-btn"
-              onClick={() => setShowSource(value => !value)}
-              aria-label={showSource ? '查看图表' : '查看源码'}
-              title={showSource ? '查看图表' : '查看源码'}
-            >
-              {showSource ? <Eye size={13} aria-hidden="true" /> : <Code2 size={13} aria-hidden="true" />}
-              <span>{showSource ? '图表' : '源码'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="afk-mermaid-btn"
+                onClick={() => setExpanded(true)}
+                aria-label="放大查看图表"
+                title="放大查看"
+              >
+                <Maximize2 size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="afk-mermaid-btn"
+                onClick={() => setShowSource(value => !value)}
+                aria-label={showSource ? '查看图表' : '查看源码'}
+                title={showSource ? '查看图表' : '查看源码'}
+              >
+                {showSource ? <Eye size={13} aria-hidden="true" /> : <Code2 size={13} aria-hidden="true" />}
+                <span>{showSource ? '图表' : '源码'}</span>
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -269,6 +290,31 @@ export function MermaidDiagram({ code }: { code: string }) {
         <pre className="afk-mermaid-source"><code>{code}</code></pre>
       ) : (
         <div className="afk-mermaid-canvas" dangerouslySetInnerHTML={{ __html: svg }} />
+      )}
+      {expanded && svg && !error && (
+        <div
+          className="afk-mermaid-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${label} 放大预览`}
+          onClick={() => setExpanded(false)}
+        >
+          <div className="afk-mermaid-modal" onClick={event => event.stopPropagation()}>
+            <header className="afk-mermaid-modal-bar">
+              <span>{label}</span>
+              <button
+                type="button"
+                className="afk-mermaid-btn"
+                onClick={() => setExpanded(false)}
+                aria-label="关闭预览"
+                title="关闭"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="afk-mermaid-canvas afk-mermaid-modal-canvas" dangerouslySetInnerHTML={{ __html: svg }} />
+          </div>
+        </div>
       )}
     </figure>
   );

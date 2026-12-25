@@ -475,6 +475,25 @@ body:has(.afk-console) { margin: 0; }
 .afk-html-preview-frame { display: block; width: 100%; height: 420px; border: 0; background: #fff; }
 .afk-html-modal { height: 84vh; }
 .afk-html-modal-frame { flex: 1; height: auto; min-height: 0; }
+.afk-artifact-ext { padding: 1px 5px; border-radius: var(--r-xs); background: var(--hover); color: var(--sub); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.afk-artifact-img { max-width: 100%; max-height: 70vh; border-radius: var(--r-sm); }
+.afk-markdown-img-zoom { cursor: zoom-in; }
+.afk-image-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 520px; margin: 10px 0; }
+.afk-image-grid[data-count='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 380px; }
+.afk-image-thumb { position: relative; aspect-ratio: 1 / 1; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--low); overflow: hidden; cursor: zoom-in; transition: transform .15s ease, border-color .15s ease; }
+.afk-image-thumb:hover { transform: scale(1.015); border-color: var(--edge); }
+.afk-image-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+.afk-lightbox-panel { display: flex; flex-direction: column; width: min(1040px, 94vw); max-height: 90vh; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); box-shadow: 0 20px 56px var(--shade); overflow: hidden; }
+.afk-lightbox-bar { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); color: var(--sub); }
+.afk-lightbox-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afk-lightbox-meta { display: inline-flex; align-items: center; gap: 8px; }
+.afk-lightbox-count { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.afk-lightbox-stage { position: relative; display: flex; align-items: center; justify-content: center; min-height: 260px; padding: 24px; background: var(--low); overflow: auto; }
+.afk-lightbox-img { max-width: 100%; max-height: 76vh; border-radius: var(--r-sm); object-fit: contain; }
+.afk-lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--body); cursor: pointer; box-shadow: 0 4px 14px var(--shade); }
+.afk-lightbox-nav:hover { background: var(--hover); color: var(--txt); }
+.afk-lightbox-prev { left: 16px; }
+.afk-lightbox-next { right: 16px; }
 .afk-markdown del { color: var(--sub); }
 
 .afk-notice { display: flex; align-items: start; gap: 8px; margin-bottom: 14px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); border-radius: var(--r-sm); color: var(--warn); background: color-mix(in srgb, var(--warn) 4%, var(--panel)); overflow-wrap: anywhere; }

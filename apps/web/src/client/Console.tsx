@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Archive, ArrowLeft, ArrowUpRight, Bot, Boxes, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Copy, Hand,
-  CircleDot, Clock3, CornerDownRight, FileDiff, FileText, MessageSquareText, Network,
+  CircleDot, Clock3, CornerDownRight, FileDiff, FileText, MessageSquareText, MoreHorizontal, Network,
   FolderGit2, GitBranch, GitCommitHorizontal, GitFork, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Scale, ScrollText, SquarePen, Search,
   Settings, Star, Sun, Moon, Tag, Terminal, Trash2, X,
 } from 'lucide-react';
@@ -428,8 +428,32 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [sessionSearch, setSessionSearch] = useState('');
   const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string>();
+  const [sessionMenu, setSessionMenu] = useState<{ session: ChatSessionSummary; top: number; left: number }>();
+  const sessionMenuRef = useRef<HTMLDivElement>(null);
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
   const [linkedSessions, setLinkedSessions] = useState<ChatSessionSummary[]>([]);
+
+  useEffect(() => {
+    if (!sessionMenu) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (sessionMenuRef.current?.contains(target)) return;
+      if ((target as Element | null)?.closest?.('.afk-recent-more-btn')) return;
+      setSessionMenu(undefined);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSessionMenu(undefined);
+    };
+    const closeMenu = () => setSessionMenu(undefined);
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', closeMenu);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', closeMenu);
+    };
+  }, [sessionMenu]);
 
   const reloadSessions = () => {
     void fetchSessions({ includeArchived: showArchivedSessions, q: sessionSearch })
@@ -1298,10 +1322,10 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     else navigate([{ kind }]);
   }}>{kind === 'chat' ? <SquarePen size={19} aria-hidden="true" /> : <ConsoleIcon name={kind} size={19} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
   return <div className="afk-console" data-theme={theme} data-rail-collapsed={railCollapsed || undefined}>
-    <aside className="afk-rail" onScroll={() => setRailTip(undefined)}>
+    <aside className="afk-rail" onScroll={() => { setRailTip(undefined); setSessionMenu(undefined); }}>
       <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title={railCollapsed ? undefined : '切换深浅外观'} aria-label="切换深浅外观" {...railTipHandlers('切换深浅外观')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
-      {(recentSessions.length > 0 || sessionSearch || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话">
+      {(recentSessions.length > 0 || sessionSearch || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话" onScroll={() => setSessionMenu(undefined)}>
         <div className="afk-recent-head">
           <h2>历史对话</h2>
           <button
@@ -1311,7 +1335,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
             title={showArchivedSessions ? '隐藏已归档' : '显示已归档'}
             aria-pressed={showArchivedSessions}
             onClick={() => setShowArchivedSessions(v => !v)}
-          ><Archive size={12} aria-hidden="true" /></button>
+          ><Archive size={13} aria-hidden="true" /></button>
         </div>
         {(recentSessions.length > 4 || sessionSearch) && (
           <div className="afk-recent-search">
@@ -1325,26 +1349,46 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
             />
           </div>
         )}
-        {recentSessions.map(session => (
-          <div key={session.id} className="afk-recent-session-row" data-active={activeSessionId === session.id || undefined} data-archived={session.archived || undefined}>
-            <button
-              type="button"
-              className="afk-recent-session-main"
-              title={session.title}
-              aria-current={activeSessionId === session.id ? 'page' : undefined}
-              onClick={() => void openChatSession(session)}
-            >
-              <MessageSquareText size={14} aria-hidden="true" />
-              <span>{session.title}</span>
-              {session.linkedTaskIds.length > 0 && <small className="afk-recent-linked-count" title={`关联 ${session.linkedTaskIds.length} 个任务`}>{session.linkedTaskIds.length}</small>}
-            </button>
-            <div className="afk-recent-session-actions">
-              <button type="button" aria-label="重命名" title="重命名" onClick={() => void renameChatSession(session)}><Pencil size={12} aria-hidden="true" /></button>
-              <button type="button" aria-label={session.archived ? '取消归档' : '归档'} title={session.archived ? '取消归档' : '归档'} onClick={() => void toggleArchiveChatSession(session)}><Archive size={12} aria-hidden="true" /></button>
-              <button type="button" className="afk-recent-session-del" aria-label="删除对话" title="删除对话" onClick={() => void removeChatSession(session)}><Trash2 size={12} aria-hidden="true" /></button>
+        {recentSessions.map(session => {
+          const menuOpen = sessionMenu?.session.id === session.id;
+          return (
+            <div key={session.id} className="afk-recent-session-row" data-active={activeSessionId === session.id || undefined} data-archived={session.archived || undefined} data-menu-open={menuOpen || undefined}>
+              <button
+                type="button"
+                className="afk-recent-session-main"
+                title={session.title}
+                aria-current={activeSessionId === session.id ? 'page' : undefined}
+                onClick={() => void openChatSession(session)}
+              >
+                <MessageSquareText size={14} aria-hidden="true" />
+                <span>{session.title}</span>
+                {session.linkedTaskIds.length > 0 && <small className="afk-recent-linked-count" title={`关联 ${session.linkedTaskIds.length} 个任务`}>{session.linkedTaskIds.length}</small>}
+              </button>
+              <button
+                type="button"
+                className="afk-recent-more-btn"
+                aria-label="更多操作"
+                title="更多操作"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={event => {
+                  event.stopPropagation();
+                  if (menuOpen) {
+                    setSessionMenu(undefined);
+                    return;
+                  }
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const menuHeight = 112;
+                  const top = rect.bottom + 4 + menuHeight > window.innerHeight
+                    ? Math.max(8, rect.top - menuHeight - 4)
+                    : rect.bottom + 4;
+                  const left = Math.max(8, Math.min(rect.right - 136, window.innerWidth - 144));
+                  setSessionMenu({ session, top, left });
+                }}
+              ><MoreHorizontal size={14} aria-hidden="true" /></button>
             </div>
-          </div>
-        ))}
+          );
+        })}
         {recentSessions.length === 0 && <p className="afk-recent-empty">无匹配对话</p>}
       </nav>}
       {recent.some(id => tasks.has(id)) && <nav className="afk-recent" aria-label="最近任务"><h2>最近任务</h2>{recent.map(id => {
@@ -1354,6 +1398,31 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       <button className="afk-settings-trigger" ref={settingsButton} title={railCollapsed ? undefined : '设置'} aria-label="设置" {...railTipHandlers('设置')} onClick={() => { setRailTip(undefined); dialog.current?.showModal(); }}><Settings size={19} aria-hidden="true" /><span className="afk-rail-label">设置</span><span className="afk-avatar afk-rail-label">SS</span></button>
     </aside>
     {railCollapsed && railTip && <div className="afk-rail-tooltip" role="tooltip" style={{ top: railTip.top, left: railTip.left }}>{railTip.label}</div>}
+    {sessionMenu && (
+      <div
+        ref={sessionMenuRef}
+        className="afk-recent-session-menu"
+        role="menu"
+        aria-label="对话操作"
+        style={{ top: sessionMenu.top, left: sessionMenu.left }}
+      >
+        <button type="button" role="menuitem" onClick={() => {
+          const target = sessionMenu.session;
+          setSessionMenu(undefined);
+          void renameChatSession(target);
+        }}><Pencil size={13} aria-hidden="true" /><span>重命名</span></button>
+        <button type="button" role="menuitem" onClick={() => {
+          const target = sessionMenu.session;
+          setSessionMenu(undefined);
+          void toggleArchiveChatSession(target);
+        }}><Archive size={13} aria-hidden="true" /><span>{sessionMenu.session.archived ? '取消归档' : '归档'}</span></button>
+        <button type="button" role="menuitem" className="afk-recent-session-menu-del" onClick={() => {
+          const target = sessionMenu.session;
+          setSessionMenu(undefined);
+          void removeChatSession(target);
+        }}><Trash2 size={13} aria-hidden="true" /><span>删除对话</span></button>
+      </div>
+    )}
     <main className={chatHome ? 'afk-desk afk-chat-desk' : 'afk-desk'} data-page={page.kind}>
       {page.kind === 'project' ? (() => {
         const count = project ? (project.taskCount ?? [...tasks.values()].filter(item => item.projectId === project.id).length) : 0;

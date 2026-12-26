@@ -26,6 +26,7 @@ import { listArtifacts, readArtifact } from './artifacts.js';
 
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AFK · 任务控制台</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script></head>
 <body><div id="app"></div></body></html>`;
 
@@ -206,7 +207,11 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.end(page);
       }
-      if (url.pathname === '/favicon.ico') return reply(204);
+      if (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg') {
+        const asset = await readFile(new URL(`../public${url.pathname}`, import.meta.url));
+        res.setHeader('Content-Type', url.pathname.endsWith('.svg') ? 'image/svg+xml' : 'image/x-icon');
+        return res.end(asset);
+      }
       if (url.pathname === '/app.js' || url.pathname === '/app.css') {
         const asset = await readFile(new URL(`../public${url.pathname}`, import.meta.url));
         res.setHeader('Content-Type', url.pathname === '/app.js' ? 'text/javascript' : 'text/css');

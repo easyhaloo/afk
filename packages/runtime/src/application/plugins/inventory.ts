@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { validateManifest, validatePluginId, type PluginManifest, type ExternalToolDependency, type PluginConfigValue } from '../../plugin-sdk/profile.js';
+import type { SchemaFieldDescriptor, SchemaFieldType, SchemaFormDescriptor } from '@afk/core';
+import { validateManifest, validatePluginId, type PluginConfigSchema, type PluginManifest, type ExternalToolDependency, type PluginConfigValue } from '../../plugin-sdk/profile.js';
 import { readPluginConfiguration, validatePluginConfig, type PluginConfiguration } from './configuration.js';
 import { readInstalledPlugin } from './manager.js';
 import { builtinPluginManifests, builtinExternalTools, configuredExternalTools, type UnsupportedToolBinding } from './builtin-manifests.js';
@@ -23,6 +24,113 @@ export interface PluginInventoryEntry {
   readonly credentialDependencies: readonly string[];
   readonly externalTools: readonly (ExternalToolDependency | UnsupportedToolBinding)[];
   readonly diagnostics: readonly { readonly pluginId: string; readonly severity: 'error'; readonly code: string; readonly message: string }[];
+}
+
+export type PluginSlot = 'personal' | 'task' | 'step' | 'repository';
+
+export interface PluginCatalogEntry extends PluginInventoryEntry {
+  readonly title: string;
+  readonly description?: string;
+  readonly slots: readonly PluginSlot[];
+  readonly formSchema?: SchemaFormDescriptor;
+}
+
+const SLOT_PREFIX_RULES: readonly { readonly slot: PluginSlot; readonly prefixes: readonly string[] }[] = [
+  { slot: 'personal', prefixes: ['notification.'] },
+  { slot: 'task', prefixes: ['tracker.', 'backlog.', 'issue.'] },
+  { slot: 'step', prefixes: ['verification.', 'policy.', 'context.', 'artifact.', 'trigger.'] },
+  { slot: 'repository', prefixes: ['repository.', 'host.', 'sandbox.'] },
+];
+
+const SECRET_KEY_PATTERN = /secret|token|password|apikey/i;
+const ENV_KEY_SUFFIX_PATTERN = /env$/i;
+
+export function inferPluginSlots(capabilities: readonly string[]): PluginSlot[] {
+  const slots = new Set<PluginSlot>();
+  for (const capability of capabilities) {
+    for (const rule of SLOT_PREFIX_RULES) {
+      if (rule.prefixes.some(prefix => capability.startsWith(prefix))) {
+        slots.add(rule.slot);
+      }
+    }
+  }
+  return [...slots];
+}
+
+function resolveSchemaFieldType(key: string, schema: PluginConfigSchema): SchemaFieldType {
+  if (schema.enum && schema.enum.length > 0) return 'select';
+  if (SECRET_KEY_PATTERN.test(key) && !ENV_KEY_SUFFIX_PATTERN.test(key)) return 'secret';
+  switch (schema.type) {
+    case 'boolean':
+      return 'boolean';
+    case 'number':
+    case 'integer':
+      return 'number';
+    case 'string':
+    default:
+      return 'string';
+  }
+}
+
+export function pluginConfigSchemaToFormDescriptor(
+  pluginId: string,
+  title: string,
+  configSchema: PluginManifest['configSchema'] | undefined,
+  description?: string,
+): SchemaFormDescriptor | undefined {
+  if (!configSchema?.properties) return undefined;
+  const entries = Object.entries(configSchema.properties);
+  if (entries.length === 0) return undefined;
+  const requiredKeys = new Set(configSchema.required ?? []);
+  const fields: SchemaFieldDescriptor[] = entries.map(([key, propSchema]) => {
+    const type = resolveSchemaFieldType(key, propSchema);
+    const options = type === 'select' && propSchema.enum
+      ? propSchema.enum.map(value => ({ value: String(value), label: String(value) }))
+      : undefined;
+    const defaultValue = typeof propSchema.default === 'string'
+      || (typeof propSchema.default === 'number' && Number.isFinite(propSchema.default))
+      || typeof propSchema.default === 'boolean'
+      ? propSchema.default
+      : undefined;
+    return {
+      key,
+      label: propSchema.title ?? key,
+      type,
+      ...(requiredKeys.has(key) ? { required: true } : {}),
+      ...(propSchema.description ? { description: propSchema.description } : {}),
+      ...(options ? { options } : {}),
+      ...(defaultValue !== undefined ? { defaultValue } : {}),
+      ...(typeof propSchema.minimum === 'number' ? { min: propSchema.minimum } : {}),
+      ...(typeof propSchema.maximum === 'number' ? { max: propSchema.maximum } : {}),
+    };
+  });
+  const formDescription = description ?? configSchema.description;
+  return {
+    schemaVersion: 1,
+    id: pluginId,
+    title,
+    ...(formDescription ? { description: formDescription } : {}),
+    fields,
+  };
+}
+
+export async function listPluginCatalog(
+  options: { readonly homeDir?: string; readonly configuration?: PluginConfiguration } = {},
+): Promise<readonly PluginCatalogEntry[]> {
+  const inventory = await listPluginInventory(options);
+  return inventory.map(entry => {
+    const title = entry.manifest?.configSchema?.title ?? entry.id;
+    const description = entry.manifest?.configSchema?.description;
+    const slots = inferPluginSlots(entry.capabilities);
+    const formSchema = pluginConfigSchemaToFormDescriptor(entry.id, title, entry.manifest?.configSchema, description);
+    return {
+      ...entry,
+      title,
+      ...(description ? { description } : {}),
+      slots,
+      ...(formSchema ? { formSchema } : {}),
+    };
+  });
 }
 
 function providerIdentity(config: { readonly [key: string]: PluginConfigValue } | undefined): { providerHost?: string; providerRef?: string } {

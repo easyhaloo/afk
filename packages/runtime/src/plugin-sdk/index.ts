@@ -41,8 +41,14 @@ export { GoogleOAuthCredentialProvider, GoogleOAuthError } from '../infrastructu
 export type { GoogleAccount, GoogleOAuthOptions } from '../infrastructure/providers/google-oauth.js';
 export { configureGoogleAccountPlugins } from '../application/plugins/google-account-plugins.js';
 
-export { listPluginInventory, diagnosePluginInventory } from '../application/plugins/inventory.js';
-export type { PluginInventoryEntry } from '../application/plugins/inventory.js';
+export {
+  listPluginInventory,
+  diagnosePluginInventory,
+  listPluginCatalog,
+  pluginConfigSchemaToFormDescriptor,
+  inferPluginSlots,
+} from '../application/plugins/inventory.js';
+export type { PluginInventoryEntry, PluginCatalogEntry, PluginSlot } from '../application/plugins/inventory.js';
 export { inspectConfiguredPlugins, configuredPluginDefinitionId, configuredPluginManifests } from '../application/plugins/configured.js';
 export type { ConfiguredPluginMetadata } from '../application/plugins/configured.js';
 export { createManagedPlaywrightPlugin } from '../application/plugins/managed-playwright.js';

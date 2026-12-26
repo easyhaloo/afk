@@ -9,6 +9,7 @@ import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, Repository
 import type { ChatSessionSummary } from '../planning.js';
 import { activateSession, deleteSession, fetchSessions, patchSession, preferenceKey, query } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
+import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { Chat, type SessionSummary } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel, type SettingsPage } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
@@ -445,7 +446,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [chatResetSignal, setChatResetSignal] = useState(0);
   const [copiedRunId, setCopiedRunId] = useState(false);
   const [recentSessions, setRecentSessions] = useState<ChatSessionSummary[]>([]);
-  const [sessionSearch, setSessionSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string>();
   const [sessionsCollapsed, setSessionsCollapsed] = useState<boolean>(() => readBoolPref(railSessionsCollapsedKey()));
@@ -454,6 +455,17 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const sessionMenuRef = useRef<HTMLDivElement>(null);
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
   const [linkedSessions, setLinkedSessions] = useState<ChatSessionSummary[]>([]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const toggleSessionsCollapsed = () => {
     setSessionsCollapsed(prev => {
@@ -494,13 +506,13 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   }, [sessionMenu]);
 
   const reloadSessions = () => {
-    void fetchSessions({ includeArchived: showArchivedSessions, q: sessionSearch })
+    void fetchSessions({ includeArchived: showArchivedSessions })
       .then(list => setRecentSessions(list))
       .catch(() => {});
   };
   useEffect(() => {
     reloadSessions();
-  }, [showArchivedSessions, sessionSearch]);
+  }, [showArchivedSessions]);
 
   const openChatSession = async (summary: ChatSessionSummary) => {
     try {
@@ -538,6 +550,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
   const [railOverride, setRailOverride] = useState<'collapsed' | 'expanded'>();
   const [railTip, setRailTip] = useState<{ label: string; top: number; left: number }>();
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+  const searchShortcutLabel = isMac ? '⌘K' : 'Ctrl K';
   const [doneContextOpen, setDoneContextOpen] = useState<Map<string, boolean>>(new Map());
   const [updatedConnectors, setConnectors] = useState(snapshot.connectors ?? []);
   const connectorSnapshot = { ...snapshot, connectors: updatedConnectors };
@@ -1361,11 +1375,11 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   }}>{kind === 'chat' ? <SquarePen size={16} aria-hidden="true" /> : <ConsoleIcon name={kind} size={16} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
   return <div className="afk-console" data-theme={theme} data-rail-collapsed={railCollapsed || undefined}>
     <aside className="afk-rail" onScroll={() => { setRailTip(undefined); setSessionMenu(undefined); }}>
-      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-theme-toggle" type="button" title={railCollapsed ? undefined : '切换深浅外观'} aria-label="切换深浅外观" {...railTipHandlers('切换深浅外观')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}</button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button></div>
+      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-rail-search-trigger" type="button" aria-label={`搜索 ${searchShortcutLabel}`} aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><Search size={15} aria-hidden="true" /><span className="afk-shortcut-tip" role="tooltip">搜索 <kbd>{searchShortcutLabel}</kbd></span></button><button className="afk-theme-toggle" type="button" title={railCollapsed ? undefined : '切换深浅外观'} aria-label="切换深浅外观" {...railTipHandlers('切换深浅外观')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}</button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
       <div className="afk-rail-scroll" onScroll={() => setSessionMenu(undefined)}>
-        {(recentSessions.length > 0 || sessionSearch || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话" data-collapsed={sessionsCollapsed || undefined}>
-          <div className="afk-recent-head">
+        {(recentSessions.length > 0 || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话" data-collapsed={sessionsCollapsed || undefined}>
+          <div className="afk-recent-head" data-pinned={showArchivedSessions || undefined}>
             <button
               type="button"
               className="afk-recent-toggle"
@@ -1377,7 +1391,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               <span>历史对话</span>
               {sessionsCollapsed && recentSessions.length > 0 && <small className="afk-recent-group-count">{recentSessions.length}</small>}
             </button>
-            {!sessionsCollapsed && (
+            <div className="afk-recent-head-actions">
               <button
                 type="button"
                 className="afk-recent-head-btn"
@@ -1386,22 +1400,22 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                 aria-pressed={showArchivedSessions}
                 onClick={() => setShowArchivedSessions(v => !v)}
               ><Archive size={13} aria-hidden="true" /></button>
-            )}
+              <button
+                type="button"
+                className="afk-recent-head-btn"
+                aria-label="新建对话"
+                title="新建对话"
+                onClick={() => {
+                  setActiveSessionId(undefined);
+                  setRestoredSession(undefined);
+                  setChatResetSignal(value => value + 1);
+                  if (section !== 'chat' || page.kind !== 'chat') navigate([{ kind: 'chat' }]);
+                }}
+              ><SquarePen size={13} aria-hidden="true" /></button>
+            </div>
           </div>
           {!sessionsCollapsed && (
             <div id="afk-rail-sessions-list" className="afk-recent-body">
-              {(recentSessions.length > 4 || sessionSearch) && (
-                <div className="afk-recent-search">
-                  <Search size={12} aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={sessionSearch}
-                    onChange={event => setSessionSearch(event.target.value)}
-                    placeholder="搜索对话…"
-                    aria-label="搜索历史对话"
-                  />
-                </div>
-              )}
               {recentSessions.map(session => {
                 const menuOpen = sessionMenu?.session.id === session.id;
                 return (
@@ -1483,6 +1497,15 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       </div>
     </aside>
     {railCollapsed && railTip && <div className="afk-rail-tooltip" role="tooltip" style={{ top: railTip.top, left: railTip.left }}>{railTip.label}</div>}
+    <GlobalSearchModal
+      open={searchOpen}
+      onClose={() => setSearchOpen(false)}
+      sessions={recentSessions}
+      tasks={[...tasks.values()]}
+      projects={projects}
+      onSelectSession={session => { void openChatSession(session); }}
+      onSelectTask={selected => openTask(selected.id, undefined, undefined, [{ kind: 'tasks' }])}
+    />
     {sessionMenu && (
       <div
         ref={sessionMenuRef}

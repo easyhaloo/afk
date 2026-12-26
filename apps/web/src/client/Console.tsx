@@ -1619,7 +1619,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   const displayState = deriveTaskState(item, children.get(item.id) ?? []);
                   const done = isDoneState(displayState);
                   return <button key={item.id} className="afk-task-context-row" data-depth={depth} data-done={done || undefined} aria-current={item.id === task.id ? 'page' : undefined} title={item.title} onClick={() => openTask(item.id)}>
-                    <span className="afk-task-context-title">{depth === 0 ? <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /> : <CornerDownRight size={14} aria-hidden="true" />}<span>{item.title}</span></span>
+                    <span className="afk-task-context-title">{depth === 0 && <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} />}<span>{item.title}</span></span>
                     <span className="afk-task-context-meta">
                       <span>{issueLabel(item)}</span>
                       {done ? <Check size={12} className="afk-context-done" aria-label="已完成" /> : <><span>·</span><Status state={displayState} /></>}
@@ -1650,7 +1650,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                     return next;
                   })}>
                     {expandedDone ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-                    <span>已完成 {doneChildrenEntries.length}</span>
+                    <span>已完成</span>
+                    <span className="afk-context-group-count">{doneChildrenEntries.length}</span>
                   </button>
                   {expandedDone && doneChildrenEntries.map(renderContextRow)}
                 </>;

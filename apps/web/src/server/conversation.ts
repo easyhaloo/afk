@@ -11,7 +11,7 @@ import { isChatConnector } from '../model.js';
 import { openChatMcp } from './chatMcp.js';
 import { readInventory } from './inventory.js';
 import { syncManifest } from './manifest.js';
-import { plan } from './planner.js';
+import { runAgentTurn } from './agentRunner.js';
 import { InputError, RetryablePlanningError } from './http.js';
 
 function check(valid: unknown, message: string): asserts valid {
@@ -392,11 +392,11 @@ export function openConversation(namespace: string, options: { gateway?: Connect
           ...(agentConfig && { agentConfig }),
         };
         try {
-          reply = await plan({ ...baseInput, session }, signal, onEvent ? emitTrace : undefined, mcp?.config);
+          reply = await runAgentTurn({ ...baseInput, session }, signal, onEvent ? emitTrace : undefined, mcp?.config);
         } catch (sessionError) {
           if (session.mode === 'new' || signal.aborted || !(sessionError instanceof InputError)) throw sessionError;
           // Transparently fall back to a fresh session if the persisted CLI session expired or is missing.
-          reply = await plan({ ...baseInput, session: { mode: 'new' } }, signal, onEvent ? emitTrace : undefined, mcp?.config);
+          reply = await runAgentTurn({ ...baseInput, session: { mode: 'new' } }, signal, onEvent ? emitTrace : undefined, mcp?.config);
         }
         signal.throwIfAborted();
         check(string(reply.text, 32000), '没有收到有效的规划答复。');

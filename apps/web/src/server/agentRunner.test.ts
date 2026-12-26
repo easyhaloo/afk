@@ -8,7 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlannerInput } from '../planning.js';
 import { InputError } from './http.js';
-import { buildMcpGatewayConfig, extractJsonTextPrefix, plan } from './planner.js';
+import { extractJsonTextPrefix, runAgentTurn as plan } from './agentRunner.js';
+import { buildMcpGatewayConfig } from './chatMcp.js';
 
 const project = 'github:sample/web';
 const existing = 'github:sample/web#7';

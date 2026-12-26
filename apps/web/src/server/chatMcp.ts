@@ -10,8 +10,54 @@ import { invoke as invokeOAuth } from './builtinOAuthMcp.js';
 import { createConnectorGateway, isWriteRequest, sanitizeValue, type ConnectorGateway } from './connectorGateway.js';
 import { getGmailConnectorStatus, invokeGmailAction, type GmailAction } from './gmailConnector.js';
 import { invokeNotionAction, NOTION_READONLY_TOOLS } from './notionConnector.js';
-import { buildMcpGatewayConfig, type McpGatewayConfig } from './planner.js';
 import { redact } from './redact.js';
+
+export interface McpGatewayServerConfig {
+  type: 'http';
+  url: string;
+  headers: { Authorization: string };
+}
+
+export interface McpGatewayConfig {
+  mcpServers: Record<string, McpGatewayServerConfig>;
+}
+
+function safeMcpServerKey(raw: string, used: Set<string>): string {
+  const base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'connector';
+  let key = base;
+  let suffix = 2;
+  while (used.has(key)) {
+    key = `${base}-${suffix}`;
+    suffix++;
+  }
+  used.add(key);
+  return key;
+}
+
+/** Builds an ephemeral MCP HTTP gateway configuration containing only session tokens. */
+export function buildMcpGatewayConfig(
+  connectors: readonly (PlannerConnectorContext & { enabled?: boolean })[],
+  gatewayBaseUrl: string,
+  sessionToken: string,
+): McpGatewayConfig {
+  const baseUrl = gatewayBaseUrl.trim().replace(/\/+$/, '');
+  const mcpServers: Record<string, McpGatewayServerConfig> = Object.create(null);
+  const usedKeys = new Set<string>();
+  for (const connector of connectors) {
+    if (connector.kind !== 'mcp' || connector.enabled === false || connector.authStatus === 'failed') continue;
+    const key = safeMcpServerKey(connector.id, usedKeys);
+    mcpServers[key] = {
+      type: 'http',
+      url: `${baseUrl}/mcp/${encodeURIComponent(connector.id)}`,
+      headers: { Authorization: `Bearer ${sessionToken}` },
+    };
+  }
+  return { mcpServers };
+}
 
 const gmailTools = [
   { name: 'gmail_list_messages', description: 'Search Gmail using Gmail query syntax.', inputSchema: {

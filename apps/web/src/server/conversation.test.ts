@@ -10,7 +10,7 @@ import { getGmailConnectorStatus, invokeGmailAction } from './gmailConnector.js'
 import { invokeNotionAction } from './notionConnector.js';
 import { openConversation } from './conversation.js';
 import { InputError, RetryablePlanningError } from './http.js';
-import { plan } from './planner.js';
+import { runAgentTurn as plan } from './agentRunner.js';
 import { syncManifest } from './manifest.js';
 import type { PlanItem } from '../planning.js';
 
@@ -19,7 +19,7 @@ vi.mock('./googleDriveConnector.js', () => ({ getGoogleDriveStatus: vi.fn(), inv
 vi.mock('./builtinOAuthMcp.js', () => ({ invoke: vi.fn() }));
 vi.mock('./gmailConnector.js', () => ({ getGmailConnectorStatus: vi.fn(), invokeGmailAction: vi.fn() }));
 vi.mock('./notionConnector.js', async original => ({ ...await original<typeof import('./notionConnector.js')>(), invokeNotionAction: vi.fn() }));
-vi.mock('./planner.js', async original => ({ ...await original<typeof import('./planner.js')>(), plan: vi.fn() }));
+vi.mock('./agentRunner.js', async original => ({ ...await original<typeof import('./agentRunner.js')>(), runAgentTurn: vi.fn() }));
 vi.mock('./manifest.js', () => ({ syncManifest: vi.fn() }));
 vi.mock('./inventory.js', () => ({ readInventory: async () => ({
   projects: projects.flatMap(id => [

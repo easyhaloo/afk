@@ -4,7 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parse } from 'smol-toml';
-import type { AgentRuntimeConfig, ClarifyOption, ClarifyQuestion, PlanItem, PlannerConnectorContext, PlannerInput, PlanReply, StreamEvent } from '../planning.js';
+import type { AgentRuntimeConfig, ClarifyOption, ClarifyQuestion, PlanItem, PlannerInput, PlanReply, StreamEvent } from '../planning.js';
+import type { McpGatewayConfig } from './chatMcp.js';
 import { InputError } from './http.js';
 
 const maxInputBytes = 128 * 1024;
@@ -22,60 +23,9 @@ Never ask for secrets, tokens, or credentials. Authentication for authorized con
 Do not embed fragile third-party logo URLs such as logo.clearbit.com. Use clean text, emoji, tables, or Mermaid diagrams (\`\`\`mermaid) when visual structure helps.
 When the user references repositories, existing issues, or workflow items, use only the supplied IDs and context accurately. If the user explicitly asks to revise an existing structured plan attached in "items", keep every item's ref, project, title, description, dependsOn, and parentId consistent.`;
 
-const clarifyOptionFields = {
-  id: { type: 'string' },
-  label: { type: 'string' },
-  description: { type: ['string', 'null'] },
-};
-const clarifyQuestionFields = {
-  id: { type: 'string' },
-  prompt: { type: 'string' },
-  mode: { type: 'string', enum: ['single', 'multiple'] },
-  allowOther: { type: ['boolean', 'null'] },
-  options: {
-    type: 'array',
-    items: {
-      type: 'object',
-      additionalProperties: false,
-      required: Object.keys(clarifyOptionFields),
-      properties: clarifyOptionFields,
-    },
-  },
-};
-const itemFields = {
-  ref: { type: 'string' },
-  project: { type: 'string' },
-  title: { type: 'string' },
-  description: { type: 'string' },
-  dependsOn: { type: 'array', items: { type: 'string' } },
-  parentId: { type: ['string', 'null'] },
-};
-const replySchema = {
-  type: 'object', additionalProperties: false, required: ['text', 'items', 'clarify'],
-  properties: {
-    text: { type: 'string' },
-    items: {
-      anyOf: [
-        { type: 'null' },
-        { type: 'array', items: { type: 'object', additionalProperties: false, required: Object.keys(itemFields), properties: itemFields } },
-      ],
-    },
-    clarify: {
-      anyOf: [
-        { type: 'null' },
-        {
-          type: 'array',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: Object.keys(clarifyQuestionFields),
-            properties: clarifyQuestionFields,
-          },
-        },
-      ],
-    },
-  },
-};
+const clarifyOptionKeys = new Set(['id', 'label', 'description']);
+const clarifyQuestionKeys = new Set(['id', 'prompt', 'mode', 'allowOther', 'options']);
+const itemKeys = new Set(['ref', 'project', 'title', 'description', 'dependsOn', 'parentId']);
 
 function prompt({ message, projects, history, items, references, connectors }: PlannerInput): string {
   return JSON.stringify({
@@ -97,53 +47,6 @@ function prompt({ message, projects, history, items, references, connectors }: P
       })),
     } : {}),
   });
-}
-
-export interface McpGatewayServerConfig {
-  type: 'http';
-  url: string;
-  headers: { Authorization: string };
-}
-
-export interface McpGatewayConfig {
-  mcpServers: Record<string, McpGatewayServerConfig>;
-}
-
-function safeMcpServerKey(raw: string, used: Set<string>): string {
-  const base = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'connector';
-  let key = base;
-  let suffix = 2;
-  while (used.has(key)) {
-    key = `${base}-${suffix}`;
-    suffix++;
-  }
-  used.add(key);
-  return key;
-}
-
-/** Builds an ephemeral MCP HTTP gateway configuration containing only session tokens. */
-export function buildMcpGatewayConfig(
-  connectors: readonly (PlannerConnectorContext & { enabled?: boolean })[],
-  gatewayBaseUrl: string,
-  sessionToken: string,
-): McpGatewayConfig {
-  const baseUrl = gatewayBaseUrl.trim().replace(/\/+$/, '');
-  const mcpServers: Record<string, McpGatewayServerConfig> = Object.create(null);
-  const usedKeys = new Set<string>();
-  for (const connector of connectors) {
-    if (connector.kind !== 'mcp' || connector.enabled === false || connector.authStatus === 'failed') continue;
-    const key = safeMcpServerKey(connector.id, usedKeys);
-    mcpServers[key] = {
-      type: 'http',
-      url: `${baseUrl}/mcp/${encodeURIComponent(connector.id)}`,
-      headers: { Authorization: `Bearer ${sessionToken}` },
-    };
-  }
-  return { mcpServers };
 }
 
 const SAFE_SESSION_ID = /^[0-9a-z-]{8,64}$/i;
@@ -335,7 +238,7 @@ function claudeCredential(source: Record<string, unknown>): Record<string, strin
 // Import only the active provider's connection details. Explicit runtime overrides
 // take highest precedence and are injected solely as ephemeral env/args per invocation.
 // The CLI must never load the user's hooks, plugins, MCP servers or permissions.
-async function plannerConnection(agent: PlannerInput['agent'], runtime?: AgentRuntimeConfig): Promise<PlannerConnection> {
+async function resolveAgentConnection(agent: PlannerInput['agent'], runtime?: AgentRuntimeConfig): Promise<PlannerConnection> {
   const command = parseSafeCommand(agent, runtime?.command);
   const extraArgs = parseSafeExtraArgs(agent, runtime?.args);
   if (agent === 'claude') {
@@ -887,7 +790,7 @@ function decodeClarify(value: unknown): ClarifyQuestion[] | undefined {
   demand(Array.isArray(value) && value.length > 0 && value.length <= 4);
   const questionIds = new Set<string>();
   return value.map((entry: unknown): ClarifyQuestion => {
-    demand(object(entry) && Object.keys(entry).every(key => Object.hasOwn(clarifyQuestionFields, key)));
+    demand(object(entry) && Object.keys(entry).every(key => clarifyQuestionKeys.has(key)));
     const { id, prompt: qPrompt, mode, allowOther, options } = entry;
     demand(nonempty(id) && id.length <= 64 && !questionIds.has(id));
     demand(nonempty(qPrompt) && qPrompt.length <= 512);
@@ -897,7 +800,7 @@ function decodeClarify(value: unknown): ClarifyQuestion[] | undefined {
     questionIds.add(id);
     const optionIds = new Set<string>();
     const parsedOptions: ClarifyOption[] = options.map((option: unknown): ClarifyOption => {
-      demand(object(option) && Object.keys(option).every(key => Object.hasOwn(clarifyOptionFields, key)));
+      demand(object(option) && Object.keys(option).every(key => clarifyOptionKeys.has(key)));
       const { id: optionId, label, description } = option;
       demand(nonempty(optionId) && optionId.length <= 64 && !optionIds.has(optionId));
       demand(nonempty(label) && label.length <= 160);
@@ -937,7 +840,7 @@ function decode(text: string): PlanReply {
       demand(Array.isArray(parsed.items) && parsed.items.length > 0);
       const refs = new Set<string>();
       const items: PlanItem[] = parsed.items.map((item: unknown) => {
-        demand(object(item) && Object.keys(item).every(key => Object.hasOwn(itemFields, key)));
+        demand(object(item) && Object.keys(item).every(key => itemKeys.has(key)));
         const { ref, project, title, description, dependsOn, parentId } = item;
         demand(nonempty(ref) && !refs.has(ref) && nonempty(project) && nonempty(title) && nonempty(description));
         demand(Array.isArray(dependsOn) && dependsOn.every(nonempty));
@@ -952,14 +855,14 @@ function decode(text: string): PlanReply {
   return { text: trimmed };
 }
 
-export async function plan(input: PlannerInput, signal: AbortSignal, onEvent?: (event: StreamEvent) => void,
+export async function runAgentTurn(input: PlannerInput, signal: AbortSignal, onEvent?: (event: StreamEvent) => void,
   gateway?: McpGatewayConfig): Promise<PlanReply> {
   if (signal.aborted) throw cancelled();
   const { agent } = input;
   if (agent !== 'codex' && agent !== 'claude') throw new InputError('请选择可用的规划 Agent。');
   const request = prompt(input);
   if (Buffer.byteLength(request) > maxInputBytes) throw new InputError('规划上下文超过限制，请缩小范围或开始新对话。');
-  const connection = await plannerConnection(agent, input.agentConfig);
+  const connection = await resolveAgentConnection(agent, input.agentConfig);
   const servers = gateway?.mcpServers ?? {};
   const firstServer = Object.values(servers)[0];
   // The direct Responses path cannot reach a local MCP server; let the isolated CLI run the tool loop.

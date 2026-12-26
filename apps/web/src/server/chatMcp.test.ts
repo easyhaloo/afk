@@ -6,11 +6,10 @@ import { oauthProviders } from '../builtinOAuthSpecs.js';
 import type { Connector } from '../model.js';
 import type { StreamEvent } from '../planning.js';
 import { invoke } from './builtinOAuthMcp.js';
-import { openChatMcp } from './chatMcp.js';
+import { openChatMcp, type McpGatewayServerConfig } from './chatMcp.js';
 import { createConnectorGateway } from './connectorGateway.js';
 import { getGmailConnectorStatus, invokeGmailAction } from './gmailConnector.js';
 import { invokeNotionAction } from './notionConnector.js';
-import type { McpGatewayServerConfig } from './planner.js';
 
 vi.mock('./builtinOAuthMcp.js', () => ({ invoke: vi.fn() }));
 vi.mock('./gmailConnector.js', () => ({ getGmailConnectorStatus: vi.fn(), invokeGmailAction: vi.fn() }));

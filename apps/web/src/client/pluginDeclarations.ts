@@ -1,4 +1,6 @@
 import { googleApps, oauthProviders } from '../builtinOAuthSpecs.js';
+import type { BackendPluginCatalogEntry } from './api.js';
+import type { SchemaFieldDescriptor, SchemaFormDescriptor } from './cards/SchemaForm.js';
 
 export type Slot = 'personal' | 'task' | 'step' | 'repository';
 export const SLOT_LABELS: Record<Slot, string> = { personal: '个人通知', task: '任务', step: '工作流步骤', repository: '仓库' };
@@ -23,6 +25,7 @@ export interface PluginDeclaration {
   id: string;
   kind: 'provider' | 'capability';
   title: string;
+  description?: string;
   category: string;
   uiVersion: number;
   view: 'collection' | 'settings';
@@ -30,6 +33,11 @@ export interface PluginDeclaration {
   slots: readonly Slot[];
   fields: readonly Field[];
   testLabel?: string;
+  formSchema?: SchemaFormDescriptor;
+  builtin?: boolean;
+  enabled?: boolean;
+  configuration?: BackendPluginCatalogEntry['configuration'];
+  diagnostics?: BackendPluginCatalogEntry['diagnostics'];
 }
 
 const name = (label: string): Field => ({ key: 'name', label, type: 'text', required: true });
@@ -150,4 +158,154 @@ export function validateFields(plugin: PluginDeclaration, values: FieldValues): 
     }
     if (field.type === 'boolean' && typeof value !== 'boolean') return `${field.label}须为开关值。`;
   }
+}
+
+const VALID_SLOTS = new Set<Slot>(['personal', 'task', 'step', 'repository']);
+
+function isValidSlot(slot: string): slot is Slot {
+  return VALID_SLOTS.has(slot as Slot);
+}
+
+function schemaFieldToField(field: SchemaFieldDescriptor): Field {
+  if (field.type === 'boolean') {
+    return {
+      key: field.key,
+      label: field.label,
+      required: field.required,
+      type: 'boolean',
+      initial: typeof field.defaultValue === 'boolean' ? field.defaultValue : false,
+    };
+  }
+  if (field.type === 'number') {
+    return {
+      key: field.key,
+      label: field.label,
+      required: field.required,
+      type: 'number',
+      initial: typeof field.defaultValue === 'number' ? field.defaultValue : (field.min ?? 0),
+      min: field.min ?? 0,
+      max: field.max ?? Number.MAX_SAFE_INTEGER,
+    };
+  }
+  if (field.type === 'select') {
+    return {
+      key: field.key,
+      label: field.label,
+      required: field.required,
+      type: 'enum',
+      options: (field.options ?? []).map(option => option.value),
+    };
+  }
+  if (field.type === 'secret' && field.envVar) {
+    return {
+      key: field.key,
+      label: field.label,
+      required: field.required,
+      type: 'credentialRef',
+      options: [field.envVar],
+    };
+  }
+  return {
+    key: field.key,
+    label: field.label,
+    required: field.required,
+    type: 'text',
+  };
+}
+
+function inferPluginKind(entry: BackendPluginCatalogEntry): PluginDeclaration['kind'] {
+  if (
+    entry.id.startsWith('tracker.') ||
+    entry.id.startsWith('connector.') ||
+    entry.id.startsWith('mcp.') ||
+    entry.capabilities.some(cap =>
+      cap.startsWith('tracker.') ||
+      cap.startsWith('backlog.') ||
+      cap === 'mcp.provider' ||
+      cap === 'agent.provider' ||
+      cap === 'sandbox.provider',
+    )
+  ) {
+    return 'provider';
+  }
+  return 'capability';
+}
+
+function inferPluginCategory(entry: BackendPluginCatalogEntry, kind: PluginDeclaration['kind']): string {
+  if (kind === 'provider') {
+    if (entry.id.startsWith('tracker.')) return '代码托管';
+    return '连接器';
+  }
+  if (entry.id.startsWith('host.')) return '执行环境';
+  if (entry.id.startsWith('notification.')) return '通知';
+  if (entry.id.startsWith('verification.')) return '验证';
+  if (entry.id.startsWith('policy.')) return '策略';
+  if (entry.id.startsWith('artifact.')) return '产物';
+  if (entry.id.startsWith('trigger.')) return '触发器';
+  return '插件';
+}
+
+export function fromBackendPluginCatalog(entry: BackendPluginCatalogEntry): PluginDeclaration {
+  const kind = inferPluginKind(entry);
+  const fields = entry.formSchema ? entry.formSchema.fields.map(schemaFieldToField) : [];
+  const slots = (entry.slots ?? []).filter(isValidSlot);
+  const hasNameField = fields.some(field => field.key === 'name');
+  return {
+    id: entry.id,
+    kind,
+    title: entry.title?.trim() || entry.formSchema?.title?.trim() || entry.id,
+    ...(entry.description || entry.formSchema?.description
+      ? { description: entry.description ?? entry.formSchema?.description }
+      : {}),
+    category: inferPluginCategory(entry, kind),
+    uiVersion: entry.formSchema?.schemaVersion ?? 1,
+    view: kind === 'provider' || hasNameField ? 'collection' : 'settings',
+    unit: kind === 'provider' ? '连接器' : '配置',
+    slots,
+    fields,
+    ...(entry.formSchema ? { formSchema: entry.formSchema } : {}),
+    builtin: entry.builtin,
+    enabled: entry.enabled,
+    configuration: entry.configuration,
+    diagnostics: entry.diagnostics,
+  };
+}
+
+export function mergePluginDeclarations(
+  backend: readonly BackendPluginCatalogEntry[],
+  fallback: readonly PluginDeclaration[] = PLUGINS,
+): PluginDeclaration[] {
+  const fallbackMap = new Map(fallback.map(plugin => [plugin.id, plugin]));
+  const merged: PluginDeclaration[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of backend) {
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    const converted = fromBackendPluginCatalog(entry);
+    const base = fallbackMap.get(entry.id);
+    if (!base) {
+      merged.push(converted);
+      continue;
+    }
+    merged.push({
+      ...base,
+      title: entry.title?.trim() || entry.formSchema?.title?.trim() || base.title,
+      ...(entry.description || entry.formSchema?.description || base.description
+        ? { description: entry.description ?? entry.formSchema?.description ?? base.description }
+        : {}),
+      slots: entry.slots ? converted.slots : base.slots,
+      fields: entry.formSchema ? converted.fields : base.fields,
+      ...(entry.formSchema ?? base.formSchema ? { formSchema: entry.formSchema ?? base.formSchema } : {}),
+      builtin: entry.builtin,
+      enabled: entry.enabled,
+      configuration: entry.configuration,
+      diagnostics: entry.diagnostics,
+    });
+  }
+
+  for (const plugin of fallback) {
+    if (!seen.has(plugin.id)) merged.push(plugin);
+  }
+  return merged;
 }

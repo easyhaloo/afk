@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { parseWorkItemId } from '@afk/runtime/domain/work-item/identity';
 import { executeWorkItem } from '@afk/runtime/execution';
+import * as pluginSdk from '@afk/runtime/plugin-sdk';
 import { localStoragePaths } from '@afk/runtime/storage';
 import { redact } from './redact.js';
 import type { ChatSessionRecord, ChatSessionSummary, Command, Conversation, StreamEvent } from '../chatTypes.js';
@@ -62,6 +63,41 @@ interface Queries {
 
 const token = () => randomBytes(32).toString('base64url');
 const sessionLifetime = 60 * 60_000;
+
+function serializePluginEntry(entry: Record<string, unknown>) {
+  const diagnostics = Array.isArray(entry.diagnostics)
+    ? entry.diagnostics
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map(item => ({
+          pluginId: redact(typeof item.pluginId === 'string' ? item.pluginId : String(entry.id ?? '')),
+          severity: typeof item.severity === 'string' ? item.severity : 'error',
+          code: redact(typeof item.code === 'string' ? item.code : 'unknown'),
+          message: redact(typeof item.message === 'string' ? item.message : ''),
+        }))
+    : [];
+  const capabilities = Array.isArray(entry.capabilities)
+    ? entry.capabilities.filter((cap): cap is string => typeof cap === 'string').map(redact)
+    : [];
+  const slots = Array.isArray(entry.slots)
+    ? entry.slots.filter((slot): slot is string => typeof slot === 'string')
+    : undefined;
+  const formSchema = entry.formSchema && typeof entry.formSchema === 'object' && !Array.isArray(entry.formSchema)
+    ? entry.formSchema
+    : undefined;
+
+  return {
+    id: redact(typeof entry.id === 'string' ? entry.id : String(entry.id ?? '')),
+    ...(typeof entry.title === 'string' && entry.title ? { title: redact(entry.title) } : {}),
+    ...(typeof entry.description === 'string' && entry.description ? { description: redact(entry.description) } : {}),
+    builtin: entry.builtin === true,
+    enabled: entry.enabled !== false,
+    configuration: typeof entry.configuration === 'string' ? entry.configuration : 'default',
+    capabilities,
+    ...(slots ? { slots } : {}),
+    ...(formSchema ? { formSchema } : {}),
+    diagnostics,
+  };
+}
 
 type PersistedSession = { session: string; csrf: string; expiresAt: number };
 
@@ -243,6 +279,16 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         return res.end(result.ok ? 'Notion 授权成功，可以关闭此窗口。' : (result.error ?? 'Notion 授权失败，请返回设置重试。'));
       }
       if ((!skipAuth || isSso) && (!active || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
+      if (url.pathname === '/api/plugins') {
+        if (req.method !== 'GET') return reply(405);
+        const listPlugins = (pluginSdk as unknown as {
+          listPluginCatalog?: () => Promise<readonly object[]>;
+        }).listPluginCatalog ?? (() => pluginSdk.listPluginInventory());
+        const entries = await listPlugins();
+        return reply(200, {
+          plugins: entries.map(entry => serializePluginEntry(entry as Record<string, unknown>)),
+        });
+      }
       if (url.pathname === '/api/hitl-inbox') {
         if (req.method !== 'GET') return reply(405);
         const snap = await queries.snapshot();

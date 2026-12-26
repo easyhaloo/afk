@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { builtinPluginManifests } from './builtin-manifests.js';
 import { inspectConfiguredPlugins } from './configured.js';
-import { listPluginInventory, diagnosePluginInventory } from './inventory.js';
+import {
+  listPluginInventory,
+  diagnosePluginInventory,
+  listPluginCatalog,
+  pluginConfigSchemaToFormDescriptor,
+  inferPluginSlots,
+} from './inventory.js';
 
 vi.mock('../../infrastructure/providers/index.js', async original => {
   const exports = await original<typeof import('../../infrastructure/providers/index.js')>();
@@ -227,5 +233,142 @@ describe('whole inventory diagnosis deadline', () => {
         expect.objectContaining({ pluginId: rows[2].id, reason: 'timeout' }),
       ]);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('plugin catalog projection', () => {
+  it('infers plugin slots from capabilities without duplicates', () => {
+    expect(inferPluginSlots(['notification.provider'])).toEqual(['personal']);
+    expect(inferPluginSlots(['tracker.provider', 'tracker.issue', 'backlog.provider', 'issue.sync'])).toEqual(['task']);
+    expect(inferPluginSlots([
+      'verification.provider',
+      'policy.provider',
+      'context.provider',
+      'artifact.provider',
+      'trigger.provider',
+    ])).toEqual(['step']);
+    expect(inferPluginSlots(['repository.provider', 'host.connection', 'sandbox.provider'])).toEqual(['repository']);
+    expect(inferPluginSlots([
+      'notification.provider',
+      'tracker.issue',
+      'context.provider',
+      'host.connection',
+      'agent.provider',
+    ])).toEqual(['personal', 'task', 'step', 'repository']);
+    expect(inferPluginSlots(['agent.provider', 'workflow.action'])).toEqual([]);
+  });
+
+  it('converts plugin configSchema into SchemaFormDescriptor across field types', () => {
+    expect(pluginConfigSchemaToFormDescriptor('empty.plugin', 'Empty', undefined)).toBeUndefined();
+    expect(pluginConfigSchemaToFormDescriptor('empty.props', 'Empty Props', { type: 'object', properties: {} })).toBeUndefined();
+
+    const form = pluginConfigSchemaToFormDescriptor(
+      'tracker.example',
+      'Example Tracker',
+      {
+        type: 'object',
+        title: 'Ignored Title',
+        description: 'Schema description',
+        required: ['endpoint', 'apiKey'],
+        properties: {
+          endpoint: { type: 'string', title: 'Endpoint URL', description: 'Base URL', default: 'https://example.com' },
+          retries: { type: 'integer', minimum: 1, maximum: 10, default: 3 },
+          timeoutSeconds: { type: 'number', minimum: 0.5, maximum: 30 },
+          enabled: { type: 'boolean', default: true },
+          mode: { type: 'string', enum: ['fast', 'thorough'], default: 'fast' },
+          apiKey: { type: 'string', description: 'API key' },
+          webhookSecret: { type: 'string' },
+          authToken: { type: 'string' },
+          adminPassword: { type: 'string' },
+          apiKeyEnv: { type: 'string', description: 'Env var name for API key' },
+        },
+      },
+      'Override description',
+    );
+
+    expect(form).toEqual({
+      schemaVersion: 1,
+      id: 'tracker.example',
+      title: 'Example Tracker',
+      description: 'Override description',
+      fields: [
+        { key: 'endpoint', label: 'Endpoint URL', type: 'string', required: true, description: 'Base URL', defaultValue: 'https://example.com' },
+        { key: 'retries', label: 'retries', type: 'number', min: 1, max: 10, defaultValue: 3 },
+        { key: 'timeoutSeconds', label: 'timeoutSeconds', type: 'number', min: 0.5, max: 30 },
+        { key: 'enabled', label: 'enabled', type: 'boolean', defaultValue: true },
+        {
+          key: 'mode',
+          label: 'mode',
+          type: 'select',
+          defaultValue: 'fast',
+          options: [
+            { value: 'fast', label: 'fast' },
+            { value: 'thorough', label: 'thorough' },
+          ],
+        },
+        { key: 'apiKey', label: 'apiKey', type: 'secret', required: true, description: 'API key' },
+        { key: 'webhookSecret', label: 'webhookSecret', type: 'secret' },
+        { key: 'authToken', label: 'authToken', type: 'secret' },
+        { key: 'adminPassword', label: 'adminPassword', type: 'secret' },
+        { key: 'apiKeyEnv', label: 'apiKeyEnv', type: 'string', description: 'Env var name for API key' },
+      ],
+    });
+  });
+
+  it('lists plugin catalog entries with projected slots and formSchema', async () => {
+    const homeDir = await home();
+    const pluginDir = join(homeDir, '.afk', 'plugins', 'tracker.custom');
+    await mkdir(pluginDir, { recursive: true });
+    await writeFile(join(pluginDir, 'install.json'), JSON.stringify({
+      id: 'tracker.custom',
+      version: '1.0.0',
+      manifest: {
+        id: 'tracker.custom',
+        version: '1.0.0',
+        apiVersion: 1,
+        trusted: true,
+        provides: ['tracker.issue'],
+        configSchema: {
+          type: 'object',
+          title: 'Custom Tracker',
+          description: 'Connect to custom tracker',
+          required: ['baseUrl', 'accessToken'],
+          properties: {
+            baseUrl: { type: 'string', title: 'Base URL' },
+            accessToken: { type: 'string', title: 'Access Token' },
+            syncComments: { type: 'boolean', default: false },
+          },
+        },
+      },
+    }));
+
+    const catalog = await listPluginCatalog({
+      homeDir,
+      configuration: {
+        plugins: [{ id: 'tracker.custom', config: { baseUrl: 'https://tracker.invalid', accessToken: 'tok' } }],
+      },
+    });
+
+    const custom = catalog.find(entry => entry.id === 'tracker.custom');
+    expect(custom).toMatchObject({
+      id: 'tracker.custom',
+      title: 'Custom Tracker',
+      description: 'Connect to custom tracker',
+      slots: ['task'],
+      formSchema: {
+        schemaVersion: 1,
+        id: 'tracker.custom',
+        title: 'Custom Tracker',
+        description: 'Connect to custom tracker',
+        fields: [
+          { key: 'baseUrl', label: 'Base URL', type: 'string', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'secret', required: true },
+          { key: 'syncComments', label: 'syncComments', type: 'boolean', defaultValue: false },
+        ],
+      },
+    });
+
+    const ssh = catalog.find(entry => entry.id === 'host.ssh');
+    expect(ssh?.slots).toEqual(['repository']);
   });
 });

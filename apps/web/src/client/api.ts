@@ -31,6 +31,7 @@ export class RetryablePlanningError extends RequestError {}
 
 import type { Connector, ConnectorWritePayload } from '../model.js';
 import type { ChatSessionSummary, Conversation, StreamEvent } from '../chatTypes.js';
+import type { SchemaFormDescriptor } from './cards/SchemaForm.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -428,4 +429,29 @@ export async function fetchHitlInbox(signal?: AbortSignal): Promise<HitlInboxRes
 
 export async function executeWorkItemApi(workItemId: string, signal?: AbortSignal): Promise<ExecuteWorkItemResponse> {
   return post<ExecuteWorkItemResponse>(`work-items/${encodeURIComponent(workItemId)}/execute`, {}, signal);
+}
+
+export interface BackendPluginDiagnostic {
+  pluginId: string;
+  severity: 'error' | 'warning' | 'info' | (string & {});
+  code: string;
+  message: string;
+}
+
+export interface BackendPluginCatalogEntry {
+  id: string;
+  title?: string;
+  description?: string;
+  builtin: boolean;
+  enabled: boolean;
+  configuration: 'default' | 'valid' | 'invalid' | 'unavailable';
+  capabilities: readonly string[];
+  slots?: readonly string[];
+  formSchema?: SchemaFormDescriptor;
+  diagnostics: readonly BackendPluginDiagnostic[];
+}
+
+export async function fetchPlugins(signal?: AbortSignal): Promise<BackendPluginCatalogEntry[]> {
+  const data = await query<{ plugins?: BackendPluginCatalogEntry[] }>('plugins', signal);
+  return Array.isArray(data?.plugins) ? data.plugins : [];
 }

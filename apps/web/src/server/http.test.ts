@@ -314,3 +314,37 @@ it('validates canonical workItemId, eligibility, auth/CSRF and starts execution 
     execApp.server.close();
   }
 });
+
+it('returns plugin catalog behind session auth on GET /api/plugins', async () => {
+  expect((await fetch(`${origin}/api/plugins`)).status).toBe(401);
+  const { session } = await (await exchange()).json();
+  expect((await fetch(`${origin}/api/plugins`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${session}` },
+  })).status).toBe(405);
+
+  const response = await fetch(`${origin}/api/plugins`, {
+    headers: { authorization: `Bearer ${session}` },
+  });
+  expect(response.status).toBe(200);
+  const body = await response.json() as {
+    plugins: Array<{
+      id: string;
+      builtin: boolean;
+      enabled: boolean;
+      configuration: string;
+      capabilities: string[];
+      diagnostics: unknown[];
+    }>;
+  };
+  expect(Array.isArray(body.plugins)).toBe(true);
+  expect(body.plugins.length).toBeGreaterThan(0);
+  for (const plugin of body.plugins) {
+    expect(typeof plugin.id).toBe('string');
+    expect(typeof plugin.builtin).toBe('boolean');
+    expect(typeof plugin.enabled).toBe('boolean');
+    expect(typeof plugin.configuration).toBe('string');
+    expect(Array.isArray(plugin.capabilities)).toBe(true);
+    expect(Array.isArray(plugin.diagnostics)).toBe(true);
+  }
+});

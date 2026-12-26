@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
 import { CONNECTOR_FILTER_TABS, ConnectorEditorFields, connectorCleanSubtitle, connectorCleanTitle, connectorDisplayTitle, connectorIconKind, connectorProviderLabel, filterConnectors, filterConnectorsByTab, filterPlugins, formatConnectorSyncTime, PluginDetails, PluginSlot, Settings, useDefaultPlannerAgent, validateConnectorEditor } from './Settings.js';
-import { initialFields, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
+import { fromBackendPluginCatalog, initialFields, mergePluginDeclarations, PLUGIN_KIND_LABELS, PLUGINS, pluginKindLabel, pluginScopeLabels, validateFields } from './pluginDeclarations.js';
 import * as settingsStore from './pluginSettings.js';
 import {
   availableInstances, bindingFor, bindInstance, DEFAULT_SETTINGS, deleteInstance, parseSettings, pluginConfig,
@@ -424,4 +424,80 @@ it.each([['google-drive', 'Google Drive'], ['google-calendar', 'Google Calendar'
     expect(card).toContain('fill="#4285F4"');
     expect(card).toContain(auth === 'verified' ? 'lucide-check' : 'lucide-plus');
   }
+});
+
+it('merges backend plugin catalog with formSchema precedence and renders SchemaForm in PluginDetails', () => {
+  const formSchema = {
+    schemaVersion: 1 as const,
+    id: 'custom.lint',
+    title: '代码规范检查',
+    description: '从后端下发的声明式配置',
+    fields: [
+      { key: 'strict', label: '严格模式', type: 'boolean' as const, defaultValue: true },
+      { key: 'maxWarnings', label: '最大告警数', type: 'number' as const, defaultValue: 10, min: 0, max: 100 },
+      { key: 'apiToken', label: '检查服务密钥', type: 'secret' as const, envVar: 'LINT_TOKEN', required: true },
+    ],
+    submitLabel: '保存配置',
+  };
+  const converted = fromBackendPluginCatalog({
+    id: 'custom.lint',
+    title: '代码规范检查',
+    builtin: false,
+    enabled: true,
+    configuration: 'valid',
+    capabilities: ['verification.provider'],
+    slots: ['task', 'step'],
+    formSchema,
+    diagnostics: [],
+  });
+  expect(converted.formSchema).toEqual(formSchema);
+  expect(converted.fields.map(field => field.type)).toEqual(['boolean', 'number', 'credentialRef']);
+
+  const merged = mergePluginDeclarations([
+    {
+      id: 'host.ssh',
+      title: '远程 SSH（后端覆盖）',
+      builtin: true,
+      enabled: true,
+      configuration: 'valid',
+      capabilities: ['host.connection'],
+      formSchema: { ...formSchema, id: 'host.ssh', title: '远程 SSH（后端覆盖）' },
+      diagnostics: [],
+    },
+    {
+      id: 'custom.lint',
+      title: '代码规范检查',
+      builtin: false,
+      enabled: true,
+      configuration: 'valid',
+      capabilities: ['verification.provider'],
+      slots: ['task', 'step'],
+      formSchema,
+      diagnostics: [],
+    },
+  ]);
+
+  const overriddenSsh = merged.find(item => item.id === 'host.ssh');
+  const dynamicLint = merged.find(item => item.id === 'custom.lint');
+  expect(overriddenSsh?.title).toBe('远程 SSH（后端覆盖）');
+  expect(overriddenSsh?.formSchema?.id).toBe('host.ssh');
+  expect(dynamicLint?.slots).toEqual(['task', 'step']);
+  expect(merged.some(item => item.id === 'policy.secret-scan')).toBe(true);
+
+  const html = renderToStaticMarkup(
+    <PluginDetails
+      plugin={converted}
+      back={vi.fn()}
+      draft={DEFAULT_SETTINGS}
+      update={vi.fn()}
+      editor={{ id: 'settings', values: initialFields(converted) }}
+      setEditor={vi.fn()}
+    />,
+  );
+  expect(html).toContain('class="afk-schema-form"');
+  expect(html).toContain('aria-label="代码规范检查"');
+  expect(html).toContain('严格模式');
+  expect(html).toContain('最大告警数');
+  expect(html).toContain('LINT_TOKEN');
+  expect(html).toContain('保存配置');
 });

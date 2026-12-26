@@ -1,7 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Plus } from 'lucide-react';
+import { fetchPlugins } from '../api.js';
+import { SchemaForm } from '../cards/SchemaForm.js';
 import {
   initialFields,
+  mergePluginDeclarations,
   PLUGINS,
   pluginKindLabel,
   pluginScopeLabels,
@@ -25,7 +28,6 @@ import type { BrowserSettings, PluginInstance } from '../pluginSettings.js';
 import { SearchSelect, type SelectOption } from '../SearchSelect.js';
 import { ToggleSwitch } from '../ui/index.js';
 import {
-  filterPlugins,
   instanceDetail,
   instanceLabel,
   pluginHealth,
@@ -230,11 +232,29 @@ export function PluginCatalog({
   select: (plugin: PluginDeclaration) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [catalog, setCatalog] = useState<readonly PluginDeclaration[]>(PLUGINS);
   const opener = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!selected) opener.current?.focus();
   }, [selected]);
-  const matches = filterPlugins(search, 'capability');
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchPlugins(controller.signal)
+      .then(entries => {
+        if (!controller.signal.aborted && entries.length > 0) {
+          setCatalog(mergePluginDeclarations(entries, PLUGINS));
+        }
+      })
+      .catch(() => {
+        // Silently fall back to static PLUGINS when offline or unauthenticated.
+      });
+    return () => controller.abort();
+  }, []);
+  const normalized = search.trim().toLowerCase();
+  const matches = catalog.filter(item =>
+    item.kind === 'capability' &&
+    `${item.title} ${item.id} ${item.category} ${pluginKindLabel(item.kind)}`.toLowerCase().includes(normalized),
+  );
   return (
     <div hidden={!!selected}>
       <div className="afk-settings-toolbar">
@@ -354,27 +374,53 @@ export function PluginDetails({
       {compatible && (editor ? (
         <div className="afk-ms-section">
           <p className="afk-ms-section-label" ref={editorTitle} tabIndex={-1}>编辑{plugin.unit}</p>
-          <div className="afk-ms-card">
-            {plugin.fields.map(field => (
-              <PluginFieldRow
-                key={field.key}
-                plugin={plugin}
-                field={field}
-                value={editor.values[field.key]}
-                change={value => {
-                  setError(undefined);
-                  setEditor({ ...editor, values: { ...editor.values, [field.key]: value } });
+          {plugin.formSchema ? (
+            <div className="afk-ms-card">
+              <SchemaForm
+                form={plugin.formSchema}
+                initialValues={editor.values}
+                onSubmit={values => {
+                  const nextInstance: PluginInstance = { ...editor, values };
+                  const problem = validateFields(plugin, nextInstance.values);
+                  if (problem) {
+                    setError(problem);
+                    return;
+                  }
+                  update(updateInstance(draft, plugin, nextInstance));
+                  setEditor(null);
                 }}
               />
-            ))}
-          </div>
-          {shownError && <p role="alert">{shownError}</p>}
-          {!hideActions && (
-            <div className="afk-settings-actions">
-              <button type="button" onClick={() => setEditor(null)}>取消编辑</button>
-              <button type="button" onClick={finish}>完成</button>
+              {!hideActions && (
+                <div className="afk-settings-actions">
+                  <button type="button" onClick={() => setEditor(null)}>取消编辑</button>
+                </div>
+              )}
             </div>
+          ) : (
+            <>
+              <div className="afk-ms-card">
+                {plugin.fields.map(field => (
+                  <PluginFieldRow
+                    key={field.key}
+                    plugin={plugin}
+                    field={field}
+                    value={editor.values[field.key]}
+                    change={value => {
+                      setError(undefined);
+                      setEditor({ ...editor, values: { ...editor.values, [field.key]: value } });
+                    }}
+                  />
+                ))}
+              </div>
+              {!hideActions && (
+                <div className="afk-settings-actions">
+                  <button type="button" onClick={() => setEditor(null)}>取消编辑</button>
+                  <button type="button" onClick={finish}>完成</button>
+                </div>
+              )}
+            </>
           )}
+          {shownError && <p role="alert">{shownError}</p>}
         </div>
       ) : (
         <div className="afk-ms-section">

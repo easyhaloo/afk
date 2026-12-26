@@ -71,6 +71,7 @@ export interface HistoryEntry {
   agent?: 'claude' | 'codex';
   cards?: UiCard[];
   toolCalls?: ToolCallTrace[];
+  thinking?: string;
   createdAt?: string;
   durationMs?: number;
   agentSessionId?: string;
@@ -135,11 +136,13 @@ export interface PlanReply {
   text: string;
   items?: PlanItem[];
   clarify?: ClarifyQuestion[];
+  thinking?: string;
   sessionId?: string;
 }
 export type StreamStage = 'context' | 'thinking' | 'planning' | 'validating' | 'connector';
 export type StreamEvent =
   | { type: 'stage'; stage: StreamStage; message: string }
+  | { type: 'thinking'; text: string }
   | { type: 'connector'; callId?: string; connectorId: string; displayName: string; action: string; status: 'running' | 'done' | 'error'; durationMs?: number; message?: string; summary?: string; input?: string; output?: string }
   | { type: 'delta'; text: string }
   | { type: 'done'; conversation: Conversation }

@@ -6,7 +6,7 @@ import type { Connector, Project, Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError } from './api.js';
-import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
+import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, ThinkingBlock, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, connectorTraceActionLabel, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -596,5 +596,15 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('is:unread');
     expect(html).toContain('找到 3 封未读邮件');
     expect(html).toContain('0.4s');
+  });
+
+  it('renders an expandable ThinkingBlock and distinguishes Vercel tool labels', () => {
+    const html = renderToStaticMarkup(<ThinkingBlock text="先检查已挂载的连接器权限，再汇总报告。" defaultOpen />);
+    expect(html).toContain('思考过程');
+    expect(html).toContain('先检查已挂载的连接器权限');
+    expect(html).toContain(' open=""');
+    expect(connectorTraceActionLabel('Vercel', 'create_sandbox')).toBe('操作 Vercel 沙箱');
+    expect(connectorTraceActionLabel('Vercel', 'list_projects')).toBe('查询 Vercel 项目');
+    expect(connectorTraceActionLabel('Vercel', 'list_deployments')).toBe('查询 Vercel 部署');
   });
 });

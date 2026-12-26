@@ -381,11 +381,24 @@ export function extractJsonTextPrefix(raw: string): string | undefined {
   return result;
 }
 
+const MAX_THINKING_CHARS = 16_000;
+
 interface StreamState {
   thinking: boolean;
   planning: boolean;
   claudeRaw: string;
+  claudeThinking: string;
+  lastThinking: string;
   lastText: string;
+}
+
+function emitThinking(text: string | undefined, onEvent: (event: StreamEvent) => void, state: StreamState) {
+  const trimmed = text?.trim();
+  if (!trimmed) return;
+  const bounded = trimmed.length > MAX_THINKING_CHARS ? `${trimmed.slice(0, MAX_THINKING_CHARS)}…[truncated]` : trimmed;
+  if (bounded === state.lastThinking) return;
+  state.lastThinking = bounded;
+  onEvent({ type: 'thinking', text: bounded });
 }
 
 function streamDisplayText(raw: string): string | undefined {
@@ -414,9 +427,17 @@ function emitCodexProgress(line: string, onEvent: (event: StreamEvent) => void, 
     return;
   }
   if ((event.type === 'item.started' || event.type === 'item.updated' || event.type === 'item.completed') && object(event.item)) {
-    if (event.item.type === 'reasoning' && !state.thinking) {
-      state.thinking = true;
-      onEvent({ type: 'stage', stage: 'thinking', message: '思考中…' });
+    if (event.item.type === 'reasoning') {
+      if (!state.thinking) {
+        state.thinking = true;
+        onEvent({ type: 'stage', stage: 'thinking', message: '思考中…' });
+      }
+      if (typeof event.item.text === 'string' && event.item.text.trim()) {
+        emitThinking(event.item.text, onEvent, state);
+      } else if (Array.isArray(event.item.summary)) {
+        const summary = event.item.summary.filter((s): s is string => typeof s === 'string').join('\n');
+        emitThinking(summary, onEvent, state);
+      }
     } else if (event.item.type === 'agent_message') {
       if (!state.planning) {
         state.planning = true;
@@ -441,17 +462,34 @@ function emitClaudeProgress(line: string, onEvent: (event: StreamEvent) => void,
   }
   if (event.type === 'stream_event' && object(event.event)) {
     const inner = event.event;
-    if (inner.type === 'content_block_delta' && object(inner.delta) && inner.delta.type === 'text_delta' && typeof inner.delta.text === 'string') {
-      if (!state.planning) {
-        state.planning = true;
-        onEvent({ type: 'stage', stage: 'planning', message: '正在回复…' });
+    if (inner.type === 'content_block_delta' && object(inner.delta)) {
+      if (inner.delta.type === 'thinking_delta' && typeof inner.delta.thinking === 'string') {
+        if (!state.thinking) {
+          state.thinking = true;
+          onEvent({ type: 'stage', stage: 'thinking', message: '思考中…' });
+        }
+        state.claudeThinking += inner.delta.thinking;
+        emitThinking(state.claudeThinking, onEvent, state);
+      } else if (inner.delta.type === 'text_delta' && typeof inner.delta.text === 'string') {
+        if (!state.planning) {
+          state.planning = true;
+          onEvent({ type: 'stage', stage: 'planning', message: '正在回复…' });
+        }
+        state.claudeRaw += inner.delta.text;
+        emitDelta(streamDisplayText(state.claudeRaw), onEvent, state);
       }
-      state.claudeRaw += inner.delta.text;
-      emitDelta(streamDisplayText(state.claudeRaw), onEvent, state);
     }
     return;
   }
   if (event.type === 'assistant' && object(event.message) && Array.isArray(event.message.content)) {
+    const thinkingText = event.message.content
+      .filter((part): part is { type: string; thinking: string } => object(part) && part.type === 'thinking' && typeof part.thinking === 'string')
+      .map(part => part.thinking)
+      .join('\n');
+    if (thinkingText.trim()) {
+      state.claudeThinking = thinkingText;
+      emitThinking(thinkingText, onEvent, state);
+    }
     const joined = event.message.content
       .filter((part): part is { type: string; text: string } => object(part) && part.type === 'text' && typeof part.text === 'string')
       .map(part => part.text)
@@ -499,7 +537,7 @@ async function runCodexResponsesStream(
   const onAbort = () => controller.abort();
   signal.addEventListener('abort', onAbort, { once: true });
 
-  const state: StreamState = { thinking: false, planning: false, claudeRaw: '', lastText: '' };
+  const state: StreamState = { thinking: false, planning: false, claudeRaw: '', claudeThinking: '', lastThinking: '', lastText: '' };
   let rawText = '';
   let completed = false;
   let bytes = 0;
@@ -528,6 +566,19 @@ async function runCodexResponsesStream(
           } else if (event.item.type === 'message' && !state.planning) {
             state.planning = true;
             onEvent({ type: 'stage', stage: 'planning', message: '正在生成回复…' });
+          }
+        }
+        break;
+      case 'response.reasoning_summary_text.delta':
+      case 'response.reasoning_text.delta':
+        if (typeof event.delta === 'string' && event.delta) {
+          if (!state.thinking) {
+            state.thinking = true;
+            onEvent({ type: 'stage', stage: 'thinking', message: '思考中…' });
+          }
+          if (state.claudeThinking.length < MAX_THINKING_CHARS) {
+            state.claudeThinking += event.delta;
+            emitThinking(state.claudeThinking, onEvent, state);
           }
         }
         break;
@@ -655,7 +706,7 @@ function runCli(
     const output: Buffer[] = [];
     const utf8Decoder = new StringDecoder('utf8');
     let lineBuffer = '';
-    const seen: StreamState = { thinking: false, planning: false, claudeRaw: '', lastText: '' };
+    const seen: StreamState = { thinking: false, planning: false, claudeRaw: '', claudeThinking: '', lastThinking: '', lastText: '' };
 
     function stop(error: InputError) {
       if (failure) return;

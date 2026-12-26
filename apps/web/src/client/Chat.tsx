@@ -494,6 +494,16 @@ export function connectorTraceActionLabel(displayName: string, action: string): 
   if (normalized.includes('fetch') || normalized.includes('get_page')) return `读取 ${displayName} 页面`;
   if (normalized.includes('calendar') || normalized.includes('event')) return `查询 ${displayName} 日程`;
   if (normalized.includes('drive') || normalized.includes('file')) return `检索 ${displayName} 文件`;
+  if (normalized.includes('sandbox')) return normalized.includes('create') || normalized.includes('write') ? `操作 ${displayName} 沙箱` : `查询 ${displayName} 沙箱`;
+  if (normalized.includes('deploy')) return normalized.includes('create') ? `创建 ${displayName} 部署` : `查询 ${displayName} 部署`;
+  if (normalized.includes('project')) return normalized.includes('create') ? `创建 ${displayName} 项目` : `查询 ${displayName} 项目`;
+  if (normalized.includes('build')) return `查询 ${displayName} 构建`;
+  if (normalized.includes('log')) return `读取 ${displayName} 日志`;
+  if (normalized.includes('domain')) return `查询 ${displayName} 域名`;
+  if (normalized.includes('team')) return `查询 ${displayName} 团队`;
+  if (normalized.includes('issue')) return `查询 ${displayName} Issue`;
+  if (normalized.includes('repo')) return `查询 ${displayName} 仓库`;
+  if (normalized.includes('env')) return `读取 ${displayName} 环境变量`;
   if (/^[a-z0-9_./:-]+$/i.test(action.trim())) return `调用 ${displayName}`;
   return `${displayName} · ${action.trim()}`;
 }
@@ -523,6 +533,38 @@ export function connectorTraceSummary(traces: readonly ConnectorTrace[]): string
     return `已调用 ${target} · ${actionCount} 项操作`;
   }
   return `已检查 ${target} 连接`;
+}
+
+export function ThinkingBlock({
+  text,
+  running,
+  defaultOpen,
+}: {
+  text: string;
+  running?: boolean;
+  defaultOpen?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(defaultOpen ?? false);
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  return (
+    <details
+      className="afk-chat-thinking-block"
+      data-running={running || undefined}
+      open={expanded}
+      onToggle={event => setExpanded(event.currentTarget.open)}
+      aria-label="思考过程"
+    >
+      <summary className="afk-chat-thinking-summary">
+        <span className="afk-chat-trace-icon" aria-hidden="true">
+          {running ? <span className="afk-chat-thinking-dot" /> : <ConsoleIcon name="workflow" size={12} />}
+        </span>
+        <span>{running ? '思考中…' : '思考过程'}</span>
+        <ChevronRight size={14} className="afk-chat-trace-chevron" aria-hidden="true" />
+      </summary>
+      <div className="afk-chat-thinking-body">{trimmed}</div>
+    </details>
+  );
 }
 
 function TracePayloadBlock({ label, value, isError }: { label: string; value: string; isError?: boolean }) {
@@ -605,6 +647,7 @@ export function ConnectorTraces({ traces, defaultOpen }: { traces: readonly Conn
                     <summary className="afk-chat-trace-step-head">
                       <span className="afk-chat-trace-item-title">{label}</span>
                       {duration && <span className="afk-chat-trace-duration">{duration}</span>}
+                      {trace.status === 'error' && <span className="afk-chat-trace-badge" data-status="error">失败</span>}
                       <ChevronRight size={13} className="afk-chat-trace-step-chevron" aria-hidden="true" />
                     </summary>
                     <div className="afk-chat-trace-io">
@@ -622,6 +665,7 @@ export function ConnectorTraces({ traces, defaultOpen }: { traces: readonly Conn
                   <span className="afk-chat-trace-item-line">
                     <span className="afk-chat-trace-item-title">{label}</span>
                     {duration && <span className="afk-chat-trace-duration">{duration}</span>}
+                    {trace.status === 'error' && <span className="afk-chat-trace-badge" data-status="error">失败</span>}
                   </span>
                 )}
                 {trace.status === 'error' && trace.message && !hasOutput && (
@@ -992,6 +1036,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   const [regenerating, setRegenerating] = useState(false);
   const [streamStage, setStreamStage] = useState<StreamStage>('context');
   const [streamStageText, setStreamStageText] = useState('');
+  const [streamThinking, setStreamThinking] = useState('');
   const [streamText, setStreamText] = useState('');
   const [connectorTraces, setConnectorTraces] = useState<ConnectorTrace[]>([]);
   const [settings, setSettings] = useState(false);
@@ -1114,6 +1159,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     setRegenerating(false);
     setStreamStage('context');
     setStreamStageText('');
+    setStreamThinking('');
     setStreamText('');
     if (operation.action === 'reset') setConnectorTraces([]);
   }
@@ -1274,6 +1320,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
       setRegenerating(Boolean(command.regenerate));
       setStreamStage('context');
       setStreamStageText('正在整理所选仓库与引用…');
+      setStreamThinking('');
       setStreamText('');
       setConnectorTraces([]);
     }
@@ -1299,6 +1346,8 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
             if (event.type === 'stage') {
               setStreamStage(event.stage);
               setStreamStageText(event.message);
+            } else if (event.type === 'thinking') {
+              setStreamThinking(event.text);
             } else if (event.type === 'connector') {
               setConnectorTraces(previous => upsertConnectorTrace(previous, event));
             } else if (event.type === 'delta') {
@@ -1732,6 +1781,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
                     <span className="afk-chat-assistant-name">{agentLabel[entryAgent]}</span>
                     {durationLabel && !hasTraces && <span className="afk-chat-duration-pill">{durationLabel}</span>}
                   </div>
+                  {entry.thinking && <ThinkingBlock text={entry.thinking} defaultOpen={false} />}
                   {hasTraces && <ConnectorTraces traces={entryTraces} defaultOpen={false} />}
                   <MarkdownContent source={entry.text} className="afk-chat-text" />
                   {entry.cards && entry.cards.length > 0 && <div className="afk-chat-entry-cards">
@@ -1768,10 +1818,13 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
               <div className="afk-chat-assistant-head">
                 <span className="afk-chat-assistant-name">{agentLabel[agent]}</span>
               </div>
+              {streamThinking && (
+                <ThinkingBlock text={streamThinking} running={!streamText && !hasRunningConnector} />
+              )}
               {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
               {(!hasRunningConnector || streamText) && (
                 <div className="afk-chat-plan-progress" role="status">
-                  {!hasRunningConnector && (
+                  {!hasRunningConnector && !streamThinking && (
                     <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{stageLabel}</span></div>
                   )}
                   {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}

@@ -334,6 +334,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     if (command.action === 'send') {
       const { agent, message } = command;
       check((agent === 'claude' || agent === 'codex') && string(message, 16000), '请选择规划 Agent 并输入有效消息。');
+      const toolMode = command.toolMode === 'full' ? 'full' as const : 'safe' as const;
       const agentConfig = normalizeAgentConfig(command.agentConfig);
       const requested = new Set(ids(command.connectorIds ?? []));
       const connectors = (snapshot.connectors ?? []).filter(c => requested.has(c.id) && isChatConnector(c));
@@ -370,9 +371,19 @@ export function openConversation(namespace: string, options: { gateway?: Connect
             ...(event.input !== undefined ? { input: event.input } : {}),
             ...(event.output !== undefined ? { output: event.output } : {}),
           };
-          const index = recordedTraces.findIndex(item => item.callId === event.callId && item.connectorId === event.connectorId && item.action === event.action);
+          const index = recordedTraces.findIndex(item => item.callId
+            ? item.callId === event.callId
+            : item.connectorId === event.connectorId && item.action === event.action);
           if (index === -1) recordedTraces.push(trace);
-          else recordedTraces[index] = trace;
+          else {
+            const existing = recordedTraces[index];
+            recordedTraces[index] = {
+              ...existing,
+              ...trace,
+              action: trace.action === 'tool_result' ? existing.action : trace.action,
+              ...(trace.input === undefined && existing.input !== undefined ? { input: existing.input } : {}),
+            };
+          }
         }
         onEvent?.(event);
       };
@@ -391,6 +402,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
           references: selected,
           history: baseHistory,
           items: state.items,
+          toolMode,
           ...(mcp && { connectors: mcp.contexts }),
           ...(agentConfig && { agentConfig }),
         };
@@ -426,7 +438,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
         });
       }
       return save({
-        revision, agent, projects, references, connectorId,
+        revision, agent, toolMode, projects, references, connectorId,
         ...(connectorIds.length ? { connectorIds } : {}),
         items,
         history: [

@@ -1387,7 +1387,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   };
   return <div className="afk-console" data-theme={theme} data-rail-collapsed={railCollapsed || undefined}>
     <aside className="afk-rail" onScroll={() => { setRailTip(undefined); setSessionMenu(undefined); }}>
-      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-rail-search-trigger" type="button" aria-label={`搜索 ${searchShortcutLabel}`} aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><Search size={15} aria-hidden="true" /><span className="afk-shortcut-tip" role="tooltip">搜索 <kbd>{searchShortcutLabel}</kbd></span></button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button></div>
+      <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-rail-search-trigger" type="button" aria-label={`搜索 ${searchShortcutLabel}`} aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><Search size={16} aria-hidden="true" /><span className="afk-shortcut-tip" role="tooltip">搜索 <kbd>{searchShortcutLabel}</kbd></span></button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</button></div>
       <nav className="afk-nav" aria-label="主导航">{primaryNav.map(renderNavItem)}<span className="afk-nav-label afk-rail-label">管理</span>{managementNav.map(renderNavItem)}</nav>
       <div className="afk-rail-scroll" onScroll={() => setSessionMenu(undefined)}>
         {(recentSessions.length > 0 || showArchivedSessions) && <nav className="afk-recent afk-recent-sessions" aria-label="历史对话" data-collapsed={sessionsCollapsed || undefined}>
@@ -1439,7 +1439,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                       aria-current={activeSessionId === session.id ? 'page' : undefined}
                       onClick={() => void openChatSession(session)}
                     >
-                      <MessageSquareText size={14} aria-hidden="true" />
                       <span>{session.title}</span>
                       {session.linkedTaskIds.length > 0 && <small className="afk-recent-linked-count" title={`关联 ${session.linkedTaskIds.length} 个任务`}>{session.linkedTaskIds.length}</small>}
                     </button>
@@ -1494,7 +1493,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                 <div id="afk-rail-recent-tasks-list" className="afk-recent-body afk-collapse-inner">
                   {visibleRecentTasks.map(item => (
                     <button key={item.id} title={item.title} aria-current={task?.id === item.id ? 'page' : undefined} onClick={() => openTask(item.id, undefined, undefined, [{ kind: 'tasks' }])}>
-                      <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={14} />
                       <span>{item.title}</span>
                     </button>
                   ))}

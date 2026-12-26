@@ -400,31 +400,10 @@ export async function deleteSession(id: string, signal?: AbortSignal): Promise<v
   await query<{ deleted: boolean }>(`sessions/${encodeURIComponent(id)}`, signal, undefined, 'DELETE');
 }
 
-export interface HitlInboxItem {
-  id: string;
-  title: string;
-  projectId: string;
-  issueNumber: number;
-  state: string;
-  webUrl?: string;
-  connectorId?: string;
-  parentId?: string;
-  dependsOn: string[];
-}
-
-export interface HitlInboxResponse {
-  items: HitlInboxItem[];
-  updatedAt: string;
-}
-
 export interface ExecuteWorkItemResponse {
   executionId: string;
   workItemId: string;
   status: 'started';
-}
-
-export async function fetchHitlInbox(signal?: AbortSignal): Promise<HitlInboxResponse> {
-  return query<HitlInboxResponse>('hitl-inbox', signal);
 }
 
 export async function executeWorkItemApi(workItemId: string, signal?: AbortSignal): Promise<ExecuteWorkItemResponse> {

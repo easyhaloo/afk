@@ -11,7 +11,6 @@ import { activateSession, deleteSession, executeWorkItemApi, fetchSessions, patc
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { Chat, type SessionSummary } from './Chat.js';
-import { HitlInbox } from './HitlInbox.js';
 import { PluginSlot, Settings as SettingsPanel, type SettingsPage } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
 import { Graph } from './Graph.js';
@@ -22,7 +21,7 @@ import './console.css';
 
 type RunTab = ContentTab | 'workspace';
 type Tab = 'overview' | 'graph' | RunTab;
-type Page = { kind: 'chat'; template?: WorkflowTemplateSelection; tryConnector?: { id: string; prompt?: string } } | { kind: 'workflow' | 'tasks' | 'review' | 'inbox' | 'runs' | 'projects' | 'connectors' }
+type Page = { kind: 'chat'; template?: WorkflowTemplateSelection; tryConnector?: { id: string; prompt?: string } } | { kind: 'workflow' | 'tasks' | 'review' | 'runs' | 'projects' | 'connectors' }
   | { kind: 'project'; id: string }
   | { kind: 'task'; id: string; tab?: Tab; runId?: string };
 type Theme = 'system' | 'light' | 'dark';
@@ -266,7 +265,7 @@ export function resolveRun(runs: readonly Run[], requestedId?: string) {
   return requestedId === undefined ? runs[0] : runs.find(run => run.id === requestedId);
 }
 
-type RootPage = 'chat' | 'workflow' | 'tasks' | 'review' | 'inbox' | 'runs' | 'projects' | 'connectors';
+type RootPage = 'chat' | 'workflow' | 'tasks' | 'review' | 'runs' | 'projects' | 'connectors';
 
 export function refreshErrorMessage(error: unknown): string {
   if (error instanceof TypeError || (error instanceof Error && error.message.includes('Failed to fetch'))) return '网络连接失败，请检查服务是否可用后重试。';
@@ -636,7 +635,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const isParent = (item: Task) => item.kind === 'prd' || children.has(item.id);
   const needsReview = (item: Task) => !isParent(item) && item.state === 'merge_ready';
   const review = [...tasks.values()].filter(needsReview);
-  const hitlCount = [...tasks.values()].filter(item => !isParent(item) && (item.state === 'merge_ready' || item.state === 'blocked')).length;
   const selectedRun = resolveRun(relatedRuns, requestedRunId);
   const parentTask = task?.parentId ? tasks.get(task.parentId) : undefined;
   const taskDetails = useTaskDetails(task);
@@ -655,7 +653,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     ? JSON.stringify([entry.kind, entry.id, entry.tab ?? 'overview', runTabs.some(([tab]) => tab === entry.tab) ? entry.runId : undefined])
     : JSON.stringify(entry);
   const scrollKey = scrollKeyFor(page);
-  const title = task?.title ?? project?.name ?? ({ chat: '新建任务', workflow: '工作流', tasks: '任务列表', review: '待评审', inbox: 'HITL 收件箱', runs: '运行记录', projects: '仓库列表', connectors: '连接器', task: '任务详情', project: '仓库详情' })[page.kind];
+  const title = task?.title ?? project?.name ?? ({ chat: '新建任务', workflow: '工作流', tasks: '任务列表', review: '待评审', runs: '运行记录', projects: '仓库列表', connectors: '连接器', task: '任务详情', project: '仓库详情' })[page.kind];
 
   useLayoutEffect(() => {
     const [left, top] = scrollPositions.current.get(scrollKey) ?? [0, 0];
@@ -1057,8 +1055,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       }} />;
   } else if (page.kind === 'workflow') {
     content = <Workflow snapshot={snapshot} titleRef={titleRef} />;
-  } else if (page.kind === 'inbox') {
-    content = <HitlInbox onOpenTask={id => openTask(id)} />;
   } else if (page.kind === 'tasks' || page.kind === 'review') {
     const inReview = page.kind === 'review';
     const query = inReview ? reviewQuery : taskQuery;
@@ -1320,10 +1316,10 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     </>;
   }
 
-  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['inbox', 'HITL 收件箱'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
+  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
   const chatHome = page.kind === 'chat';
-  const primaryNav = navItems.slice(0, 5);
-  const managementNav = navItems.slice(5);
+  const primaryNav = navItems.slice(0, 4);
+  const managementNav = navItems.slice(4);
   const taskContextItems = (() => {
     if (!task) return [] as { item: Task; depth: number }[];
     const root = task.parentId ? tasks.get(task.parentId) : task;
@@ -1376,7 +1372,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     onBlur: () => setRailTip(undefined),
   });
   const renderNavItem = ([kind, label]: typeof navItems[number]) => {
-    const count = kind === 'review' ? review.length : kind === 'inbox' ? hitlCount : 0;
+    const count = kind === 'review' ? review.length : 0;
     return <button key={kind} title={railCollapsed ? undefined : label} aria-label={label} aria-current={section === kind ? 'page' : undefined} {...railTipHandlers(count > 0 ? `${label} (${count})` : label)} onClick={() => {
     setRailTip(undefined);
     if (kind === 'chat') {
@@ -1387,7 +1383,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     }
     else if (kind === 'review' && review.length === 1 && (section !== 'review' || task?.id !== review[0].id)) openTask(review[0].id, 'review', undefined, [{ kind }]);
     else navigate([{ kind }]);
-  }}>{kind === 'chat' ? <SquarePen size={16} aria-hidden="true" /> : kind === 'inbox' ? <Inbox size={16} aria-hidden="true" /> : <ConsoleIcon name={kind} size={16} />}<span className="afk-rail-label">{label}</span>{count > 0 && <small className="afk-rail-label afk-nav-count">{count}</small>}</button>;
+  }}>{kind === 'chat' ? <SquarePen size={16} aria-hidden="true" /> : <ConsoleIcon name={kind} size={16} />}<span className="afk-rail-label">{label}</span>{count > 0 && <small className="afk-rail-label afk-nav-count">{count}</small>}</button>;
   };
   return <div className="afk-console" data-theme={theme} data-rail-collapsed={railCollapsed || undefined}>
     <aside className="afk-rail" onScroll={() => { setRailTip(undefined); setSessionMenu(undefined); }}>

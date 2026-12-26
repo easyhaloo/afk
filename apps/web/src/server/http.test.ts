@@ -234,3 +234,83 @@ it.each(['google-calendar', 'google-drive'])('routes %s status, login and logout
   expect((await post('logout', {})).status).toBe(200);
   expect(remove).toHaveBeenCalledTimes(1);
 });
+
+it('returns redacted merge_ready and blocked tasks from GET /api/hitl-inbox behind session auth', async () => {
+  expect((await fetch(`${origin}/api/hitl-inbox`)).status).toBe(401);
+  const { session } = await (await exchange()).json();
+  snapshot.mockResolvedValueOnce({
+    projects: [],
+    runs: [],
+    updatedAt: '2026-12-26T00:00:00.000Z',
+    tasks: [
+      { id: 'github:acme/api#1', title: 'PRD', projectId: 'github:acme/api', issueNumber: 1, state: 'blocked', dependsOn: [], kind: 'prd' },
+      { id: 'github:acme/api#2', title: '待合并 token=ghp_secret123', projectId: 'github:acme/api', issueNumber: 2, state: 'merge_ready', dependsOn: [] },
+      { id: 'github:acme/api#3', title: '阻塞 Bearer abc.def', projectId: 'github:acme/api', issueNumber: 3, state: 'blocked', dependsOn: ['github:acme/api#2'] },
+      { id: 'github:acme/api#4', title: '进行中', projectId: 'github:acme/api', issueNumber: 4, state: 'in_progress', dependsOn: [] },
+    ] as never,
+  });
+  const res = await fetch(`${origin}/api/hitl-inbox`, { headers: { authorization: `Bearer ${session}` } });
+  expect(res.status).toBe(200);
+  const body = await res.json() as { items: Array<{ id: string; title: string; state: string }>; updatedAt: string };
+  expect(body.updatedAt).toBe('2026-12-26T00:00:00.000Z');
+  expect(body.items).toHaveLength(2);
+  expect(body.items[0]).toMatchObject({ id: 'github:acme/api#2', state: 'merge_ready' });
+  expect(body.items[0].title).not.toContain('ghp_secret123');
+  expect(body.items[1]).toMatchObject({ id: 'github:acme/api#3', state: 'blocked' });
+  expect(body.items[1].title).not.toContain('abc.def');
+});
+
+it('validates canonical workItemId, eligibility, auth/CSRF and starts execution asynchronously on POST /api/work-items/:id/execute', async () => {
+  const executeWorkItem = vi.fn(async () => ({ executionId: 'exec-1', workItemId: 'github:acme/api#2', status: 'merge_ready' }));
+  const execApp = await startConsole({
+    snapshot: async () => ({
+      projects: [],
+      runs: [],
+      updatedAt: '',
+      tasks: [
+        { id: 'github:acme/api#1', title: 'PRD', projectId: 'github:acme/api', issueNumber: 1, state: 'ready', dependsOn: [], kind: 'prd' },
+        { id: 'github:acme/api#2', title: '可执行任务', projectId: 'github:acme/api', issueNumber: 2, state: 'blocked', dependsOn: [] },
+        { id: 'github:acme/api#3', title: '已完成任务', projectId: 'github:acme/api', issueNumber: 3, state: 'done', dependsOn: [] },
+      ],
+    }),
+    taskDetails: async id => id === 'github:acme/api#2'
+      ? { description: 'ok', executionMode: 'hitl', eligible: true }
+      : id === 'github:acme/api#1'
+      ? { description: 'prd', executionMode: 'hitl', eligible: false }
+      : undefined,
+    workspace,
+    content,
+    executeWorkItem,
+  }, 0, { sessionFile: join(sessionDirectory, 'exec-session.json') });
+  try {
+    const execOrigin = new URL(execApp.url).origin;
+    const execInvite = `Bearer ${new URL(execApp.url).hash.slice(1)}`;
+    const { session, csrf } = await (await fetch(`${execOrigin}/api/session`, {
+      method: 'POST', headers: { origin: execOrigin, authorization: execInvite },
+    })).json();
+    const headers = { origin: execOrigin, authorization: `Bearer ${session}`, 'x-afk-csrf': csrf, 'content-type': 'application/json' };
+    const execPost = (id: string, customHeaders: Record<string, string> = headers) =>
+      fetch(`${execOrigin}/api/work-items/${encodeURIComponent(id)}/execute`, { method: 'POST', headers: customHeaders, body: '{}' });
+
+    expect((await execPost('github:acme/api#2', { origin: execOrigin })).status).toBe(401);
+    expect((await execPost('github:acme/api#2', { ...headers, 'x-afk-csrf': 'bad' })).status).toBe(403);
+    expect((await execPost('not-canonical')).status).toBe(400);
+    expect((await execPost('github:acme/api#999')).status).toBe(404);
+    expect((await execPost('github:acme/api#1')).status).toBe(400);
+    expect((await execPost('github:acme/api#3')).status).toBe(409);
+
+    const accepted = await execPost('github:acme/api#2');
+    expect(accepted.status).toBe(202);
+    const payload = await accepted.json() as { executionId: string; workItemId: string; status: string };
+    expect(payload).toMatchObject({ workItemId: 'github:acme/api#2', status: 'started' });
+    expect(payload.executionId).toMatch(/^web-/);
+
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(executeWorkItem).toHaveBeenCalledWith({
+      workItemId: 'github:acme/api#2',
+      executionId: payload.executionId,
+    });
+  } finally {
+    execApp.server.close();
+  }
+});

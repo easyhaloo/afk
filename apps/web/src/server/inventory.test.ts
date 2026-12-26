@@ -6,7 +6,7 @@ import { TaskRuntimeStore, type TaskRuntimeRecord } from '@afk/runtime/applicati
 import { executionWorkspacePath, workspaceDataDirectory } from '@afk/runtime/infrastructure/workspace';
 import { localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canonicalProjectMeta, classifyProjectKind, readInventory, resolveRun, taskDetails } from './inventory.js';
+import { canonicalProjectMeta, classifyProjectKind, clearInventoryCache, readInventory, resolveRun, taskDetails } from './inventory.js';
 
 let root: string;
 const namespace = 'a'.repeat(64);
@@ -280,5 +280,30 @@ describe('local inventory adapter', () => {
     expect(snapshot.projects[0].sourceIds).toHaveLength(2);
     expect(snapshot.tasks.map(item => item.id).sort()).toEqual([`${namespace}:${first.id}`, `${otherNamespace}:${second.id}`].sort());
     expect(snapshot.tasks.every(item => item.projectId === 'gitlab:w.src.corp.qihoo.net/fang/services/llm-wiki')).toBe(true);
+  });
+
+  it('caches unchanged snapshots and invalidates when sqlite, runtime, or desktop files change or cache is disabled', async () => {
+    clearInventoryCache();
+    const item = task(projects.github, 10);
+    await publish(namespace, [projects.github], [item]);
+
+    const first = await readInventory();
+    const second = await readInventory();
+    expect(second).toBe(first);
+
+    await runtime({ runId: 'run-after-cache', backlogId: item.id }, false);
+    const afterRuntime = await readInventory();
+    expect(afterRuntime).not.toBe(first);
+    expect(afterRuntime.runs).toHaveLength(1);
+
+    await desktop(item.id);
+    const afterDesktop = await readInventory();
+    expect(afterDesktop).not.toBe(afterRuntime);
+    expect(afterDesktop.runs).toHaveLength(2);
+
+    vi.stubEnv('AFK_WEB_DISABLE_INVENTORY_CACHE', '1');
+    const uncached = await readInventory();
+    expect(uncached).not.toBe(afterDesktop);
+    expect(uncached).toEqual(afterDesktop);
   });
 });

@@ -21,7 +21,7 @@ const taskRef = /^T[1-9]\d*$/;
 const keyPattern = /^[A-Za-z\d][A-Za-z\d._:-]{0,127}$/;
 const namespacePattern = /^[a-f\d]{64}$/;
 
-type ManifestItem = PlanItem & { executionMode: 'hitl'; kind?: 'prd' };
+type ManifestItem = PlanItem & { executionMode: 'hitl' | 'afk'; kind?: 'prd' };
 type Scope = { platform: 'github' | 'gitlab'; host: string };
 
 function projectScope(project: string): Scope {
@@ -35,7 +35,8 @@ function projectScope(project: string): Scope {
   return { platform, host: effectiveHost };
 }
 
-function prepare(items: PlanItem[]): { manifest: ManifestItem[]; scope: Scope } {
+function prepare(items: PlanItem[], executionMode: 'hitl' | 'afk' = 'hitl'): { manifest: ManifestItem[]; scope: Scope } {
+  const mode: 'hitl' | 'afk' = executionMode === 'afk' ? 'afk' : 'hitl';
   const root = items.find(item => item.ref === 'P');
   if (!root) throw new Error('Missing P');
   const scope = projectScope(root.project);
@@ -57,7 +58,7 @@ function prepare(items: PlanItem[]): { manifest: ManifestItem[]; scope: Scope } 
       if (!inScope(`${platform}:${projectKey}`)) throw new Error('Unsupported dependency scope');
     }
     return {
-      ref, project, title, description, dependsOn: [...dependsOn], executionMode: 'hitl' as const,
+      ref, project, title, description, dependsOn: [...dependsOn], executionMode: mode,
       ...(parent ? {} : { parentId: 'P' }),
       ...(parent && items.length > 1 ? { kind: 'prd' as const } : {}),
     };
@@ -223,7 +224,15 @@ function launchRefused(error: unknown): boolean {
   return code === 'ENOENT' || code === 'EACCES' || code === 'ENOEXEC';
 }
 
-/** Only the API's explicit confirmation path may call this with dryRun: false. */
+/**
+ * Only the API's explicit confirmation path may call this with dryRun: false.
+ *
+ * `@afk/runtime/backlog` and `@afk/application` do not currently export a full
+ * `syncBacklogManifest` use case (the command handler lives in `apps/cli`), and
+ * in-process `createManagementProviders` shares global `process.env` credentials.
+ * Keeping the isolated CLI subprocess preserves `NODE_OPTIONS`/`NODE_PATH`
+ * stripping, per-call credential scoping, `0o600` temp files, and `SIGKILL` timeouts.
+ */
 export async function syncManifest(
   items: PlanItem[],
   key: string,
@@ -231,11 +240,12 @@ export async function syncManifest(
   namespace?: string,
   connectorId?: string,
   pluginCatalogs: readonly ProviderCatalog[] = [],
+  executionMode: 'hitl' | 'afk' = 'hitl',
 ): Promise<Receipt> {
   let prepared: ReturnType<typeof prepare>;
   try {
     if (typeof dryRun !== 'boolean' || typeof key !== 'string' || !keyPattern.test(key)) throw new Error('Invalid operation');
-    prepared = prepare(items);
+    prepared = prepare(items, executionMode);
   } catch {
     return failed('清单格式、仓库或关系无效。父子与前置关系须在同一 GitHub 或 GitLab 实例内。');
   }

@@ -3,12 +3,15 @@ import { getGoogleDriveStatus, invokeGoogleDriveAction, loginGoogleDriveConnecto
 import { InputError } from './inputError.js';
 import { oauthProviders } from '../builtinOAuthSpecs.js';
 import * as oauth from './builtinOAuthMcp.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { parseWorkItemId } from '@afk/runtime/domain/work-item/identity';
+import { executeWorkItem } from '@afk/runtime/execution';
 import { localStoragePaths } from '@afk/runtime/storage';
+import { redact } from './redact.js';
 import type { ChatSessionRecord, ChatSessionSummary, Command, Conversation, StreamEvent } from '../chatTypes.js';
 import type { ConnectorWritePayload, ContentTab, RepositoryDetails, RunContent, Snapshot, TaskDetails, Workspace } from '../model.js';
 import { createConnectorConfig, deleteConnectorConfig, mergeConnectors, readConfiguredConnectors, recordConnectorVerification, updateConnectorConfig } from './connectors.js';
@@ -54,6 +57,7 @@ interface Queries {
   workspace(task: string, run: string): Promise<Workspace | undefined>;
   workspaceArtifact?(task: string, run: string, name: string): Promise<{ name: string; content: string; sizeBytes: number } | undefined>;
   content(task: string, run: string, tab: ContentTab, after: number): Promise<RunContent | undefined>;
+  executeWorkItem?(input: { workItemId: string; executionId: string }): Promise<unknown>;
 }
 
 const token = () => randomBytes(32).toString('base64url');
@@ -148,6 +152,8 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         (sessionRoute[2] === 'activate' && req.method === 'POST')
         || (!sessionRoute[2] && (req.method === 'PATCH' || req.method === 'DELETE'))
       );
+      const executeRoute = /^\/api\/work-items\/([^/]+)\/execute$/.exec(url.pathname);
+      const isWorkItemExecute = !!executeRoute && req.method === 'POST';
       const changes = ((url.pathname === '/api/conversation' || url.pathname === '/api/connectors/test') && req.method === 'POST')
         || isSsoStart
         || googlePost
@@ -157,6 +163,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         || isConnectorItemWrite
         || isWorkflowWrite
         || isSessionWrite
+        || isWorkItemExecute
         || (isGatewayInvoke && req.method === 'POST');
       if (!changes && req.method !== 'GET') return reply(405);
       if (url.pathname === '/') {
@@ -236,6 +243,62 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         return res.end(result.ok ? 'Notion 授权成功，可以关闭此窗口。' : (result.error ?? 'Notion 授权失败，请返回设置重试。'));
       }
       if ((!skipAuth || isSso) && (!active || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
+      if (url.pathname === '/api/hitl-inbox') {
+        if (req.method !== 'GET') return reply(405);
+        const snap = await queries.snapshot();
+        const items = snap.tasks
+          .filter(task => task.kind !== 'prd' && (task.state === 'merge_ready' || task.state === 'blocked'))
+          .map(task => ({
+            id: redact(task.id),
+            title: redact(task.title),
+            projectId: redact(task.projectId),
+            issueNumber: task.issueNumber,
+            state: task.state,
+            ...(task.webUrl && /^https?:\/\//i.test(task.webUrl) ? { webUrl: redact(task.webUrl) } : {}),
+            ...(task.connectorId ? { connectorId: redact(task.connectorId) } : {}),
+            ...(task.parentId ? { parentId: redact(task.parentId) } : {}),
+            dependsOn: task.dependsOn.map(dep => redact(dep)),
+          }));
+        return reply(200, { items, updatedAt: snap.updatedAt });
+      }
+      if (executeRoute) {
+        if (req.method !== 'POST') return reply(405);
+        if (req.headers['x-afk-csrf'] !== csrf) return reply(403, skipAuth ? { code: 'stale_local_session' } : undefined);
+        const contentType = req.headers['content-type'] ?? '';
+        if (contentType && !/^application\/json(?:\s*;|$)/i.test(contentType)) return reply(415);
+        let length = 0;
+        for await (const chunk of req) {
+          length += chunk.length;
+          if (length > 16 * 1024) return reply(413);
+        }
+        let workItemId = '';
+        try { workItemId = decodeURIComponent(executeRoute[1]); } catch { return reply(400, { message: '无效的工作项 ID。' }); }
+        let canonicalId = '';
+        try {
+          const parsedId = parseWorkItemId(workItemId);
+          if (parsedId.id !== workItemId) return reply(400, { message: '工作项 ID 须为规范格式。' });
+          canonicalId = parsedId.id;
+        } catch {
+          return reply(400, { message: '无效的 canonical 工作项 ID。' });
+        }
+        const snap = await queries.snapshot();
+        const task = snap.tasks.find(item => item.id === canonicalId);
+        const details = await queries.taskDetails(canonicalId);
+        if (!task && !details) return reply(404, { message: '未找到该工作项。' });
+        if (task?.kind === 'prd') return reply(400, { message: 'PRD 锚点任务不支持直接执行。' });
+        if (task && ['done', 'completed', 'closed'].includes(task.state)) {
+          return reply(409, { message: '该工作项已完成，无需重复执行。' });
+        }
+        if (details && !details.eligible) {
+          return reply(400, { message: '当前工作项不满足可执行条件。' });
+        }
+        const executionId = `web-${randomUUID()}`;
+        const runner = queries.executeWorkItem ?? executeWorkItem;
+        void Promise.resolve().then(() => runner({ workItemId: canonicalId, executionId })).catch(() => {
+          // Background execution failures are recorded by the runtime run store.
+        });
+        return reply(202, { executionId, workItemId: canonicalId, status: 'started' });
+      }
       if (url.pathname === '/api/connectors/sso/status') return reply(200, sso.status(url.searchParams.get('flowId') ?? ''));
       const artifactRoute = /^\/api\/artifacts(?:\/([^/]+))?$/.exec(url.pathname);
       if (artifactRoute) {

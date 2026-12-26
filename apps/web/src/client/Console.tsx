@@ -2,15 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   Archive, ArrowLeft, ArrowUpRight, Bot, Boxes, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Copy, Hand,
   CircleDot, Clock3, CornerDownRight, FileDiff, FileText, MessageSquareText, MoreHorizontal, Network,
-  FolderGit2, GitBranch, GitCommitHorizontal, GitFork, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Scale, ScrollText, SquarePen, Search,
+  FolderGit2, GitBranch, GitCommitHorizontal, GitFork, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Scale, ScrollText, SquarePen, Search,
   Settings, Star, Tag, Terminal, Trash2, X,
 } from 'lucide-react';
 import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, RepositoryDetails, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
 import type { ChatSessionSummary } from '../chatTypes.js';
-import { activateSession, deleteSession, fetchSessions, patchSession, preferenceKey, query } from './api.js';
+import { activateSession, deleteSession, executeWorkItemApi, fetchSessions, patchSession, preferenceKey, query, type ExecuteWorkItemResponse } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { Chat, type SessionSummary } from './Chat.js';
+import { HitlInbox } from './HitlInbox.js';
 import { PluginSlot, Settings as SettingsPanel, type SettingsPage } from './Settings.js';
 import { Workflow, requestWorkflowNavigation, workflowUseTemplateEvent, type WorkflowTemplateSelection } from './Workflow.js';
 import { Graph } from './Graph.js';
@@ -21,7 +22,7 @@ import './console.css';
 
 type RunTab = ContentTab | 'workspace';
 type Tab = 'overview' | 'graph' | RunTab;
-type Page = { kind: 'chat'; template?: WorkflowTemplateSelection; tryConnector?: { id: string; prompt?: string } } | { kind: 'workflow' | 'tasks' | 'review' | 'runs' | 'projects' | 'connectors' }
+type Page = { kind: 'chat'; template?: WorkflowTemplateSelection; tryConnector?: { id: string; prompt?: string } } | { kind: 'workflow' | 'tasks' | 'review' | 'inbox' | 'runs' | 'projects' | 'connectors' }
   | { kind: 'project'; id: string }
   | { kind: 'task'; id: string; tab?: Tab; runId?: string };
 type Theme = 'system' | 'light' | 'dark';
@@ -265,7 +266,7 @@ export function resolveRun(runs: readonly Run[], requestedId?: string) {
   return requestedId === undefined ? runs[0] : runs.find(run => run.id === requestedId);
 }
 
-type RootPage = 'chat' | 'workflow' | 'tasks' | 'review' | 'runs' | 'projects' | 'connectors';
+type RootPage = 'chat' | 'workflow' | 'tasks' | 'review' | 'inbox' | 'runs' | 'projects' | 'connectors';
 
 export function refreshErrorMessage(error: unknown): string {
   if (error instanceof TypeError || (error instanceof Error && error.message.includes('Failed to fetch'))) return '网络连接失败，请检查服务是否可用后重试。';
@@ -453,6 +454,10 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [recentTasksCollapsed, setRecentTasksCollapsed] = useState<boolean>(() => readBoolPref(railRecentTasksCollapsedKey()));
   const [sessionMenu, setSessionMenu] = useState<{ session: ChatSessionSummary; top: number; left: number }>();
   const sessionMenuRef = useRef<HTMLDivElement>(null);
+  const [executeConfirmTaskId, setExecuteConfirmTaskId] = useState<string>();
+  const [executingTaskId, setExecutingTaskId] = useState<string>();
+  const [executeResult, setExecuteResult] = useState<ExecuteWorkItemResponse>();
+  const [executeError, setExecuteError] = useState<string>();
   const [restoredSession, setRestoredSession] = useState<SessionSummary>();
   const [linkedSessions, setLinkedSessions] = useState<ChatSessionSummary[]>([]);
 
@@ -631,6 +636,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const isParent = (item: Task) => item.kind === 'prd' || children.has(item.id);
   const needsReview = (item: Task) => !isParent(item) && item.state === 'merge_ready';
   const review = [...tasks.values()].filter(needsReview);
+  const hitlCount = [...tasks.values()].filter(item => !isParent(item) && (item.state === 'merge_ready' || item.state === 'blocked')).length;
   const selectedRun = resolveRun(relatedRuns, requestedRunId);
   const parentTask = task?.parentId ? tasks.get(task.parentId) : undefined;
   const taskDetails = useTaskDetails(task);
@@ -649,7 +655,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     ? JSON.stringify([entry.kind, entry.id, entry.tab ?? 'overview', runTabs.some(([tab]) => tab === entry.tab) ? entry.runId : undefined])
     : JSON.stringify(entry);
   const scrollKey = scrollKeyFor(page);
-  const title = task?.title ?? project?.name ?? ({ chat: '新建任务', workflow: '工作流', tasks: '任务列表', review: '待评审', runs: '运行记录', projects: '仓库列表', connectors: '连接器', task: '任务详情', project: '仓库详情' })[page.kind];
+  const title = task?.title ?? project?.name ?? ({ chat: '新建任务', workflow: '工作流', tasks: '任务列表', review: '待评审', inbox: 'HITL 收件箱', runs: '运行记录', projects: '仓库列表', connectors: '连接器', task: '任务详情', project: '仓库详情' })[page.kind];
 
   useLayoutEffect(() => {
     const [left, top] = scrollPositions.current.get(scrollKey) ?? [0, 0];
@@ -668,6 +674,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     if (ids.length) setRecent(ids);
   }, [allRuns, recent.length, snapshot.runs.length, tasks]);
   useEffect(() => { setRowLimit(TASK_PAGE_SIZE); }, [scrollKey, taskQuery, reviewQuery, filter]);
+  useEffect(() => { setExecuteConfirmTaskId(undefined); setExecuteResult(undefined); setExecuteError(undefined); }, [task?.id]);
   useEffect(() => {
     if (!workspaceFullscreen) return;
     function onKeyDown(event: KeyboardEvent) {
@@ -1046,6 +1053,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
       }} />;
   } else if (page.kind === 'workflow') {
     content = <Workflow snapshot={snapshot} titleRef={titleRef} />;
+  } else if (page.kind === 'inbox') {
+    content = <HitlInbox onOpenTask={id => openTask(id)} />;
   } else if (page.kind === 'tasks' || page.kind === 'review') {
     const inReview = page.kind === 'review';
     const query = inReview ? reviewQuery : taskQuery;
@@ -1307,10 +1316,10 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     </>;
   }
 
-  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
+  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['inbox', 'HITL 收件箱'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
   const chatHome = page.kind === 'chat';
-  const primaryNav = navItems.slice(0, 4);
-  const managementNav = navItems.slice(4);
+  const primaryNav = navItems.slice(0, 5);
+  const managementNav = navItems.slice(5);
   const taskContextItems = (() => {
     if (!task) return [] as { item: Task; depth: number }[];
     const root = task.parentId ? tasks.get(task.parentId) : task;
@@ -1362,7 +1371,9 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     onPointerLeave: () => setRailTip(undefined),
     onBlur: () => setRailTip(undefined),
   });
-  const renderNavItem = ([kind, label]: typeof navItems[number]) => <button key={kind} title={railCollapsed ? undefined : label} aria-label={label} aria-current={section === kind ? 'page' : undefined} {...railTipHandlers(kind === 'review' && review.length > 0 ? `${label} (${review.length})` : label)} onClick={() => {
+  const renderNavItem = ([kind, label]: typeof navItems[number]) => {
+    const count = kind === 'review' ? review.length : kind === 'inbox' ? hitlCount : 0;
+    return <button key={kind} title={railCollapsed ? undefined : label} aria-label={label} aria-current={section === kind ? 'page' : undefined} {...railTipHandlers(count > 0 ? `${label} (${count})` : label)} onClick={() => {
     setRailTip(undefined);
     if (kind === 'chat') {
       setActiveSessionId(undefined);
@@ -1372,7 +1383,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     }
     else if (kind === 'review' && review.length === 1 && (section !== 'review' || task?.id !== review[0].id)) openTask(review[0].id, 'review', undefined, [{ kind }]);
     else navigate([{ kind }]);
-  }}>{kind === 'chat' ? <SquarePen size={16} aria-hidden="true" /> : <ConsoleIcon name={kind} size={16} />}<span className="afk-rail-label">{label}</span>{kind === 'review' && review.length > 0 && <small className="afk-rail-label afk-nav-count">{review.length}</small>}</button>;
+  }}>{kind === 'chat' ? <SquarePen size={16} aria-hidden="true" /> : kind === 'inbox' ? <Inbox size={16} aria-hidden="true" /> : <ConsoleIcon name={kind} size={16} />}<span className="afk-rail-label">{label}</span>{count > 0 && <small className="afk-rail-label afk-nav-count">{count}</small>}</button>;
+  };
   return <div className="afk-console" data-theme={theme} data-rail-collapsed={railCollapsed || undefined}>
     <aside className="afk-rail" onScroll={() => { setRailTip(undefined); setSessionMenu(undefined); }}>
       <div className="afk-brand" aria-label="AFK 控制台"><span className="afk-brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M1 26 13.2 4.8Q16 0 18.8 4.8l2.1 3.7L10.8 26Z"/><path d="m14.6 26 8.2-14.2L31 26h-8.1l-2.1-3.6-2.1 3.6Z" opacity=".65"/></svg></span><div className="afk-rail-label"><strong>AFK</strong></div><button className="afk-rail-search-trigger" type="button" aria-label={`搜索 ${searchShortcutLabel}`} aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><Search size={15} aria-hidden="true" /><span className="afk-shortcut-tip" role="tooltip">搜索 <kbd>{searchShortcutLabel}</kbd></span></button><button className="afk-rail-toggle" type="button" title={railCollapsed ? undefined : '收起侧栏'} aria-label={railCollapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={railCollapsed} {...railTipHandlers(railCollapsed ? '展开侧栏' : '收起侧栏')} onClick={() => { setRailTip(undefined); setRailOverride(railCollapsed ? 'expanded' : 'collapsed'); }}>{railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button></div>
@@ -1681,6 +1693,47 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               </div>
               <div className="afk-task-detail-heading-actions">
                 <Status state={task.state} />
+                {!isParent(task) && !isDoneState(task.state) && taskDetails.details?.eligible !== false && (
+                  executeResult && executeResult.workItemId === task.id ? (
+                    <span className="afk-subtle" role="status">已启动 ({executeResult.executionId})</span>
+                  ) : executeConfirmTaskId === task.id ? (
+                    <div className="afk-task-execute-confirm" role="group" aria-label={`确认执行 ${task.title}`}>
+                      <button
+                        type="button"
+                        className="afk-button afk-button-primary"
+                        disabled={executingTaskId === task.id}
+                        onClick={() => {
+                          setExecutingTaskId(task.id);
+                          setExecuteError(undefined);
+                          void executeWorkItemApi(task.id)
+                            .then(res => { setExecuteResult(res); setExecuteConfirmTaskId(undefined); })
+                            .catch(err => setExecuteError(err instanceof Error ? err.message : '启动后台执行失败。'))
+                            .finally(() => setExecutingTaskId(undefined));
+                        }}
+                      >
+                        {executingTaskId === task.id ? '启动中…' : '确认执行'}
+                      </button>
+                      <button
+                        type="button"
+                        className="afk-button"
+                        disabled={executingTaskId === task.id}
+                        onClick={() => setExecuteConfirmTaskId(undefined)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="afk-button"
+                      onClick={() => setExecuteConfirmTaskId(task.id)}
+                    >
+                      <Play size={14} aria-hidden="true" />
+                      <span>执行</span>
+                    </button>
+                  )
+                )}
+                {executeError && <span className="afk-subtle" role="alert">{executeError}</span>}
               </div>
             </div>
             <div className="afk-task-detail-controls"><nav className="afk-tabs" aria-label="任务详情">{tabs.map(([key, label]) => <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => switchTab(key)}>{renderTabIcon(key)}<span>{key === 'graph' && hasGraph ? `${label} ${graphRelatedCount}` : label}</span></button>)}</nav>{(relatedRuns.length > 0 || (selectedRun && !isParent(task) && tab !== 'workspace')) && <div className="afk-task-detail-tools">{relatedRuns.length > 0 && <div className="afk-run-select"><span>运行</span><SearchSelect label="选择运行" align="end" missingLabel="所选运行不可用" value={requestedRunId ?? selectedRun?.id ?? ''} onChange={runId => switchTab(tab, runId)} options={relatedRuns.map(run => ({ value: run.id, label: `#${attempt.get(run)} · ${statusLabel(run.status)}`, keywords: `${run.status} ${run.startedAt}`, detail: run.branch ? `${run.id} · ${run.branch}` : run.id }))} />{selectedRun && <button type="button" className="afk-icon afk-run-copy" onClick={() => void copySelectedRunId(selectedRun.id)} aria-label={copiedRunId ? '已复制运行 ID' : '复制运行 ID'} title={copiedRunId ? '已复制' : `复制 ${selectedRun.id}`}>{copiedRunId ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>}</div>}{selectedRun && !isParent(task) && tab !== 'workspace' && <button type="button" className="afk-icon afk-split-toggle" aria-pressed={workspaceOpen} aria-label="工作区分屏" title={workspaceOpen ? '收起工作区分屏' : '展开工作区分屏'} onClick={toggleWorkspaceSplit}>{workspaceOpen ? <PanelRightClose size={16} aria-hidden="true" /> : <PanelRightOpen size={16} aria-hidden="true" />}</button>}</div>}</div>

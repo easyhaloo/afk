@@ -16,9 +16,60 @@ const noSyncTime = '';
 
 type RawRun = InventoryRun | TaskRuntimeRecord;
 type InventorySlice = { namespace: string; items: InventoryItem[]; projects: InventoryProject[]; partial: boolean; lastSuccessAt?: number };
+type SnapshotCacheEntry = { fingerprint: string; snapshot: Snapshot };
+type SliceCacheEntry = { fingerprint: string; slice: InventorySlice | undefined };
+type RuntimeCacheEntry = { fingerprint: string; byTask: Map<string, TaskRuntimeRecord[]> };
+type DesktopRunsCacheEntry = { fingerprint: string; itemId: string; workspace: string; runs: InventoryRun[] };
+
+let snapshotCache: SnapshotCacheEntry | undefined;
+const sliceCache = new Map<string, SliceCacheEntry>();
+const runtimeSnapshotCache = new Map<string, RuntimeCacheEntry>();
+const desktopRunsCache = new Map<string, DesktopRunsCacheEntry>();
+
+export function clearInventoryCache(): void {
+  snapshotCache = undefined;
+  sliceCache.clear();
+  runtimeSnapshotCache.clear();
+  desktopRunsCache.clear();
+}
+
+function isCacheDisabled(): boolean {
+  return process.env.AFK_WEB_DISABLE_INVENTORY_CACHE === '1';
+}
 
 function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+async function fileFingerprint(filePath: string): Promise<string> {
+  const stats = await lstat(filePath).catch(error => (isMissing(error) ? undefined : Promise.reject(error)));
+  if (!stats) return 'missing';
+  return `${stats.ino}:${stats.mtimeMs}:${stats.size}`;
+}
+
+async function sqliteFingerprint(databasePath: string): Promise<string> {
+  const [main, wal, shm] = await Promise.all([
+    fileFingerprint(databasePath),
+    fileFingerprint(`${databasePath}-wal`),
+    fileFingerprint(`${databasePath}-shm`),
+  ]);
+  return `${main}|${wal}|${shm}`;
+}
+
+async function directoryFilesFingerprint(directory: string): Promise<string> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(error => (isMissing(error) ? [] : Promise.reject(error)));
+  const files = entries.filter(entry => entry.isFile() && entry.name.endsWith('.json')).map(entry => entry.name).sort();
+  if (files.length === 0) return 'empty';
+  const stats = await Promise.all(files.map(async name => `${name}:${await fileFingerprint(join(directory, name))}`));
+  return stats.join(';');
+}
+
+async function runtimeFingerprint(store: TaskRuntimeStore): Promise<string> {
+  const [activeFp, archiveFp] = await Promise.all([
+    directoryFilesFingerprint(store.activePath),
+    directoryFilesFingerprint(store.archivePath),
+  ]);
+  return `${activeFp}#${archiveFp}`;
 }
 
 async function inventoryFiles(): Promise<string[]> {
@@ -222,13 +273,39 @@ function workspaceIdentity(item: InventoryItem): ProviderIdentity | undefined {
 }
 
 async function desktopRuns(item: InventoryItem, directories?: Set<string>): Promise<InventoryRun[]> {
+  if (directories && directories.size === 0) return [];
   const workspace = executionWorkspacePath(item.id, undefined, workspaceIdentity(item));
   const directory = workspaceDataDirectory(workspace);
   if (directories && !directories.has(directory)) return [];
+
+  const wsJsonPath = join(directory, 'workspace.json');
+  const runsJsonPath = join(directory, 'work-item-runs.json');
+  if (!isCacheDisabled()) {
+    const [wsFp, runsFp] = await Promise.all([fileFingerprint(wsJsonPath), fileFingerprint(runsJsonPath)]);
+    if (wsFp === 'missing' || runsFp === 'missing') {
+      desktopRunsCache.delete(directory);
+      return [];
+    }
+    const fingerprint = `${wsFp}|${runsFp}`;
+    const cached = desktopRunsCache.get(directory);
+    if (cached && cached.fingerprint === fingerprint && cached.itemId === item.id && cached.workspace === workspace) {
+      return cached.runs;
+    }
+    const metadata = await readLocalJson(wsJsonPath);
+    if (!isObject(metadata) || metadata.taskId !== item.id || metadata.root !== workspace) {
+      desktopRunsCache.set(directory, { fingerprint, itemId: item.id, workspace, runs: [] });
+      return [];
+    }
+    const runs = await readLocalJson(runsJsonPath);
+    const validRuns = Array.isArray(runs) ? runs.filter(run => isDesktopRun(run, workspace)) : [];
+    desktopRunsCache.set(directory, { fingerprint, itemId: item.id, workspace, runs: validRuns });
+    return validRuns;
+  }
+
   if (!(await lstat(directory).catch(error => isMissing(error) ? undefined : Promise.reject(error)))?.isDirectory()) return [];
-  const metadata = await readLocalJson(join(directory, 'workspace.json'));
+  const metadata = await readLocalJson(wsJsonPath);
   if (!isObject(metadata) || metadata.taskId !== item.id || metadata.root !== workspace) return [];
-  const runs = await readLocalJson(join(directory, 'work-item-runs.json'));
+  const runs = await readLocalJson(runsJsonPath);
   return Array.isArray(runs) ? runs.filter(run => isDesktopRun(run, workspace)) : [];
 }
 function runtimeOwner(run: TaskRuntimeRecord): string | undefined {
@@ -251,6 +328,15 @@ function countRuntimeKeys(items: readonly InventoryItem[]): Map<string, number> 
 }
 async function runtimeRuns(): Promise<Map<string, TaskRuntimeRecord[]>> {
   const store = new TaskRuntimeStore();
+  const cacheKey = `${store.activePath}\0${store.archivePath}`;
+  let fingerprint: string | undefined;
+  if (!isCacheDisabled()) {
+    fingerprint = await runtimeFingerprint(store);
+    const cached = runtimeSnapshotCache.get(cacheKey);
+    if (cached && cached.fingerprint === fingerprint) {
+      return cached.byTask;
+    }
+  }
   const [active, archived] = await Promise.all([store.listActive(), store.listArchive()]);
   const byRun = new Map<string, { key: string; run: TaskRuntimeRecord } | undefined>();
   for (const run of [...active, ...archived]) {
@@ -265,6 +351,9 @@ async function runtimeRuns(): Promise<Map<string, TaskRuntimeRecord[]>> {
   }
   const byTask = new Map<string, TaskRuntimeRecord[]>();
   for (const entry of byRun.values()) if (entry) byTask.set(entry.key, [...(byTask.get(entry.key) ?? []), entry.run]);
+  if (fingerprint !== undefined) {
+    runtimeSnapshotCache.set(cacheKey, { fingerprint, byTask });
+  }
   return byTask;
 }
 function runsForItem(item: InventoryItem, desktop: InventoryRun[], runtime: TaskRuntimeRecord[] = []): Map<string, RawRun> {
@@ -275,11 +364,23 @@ function runsForItem(item: InventoryItem, desktop: InventoryRun[], runtime: Task
 }
 
 async function readSlice(namespace: string): Promise<InventorySlice | undefined> {
-  return withInventory(namespace, async store => {
+  const databasePath = join(localStoragePaths().inventory, `${namespace}.sqlite`);
+  const load = () => withInventory(namespace, async store => {
     const { items, lastSuccessAt, partial } = await readPages(cursor => store.query({ cursor, limit: 200 }));
     const projects = await readPages(cursor => store.repositories({ cursor, limit: 200 }));
     return { namespace, items, partial: partial || projects.partial, projects: projects.items, lastSuccessAt };
   });
+  if (isCacheDisabled()) return load();
+
+  const fingerprint = await sqliteFingerprint(databasePath);
+  const cacheKey = `${namespace}\0${databasePath}`;
+  const cached = sliceCache.get(cacheKey);
+  if (cached && cached.fingerprint === fingerprint) {
+    return cached.slice;
+  }
+  const slice = await load();
+  sliceCache.set(cacheKey, { fingerprint, slice });
+  return slice;
 }
 
 function providerLabel(id: string): string {
@@ -327,15 +428,41 @@ export async function readInventory(): Promise<Snapshot> {
   try { namespaces = await inventoryNamespaces(); }
   catch (error) { return { ...empty, warning: error instanceof Error ? error.message : '无法发现连接器。' }; }
   if (!namespaces.length) return { ...empty, warning: '找不到本机连接器数据。请先配置一个数据源连接器。' };
+
+  const workspaces = dirname(workspaceDataDirectory('.'));
+  const directories = new Set((await readdir(workspaces, { withFileTypes: true }).catch(error => isMissing(error) ? [] : Promise.reject(error)))
+    .filter(entry => entry.isDirectory()).map(entry => join(workspaces, entry.name)));
+  const providers = await providerPlugins();
+
+  let snapshotFingerprint: string | undefined;
+  if (!isCacheDisabled()) {
+    const inventoryDir = localStoragePaths().inventory;
+    const runtimeStore = new TaskRuntimeStore();
+    const sortedDirs = [...directories].sort();
+    const [sliceFps, runtimeFp, workspaceFps] = await Promise.all([
+      Promise.all(namespaces.map(async ns => `${ns}:${await sqliteFingerprint(join(inventoryDir, `${ns}.sqlite`))}`)),
+      runtimeFingerprint(runtimeStore),
+      Promise.all(sortedDirs.map(async dir => `${dir}:${await fileFingerprint(join(dir, 'workspace.json'))}:${await fileFingerprint(join(dir, 'work-item-runs.json'))}`)),
+    ]);
+    snapshotFingerprint = JSON.stringify({
+      envNamespace: process.env.AFK_INVENTORY_NAMESPACE ?? '',
+      inventoryDir,
+      slices: sliceFps,
+      runtime: runtimeFp,
+      workspaces: workspaceFps,
+      connectors: configuredConnectors,
+      providers,
+    });
+    if (snapshotCache && snapshotCache.fingerprint === snapshotFingerprint) {
+      return snapshotCache.snapshot;
+    }
+  }
+
   const slices = (await Promise.all(namespaces.map(namespace => readSlice(namespace)))).filter((slice): slice is InventorySlice => Boolean(slice));
   if (!slices.length) return { ...empty, warning: '找不到可读取的连接器数据。' };
 
   const runtime = await runtimeRuns();
   const runtimeKeyCounts = countRuntimeKeys(slices.flatMap(slice => slice.items));
-  const workspaces = dirname(workspaceDataDirectory('.'));
-  const directories = new Set((await readdir(workspaces, { withFileTypes: true }).catch(error => isMissing(error) ? [] : Promise.reject(error)))
-    .filter(entry => entry.isDirectory()).map(entry => join(workspaces, entry.name)));
-  const providers = await providerPlugins();
   const rawConnectors = slices.map(slice => connectorFor(slice.namespace, slice.projects, slice.items, slice.lastSuccessAt, slice.partial));
   const connectors = mergeConnectors(rawConnectors, configuredConnectors);
   const projectsByCanonical = new Map<string, Project>();
@@ -447,7 +574,11 @@ export async function readInventory(): Promise<Snapshot> {
   }
   const projects = [...projectsByCanonical.values()];
   const lastSync = slices.map(slice => slice.lastSuccessAt ?? 0).filter(Boolean);
-  return { connectors, providers, projects, tasks, runs, ...(slices.some(slice => slice.partial) && { warning: '部分连接器尚未同步完整，任务、依赖和统计可能有缺失。' }), updatedAt: lastSync.length ? new Date(Math.max(...lastSync)).toISOString() : noSyncTime };
+  const snapshot: Snapshot = { connectors, providers, projects, tasks, runs, ...(slices.some(slice => slice.partial) && { warning: '部分连接器尚未同步完整，任务、依赖和统计可能有缺失。' }), updatedAt: lastSync.length ? new Date(Math.max(...lastSync)).toISOString() : noSyncTime };
+  if (snapshotFingerprint !== undefined) {
+    snapshotCache = { fingerprint: snapshotFingerprint, snapshot };
+  }
+  return snapshot;
 }
 
 async function hasSiblingItem(namespace: string, selectedItem: InventoryItem): Promise<boolean> {

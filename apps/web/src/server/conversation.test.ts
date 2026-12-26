@@ -12,7 +12,7 @@ import { openConversation } from './conversation.js';
 import { InputError, RetryablePlanningError } from './http.js';
 import { runAgentTurn as plan } from './agentRunner.js';
 import { syncManifest } from './manifest.js';
-import type { PlanItem } from '../planning.js';
+import type { PlanItem } from '../chatTypes.js';
 
 vi.mock('./googleCalendarConnector.js', () => ({ getGoogleCalendarStatus: vi.fn(), invokeGoogleCalendarAction: vi.fn() }));
 vi.mock('./googleDriveConnector.js', () => ({ getGoogleDriveStatus: vi.fn(), invokeGoogleDriveAction: vi.fn() }));

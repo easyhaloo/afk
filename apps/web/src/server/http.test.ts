@@ -5,7 +5,7 @@ import { request } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { Conversation } from '../planning.js';
+import type { Conversation } from '../chatTypes.js';
 import { InputError, RetryablePlanningError, startConsole } from './http.js';
 
 const current = (): Conversation => ({ revision: 0, agent: 'codex', projects: [], references: [], history: [], items: [] });

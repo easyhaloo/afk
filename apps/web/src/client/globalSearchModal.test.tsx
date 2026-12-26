@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Project, Task } from '../model.js';
-import type { ChatSessionSummary } from '../planning.js';
+import type { ChatSessionSummary } from '../chatTypes.js';
 import {
   formatSearchTimestamp,
   GlobalSearchModal,

@@ -11,7 +11,7 @@ import { createGlobalWorkItemCatalogs, resolveProviderAccountIdentities } from '
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { listPluginInventory } from '@afk/runtime/plugin-sdk';
 import { localStoragePaths, providerHost, requireNodeSqlite, verifiedInventoryNamespace } from '@afk/runtime/storage';
-import type { PlanItem, Receipt } from '../planning.js';
+import type { PlanItem, Receipt } from '../chatTypes.js';
 import { redact } from './redact.js';
 
 const cli = fileURLToPath(new URL('../../../cli/dist/index.js', import.meta.url));

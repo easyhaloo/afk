@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { ClarifyCardData } from '../../planning.js';
+import type { ClarifyCardData } from '../../chatTypes.js';
 import { CardRenderer } from './CardRenderer.js';
 import { ClarifyCard, formatClarifyAnswers } from './ClarifyCard.js';
 

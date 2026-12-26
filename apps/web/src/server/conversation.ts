@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
-import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, ToolCallTrace, UiCard } from '../planning.js';
+import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, ToolCallTrace, UiCard } from '../chatTypes.js';
 import type { ConnectorGateway } from './connectorGateway.js';
 import { isChatConnector } from '../model.js';
 import { openChatMcp } from './chatMcp.js';

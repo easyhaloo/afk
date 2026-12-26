@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, HelpCircle } from 'lucide-react';
-import type { ClarifyCardData, ClarifyQuestion } from '../../planning.js';
+import type { ClarifyCardData, ClarifyQuestion } from '../../chatTypes.js';
 
 export function formatClarifyAnswers(
   questions: readonly ClarifyQuestion[],

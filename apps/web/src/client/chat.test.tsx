@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { isChatConnector } from '../model.js';
 import type { Connector, Project, Snapshot, Task } from '../model.js';
-import type { Conversation, PlanItem } from '../planning.js';
+import type { Conversation, PlanItem } from '../chatTypes.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError } from './api.js';
 import { HtmlPreview } from './HtmlPreview.js';

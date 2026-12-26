@@ -6,7 +6,7 @@ import {
   Settings, Star, Tag, Terminal, Trash2, X,
 } from 'lucide-react';
 import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, RepositoryDetails, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
-import type { ChatSessionSummary } from '../planning.js';
+import type { ChatSessionSummary } from '../chatTypes.js';
 import { activateSession, deleteSession, fetchSessions, patchSession, preferenceKey, query } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';

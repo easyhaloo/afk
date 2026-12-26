@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { oauthProviders } from '../builtinOAuthSpecs.js';
 import type { Connector } from '../model.js';
-import type { StreamEvent } from '../planning.js';
+import type { StreamEvent } from '../chatTypes.js';
 import { invoke } from './builtinOAuthMcp.js';
 import { openChatMcp, type McpGatewayServerConfig } from './chatMcp.js';
 import { createConnectorGateway } from './connectorGateway.js';

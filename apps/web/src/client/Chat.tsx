@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, FileDown, G
 import { connectorPluginId, isAddedConnector, isChatConnector } from '../model.js';
 import { MANUS_CONNECTOR_CATALOG } from './manusConnectors.js';
 import type { Connector, Project, Snapshot, Task } from '../model.js';
-import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamEvent, StreamStage, ToolCallTrace } from '../planning.js';
+import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamEvent, StreamStage, ToolCallTrace } from '../chatTypes.js';
 import { CardRenderer } from './cards/CardRenderer.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { MarkdownContent } from './MarkdownContent.js';

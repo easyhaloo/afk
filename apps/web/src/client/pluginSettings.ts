@@ -1,6 +1,6 @@
 import { preferenceKey } from './api.js';
 import { useSyncExternalStore } from 'react';
-import type { Conversation } from '../planning.js';
+import type { Conversation } from '../chatTypes.js';
 import { PLUGINS, validateFields } from './pluginDeclarations.js';
 import type { FieldValues, PluginDeclaration, Slot } from './pluginDeclarations.js';
 

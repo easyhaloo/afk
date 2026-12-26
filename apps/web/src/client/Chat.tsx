@@ -604,11 +604,11 @@ function TracePayloadBlock({ label, value, isError }: { label: string; value: st
 
 export function ConnectorTraces({ traces, defaultOpen }: { traces: readonly ConnectorTrace[]; defaultOpen?: boolean }) {
   const hasRunning = traces.some(trace => trace.status === 'running');
-  const [expanded, setExpanded] = useState(defaultOpen ?? hasRunning);
+  const [expanded, setExpanded] = useState(defaultOpen ?? false);
   useEffect(() => {
     if (defaultOpen !== undefined) return;
-    setExpanded(hasRunning);
-  }, [hasRunning, defaultOpen]);
+    if (!hasRunning && traces.length > 0) setExpanded(false);
+  }, [hasRunning, traces.length, defaultOpen]);
 
   if (!traces.length) return null;
   const summary = connectorTraceSummary(traces);
@@ -639,7 +639,7 @@ export function ConnectorTraces({ traces, defaultOpen }: { traces: readonly Conn
           return (
             <li key={trace.callId ?? `${trace.connectorId}:${trace.action}`} data-status={trace.status}>
               <span className="afk-chat-trace-icon" aria-hidden="true">
-                {trace.status === 'running' ? <span className="afk-chat-thinking-dot" /> : <Wrench size={11} />}
+                <Wrench size={11} />
               </span>
               <div className="afk-chat-trace-item-body">
                 {hasDetail ? (

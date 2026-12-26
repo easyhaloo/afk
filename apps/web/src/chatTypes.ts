@@ -76,6 +76,7 @@ export interface HistoryEntry {
   durationMs?: number;
   agentSessionId?: string;
 }
+export type AgentToolMode = 'safe' | 'full';
 export interface Conversation {
   revision: number;
   sessionId?: string;
@@ -84,6 +85,7 @@ export interface Conversation {
   projects: string[];
   references: string[];
   agent: 'claude' | 'codex';
+  toolMode?: AgentToolMode;
   connectorId?: string;
   connectorIds?: string[];
   linkedTaskIds?: string[];
@@ -130,6 +132,7 @@ export type PlannerInput = Pick<Conversation, 'agent' | 'projects' | 'items' | '
   references: { id: string; title: string }[];
   connectors?: PlannerConnectorContext[];
   agentConfig?: AgentRuntimeConfig;
+  toolMode?: AgentToolMode;
   session?: AgentSessionOptions;
 };
 export interface PlanReply {
@@ -148,7 +151,7 @@ export type StreamEvent =
   | { type: 'done'; conversation: Conversation }
   | { type: 'error'; message: string; retryable?: boolean };
 export type Command = { revision: number } & (
-  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; connectorIds?: string[]; agentConfig?: AgentRuntimeConfig; regenerate?: boolean }
+  | { action: 'send'; agent: Conversation['agent']; message: string; projects: string[]; references: string[]; connectorIds?: string[]; agentConfig?: AgentRuntimeConfig; toolMode?: AgentToolMode; regenerate?: boolean }
   | { action: 'edit'; items: PlanItem[] }
   | { action: 'preview' | 'reset' }
   | { action: 'confirm'; digest: string }

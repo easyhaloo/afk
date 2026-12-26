@@ -503,6 +503,104 @@
   background: var(--low);
   overflow: hidden;
 }
+.afk-chat-toolmode {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.afk-chat-toolmode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+.afk-chat-toolmode-btn:hover {
+  background: var(--hover);
+  color: var(--txt);
+}
+.afk-chat-toolmode-btn[data-mode='full'] {
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
+}
+.afk-chat-toolmode-btn[data-mode='full']:hover {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+.afk-chat-toolmode-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 50;
+  display: grid;
+  gap: 2px;
+  width: 268px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: 0 12px 32px var(--shade);
+}
+.afk-chat-toolmode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--body);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+.afk-chat-toolmode-option:hover,
+.afk-chat-toolmode-option[data-active='true'] {
+  background: var(--hover);
+  color: var(--txt);
+}
+.afk-chat-toolmode-option > svg:first-child {
+  margin-top: 2px;
+  flex: none;
+  color: var(--sub);
+}
+.afk-chat-toolmode-option[data-warn='true'] > svg:first-child {
+  color: var(--warn);
+}
+.afk-chat-toolmode-option-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.afk-chat-toolmode-option-copy strong {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--txt);
+  line-height: 1.3;
+}
+.afk-chat-toolmode-option-copy small {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+.afk-chat-toolmode-check {
+  margin-top: 2px;
+  flex: none;
+  color: var(--txt);
+}
+
 .afk-chat-trace-io-block {
   display: grid;
   gap: 4px;

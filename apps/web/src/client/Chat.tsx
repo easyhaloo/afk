@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, FileDown, GitBranch, ListChecks, Paperclip, Plus, Puzzle, RotateCw, Search, Settings2, SlidersHorizontal, Square, Wrench, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Copy, FileDown, GitBranch, ListChecks, Paperclip, Plus, Puzzle, RotateCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Terminal, Wrench, X } from 'lucide-react';
 import { connectorPluginId, isAddedConnector, isChatConnector } from '../model.js';
 import { MANUS_CONNECTOR_CATALOG } from './manusConnectors.js';
 import type { Connector, Project, Snapshot, Task } from '../model.js';
-import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamEvent, StreamStage, ToolCallTrace } from '../chatTypes.js';
+import type { AgentRuntimeConfig, AgentToolMode, Command, Conversation, PlanItem, StreamEvent, StreamStage, ToolCallTrace } from '../chatTypes.js';
 import { CardRenderer } from './cards/CardRenderer.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { MarkdownContent } from './MarkdownContent.js';
@@ -242,7 +242,7 @@ export function retryAfterFailure(command: Command, error: unknown): Extract<Com
 
 export function retryPlanningCommand(
   _failed: Extract<Command, { action: 'send' }>,
-  current: Pick<Extract<Command, { action: 'send' }>, 'revision' | 'agent' | 'message' | 'projects' | 'references' | 'connectorIds' | 'agentConfig'>,
+  current: Pick<Extract<Command, { action: 'send' }>, 'revision' | 'agent' | 'message' | 'projects' | 'references' | 'connectorIds' | 'agentConfig' | 'toolMode'>,
 ): Extract<Command, { action: 'send' }> {
   return {
     action: 'send',
@@ -253,6 +253,7 @@ export function retryPlanningCommand(
     references: [...current.references],
     ...(current.connectorIds?.length ? { connectorIds: [...current.connectorIds] } : {}),
     ...(current.agentConfig ? { agentConfig: current.agentConfig } : {}),
+    ...(current.toolMode ? { toolMode: current.toolMode } : {}),
   };
 }
 
@@ -486,6 +487,16 @@ export function MessageActions({
 
 export function connectorTraceActionLabel(displayName: string, action: string): string {
   const normalized = action.trim().toLowerCase();
+  if (displayName === '内置工具') {
+    if (normalized === 'bash' || normalized === 'command') return '执行命令';
+    if (normalized === 'file_change' || normalized === 'edit' || normalized === 'multiedit') return '修改文件';
+    if (normalized === 'read') return '读取文件';
+    if (normalized === 'write') return '写入文件';
+    if (normalized === 'glob' || normalized === 'grep' || normalized === 'ls') return '检索文件';
+    if (normalized === 'websearch' || normalized === 'webfetch') return '联网检索';
+    if (normalized === 'tool_result') return '工具执行结果';
+    return `内置工具 · ${action}`;
+  }
   if (normalized === 'tools/list') return `读取 ${displayName} 可用能力`;
   if (normalized.includes('list_messages') || normalized.includes('search_messages')) return `检索 ${displayName} 邮件`;
   if (normalized.includes('get_message') || normalized.includes('read_message')) return `读取 ${displayName} 邮件内容`;
@@ -1068,6 +1079,27 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   const settingsId = useId();
 
   const [localConnectors, setLocalConnectors] = useState(snapshot.connectors ?? []);
+  const [toolMode, setToolMode] = useState<AgentToolMode>(() => conversation?.toolMode === 'full' ? 'full' : 'safe');
+  const [toolModeOpen, setToolModeOpen] = useState(false);
+  const toolModeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (conversation?.toolMode === 'full' || conversation?.toolMode === 'safe') setToolMode(conversation.toolMode);
+  }, [conversation?.toolMode]);
+  useEffect(() => {
+    if (!toolModeOpen) return;
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !toolModeRef.current?.contains(event.target)) setToolModeOpen(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setToolModeOpen(false);
+    }
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [toolModeOpen]);
   const allConnectors = onConnectors ? snapshot.connectors ?? [] : localConnectors;
   const connectors = normalizeConnectors(allConnectors.filter(isChatConnector));
   const activeConnectors = connectors.filter(connector => selectedConnectors.includes(connector.id));
@@ -1443,6 +1475,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
     void submit({
       action: 'send', revision: conversation.revision, message: messageToSend, agent, projects: chosen, references,
       connectorIds,
+      toolMode,
       ...(agentConfig ? { agentConfig } : {}),
       ...(options?.regenerate ? { regenerate: true } : {}),
     });
@@ -1742,6 +1775,57 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
               : <ConsoleIcon name="connectors" size={15} />}
             {connectors.length > 4 && <small>+{connectors.length - 4}</small>}
           </button>
+        </div>
+        <div className="afk-chat-toolmode" ref={toolModeRef}>
+          <button
+            type="button"
+            className="afk-chat-toolmode-btn"
+            data-mode={toolMode}
+            aria-haspopup="menu"
+            aria-expanded={toolModeOpen}
+            aria-label={toolMode === 'full' ? '工具权限：全部工具' : '工具权限：仅连接器'}
+            title={toolMode === 'full' ? '已开启全部内置工具权限（文件 / Bash 等）' : '仅允许调用已启用的 MCP 连接器（默认安全）'}
+            disabled={locked}
+            onClick={() => setToolModeOpen(open => !open)}
+          >
+            {toolMode === 'full' ? <Terminal size={13} aria-hidden="true" /> : <ShieldCheck size={13} aria-hidden="true" />}
+            <span>{toolMode === 'full' ? '全部工具' : '仅连接器'}</span>
+          </button>
+          {toolModeOpen && (
+            <div className="afk-chat-toolmode-menu" role="menu" aria-label="工具权限模式">
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={toolMode === 'safe'}
+                className="afk-chat-toolmode-option"
+                data-active={toolMode === 'safe' || undefined}
+                onClick={() => { setToolMode('safe'); setToolModeOpen(false); }}
+              >
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span className="afk-chat-toolmode-option-copy">
+                  <strong>仅连接器</strong>
+                  <small>仅调用已启用的 MCP 连接器，禁止文件写入与命令执行</small>
+                </span>
+                {toolMode === 'safe' && <Check size={14} aria-hidden="true" className="afk-chat-toolmode-check" />}
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={toolMode === 'full'}
+                className="afk-chat-toolmode-option"
+                data-active={toolMode === 'full' || undefined}
+                data-warn="true"
+                onClick={() => { setToolMode('full'); setToolModeOpen(false); }}
+              >
+                <Terminal size={15} aria-hidden="true" />
+                <span className="afk-chat-toolmode-option-copy">
+                  <strong>全部工具</strong>
+                  <small>允许文件读写、Bash、命令执行与联网等全部内置工具</small>
+                </span>
+                {toolMode === 'full' && <Check size={14} aria-hidden="true" className="afk-chat-toolmode-check" />}
+              </button>
+            </div>
+          )}
         </div>
         <fieldset className="afk-chat-agent" disabled={locked}>
           <SearchSelect label={landing ? '配置规划 Agent' : '规划 Agent'} options={agentOptions} value={agent} disabled={locked} onChange={agent => {

@@ -34,6 +34,7 @@ import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/in
 import { createGlobalWorkItemCatalogs, createTracker } from '../../infrastructure/provider/tracker-provider-factory.js';
 import { resolveRemoteTarget } from '../../infrastructure/tracker/resolver.js';
 import { projectKey as trackerStoreProjectKey, readTrackerStore } from '../../infrastructure/tracker/store.js';
+import { createDefaultPrdRetroTrigger } from '../learning/retro-service.js';
 import { scheduledDescendants, type ScheduleInventory } from '../runners/scheduler.js';
 
 export interface PrdStatusSliceCounts {
@@ -191,6 +192,8 @@ export type PrdTriggerRetroPort = (input: PrdRetroTriggerInput) => Promise<PrdRe
 export interface PrdCloseDependencies extends PrdConvergeDependencies {
   closePrdIssue?: PrdCloseIssuePort;
   triggerRetro?: PrdTriggerRetroPort;
+  retroEventStoreRoot?: string;
+  retroWorkspaceRoot?: string;
 }
 
 export interface PrdCloseDeliveryResult {
@@ -203,8 +206,6 @@ export interface PrdCloseDeliveryResult {
   pendingProjects: string[];
   retroSummary?: string;
 }
-
-const DEFAULT_PRD_RETRO_SUMMARY = 'Run /retro to capture session learnings for delivered PRD';
 
 interface LoadedPrdContext {
   parsed: ParsedWorkItemId;
@@ -942,12 +943,13 @@ export async function publishPrdIntegrationRequests(
  * request is merged, batch-transition all `integrated` descendant slices to `done`
  * and advance the PRD aggregate lifecycle state to `delivered`.
  */
-export async function reconcilePrdDelivery(
+async function reconcilePrdDeliveryWithContext(
   options: PrdReconcileDeliveryOptions,
   deps: PrdConvergeDependencies = {},
-): Promise<PrdReconcileDeliveryResult> {
+): Promise<{ result: PrdReconcileDeliveryResult; sliceIds: string[] }> {
   const { parsed, prd, slices } = await loadPrdContext(options.prdId, deps);
   const canonicalId = parsed.id;
+  const sliceIds = slices.map(slice => slice.id);
   const record = parsePrdLifecycleRecord(prd.description ?? '');
 
   if (!record || record.integrationRequests.length === 0) {
@@ -1006,11 +1008,14 @@ export async function reconcilePrdDelivery(
     }
 
     return {
-      prdId: canonicalId,
-      delivered: false,
-      state: 'awaiting_merge',
-      transitionedSliceIds: [],
-      pendingProjects,
+      result: {
+        prdId: canonicalId,
+        delivered: false,
+        state: 'awaiting_merge',
+        transitionedSliceIds: [],
+        pendingProjects,
+      },
+      sliceIds,
     };
   }
 
@@ -1033,12 +1038,28 @@ export async function reconcilePrdDelivery(
   await applyDescription(canonicalId, upsertPrdLifecycleBlock(prd.description ?? '', deliveredRecord));
 
   return {
-    prdId: canonicalId,
-    delivered: true,
-    state: 'delivered',
-    transitionedSliceIds,
-    pendingProjects: [],
+    result: {
+      prdId: canonicalId,
+      delivered: true,
+      state: 'delivered',
+      transitionedSliceIds,
+      pendingProjects: [],
+    },
+    sliceIds,
   };
+}
+
+/**
+ * Reconcile published `prd/<n> -> <integrationBranch>` ChangeRequests. Once every
+ * request is merged, batch-transition all `integrated` descendant slices to `done`
+ * and advance the PRD aggregate lifecycle state to `delivered`.
+ */
+export async function reconcilePrdDelivery(
+  options: PrdReconcileDeliveryOptions,
+  deps: PrdConvergeDependencies = {},
+): Promise<PrdReconcileDeliveryResult> {
+  const { result } = await reconcilePrdDeliveryWithContext(options, deps);
+  return result;
 }
 
 /**
@@ -1050,7 +1071,7 @@ export async function closePrdDelivery(
   options: PrdCloseDeliveryOptions,
   deps: PrdCloseDependencies = {},
 ): Promise<PrdCloseDeliveryResult> {
-  const reconciled = await reconcilePrdDelivery({ prdId: options.prdId }, deps);
+  const { result: reconciled, sliceIds } = await reconcilePrdDeliveryWithContext({ prdId: options.prdId }, deps);
   if (!reconciled.delivered) {
     return {
       prdId: reconciled.prdId,
@@ -1095,8 +1116,17 @@ export async function closePrdDelivery(
       retroTriggered = retro.triggered;
       retroSummary = retro.summary;
     } else {
-      retroTriggered = false;
-      retroSummary = DEFAULT_PRD_RETRO_SUMMARY;
+      const defaultTrigger = createDefaultPrdRetroTrigger({
+        ...(deps.retroEventStoreRoot !== undefined ? { eventStoreRoot: deps.retroEventStoreRoot } : {}),
+        ...(deps.retroWorkspaceRoot !== undefined ? { workspaceRoot: deps.retroWorkspaceRoot } : {}),
+      });
+      const retro = await defaultTrigger({
+        prdId: reconciled.prdId,
+        transitionedSliceIds: reconciled.transitionedSliceIds,
+        sliceIds,
+      });
+      retroTriggered = retro.triggered;
+      retroSummary = retro.summary;
     }
   }
 

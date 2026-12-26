@@ -207,6 +207,20 @@ export { buildEvidencePack, validateEvidencePack, saveEvidencePack, loadEvidence
 export { buildAnalysisPrompt, parseAnalysisOutput, buildRetroPrompt, parseModelJson,
   retroModelOutputSchema, retroReportSchema } from './application/learning/analysis.js';
 export { executeAnalysis, type AnalysisExecutionInput, type AnalysisExecutionResult } from './application/learning/analysis-runner.js';
+export {
+  RETRO_REPORT_HTML_FILE,
+  createDefaultPrdRetroTrigger,
+  findStateRoot,
+  renderRetroHtml,
+  runRetroReport,
+  type DefaultPrdRetroTriggerOptions,
+  type PrdRetroTriggerContext,
+  type PrdRetroTriggerOutcome,
+  type RetroProvider,
+  type RetroReport,
+  type RunRetroReportDependencies,
+  type RunRetroReportOptions,
+} from './application/learning/retro-service.js';
 export { reconcileDistillationSources, submitLearningCorrection,
   type ReconcileDistillationOptions, type DistillationReconciliation } from './application/learning/intake.js';
 export { LearningWorker, learningDirectory, queryLearningState, queryProposalValidationReceipt, submitDistillation,

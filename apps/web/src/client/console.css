@@ -105,7 +105,17 @@ body:has(.afk-console) { margin: 0; }
 .afk-recent button span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .afk-recent-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 28px; padding-inline: 2px 4px; border-radius: var(--r-sm); transition: background-color .15s ease; }
 .afk-recent-head:hover { background: color-mix(in srgb, var(--hover) 70%, transparent); }
-.afk-rail .afk-recent .afk-recent-toggle { flex: 1; min-width: 0; min-height: 26px; padding: 0 8px; gap: 5px; justify-content: flex-start; border-radius: var(--r-xs); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: .01em; background: transparent; transition: color 150ms ease, background-color 150ms ease; }
+.afk-rail .afk-recent .afk-recent-toggle { position: relative; flex: 1; min-width: 0; min-height: 26px; padding: 0 8px; gap: 5px; justify-content: flex-start; border-radius: var(--r-xs); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: .01em; background: transparent; transition: color 150ms ease, background-color 150ms ease, padding-inline-start 180ms var(--ease-collapse); }
+.afk-rail .afk-recent .afk-recent-toggle .afk-collapse-chevron { position: absolute; inset-inline-start: 8px; opacity: 0; pointer-events: none; }
+.afk-recent-head:is(:hover, :focus-within) .afk-recent-toggle { padding-inline-start: 26px; color: var(--body); }
+.afk-recent-head:is(:hover, :focus-within) .afk-recent-toggle .afk-collapse-chevron { opacity: 1; }
+@media (hover: none) {
+  .afk-rail .afk-recent .afk-recent-toggle { padding-inline-start: 26px; }
+  .afk-rail .afk-recent .afk-recent-toggle .afk-collapse-chevron { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .afk-rail .afk-recent .afk-recent-toggle { transition: none; }
+}
 .afk-rail .afk-recent .afk-recent-toggle:hover { background: transparent; color: var(--body); }
 .afk-rail .afk-recent .afk-recent-toggle span { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .afk-recent-group-count { flex: none; margin-inline-start: 2px; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; opacity: .8; }

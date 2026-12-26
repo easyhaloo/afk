@@ -65,12 +65,17 @@ export interface ToolCallTrace {
   input?: string;
   output?: string;
 }
+export type MessageSegment =
+  | { type: 'thinking'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; call: ToolCallTrace };
 export interface HistoryEntry {
   role: 'user' | 'assistant';
   text: string;
   agent?: 'claude' | 'codex';
   cards?: UiCard[];
   toolCalls?: ToolCallTrace[];
+  segments?: MessageSegment[];
   thinking?: string;
   createdAt?: string;
   durationMs?: number;

@@ -5,7 +5,9 @@ import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
-import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, PlanItem, PlanReply, Receipt, StreamEvent, ToolCallTrace, UiCard } from '../chatTypes.js';
+import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, MessageSegment, PlanItem, PlanReply, Receipt, StreamEvent, ToolCallTrace, UiCard } from '../chatTypes.js';
+import { applyStreamEventToSegments, upsertTraceList } from '../chatSegments.js';
+import { hydrateHistorySegments } from './agentSessionReader.js';
 import type { ConnectorGateway } from './connectorGateway.js';
 import { isChatConnector } from '../model.js';
 import { openChatMcp } from './chatMcp.js';
@@ -207,7 +209,9 @@ export function openConversation(namespace: string, options: { gateway?: Connect
 
   function current(): Conversation {
     const row = db.prepare('SELECT body FROM revisions ORDER BY revision DESC LIMIT 1').get();
-    return row ? JSON.parse(String(row.body)) : initial;
+    if (!row) return initial;
+    const parsed = JSON.parse(String(row.body)) as Conversation;
+    return { ...parsed, history: hydrateHistorySegments(parsed.history ?? []) };
   }
 
   // Migrate the latest non-empty legacy single-conversation revision into chat_sessions once.
@@ -255,7 +259,8 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     if (!string(id, 128)) return undefined;
     const row = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     if (!row) return undefined;
-    return { ...readSessionRow(row), conversation: JSON.parse(String(row.body)) as Conversation };
+    const parsed = JSON.parse(String(row.body)) as Conversation;
+    return { ...readSessionRow(row), conversation: { ...parsed, history: hydrateHistorySegments(parsed.history ?? []) } };
   }
 
   // Backfill agent_session_id for rows created before the column existed.
@@ -353,37 +358,15 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       let connectorId: string | undefined;
       const startedAt = Date.now();
       const sentAt = new Date(startedAt).toISOString();
-      const recordedTraces: ToolCallTrace[] = [];
+      let recordedTraces: ToolCallTrace[] = [];
+      let recordedSegments: MessageSegment[] = [];
       let recordedThinking = '';
       const emitTrace = (event: StreamEvent) => {
+        recordedSegments = applyStreamEventToSegments(recordedSegments, event);
         if (event.type === 'thinking') {
           recordedThinking = event.text;
         } else if (event.type === 'connector') {
-          const trace: ToolCallTrace = {
-            callId: event.callId,
-            connectorId: event.connectorId,
-            displayName: event.displayName,
-            action: event.action,
-            status: event.status,
-            ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
-            ...(event.message !== undefined ? { message: event.message } : {}),
-            ...(event.summary !== undefined ? { summary: event.summary } : {}),
-            ...(event.input !== undefined ? { input: event.input } : {}),
-            ...(event.output !== undefined ? { output: event.output } : {}),
-          };
-          const index = recordedTraces.findIndex(item => item.callId
-            ? item.callId === event.callId
-            : item.connectorId === event.connectorId && item.action === event.action);
-          if (index === -1) recordedTraces.push(trace);
-          else {
-            const existing = recordedTraces[index];
-            recordedTraces[index] = {
-              ...existing,
-              ...trace,
-              action: trace.action === 'tool_result' ? existing.action : trace.action,
-              ...(trace.input === undefined && existing.input !== undefined ? { input: existing.input } : {}),
-            };
-          }
+          recordedTraces = upsertTraceList(recordedTraces, event);
         }
         onEvent?.(event);
       };
@@ -450,6 +433,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
             text: reply.text,
             ...(cards.length ? { cards } : {}),
             ...(recordedTraces.length ? { toolCalls: recordedTraces } : {}),
+            ...(recordedSegments.length ? { segments: recordedSegments } : {}),
             ...((reply.thinking || recordedThinking) ? { thinking: reply.thinking || recordedThinking } : {}),
             createdAt: new Date().toISOString(),
             durationMs: Math.max(0, Date.now() - startedAt),

@@ -976,7 +976,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
             onClick={() => toggleRunGroup(opts.groupKey!)}
           >
             <span>{opts.expanded ? '收起' : `+${opts.repeatCount}`}</span>
-            <ChevronDown size={13} aria-hidden="true" />
+            <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
           </button>}
         </span>
         {item && <button className="afk-icon afk-row-action afk-run-action" title="打开工作区" aria-label={`打开 ${titleText} 运行 #${runNumber} 的工作区`} onClick={() => openTask(item.id, 'workspace', run.id)}><Terminal size={14} /></button>}
@@ -1005,11 +1005,15 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                 expanded,
                 groupKey: cluster.key,
               })}
-              {expanded && <ul className="afk-list afk-run-children">
-                {rest.map(child => <li key={JSON.stringify([child.taskId, child.id])}>
-                  {renderRunItem(child, { compact: true })}
-                </li>)}
-              </ul>}
+              {rest.length > 0 && <div className="afk-collapse" data-open={expanded || undefined} aria-hidden={!expanded || undefined} inert={!expanded || undefined}>
+                <div className="afk-collapse-inner">
+                  <ul className="afk-list afk-run-children">
+                    {rest.map(child => <li key={JSON.stringify([child.taskId, child.id])}>
+                      {renderRunItem(child, { compact: true })}
+                    </li>)}
+                  </ul>
+                </div>
+              </div>}
             </li>;
           })}</ul>
         </section>;
@@ -1399,7 +1403,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               aria-controls="afk-rail-sessions-list"
               onClick={toggleSessionsCollapsed}
             >
-              {sessionsCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+              <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
               <span>历史对话</span>
               {sessionsCollapsed && recentSessions.length > 0 && <small className="afk-recent-group-count">{recentSessions.length}</small>}
             </button>
@@ -1426,8 +1430,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               ><SquarePen size={13} aria-hidden="true" /></button>
             </div>
           </div>
-          {!sessionsCollapsed && (
-            <div id="afk-rail-sessions-list" className="afk-recent-body">
+          <div className="afk-collapse" data-open={!sessionsCollapsed || undefined} aria-hidden={sessionsCollapsed || undefined} inert={sessionsCollapsed || undefined}>
+            <div id="afk-rail-sessions-list" className="afk-recent-body afk-collapse-inner">
               {recentSessions.map(session => {
                 const menuOpen = sessionMenu?.session.id === session.id;
                 return (
@@ -1470,7 +1474,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               })}
               {recentSessions.length === 0 && <p className="afk-recent-empty">无匹配对话</p>}
             </div>
-          )}
+          </div>
         </nav>}
         {(() => {
           const visibleRecentTasks = recent.map(id => tasks.get(id)).filter((item): item is Task => Boolean(item));
@@ -1485,13 +1489,13 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   aria-controls="afk-rail-recent-tasks-list"
                   onClick={toggleRecentTasksCollapsed}
                 >
-                  {recentTasksCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                  <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
                   <span>最近任务</span>
                   {recentTasksCollapsed && <small className="afk-recent-group-count">{visibleRecentTasks.length}</small>}
                 </button>
               </div>
-              {!recentTasksCollapsed && (
-                <div id="afk-rail-recent-tasks-list" className="afk-recent-body">
+              <div className="afk-collapse" data-open={!recentTasksCollapsed || undefined} aria-hidden={recentTasksCollapsed || undefined} inert={recentTasksCollapsed || undefined}>
+                <div id="afk-rail-recent-tasks-list" className="afk-recent-body afk-collapse-inner">
                   {visibleRecentTasks.map(item => (
                     <button key={item.id} title={item.title} aria-current={task?.id === item.id ? 'page' : undefined} onClick={() => openTask(item.id, undefined, undefined, [{ kind: 'tasks' }])}>
                       <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={14} />
@@ -1499,7 +1503,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                     </button>
                   ))}
                 </div>
-              )}
+              </div>
             </nav>
           );
         })()}
@@ -1619,7 +1623,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   const displayState = deriveTaskState(item, children.get(item.id) ?? []);
                   const done = isDoneState(displayState);
                   return <button key={item.id} className="afk-task-context-row" data-depth={depth} data-done={done || undefined} aria-current={item.id === task.id ? 'page' : undefined} title={item.title} onClick={() => openTask(item.id)}>
-                    <span className="afk-task-context-title">{depth === 0 ? <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} /> : <CornerDownRight size={14} aria-hidden="true" />}<span>{item.title}</span></span>
+                    <span className="afk-task-context-title">{depth === 0 && <ConsoleIcon name={isParent(item) ? 'folder' : 'diamond'} size={15} />}<span>{item.title}</span></span>
                     <span className="afk-task-context-meta">
                       <span>{issueLabel(item)}</span>
                       {done ? <Check size={12} className="afk-context-done" aria-label="已完成" /> : <><span>·</span><Status state={displayState} /></>}
@@ -1649,10 +1653,15 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                     next.set(groupKey, !expandedDone);
                     return next;
                   })}>
-                    {expandedDone ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-                    <span>已完成 {doneChildrenEntries.length}</span>
+                    <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
+                    <span>已完成</span>
+                    <span className="afk-context-group-count">{doneChildrenEntries.length}</span>
                   </button>
-                  {expandedDone && doneChildrenEntries.map(renderContextRow)}
+                  <div className="afk-collapse afk-context-done-collapse" data-open={expandedDone || undefined} aria-hidden={!expandedDone || undefined} inert={!expandedDone || undefined}>
+                    <div className="afk-collapse-inner afk-context-done-list">
+                      {doneChildrenEntries.map(renderContextRow)}
+                    </div>
+                  </div>
                 </>;
               })()}
               {taskContextItems.length === 0 && <span className="afk-subtle">没有匹配的任务</span>}

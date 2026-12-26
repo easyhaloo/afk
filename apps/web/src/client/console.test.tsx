@@ -384,9 +384,10 @@ describe('run history grouping and compact metadata', () => {
     expect(html).toContain('class="afk-run-toggle"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('<span>+1</span>');
-    expect(html).not.toContain('afk-run-children');
+    expect(html).toContain('class="afk-collapse" aria-hidden="true" inert=""');
+    expect(html).toContain('afk-collapse-chevron');
     expect(html).toContain('qa-214-17…runtime');
-    expect(html).not.toContain('8f5357fd');
+    expect(html.split('class="afk-collapse" aria-hidden="true" inert=""')[0]).not.toContain('8f5357fd');
     expect(html).toContain('title="qa-214-1796305441345-runtime"');
   });
 });

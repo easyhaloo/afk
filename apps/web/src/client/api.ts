@@ -30,7 +30,7 @@ export class RequestError extends Error {}
 export class RetryablePlanningError extends RequestError {}
 
 import type { Connector, ConnectorWritePayload } from '../model.js';
-import type { ChatSessionSummary, Conversation, StreamEvent } from '../planning.js';
+import type { ChatSessionSummary, Conversation, StreamEvent } from '../chatTypes.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 

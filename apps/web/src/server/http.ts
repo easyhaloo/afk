@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { localStoragePaths } from '@afk/runtime/storage';
-import type { ChatSessionRecord, ChatSessionSummary, Command, Conversation, StreamEvent } from '../planning.js';
+import type { ChatSessionRecord, ChatSessionSummary, Command, Conversation, StreamEvent } from '../chatTypes.js';
 import type { ConnectorWritePayload, ContentTab, RepositoryDetails, RunContent, Snapshot, TaskDetails, Workspace } from '../model.js';
 import { createConnectorConfig, deleteConnectorConfig, mergeConnectors, readConfiguredConnectors, recordConnectorVerification, updateConnectorConfig } from './connectors.js';
 import { createConnectorSso } from './connectorSso.js';

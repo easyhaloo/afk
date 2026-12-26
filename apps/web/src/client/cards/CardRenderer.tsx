@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { ConfirmCardData, PlanCardData, ReceiptCardData, UiCard } from '../../planning.js';
+import type { ConfirmCardData, PlanCardData, ReceiptCardData, UiCard } from '../../chatTypes.js';
 import { ClarifyCard } from './ClarifyCard.js';
 import './cards.css';
 

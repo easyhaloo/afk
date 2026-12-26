@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { oauthByPlugin } from '../builtinOAuthSpecs.js';
 import type { Connector } from '../model.js';
-import type { PlannerConnectorContext, StreamEvent } from '../planning.js';
+import type { PlannerConnectorContext, StreamEvent } from '../chatTypes.js';
 import { invoke as invokeOAuth } from './builtinOAuthMcp.js';
 import { createConnectorGateway, isWriteRequest, sanitizeValue, type ConnectorGateway } from './connectorGateway.js';
 import { getGmailConnectorStatus, invokeGmailAction, type GmailAction } from './gmailConnector.js';

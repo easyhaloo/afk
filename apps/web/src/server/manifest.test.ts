@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { inventoryNamespace, requireNodeSqlite } from '@afk/runtime/storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PlanItem } from '../planning.js';
+import type { PlanItem } from '../chatTypes.js';
 import { syncManifest } from './manifest.js';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), catalogs: vi.fn(), resolveIdentities: vi.fn(), listPluginInventory: vi.fn(), directory: '' }));

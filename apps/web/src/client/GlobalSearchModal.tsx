@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquareText, Search, X } from 'lucide-react';
 import type { Project, Task } from '../model.js';
-import type { ChatSessionSummary } from '../planning.js';
+import type { ChatSessionSummary } from '../chatTypes.js';
 import { fetchSessions } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 

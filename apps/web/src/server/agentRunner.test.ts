@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PlannerInput } from '../planning.js';
+import type { PlannerInput } from '../chatTypes.js';
 import { InputError } from './http.js';
 import { extractJsonTextPrefix, runAgentTurn as plan } from './agentRunner.js';
 import { buildMcpGatewayConfig } from './chatMcp.js';

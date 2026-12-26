@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parse } from 'smol-toml';
-import type { AgentRuntimeConfig, ClarifyOption, ClarifyQuestion, PlanItem, PlannerInput, PlanReply, StreamEvent } from '../planning.js';
+import type { AgentRuntimeConfig, ClarifyOption, ClarifyQuestion, PlanItem, PlannerInput, PlanReply, StreamEvent } from '../chatTypes.js';
 import type { McpGatewayConfig } from './chatMcp.js';
 import { InputError } from './http.js';
 

@@ -455,10 +455,15 @@ it('persists toolCalls with input and output onto historical assistant entries',
       input: '{\n  "query": "周报"\n}',
       output: '找到 2 条周报页面',
     });
+    emit?.({
+      type: 'thinking',
+      text: '先查 Notion 周报，再整理重点。',
+    });
     return { text: '已找到周报' };
   });
   const emit = vi.fn();
   const next = await store.change({ ...send, references: [], message: '查周报' }, signal, emit);
+  expect(next.history[1].thinking).toBe('先查 Notion 周报，再整理重点。');
   expect(next.history[1].toolCalls).toEqual([
     expect.objectContaining({
       callId: '1',

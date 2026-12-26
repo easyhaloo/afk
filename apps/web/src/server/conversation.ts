@@ -353,8 +353,11 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       const startedAt = Date.now();
       const sentAt = new Date(startedAt).toISOString();
       const recordedTraces: ToolCallTrace[] = [];
+      let recordedThinking = '';
       const emitTrace = (event: StreamEvent) => {
-        if (event.type === 'connector') {
+        if (event.type === 'thinking') {
+          recordedThinking = event.text;
+        } else if (event.type === 'connector') {
           const trace: ToolCallTrace = {
             callId: event.callId,
             connectorId: event.connectorId,
@@ -435,6 +438,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
             text: reply.text,
             ...(cards.length ? { cards } : {}),
             ...(recordedTraces.length ? { toolCalls: recordedTraces } : {}),
+            ...((reply.thinking || recordedThinking) ? { thinking: reply.thinking || recordedThinking } : {}),
             createdAt: new Date().toISOString(),
             durationMs: Math.max(0, Date.now() - startedAt),
             ...(reply.sessionId ? { agentSessionId: reply.sessionId } : {}),

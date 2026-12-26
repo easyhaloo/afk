@@ -1403,9 +1403,9 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               aria-controls="afk-rail-sessions-list"
               onClick={toggleSessionsCollapsed}
             >
-              <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
               <span>历史对话</span>
               {sessionsCollapsed && recentSessions.length > 0 && <small className="afk-recent-group-count">{recentSessions.length}</small>}
+              <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
             </button>
             <div className="afk-recent-head-actions">
               <button
@@ -1489,9 +1489,9 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   aria-controls="afk-rail-recent-tasks-list"
                   onClick={toggleRecentTasksCollapsed}
                 >
-                  <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
                   <span>最近任务</span>
                   {recentTasksCollapsed && <small className="afk-recent-group-count">{visibleRecentTasks.length}</small>}
+                  <ChevronDown className="afk-collapse-chevron" size={13} aria-hidden="true" />
                 </button>
               </div>
               <div className="afk-collapse" data-open={!recentTasksCollapsed || undefined} aria-hidden={recentTasksCollapsed || undefined} inert={recentTasksCollapsed || undefined}>

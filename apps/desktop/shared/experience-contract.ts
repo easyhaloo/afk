@@ -27,7 +27,7 @@ export type DesktopExperienceOutcome = {
   workItemId: string;
   event: { sequence: number; type: "run.finished" | "qa.failed" | "failure.classified" | "human_gate.opened"; outcome: "succeeded" | "failed" | "cancelled" | "awaiting_merge"; occurredAt: string };
   recurrence: boolean;
-  benefit: "unknown";
+  benefit: "unknown" | "positive" | "neutral" | "negative";
   recordedAt: string;
   publication?: { key: string; candidateId: string; validatedVersion: number };
 };

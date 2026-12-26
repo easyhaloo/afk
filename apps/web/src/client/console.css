@@ -277,7 +277,7 @@ body:has(.afk-console) { margin: 0; }
 }
 
 .afk-console[data-rail-collapsed] .afk-rail-scroll { display: none; }
-.afk-rail-footer { flex: none; padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--line); }
+.afk-rail-footer { flex: none; padding-top: 8px; margin-top: auto; border-top: 1px solid var(--line); }
 .afk-task-source-session { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--sub); }
 .afk-task-source-session:hover { color: var(--txt); }
 .afk-rail .afk-rail-search-trigger, .afk-rail .afk-theme-toggle, .afk-rail .afk-rail-toggle { width: 26px; height: 26px; min-height: 26px; padding: 0; justify-content: center; border: 0; border-radius: var(--r-xs); color: var(--sub); background: transparent; }

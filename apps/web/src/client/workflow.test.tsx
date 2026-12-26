@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Workflow } from './Workflow.js';
+import {
+  cloneWorkflow,
+  createBlankWorkflow,
+  inspectGraph,
+  normalizeTemplateForSave,
+  removeStep,
+  slugifyStepId,
+  validateWorkflow,
+  type WorkflowTemplate,
+} from './workflowModel.js';
+
+const systemActions = ['publish-change', 'queue-qa'] as const;
+
+describe('workflow page', () => {
+  it('renders a single-row Manus-aligned list view without project bindings', () => {
+    const html = renderToStaticMarkup(<Workflow />);
+    expect(html).toContain('<h1 tabindex="-1">工作流</h1>');
+    expect(html).toContain('新建工作流');
+    expect(html).toContain('搜索工作流');
+    expect(html).not.toContain('复制到项目');
+    expect(html).not.toContain('仅本地');
+    expect(html).not.toContain('项目运行设置');
+  });
+});
+
+describe('workflow model', () => {
+  it('creates valid blank and cloned workflows using kebab-case ids', () => {
+    const blank = createBlankWorkflow(new Set(['custom-workflow']));
+    expect(blank.name).toBe('custom-workflow-2');
+    expect(validateWorkflow(blank, systemActions)).toBeUndefined();
+
+    const copy = cloneWorkflow(blank, new Set([blank.name, `${blank.name}-copy`]));
+    expect(copy.name).toBe(`${blank.name}-copy-2`);
+    expect(copy.version).toBe(1);
+  });
+
+  it('allows arbitrary acyclic DAGs without forcing a human gate', () => {
+    const template: WorkflowTemplate = {
+      name: 'research-summary',
+      version: 1,
+      description: '调研并输出总结',
+      steps: [
+        { id: 'search', kind: 'agent', role: 'planner', prompt: '搜索相关资料' },
+        { id: 'draft', kind: 'agent', role: 'implementer', prompt: '整理摘要', dependsOn: ['search'] },
+      ],
+    };
+    expect(validateWorkflow(template, systemActions)).toBeUndefined();
+    expect(inspectGraph(template.steps).columns).toHaveLength(2);
+  });
+
+  it('rejects cycles, duplicate ids, unknown dependencies, and unknown system actions', () => {
+    expect(inspectGraph([
+      { id: 'a', kind: 'agent', role: 'planner', prompt: 'a', dependsOn: ['b'] },
+      { id: 'b', kind: 'agent', role: 'reviewer', prompt: 'b', dependsOn: ['a'] },
+    ]).error).toContain('循环');
+
+    expect(validateWorkflow({
+      name: 'dup',
+      version: 1,
+      steps: [
+        { id: 'a', kind: 'agent', role: 'planner', prompt: 'a' },
+        { id: 'a', kind: 'agent', role: 'reviewer', prompt: 'b' },
+      ],
+    }, systemActions)).toContain('重复');
+
+    expect(validateWorkflow({
+      name: 'bad-action',
+      version: 1,
+      steps: [{ id: 's', kind: 'system', action: 'shell-exec' }],
+    }, systemActions)).toContain('不可用');
+  });
+
+  it('cleans up dependencies and when-clauses when removing a step', () => {
+    const steps = removeStep([
+      { id: 'a', kind: 'agent', role: 'planner', prompt: 'a' },
+      { id: 'b', kind: 'agent', role: 'implementer', prompt: 'b', dependsOn: ['a'], when: { step: 'a', equals: 'completed' } },
+    ], 'a');
+    expect(steps).toHaveLength(1);
+    expect(steps[0].dependsOn).toEqual([]);
+    expect(steps[0].when).toBeUndefined();
+  });
+
+  it('generates unique step ids and normalizes optional fields for saving', () => {
+    expect(slugifyStepId('Step One', new Set(['step-one']))).toBe('step-one-2');
+    const normalized = normalizeTemplateForSave({
+      name: '  my-flow  ',
+      version: 1,
+      description: '  ',
+      defaultProvider: '',
+      steps: [{ id: '  run  ', kind: 'agent', role: ' implementer ', prompt: 'do it', dependsOn: [] }],
+    });
+    expect(normalized).toEqual({
+      name: 'my-flow',
+      version: 1,
+      steps: [{ id: 'run', kind: 'agent', role: 'implementer', prompt: 'do it' }],
+    });
+  });
+});

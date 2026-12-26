@@ -1,0 +1,51 @@
+import { Check, Plus } from 'lucide-react';
+import { googleAppByPlugin, oauthByPlugin } from '../builtinOAuthSpecs.js';
+import { connectorPluginId, type Connector } from '../model.js';
+import { ConsoleIcon } from './ConsoleIcon.js';
+import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from './manusConnectors.js';
+
+const categories = ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康'];
+const popular = MANUS_CONNECTOR_CATALOG.filter(entry => entry.implemented).slice(0, 10);
+
+export function ConnectorsMarket({ added, query, category, limit, onCategory, onMore, onOpen }: {
+  added: Connector[];
+  query: string;
+  category: string;
+  limit: number;
+  onCategory: (category: string) => void;
+  onMore: () => void;
+  onOpen: (entry: ManusConnectorEntry) => void;
+}) {
+  const configured = new Set(added.map(connectorPluginId));
+  const search = query.trim().toLowerCase();
+  const matches = MANUS_CONNECTOR_CATALOG.filter(entry => (category === '全部' || category === entry.category)
+    && `${entry.name} ${entry.shortDescription} ${entry.category} ${entry.author}`.toLowerCase().includes(search));
+  function card(entry: ManusConnectorEntry) {
+    const connected = entry.pluginId && configured.has(entry.pluginId);
+    return <button key={entry.id} type="button" className="afk-builtin-connector-card"
+      aria-label={`${connected ? '管理' : entry.implemented ? '添加' : '查看'} ${entry.name} 连接器`}
+      onClick={() => onOpen(entry)}>
+      {entry.pluginId ? <span className="afk-connector-icon"><ConsoleIcon name={googleAppByPlugin(entry.pluginId)?.id ?? oauthByPlugin(entry.pluginId)?.id ?? (entry.id === 'gmail' ? 'gmail' : 'notion')} size={22} /></span>
+        : <span className="afk-connector-icon afk-catalog-monogram" style={{ background: entry.brandColor, color: '#fff' }} aria-hidden="true">{entry.monogram}</span>}
+      <span className="afk-builtin-connector-text"><strong>{entry.name}</strong><small>{entry.shortDescription || entry.category}</small></span>
+      {connected ? <Check size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
+    </button>;
+  }
+  return <>
+    {!search && <section aria-label="热门连接器">
+      <h2>热门</h2>
+      <div className="afk-builtin-connectors-grid">{popular.map(card)}</div>
+    </section>}
+    <section aria-label="连接器目录">
+      <div className="afk-connector-filters" role="group" aria-label="连接器分类筛选">
+        {categories.map(item => <button type="button" className="afk-connector-filter" key={item}
+          aria-pressed={item === category} onClick={() => onCategory(item)}>{item}</button>)}
+      </div>
+      <div className="afk-builtin-connectors-grid">{matches.slice(0, limit).map(card)}</div>
+      {!matches.length && <p role="status">没有匹配的连接器。</p>}
+      {matches.length > limit && <button type="button" className="afk-catalog-more-btn" onClick={onMore}>
+        显示更多连接器（还有 {matches.length - limit} 个）
+      </button>}
+    </section>
+  </>;
+}

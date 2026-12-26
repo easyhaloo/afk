@@ -1,8 +1,194 @@
 import { z } from 'zod';
 import type { NotificationMessage, NotificationProvider, NotificationReceipt, ProviderDiagnostic, ProviderHealth, ProviderOperationOptions } from '../../plugin-sdk/capabilities.js';
 import { checkAbort, requestHttp, type FetchTransport } from './dependencies.js';
-import { GoogleOAuthCredentialProvider, GoogleOAuthError } from './google-oauth.js';
+import { GoogleOAuthCredentialProvider, GoogleOAuthError, GMAIL_READONLY_SCOPE, GMAIL_SEND_SCOPE } from './google-oauth.js';
 import { systemProxyFetch } from './system-proxy-fetch.js';
+
+export interface GmailMessageSummary {
+  readonly id: string;
+  readonly threadId?: string;
+  readonly subject?: string;
+  readonly from?: string;
+  readonly date?: string;
+  readonly snippet?: string;
+}
+
+export interface GmailMessageDetail extends GmailMessageSummary {
+  readonly body: string;
+  readonly labelIds?: readonly string[];
+}
+
+export interface GmailLabel {
+  readonly id: string;
+  readonly name: string;
+  readonly type?: string;
+}
+
+const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const MAX_BODY_CHARS = 8_000;
+
+interface GmailHeader { name?: string; value?: string }
+interface GmailPart { mimeType?: string; body?: { data?: string }; parts?: GmailPart[] }
+
+function headerValue(headers: readonly GmailHeader[] | undefined, name: string): string | undefined {
+  const found = headers?.find(h => h.name?.toLowerCase() === name.toLowerCase());
+  return found?.value?.trim() || undefined;
+}
+
+function decodeBase64Url(data: string | undefined): string {
+  if (!data) return '';
+  try { return Buffer.from(data, 'base64url').toString('utf8'); } catch { return ''; }
+}
+
+function extractPlainBody(payload: { mimeType?: string; body?: { data?: string }; parts?: GmailPart[] } | undefined): string {
+  if (!payload) return '';
+  if (payload.mimeType === 'text/plain' && payload.body?.data) {
+    return decodeBase64Url(payload.body.data).slice(0, MAX_BODY_CHARS);
+  }
+  if (Array.isArray(payload.parts)) {
+    for (const part of payload.parts) {
+      if (part.mimeType === 'text/plain' && part.body?.data) {
+        return decodeBase64Url(part.body.data).slice(0, MAX_BODY_CHARS);
+      }
+    }
+    for (const part of payload.parts) {
+      const nested = extractPlainBody(part);
+      if (nested) return nested;
+    }
+  }
+  return decodeBase64Url(payload.body?.data).slice(0, MAX_BODY_CHARS);
+}
+
+export interface GmailReadOptions {
+  readonly fetch?: FetchTransport;
+  readonly options?: ProviderOperationOptions;
+}
+
+export async function listGmailLabels(
+  credentials: Pick<GoogleOAuthCredentialProvider, 'resolveAccount'>,
+  readOptions: GmailReadOptions = {},
+): Promise<readonly GmailLabel[]> {
+  checkAbort(readOptions.options);
+  const account = await credentials.resolveAccount(readOptions.options, GMAIL_READONLY_SCOPE);
+  const response = await requestHttp(readOptions.fetch ?? systemProxyFetch, `${GMAIL_API_BASE}/labels`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${account.secret}`, accept: 'application/json' },
+  }, readOptions.options);
+  const parsed = z.object({
+    labels: z.array(z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      type: z.string().optional(),
+    })).default([]),
+  }).parse(await response.json());
+  return parsed.labels;
+}
+
+export async function getGmailMessage(
+  credentials: Pick<GoogleOAuthCredentialProvider, 'resolveAccount'>,
+  messageId: string,
+  readOptions: GmailReadOptions = {},
+): Promise<GmailMessageDetail> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(messageId)) throw new Error('Invalid Gmail message ID');
+  checkAbort(readOptions.options);
+  const account = await credentials.resolveAccount(readOptions.options, GMAIL_READONLY_SCOPE);
+  const response = await requestHttp(readOptions.fetch ?? systemProxyFetch, `${GMAIL_API_BASE}/messages/${encodeURIComponent(messageId)}?format=full`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${account.secret}`, accept: 'application/json' },
+  }, readOptions.options);
+  const data = z.object({
+    id: z.string().min(1),
+    threadId: z.string().optional(),
+    snippet: z.string().optional(),
+    labelIds: z.array(z.string()).optional(),
+    payload: z.object({
+      mimeType: z.string().optional(),
+      headers: z.array(z.object({ name: z.string().optional(), value: z.string().optional() })).optional(),
+      body: z.object({ data: z.string().optional() }).optional(),
+      parts: z.array(z.any()).optional(),
+    }).optional(),
+  }).parse(await response.json());
+  const headers = data.payload?.headers;
+  return {
+    id: data.id,
+    ...(data.threadId ? { threadId: data.threadId } : {}),
+    ...(headerValue(headers, 'Subject') ? { subject: headerValue(headers, 'Subject') } : {}),
+    ...(headerValue(headers, 'From') ? { from: headerValue(headers, 'From') } : {}),
+    ...(headerValue(headers, 'Date') ? { date: headerValue(headers, 'Date') } : {}),
+    ...(data.snippet ? { snippet: data.snippet } : {}),
+    ...(data.labelIds ? { labelIds: data.labelIds } : {}),
+    body: extractPlainBody(data.payload),
+  };
+}
+
+export async function listGmailMessages(
+  credentials: Pick<GoogleOAuthCredentialProvider, 'resolveAccount'>,
+  query: { query?: string; maxResults?: number } = {},
+  readOptions: GmailReadOptions = {},
+): Promise<readonly GmailMessageSummary[]> {
+  checkAbort(readOptions.options);
+  const account = await credentials.resolveAccount(readOptions.options, GMAIL_READONLY_SCOPE);
+  const maxResults = Math.min(Math.max(Math.trunc(query.maxResults ?? 10), 1), 20);
+  const params = new URLSearchParams({ maxResults: String(maxResults) });
+  if (query.query?.trim()) params.set('q', query.query.trim());
+  const listResponse = await requestHttp(readOptions.fetch ?? systemProxyFetch, `${GMAIL_API_BASE}/messages?${params.toString()}`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${account.secret}`, accept: 'application/json' },
+  }, readOptions.options);
+  const listData = z.object({
+    messages: z.array(z.object({ id: z.string().min(1), threadId: z.string().optional() })).default([]),
+  }).parse(await listResponse.json());
+  const summaries: GmailMessageSummary[] = [];
+  for (const item of listData.messages) {
+    checkAbort(readOptions.options);
+    const metaResponse = await requestHttp(
+      readOptions.fetch ?? systemProxyFetch,
+      `${GMAIL_API_BASE}/messages/${encodeURIComponent(item.id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
+      { method: 'GET', headers: { authorization: `Bearer ${account.secret}`, accept: 'application/json' } },
+      readOptions.options,
+    );
+    const meta = z.object({
+      id: z.string().min(1),
+      threadId: z.string().optional(),
+      snippet: z.string().optional(),
+      payload: z.object({
+        headers: z.array(z.object({ name: z.string().optional(), value: z.string().optional() })).optional(),
+      }).optional(),
+    }).parse(await metaResponse.json());
+    const headers = meta.payload?.headers;
+    summaries.push({
+      id: meta.id,
+      ...(meta.threadId ?? item.threadId ? { threadId: meta.threadId ?? item.threadId } : {}),
+      ...(headerValue(headers, 'Subject') ? { subject: headerValue(headers, 'Subject') } : {}),
+      ...(headerValue(headers, 'From') ? { from: headerValue(headers, 'From') } : {}),
+      ...(headerValue(headers, 'Date') ? { date: headerValue(headers, 'Date') } : {}),
+      ...(meta.snippet ? { snippet: meta.snippet } : {}),
+    });
+  }
+  return summaries;
+}
+
+export async function sendGmailMessage(
+  credentials: Pick<GoogleOAuthCredentialProvider, 'resolveAccount'>,
+  params: { to: string; subject: string; body: string },
+  sendOptions: GmailReadOptions = {},
+): Promise<{ id: string }> {
+  checkAbort(sendOptions.options);
+  const to = email(params.to);
+  const subject = subjectHeader(params.subject);
+  const account = await credentials.resolveAccount(sendOptions.options, GMAIL_SEND_SCOPE);
+  const from = email(account.email);
+  const encodedBody = Buffer.from(params.body).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '';
+  const mime = [
+    `From: ${from}`, `To: ${to}`, `Subject: ${subject}`,
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', encodedBody, '',
+  ].join('\r\n');
+  const response = await requestHttp(sendOptions.fetch ?? systemProxyFetch, `${GMAIL_API_BASE}/messages/send`, {
+    method: 'POST', headers: { authorization: `Bearer ${account.secret}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url') }),
+  }, sendOptions.options);
+  return z.object({ id: z.string().min(1) }).parse(await response.json());
+}
 
 export interface GmailNotificationOptions {
   readonly credentials?: Pick<GoogleOAuthCredentialProvider, 'resolveAccount'> & Partial<Pick<GoogleOAuthCredentialProvider, 'health'>>;

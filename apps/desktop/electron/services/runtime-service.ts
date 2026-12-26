@@ -22,11 +22,17 @@ export function withPluginRuntime<Result>(options: PluginRuntimeOptions, operati
   });
 }
 
+// Intentionally uncached: each call acquires the per-home runtime mutex and disposes
+// its PluginRuntime so plugin install/removal changes are observed immediately.
 export async function listRegisteredAgentProviders(workspaceRoot: string): Promise<string[]> {
   return withPluginRuntime({ workspaceRoot }, async plugins => plugins.getAgentProviderRegistry().list()
     .filter(provider => typeof provider.name === "string" && provider.name.trim().length > 0 && typeof provider.createExecution === "function")
     .map(provider => provider.name));
 }
+
+const AGENT_RUNTIME_CACHE_TTL_MS = 30_000;
+let cachedAgentRuntimes: { expiresAt: number; value: AgentRuntime[] } | undefined;
+let pendingAgentRuntimeDetection: Promise<AgentRuntime[]> | undefined;
 
 type AgentRuntimeDefinition = Pick<AgentRuntime, "id" | "label" | "command"> & { versionArgs: string[] };
 
@@ -49,7 +55,7 @@ function installationSource(executablePath: string) {
   return "PATH";
 }
 
-export async function detectAgentRuntimes(): Promise<AgentRuntime[]> {
+async function probeAgentRuntimes(): Promise<AgentRuntime[]> {
   return Promise.all(DEFINITIONS.map(async (definition) => {
     const checkedAt = new Date().toISOString();
     const executablePath = await executable(definition.command);
@@ -60,4 +66,29 @@ export async function detectAgentRuntimes(): Promise<AgentRuntime[]> {
     const versionText = firstLine(version.stdout || version.stderr, "已发现可调用命令");
     return { ...definition, available: true, executable: executablePath, status: "available" as const, installation: { ...installation, version: versionText }, summary: versionText };
   }));
+}
+
+export async function detectAgentRuntimes(options?: { force?: boolean }): Promise<AgentRuntime[]> {
+  const force = options?.force === true;
+  if (!force && cachedAgentRuntimes && Date.now() < cachedAgentRuntimes.expiresAt) {
+    return cachedAgentRuntimes.value;
+  }
+  if (!force && pendingAgentRuntimeDetection) {
+    return pendingAgentRuntimeDetection;
+  }
+  if (force) {
+    cachedAgentRuntimes = undefined;
+  }
+  const detection = probeAgentRuntimes()
+    .then((value) => {
+      cachedAgentRuntimes = { expiresAt: Date.now() + AGENT_RUNTIME_CACHE_TTL_MS, value };
+      return value;
+    })
+    .finally(() => {
+      if (pendingAgentRuntimeDetection === detection) {
+        pendingAgentRuntimeDetection = undefined;
+      }
+    });
+  pendingAgentRuntimeDetection = detection;
+  return detection;
 }

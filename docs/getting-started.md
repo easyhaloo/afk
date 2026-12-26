@@ -75,8 +75,7 @@ Maintainers build on each target platform with pnpm (CI pins 12.5.1);
 users install the resulting archive:
 
 ```bash
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm rebuild esbuild
+pnpm install --frozen-lockfile
 pnpm release:cli
 ```
 

@@ -1438,4 +1438,46 @@ describe('local experience ledger', () => {
     expect(reopened.get(first.id, first.scope)?.status).toBe('candidate');
     expect(() => reopened.verify(first.id, { runId: 'overflow-1', evidence: ['evidence://unrelated-proof'] })).toThrow('saturated');
   });
+
+  it('persists and reads positive, negative, neutral, and unknown benefit values on outcome receipts', () => {
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+    const benefits = ['positive', 'negative', 'neutral', 'unknown'] as const;
+    for (const [index, benefit] of benefits.entries()) {
+      const { store, file } = fixture();
+      const record = verify(store, store.recordFailure(failure()).id);
+      const source = { runId: `benefit-run-${index}`, workItemId: `${record.scope}#42` };
+      const retrieved = store.recordContextRetrieval({
+        id: record.id,
+        scope: record.scope,
+        source,
+        selectionId: '00000000-0000-4000-8000-000000000001',
+        fragmentDigest: digest(`fragment-${index}`),
+      });
+      const selected = store.recordContextSelection({
+        retrieved,
+        fragmentDigest: digest(`selected-${index}`),
+      });
+      const occurredAt = new Date(Date.parse(selected.recordedAt) + 1_000).toISOString();
+      const event = {
+        runId: source.runId,
+        sequence: index + 1,
+        hash: digest(`event-${index}`),
+        type: 'run.finished' as const,
+        outcome: 'succeeded' as const,
+        occurredAt,
+        observedAt: occurredAt,
+      };
+      const result = store.recordRunOutcome({
+        scope: record.scope,
+        source,
+        event,
+        ...(benefit === 'unknown' ? {} : { benefit }),
+      });
+      expect(result.receipts).toHaveLength(1);
+      expect(result.receipts[0]).toMatchObject({ selected, event, recurrence: false, benefit });
+      store.close();
+      const reopened = fixture(file).store;
+      expect(reopened.outcomeReceipts({ scope: record.scope, source })).toEqual(result.receipts);
+    }
+  });
 });

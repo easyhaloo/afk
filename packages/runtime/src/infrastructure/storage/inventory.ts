@@ -72,8 +72,8 @@ export class SqliteInventoryStore implements LocalInventoryStore {
       if (current) {
         this.database.prepare('UPDATE sync_scopes SET attempt_seq = ?, last_attempt_at_ms = ?, last_status = \'running\' WHERE id = ?').run(sequence, now, id);
       } else {
-        this.database.prepare('INSERT INTO sync_scopes(id,platform,host_key,scope_kind,project_key,attempt_seq,last_attempt_at_ms,last_status) VALUES (?,?,?,?,?,?,?,\'running\')')
-          .run(id, scope.platform, scope.host, scope.kind, scope.projectKey ?? '', sequence, now);
+        this.database.prepare('INSERT INTO sync_scopes(id,platform,provider_plugin_id,connector_id,host_key,scope_kind,project_key,attempt_seq,last_attempt_at_ms,last_status) VALUES (?,?,?,?,?,?,?,?,?,\'running\')')
+          .run(id, scope.platform, scope.providerPluginId ?? '', scope.connectorId ?? '', scope.host, scope.kind, scope.projectKey ?? '', sequence, now);
       }
       return { scope, sequence };
     });
@@ -189,13 +189,18 @@ export class SqliteInventoryStore implements LocalInventoryStore {
   }
 
   private upsertProject(project: InventoryProject, scopeId: number, sequence: number, now: number): number {
-    const existing = this.database.prepare('SELECT id FROM repositories WHERE platform = ? AND project_key = ?').get(project.platform, project.projectKey);
+    const existing = this.database.prepare('SELECT id FROM repositories WHERE provider_plugin_id = ? AND connector_id = ? AND platform = ? AND project_key = ?').get(project.providerPluginId ?? '', project.connectorId ?? '', project.platform, project.projectKey);
+    const meta = [
+      project.description ?? null, project.language ?? null, project.visibility ?? null, project.license ?? null,
+      project.stars ?? null, project.forks ?? null, project.branchCount ?? null, project.openPullCount ?? null,
+      project.openIssueCount ?? null, project.updatedAt ?? null,
+    ];
     if (existing) {
-      this.database.prepare('UPDATE repositories SET host_key = ?, provider_host = ?, provider_project_id = ?, name = ?, default_branch = ?, web_url = ?, catalog_scope_id = ?, observed_at_ms = ? WHERE id = ?').run(project.providerHost ?? project.platform, project.providerHost ?? null, project.providerProjectId ?? null, project.name, project.defaultBranch ?? null, project.webUrl ?? null, scopeId, now, existing.id);
+      this.database.prepare('UPDATE repositories SET provider_plugin_id = ?, connector_id = ?, host_key = ?, provider_host = ?, provider_project_id = ?, name = ?, default_branch = ?, web_url = ?, description = ?, language = ?, visibility = ?, license = ?, stars = ?, forks = ?, branch_count = ?, open_pull_count = ?, open_issue_count = ?, provider_updated_at = ?, catalog_scope_id = ?, observed_at_ms = ? WHERE id = ?').run(project.providerPluginId ?? '', project.connectorId ?? '', project.providerHost ?? project.platform, project.providerHost ?? null, project.providerProjectId ?? null, project.name, project.defaultBranch ?? null, project.webUrl ?? null, ...meta, scopeId, now, existing.id);
       this.database.prepare('INSERT OR REPLACE INTO repository_search(rowid,search_text) VALUES (?,?)').run(existing.id, `${project.projectKey} ${project.name}`);
       return Number(existing.id);
     }
-    const result = this.database.prepare('INSERT INTO repositories(platform,project_key,host_key,provider_host,provider_project_id,name,default_branch,web_url,catalog_scope_id,catalog_listed,last_listed_seq,observed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)').run(project.platform, project.projectKey, project.providerHost ?? project.platform, project.providerHost ?? null, project.providerProjectId ?? null, project.name, project.defaultBranch ?? null, project.webUrl ?? null, scopeId, sequence, now) as { lastInsertRowid?: number };
+    const result = this.database.prepare('INSERT INTO repositories(platform,provider_plugin_id,connector_id,project_key,host_key,provider_host,provider_project_id,name,default_branch,web_url,description,language,visibility,license,stars,forks,branch_count,open_pull_count,open_issue_count,provider_updated_at,catalog_scope_id,catalog_listed,last_listed_seq,observed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)').run(project.platform, project.providerPluginId ?? '', project.connectorId ?? '', project.projectKey, project.providerHost ?? project.platform, project.providerHost ?? null, project.providerProjectId ?? null, project.name, project.defaultBranch ?? null, project.webUrl ?? null, ...meta, scopeId, sequence, now) as { lastInsertRowid?: number };
     const id = Number(result.lastInsertRowid);
     this.database.prepare('INSERT INTO repository_search(rowid,search_text) VALUES (?,?)').run(id, `${project.projectKey} ${project.name}`);
     return id;
@@ -213,7 +218,7 @@ export class SqliteInventoryStore implements LocalInventoryStore {
     const row = this.database.prepare('SELECT row_id FROM work_items WHERE id = ?').get(item.id)!;
     const rowId = Number(row.row_id);
     for (const table of ['work_item_sources', 'work_item_repositories', 'work_item_dependencies', 'work_item_tags', 'work_item_steps'] as const) this.database.prepare(`DELETE FROM ${table} WHERE work_item_id = ?`).run(item.id);
-    for (const [position, source] of (item.sources ?? []).entries()) this.database.prepare('INSERT INTO work_item_sources VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(item.id, position, source.id, source.type, source.title, source.reference, source.role ?? null, source.platform ?? null, source.projectKey ?? null, source.issueNumber ?? null, source.webUrl ?? null);
+    for (const [position, source] of (item.sources ?? []).entries()) this.database.prepare('INSERT INTO work_item_sources VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(item.id, position, source.id, source.type, source.title, source.reference, source.role ?? null, source.platform ?? null, source.providerPluginId ?? '', source.connectorId ?? '', source.projectKey ?? null, source.issueNumber ?? null, source.webUrl ?? null);
     for (const [position, repository] of (item.repositories ?? []).entries()) { const linked = this.upsertProject(repository, scopeId, sequence, now); this.database.prepare('INSERT INTO work_item_repositories VALUES (?,?,?,?,?,?,?)').run(item.id, position, linked, repository.id ?? null, repository.role ?? null, repository.checkoutPath ?? null, repository.baseBranch); }
     for (const [position, dependency] of item.dependsOn.entries()) this.database.prepare('INSERT INTO work_item_dependencies VALUES (?,?,?)').run(item.id, position, dependency);
     for (const [position, tag] of item.tags.entries()) this.database.prepare('INSERT INTO work_item_tags VALUES (?,?,?)').run(item.id, position, tag);
@@ -233,9 +238,9 @@ export class SqliteInventoryStore implements LocalInventoryStore {
   }
 
   private readItem(id: string): InventoryItem {
-    const row = this.database.prepare('SELECT w.*,r.platform AS project_platform,r.project_key,r.provider_host,r.provider_project_id,r.name AS project_name,r.default_branch,r.web_url AS project_web_url FROM work_items w JOIN repositories r ON r.id=w.owner_repository_id WHERE w.id=?').get(id)!;
-    const sources = this.database.prepare('SELECT source_id AS id,source_type AS type,title,reference,role,platform,project_key AS projectKey,issue_number AS issueNumber,web_url AS webUrl FROM work_item_sources WHERE work_item_id=? ORDER BY position').all(id).map(clean);
-    const repositories = this.database.prepare('SELECT wr.association_id AS id,r.platform,r.project_key AS projectKey,r.provider_host AS providerHost,r.provider_project_id AS providerProjectId,r.name,r.default_branch AS defaultBranch,r.web_url AS webUrl,wr.role,wr.checkout_path AS checkoutPath,wr.base_branch AS baseBranch FROM work_item_repositories wr JOIN repositories r ON r.id=wr.repository_id WHERE wr.work_item_id=? ORDER BY wr.position').all(id).map(clean) as unknown as InventoryRepository[];
+    const row = this.database.prepare('SELECT w.*,r.platform AS project_platform,r.provider_plugin_id AS project_provider_plugin_id,r.connector_id AS project_connector_id,r.project_key,r.provider_host,r.provider_project_id,r.name AS project_name,r.default_branch,r.web_url AS project_web_url,r.description AS project_description,r.language AS project_language,r.visibility AS project_visibility,r.license AS project_license,r.stars AS project_stars,r.forks AS project_forks,r.branch_count AS project_branch_count,r.open_pull_count AS project_open_pull_count,r.open_issue_count AS project_open_issue_count,r.provider_updated_at AS project_updated_at FROM work_items w JOIN repositories r ON r.id=w.owner_repository_id WHERE w.id=?').get(id)!;
+    const sources = this.database.prepare("SELECT source_id AS id,source_type AS type,title,reference,role,platform,CASE WHEN provider_plugin_id = '' THEN NULL ELSE provider_plugin_id END AS providerPluginId,CASE WHEN connector_id = '' THEN NULL ELSE connector_id END AS connectorId,project_key AS projectKey,issue_number AS issueNumber,web_url AS webUrl FROM work_item_sources WHERE work_item_id=? ORDER BY position").all(id).map(clean);
+    const repositories = this.database.prepare("SELECT wr.association_id AS id,r.platform,CASE WHEN r.provider_plugin_id = '' THEN NULL ELSE r.provider_plugin_id END AS providerPluginId,CASE WHEN r.connector_id = '' THEN NULL ELSE r.connector_id END AS connectorId,r.project_key AS projectKey,r.provider_host AS providerHost,r.provider_project_id AS providerProjectId,r.name,r.default_branch AS defaultBranch,r.web_url AS webUrl,wr.role,wr.checkout_path AS checkoutPath,wr.base_branch AS baseBranch FROM work_item_repositories wr JOIN repositories r ON r.id=wr.repository_id WHERE wr.work_item_id=? ORDER BY wr.position").all(id).map(clean) as unknown as InventoryRepository[];
     const dependsOn = this.database.prepare('SELECT depends_on_id FROM work_item_dependencies WHERE work_item_id=? ORDER BY position').all(id).map(row => String(row.depends_on_id));
     const tags = this.database.prepare('SELECT tag FROM work_item_tags WHERE work_item_id=? ORDER BY position').all(id).map(row => String(row.tag));
     const executionPlan = this.database.prepare('SELECT step_id AS id,title,detail,status FROM work_item_steps WHERE work_item_id=? ORDER BY position').all(id).map(clean) as unknown as InventoryStep[];
@@ -244,13 +249,48 @@ export class SqliteInventoryStore implements LocalInventoryStore {
     return { id: String(row.id), issueNumber: Number(row.issue_number), project: this.projectFromRow(row), title: String(row.title), ...(row.description !== null ? { description: String(row.description) } : {}), managed: Boolean(row.managed), executionEligible: Boolean(row.execution_eligible), ...(String(row.state) ? { state: String(row.state) as InventoryItem['state'] } : {}), ...(row.kind ? { kind: String(row.kind) as NonNullable<InventoryItem['kind']> } : {}), executionMode: String(row.execution_mode) as InventoryItem['executionMode'], ...(row.parent_id ? { parentId: String(row.parent_id) } : {}), dependsOn, tags, branchName: String(row.branch_name), providerRef: String(row.provider_ref), ...(row.web_url ? { webUrl: String(row.web_url) } : {}), ...(Number(row.sources_present) ? { sources: sources as unknown as InventorySource[] } : {}), ...(Number(row.repositories_present) ? { repositories } : {}), ...(Number(row.execution_plan_present) ? { executionPlan } : {}), ...(Number(row.runs_present) ? { runs } : {}), ...(row.owner ? { owner: String(row.owner) } : {}), ...(row.priority ? { priority: String(row.priority) as InventoryItem['priority'] } : {}), ...(row.provider_updated_at ? { updatedAt: String(row.provider_updated_at) } : {}) };
   }
 
-  private projectFromRow(row: Row): InventoryProject { return { platform: String(row.project_platform ?? row.platform) as InventoryProject['platform'], projectKey: String(row.project_key ?? row.projectKey), ...(row.provider_host ? { providerHost: String(row.provider_host) } : {}), ...(row.provider_project_id ? { providerProjectId: String(row.provider_project_id) } : {}), name: String(row.project_name ?? row.name), ...(row.default_branch ? { defaultBranch: String(row.default_branch) } : {}), ...(row.project_web_url ?? row.web_url ? { webUrl: String(row.project_web_url ?? row.web_url) } : {}) }; }
-  private scopeId(scope: InventoryScope): number { const row = this.database.prepare('SELECT id FROM sync_scopes WHERE platform=? AND host_key=? AND scope_kind=? AND project_key=?').get(scope.platform, scope.host, scope.kind, scope.projectKey ?? ''); return row ? Number(row.id) : Number((this.database.prepare('SELECT coalesce(max(id),0)+1 AS id FROM sync_scopes').get()!).id); }
+  private projectFromRow(row: Row): InventoryProject {
+    const pick = (aliased: string, plain: string) => aliased in row ? row[aliased] : row[plain];
+    const pluginId = pick('project_provider_plugin_id', 'provider_plugin_id') ?? row.providerPluginId;
+    const connectorId = pick('project_connector_id', 'connector_id') ?? row.connectorId;
+    const description = pick('project_description', 'description');
+    const language = pick('project_language', 'language');
+    const visibility = pick('project_visibility', 'visibility');
+    const license = pick('project_license', 'license');
+    const stars = pick('project_stars', 'stars');
+    const forks = pick('project_forks', 'forks');
+    const branchCount = pick('project_branch_count', 'branch_count') ?? row.branchCount;
+    const openPullCount = pick('project_open_pull_count', 'open_pull_count') ?? row.openPullCount;
+    const openIssueCount = pick('project_open_issue_count', 'open_issue_count') ?? row.openIssueCount;
+    const updatedAt = pick('project_updated_at', 'provider_updated_at');
+    return {
+      platform: String(pick('project_platform', 'platform')) as InventoryProject['platform'],
+      ...(pluginId ? { providerPluginId: String(pluginId) } : {}),
+      ...(connectorId ? { connectorId: String(connectorId) } : {}),
+      projectKey: String(row.project_key ?? row.projectKey),
+      ...(row.provider_host ? { providerHost: String(row.provider_host) } : {}),
+      ...(row.provider_project_id ? { providerProjectId: String(row.provider_project_id) } : {}),
+      name: String(pick('project_name', 'name')),
+      ...(row.default_branch ? { defaultBranch: String(row.default_branch) } : {}),
+      ...(pick('project_web_url', 'web_url') ? { webUrl: String(pick('project_web_url', 'web_url')) } : {}),
+      ...(description ? { description: String(description) } : {}),
+      ...(language ? { language: String(language) } : {}),
+      ...(visibility === 'public' || visibility === 'private' || visibility === 'internal' ? { visibility } : {}),
+      ...(license ? { license: String(license) } : {}),
+      ...(typeof stars === 'number' && Number.isFinite(stars) ? { stars } : {}),
+      ...(typeof forks === 'number' && Number.isFinite(forks) ? { forks } : {}),
+      ...(typeof branchCount === 'number' && Number.isFinite(branchCount) ? { branchCount } : {}),
+      ...(typeof openPullCount === 'number' && Number.isFinite(openPullCount) ? { openPullCount } : {}),
+      ...(typeof openIssueCount === 'number' && Number.isFinite(openIssueCount) ? { openIssueCount } : {}),
+      ...(updatedAt ? { updatedAt: String(updatedAt) } : {}),
+    };
+  }
+  private scopeId(scope: InventoryScope): number { const row = this.database.prepare('SELECT id FROM sync_scopes WHERE provider_plugin_id=? AND connector_id=? AND platform=? AND host_key=? AND scope_kind=? AND project_key=?').get(scope.providerPluginId ?? '', scope.connectorId ?? '', scope.platform, scope.host, scope.kind, scope.projectKey ?? ''); return row ? Number(row.id) : Number((this.database.prepare('SELECT coalesce(max(id),0)+1 AS id FROM sync_scopes').get()!).id); }
   private revision(): number { return Number(this.database.prepare('SELECT revision FROM inventory_meta WHERE singleton=1').get()!.revision); }
   private bumpRevision(): void { this.database.prepare('UPDATE inventory_meta SET revision=revision+1 WHERE singleton=1').run(); }
   private complete(): boolean { const rows = this.database.prepare("SELECT count(*) AS total FROM sync_scopes WHERE last_status NOT IN ('success','never')").get(); return Number(rows!.total) === 0; }
   private lastSuccessAt(): number | undefined { const value = this.database.prepare("SELECT max(last_success_at_ms) AS value FROM sync_scopes WHERE last_status = 'success'").get()?.value; return value === null || value === undefined ? undefined : Number(value); }
-  private diagnostics(): InventoryDiagnostic[] { return this.database.prepare('SELECT platform,project_key AS projectKey,code,message,retryable FROM sync_diagnostics ORDER BY id').all().map(row => ({ platform: row.platform, ...(row.projectKey ? { projectKey: row.projectKey } : {}), code: row.code, message: row.message, retryable: Boolean(row.retryable) })) as InventoryDiagnostic[]; }
+  private diagnostics(): InventoryDiagnostic[] { return this.database.prepare('SELECT d.platform,s.provider_plugin_id AS providerPluginId,s.connector_id AS connectorId,d.project_key AS projectKey,d.code,d.message,d.retryable FROM sync_diagnostics d JOIN sync_scopes s ON s.id=d.sync_scope_id ORDER BY d.id').all().map(row => ({ platform: row.platform, ...(row.providerPluginId ? { providerPluginId: String(row.providerPluginId) } : {}), ...(row.connectorId ? { connectorId: String(row.connectorId) } : {}), ...(row.projectKey ? { projectKey: String(row.projectKey) } : {}), code: String(row.code), message: String(row.message), retryable: Boolean(row.retryable) })) as InventoryDiagnostic[]; }
   private replaceDiagnostics(scopeId: number, sequence: number, diagnostics: readonly InventoryDiagnostic[], now: number): void { this.database.prepare('DELETE FROM sync_diagnostics WHERE sync_scope_id=? AND attempt_seq=?').run(scopeId, sequence); for (const diagnostic of diagnostics) this.database.prepare('INSERT INTO sync_diagnostics(sync_scope_id,attempt_seq,platform,project_key,code,message,retryable,observed_at_ms) VALUES (?,?,?,?,?,?,?,?)').run(scopeId, sequence, diagnostic.platform, diagnostic.projectKey ?? null, diagnostic.code, diagnostic.message, bool(diagnostic.retryable), now); }
 }
 

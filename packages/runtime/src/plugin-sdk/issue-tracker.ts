@@ -54,6 +54,8 @@ export interface IssueTrackerPort {
   readonly id: string;
   readonly projectId: string;
   readonly baseUrl: string;
+  /** Stable configured connector registration name when supplied by the plugin runtime. */
+  readonly registrationName?: string;
 
   getIssue(issueId: string): Promise<IssueTrackerIssue>;
   listIssues(options?: ListIssuesOptions): Promise<readonly IssueTrackerIssue[]>;

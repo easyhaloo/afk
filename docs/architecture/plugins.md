@@ -34,6 +34,54 @@ adapters. CLI and Desktop own argument parsing, output, IPC and interactive UI.
 See the [identity contract](overview.md#work-item-identity-and-relationships)
 and [audit architecture](observability.md) for the authoritative rules.
 
+## Provider plugins and connectors
+
+A provider is a runtime plugin capability. The host does not maintain a
+separate GitHub, GitLab, Linear or Jira registry. A plugin declares the
+capability it implements, validates its configuration, resolves credentials,
+registers the provider instance, and exposes health and diagnostics through the
+shared `PluginRuntime`.
+
+A connector is one configured source instance of a provider plugin. The same
+provider plugin may have many connectors, for example two GitHub accounts, a
+GitLab.com account and a self-hosted GitLab account. A connector owns its
+endpoint, credential reference, account or tenant scope, and synchronization
+metadata. Credentials remain references and are resolved only inside the
+provider runtime. They are never copied into manifests, browser snapshots,
+public IDs or command-line arguments.
+
+The data model keeps these identities separate. `providerPluginId` names the
+implementation, `connectorId` names the configured source instance, and a
+canonical work-item ID names the managed backlog record. A project or task may
+therefore be displayed with both its provider and connector without changing
+the core `BacklogItem` identity contract.
+
+`tracker.provider` and `backlog.provider` are the canonical source-host
+interfaces used by managed backlog operations. GitHub and GitLab implement
+these interfaces today. `tracker.issue` is the external issue interface used
+by Linear, Jira and future issue systems. An external issue is imported through
+a managed action into the canonical backlog and can later be synchronized
+without replacing the managed identity. This keeps provider-specific issue
+keys and URLs available while preserving one AFK work-item model.
+
+The current Web console reads all available inventory connectors and includes
+the connector namespace in public project, task and run IDs. Each verified
+connector/account scope uses its own SQLite mirror file, so two connectors can
+report the same `platform`, `projectKey`, or canonical `workItemId` without
+overwriting one another. A namespace is a local inventory storage scope and
+is separate from the connector ID. The Web compatibility layer falls back to
+the namespace only for legacy mirrors that have no explicit identity. During a
+manifest write, all entries must currently resolve to one connector. A future
+cross-connector write will need one receipt per connector before it can safely
+support a single user-visible transaction.
+
+The CLI and Web write paths must pass an already-activated `PluginRuntime`
+into provider assembly. Assembly first selects a registered provider matching
+the platform, project and host, then constructs the management bundle. A
+legacy global credential fallback remains available for commands that do not
+provide a runtime scope. A connector-scoped command must not fall back to a
+different unscoped credential.
+
 ## Overall composition
 
 ```mermaid

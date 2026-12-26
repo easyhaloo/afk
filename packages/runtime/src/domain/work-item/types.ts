@@ -3,7 +3,12 @@ import type { WorkItemId, WorkItemPlatform, WorkItemScope } from './identity.js'
 
 export type { ParsedWorkItemId, WorkItemId, WorkItemIdentityParts, WorkItemPlatform, WorkItemScope } from './identity.js';
 
-export interface ProviderProjectRef {
+export interface ProviderIdentity {
+  providerPluginId?: string;
+  connectorId?: string;
+}
+
+export interface ProviderProjectRef extends ProviderIdentity {
   platform: WorkItemPlatform;
   projectKey: string;
   providerHost?: string;
@@ -11,6 +16,16 @@ export interface ProviderProjectRef {
   name: string;
   defaultBranch?: string;
   webUrl?: string;
+  description?: string;
+  language?: string;
+  visibility?: 'public' | 'private' | 'internal';
+  license?: string;
+  stars?: number;
+  forks?: number;
+  branchCount?: number;
+  openPullCount?: number;
+  openIssueCount?: number;
+  updatedAt?: string;
 }
 
 export interface GlobalWorkItem {

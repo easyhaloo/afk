@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BacklogItem, BacklogState } from '../../domain/backlog/index.js';
 import {
   buildPrdAuthorizationRecord,
@@ -16,6 +19,8 @@ import {
 } from '../../domain/backlog/prd-lifecycle.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import type { GlobalWorkItem } from '../../domain/work-item/types.js';
+import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
+import { executionWorkspacePath, workspaceDataDirectory } from '../../infrastructure/workspace.js';
 import * as executionExports from '../../execution.js';
 import {
   closePrdDelivery,
@@ -24,6 +29,19 @@ import {
   publishPrdIntegrationRequests,
   reconcilePrdDelivery,
 } from './prd-converge.js';
+
+const analysisMocks = vi.hoisted(() => ({ executeAnalysis: vi.fn() }));
+vi.mock('../learning/analysis-runner.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../learning/analysis-runner.js')>()),
+  executeAnalysis: analysisMocks.executeAnalysis,
+}));
+
+const tempRoots: string[] = [];
+
+afterEach(async () => {
+  analysisMocks.executeAnalysis.mockReset();
+  await Promise.all(tempRoots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
 
 const PRD_ID = 'github:acme/prd#27';
 const BASE_PRD_BODY = [
@@ -948,7 +966,7 @@ describe('closePrdDelivery', () => {
       state: 'delivered',
       transitionedSliceIds: [apiSlice.id],
       pendingProjects: [],
-      retroSummary: 'Run /retro to capture session learnings for delivered PRD',
+      retroSummary: `No completed execution run found for PRD ${PRD_ID}`,
     });
 
     const withoutRetro = await closePrdDelivery(
@@ -970,5 +988,126 @@ describe('closePrdDelivery', () => {
       pendingProjects: [],
     });
     expect('retroSummary' in withoutRetro).toBe(false);
+  });
+
+  it('generates a retro report via the default trigger from the latest completed slice run', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-prd-retro-ok-'));
+    tempRoots.push(root);
+    const eventRoot = join(root, 'events');
+    const workspaceRoot = join(root, 'workspaces');
+
+    const mergedRequests = requests.map(request => ({ ...request, state: 'merged' as const }));
+    const lifecycle = makeLifecycleRecord({
+      state: 'awaiting_merge',
+      integrationRequests: mergedRequests,
+    });
+    const prd = makeAuthorizedPrd(upsertPrdLifecycleBlock(BASE_PRD_BODY, lifecycle));
+    const apiSlice = makeSlice('github:acme/api#28', prd.id, { frs: ['FR-001'] }, { state: 'integrated' });
+
+    const sliceWorkspace = executionWorkspacePath(apiSlice.id, workspaceRoot);
+    await mkdir(join(workspaceDataDirectory(sliceWorkspace), 'executions'), { recursive: true });
+    await writeFile(join(workspaceDataDirectory(sliceWorkspace), 'executions', 'run-slice-28.jsonl'), '');
+
+    const store = new JsonlEventStore({ root: eventRoot });
+    await store.append([
+      {
+        id: 'evt-1',
+        schemaVersion: 1,
+        type: 'run.finished',
+        occurredAt: '2026-12-10T15:00:00.000Z',
+        context: {
+          traceId: 'trace-28',
+          runId: 'run-slice-28',
+          workItemId: apiSlice.id,
+          profileId: 'default',
+          attempt: 1,
+          actor: { kind: 'system', id: 'runner' },
+        },
+        correlationId: 'run-slice-28',
+        data: { kind: 'run.finished', outcome: 'succeeded' },
+      },
+    ]);
+
+    analysisMocks.executeAnalysis.mockResolvedValue({
+      analysisRunId: 'retro-analysis-28',
+      output: {
+        type: 'goal_complete',
+        report: { summary: 'Slice checkout retro summary', findings: [] },
+      },
+    });
+
+    const result = await closePrdDelivery(
+      { prdId: PRD_ID, triggerRetro: true },
+      {
+        inventory: async () => ({ items: [prd, apiSlice], diagnostics: [] }),
+        transitionBacklog: vi.fn(async () => undefined),
+        applyDescription: vi.fn(async () => undefined),
+        retroEventStoreRoot: eventRoot,
+        retroWorkspaceRoot: workspaceRoot,
+      },
+    );
+
+    expect(result.delivered).toBe(true);
+    expect(result.retroTriggered).toBe(true);
+    expect(result.retroSummary).toContain('run-slice-28');
+    expect(result.retroSummary).toContain('Slice checkout retro summary');
+    expect(analysisMocks.executeAnalysis).toHaveBeenCalledTimes(1);
+  });
+
+  it('degrades gracefully with retroTriggered=false when default retro analysis fails', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'afk-prd-retro-fail-'));
+    tempRoots.push(root);
+    const eventRoot = join(root, 'events');
+    const workspaceRoot = join(root, 'workspaces');
+
+    const mergedRequests = requests.map(request => ({ ...request, state: 'merged' as const }));
+    const lifecycle = makeLifecycleRecord({
+      state: 'awaiting_merge',
+      integrationRequests: mergedRequests,
+    });
+    const prd = makeAuthorizedPrd(upsertPrdLifecycleBlock(BASE_PRD_BODY, lifecycle));
+    const apiSlice = makeSlice('github:acme/api#28', prd.id, { frs: ['FR-001'] }, { state: 'integrated' });
+
+    const sliceWorkspace = executionWorkspacePath(apiSlice.id, workspaceRoot);
+    await mkdir(join(workspaceDataDirectory(sliceWorkspace), 'executions'), { recursive: true });
+    await writeFile(join(workspaceDataDirectory(sliceWorkspace), 'executions', 'run-slice-28-fail.jsonl'), '');
+
+    const store = new JsonlEventStore({ root: eventRoot });
+    await store.append([
+      {
+        id: 'evt-1',
+        schemaVersion: 1,
+        type: 'run.finished',
+        occurredAt: '2026-12-10T15:00:00.000Z',
+        context: {
+          traceId: 'trace-28-fail',
+          runId: 'run-slice-28-fail',
+          workItemId: apiSlice.id,
+          profileId: 'default',
+          attempt: 1,
+          actor: { kind: 'system', id: 'runner' },
+        },
+        correlationId: 'run-slice-28-fail',
+        data: { kind: 'run.finished', outcome: 'succeeded' },
+      },
+    ]);
+
+    analysisMocks.executeAnalysis.mockRejectedValue(new Error('Claude CLI unavailable'));
+
+    const result = await closePrdDelivery(
+      { prdId: PRD_ID, triggerRetro: true },
+      {
+        inventory: async () => ({ items: [prd, apiSlice], diagnostics: [] }),
+        transitionBacklog: vi.fn(async () => undefined),
+        applyDescription: vi.fn(async () => undefined),
+        retroEventStoreRoot: eventRoot,
+        retroWorkspaceRoot: workspaceRoot,
+      },
+    );
+
+    expect(result.delivered).toBe(true);
+    expect(result.retroTriggered).toBe(false);
+    expect(result.retroSummary).toContain('Retro analysis unavailable for run run-slice-28-fail');
+    expect(result.retroSummary).toContain('Claude CLI unavailable');
   });
 });

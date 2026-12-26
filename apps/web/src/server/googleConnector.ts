@@ -1,0 +1,116 @@
+import { GoogleOAuthCredentialProvider } from '@afk/runtime/infrastructure/providers';
+import type { googleApps } from '../builtinOAuthSpecs.js';
+import type { ConnectorAccessLevel } from '../model.js';
+import { readMcpJson, readResponseWithLimit, sanitizeValue } from './connectorGateway.js';
+import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
+import { resolveGoogleClientFile, type GmailConnectorDeps } from './gmailConnector.js';
+
+type GoogleApp = typeof googleApps[number];
+export type GoogleDeps = GmailConnectorDeps;
+type LoginOptions = { clientFile?: string; accessLevel?: ConnectorAccessLevel; connectorId?: string; returnUrl?: string };
+export type GoogleResult = { ok: boolean; status: number; data?: Record<string, unknown>; error?: string };
+const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
+
+function store(app: GoogleApp, deps: GoogleDeps) {
+  return deps.store ?? new ConnectorKeychainStore(`afk.${app.pluginId}`, app.name);
+}
+
+function provider(app: GoogleApp, deps: GoogleDeps, write = false, returnUrl?: string) {
+  const scopes = ['openid', 'email', scope(app.readScope)];
+  if (write) scopes.push(scope(app.writeScope));
+  return new GoogleOAuthCredentialProvider({ ...deps, store: store(app, deps), scopes, returnUrl });
+}
+
+export async function googleStatus(app: GoogleApp, deps: GoogleDeps = {}) {
+  const auth = provider(app, deps);
+  const status = await auth.status();
+  const scopes = status.connected ? [...await auth.grantedScopes()] : [];
+  return { ...status, scopes, hasReadonly: scopes.includes(scope(app.readScope)), hasWrite: scopes.includes(scope(app.writeScope)) };
+}
+
+function configuredId(app: GoogleApp, id: string | undefined, deps: GoogleDeps) {
+  const connector = readConfiguredConnectors(deps.homeDir, deps.env).find(c => c.providerPluginId === app.pluginId);
+  if (id && connector?.id !== id) throw new Error('连接器与 Google 应用不匹配。');
+  return connector?.id;
+}
+
+export async function googleLogin(app: GoogleApp, options: LoginOptions = {}, deps: GoogleDeps = {}) {
+  const file = resolveGoogleClientFile(options.clientFile, deps.env);
+  const id = configuredId(app, options.connectorId, deps);
+  await provider(app, deps, options.accessLevel === 'readwrite', options.returnUrl).login(file, { signal: deps.signal });
+  const status = await googleStatus(app, deps);
+  if (id) recordConnectorVerification(id, status.connected && status.hasReadonly, deps.homeDir, deps.env);
+  return status;
+}
+
+export async function googleLogout(app: GoogleApp, connectorId?: string, deps: GoogleDeps = {}) {
+  const id = configuredId(app, connectorId, deps);
+  // Google revocation can revoke the whole project's grant, including Gmail. Disconnect locally only.
+  await store(app, deps).remove();
+  if (id) recordConnectorVerification(id, false, deps.homeDir, deps.env);
+}
+
+export class GoogleError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+export function requiredText(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new GoogleError(400, '缺少必要的文本参数。');
+  return value.trim();
+}
+
+export function pathId(value: unknown) {
+  const id = requiredText(value);
+  if (id === '.' || id === '..') throw new GoogleError(400, '无效的资源 ID。');
+  return encodeURIComponent(id);
+}
+
+export function pageSize(value: unknown) {
+  return String(typeof value === 'number' && Number.isInteger(value) ? Math.max(1, Math.min(value, 100)) : 20);
+}
+
+type JsonRequest = (path: string, body?: object) => Promise<Record<string, unknown>>;
+type TextRequest = (path: string) => Promise<{ content: string; truncated: boolean }>;
+
+export async function googleAction(app: GoogleApp, write: boolean, access: ConnectorAccessLevel, deps: GoogleDeps,
+  run: (json: JsonRequest, readText: TextRequest) => Promise<Record<string, unknown>>): Promise<GoogleResult> {
+  if (write && access !== 'readwrite') return { ok: false, status: 403, error: `${app.name} 当前为只读，无法执行写入操作。` };
+  try {
+    const signal = AbortSignal.timeout(20_000);
+    const options = { signal: deps.signal ? AbortSignal.any([signal, deps.signal]) : signal };
+    let secret: string;
+    async function request(path: string, body?: object) {
+      secret ??= (await provider(app, deps, write).resolveAccount(options, scope(write ? app.writeScope : app.readScope))).secret;
+      const response = await (deps.fetch ?? fetch)(`https://www.googleapis.com/${app.api}/v3${path}`, {
+        ...options, redirect: 'error', method: body ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${secret}`, ...(body && { 'Content-Type': 'application/json' }) },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new GoogleError(response.status, `${app.name} 请求失败（HTTP ${response.status}）。`);
+      }
+      return response;
+    }
+    const json: JsonRequest = async (path, body) => {
+      const data = await readMcpJson(await request(path, body), 1024 * 1024);
+      return sanitizeValue(data, secret, 4096) as Record<string, unknown>;
+    };
+    const readText: TextRequest = async path => {
+      const limit = 64 * 1024;
+      const body = await readResponseWithLimit(await request(path), limit, true);
+      if ('tooLarge' in body) throw new GoogleError(413, '文件内容过大。');
+      const bytes = Buffer.from(String(sanitizeValue(body.text, secret)));
+      const content = new TextDecoder().decode(bytes.subarray(0, limit), { stream: true });
+      return { content, truncated: !!body.truncated || bytes.length > limit };
+    };
+    return { ok: true, status: 200, data: await run(json, readText) };
+  } catch (error) {
+    if (error instanceof GoogleError) return { ok: false, status: error.status, error: error.message };
+    const message = error instanceof Error ? error.message : '';
+    if (/does not grant/.test(message)) return { ok: false, status: 403, error: '权限不足，请重新授权。' };
+    if (/not connected|sign in again|revoked|expired/i.test(message)) return { ok: false, status: 401, error: '请重新使用 Google 登录。' };
+    return { ok: false, status: 502, error: `${app.name} 请求失败。` };
+  }
+}

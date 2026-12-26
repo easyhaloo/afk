@@ -53,6 +53,7 @@ export interface ConfiguredPluginsOptions {
   readonly onToolSourceDecision?: (request: PolicyCheckInput, decision: Pick<PolicyDecision, 'allowed' | 'rule'>) => void;
   readonly configurations: readonly {
     readonly id: string;
+    readonly connectorId?: string;
     readonly config?: { readonly [key: string]: PluginConfigValue };
   }[];
   readonly homeDir?: string;
@@ -84,6 +85,8 @@ type PreparedPlugin = {
 export interface ConfiguredPluginMetadata {
   readonly manifest: PluginManifest;
   readonly credentialDependencies: readonly string[];
+  readonly connectorId?: string;
+  readonly providerPluginId?: string;
 }
 type Definition = {
   readonly provides: readonly string[];
@@ -91,6 +94,21 @@ type Definition = {
   inspect(config: unknown): { readonly provides: readonly string[]; readonly credentialDependencies: readonly string[] };
   create(config: unknown): PreparedPlugin;
 };
+
+function configuredDefinitionId(id: string, definitions: Record<string, Definition>): string {
+  if (Object.hasOwn(definitions, id)) return id;
+  const candidates = Object.keys(definitions)
+    .filter(candidate => id.startsWith(`${candidate}.`))
+    .sort((left, right) => right.length - left.length);
+  const candidate = candidates.find(value => definitions[value].provides.some(capability =>
+    capability === 'tracker.provider' || capability === 'tracker.issue' || capability === 'backlog.provider'));
+  if (!candidate) throw new Error(`unknown configured plugin '${id}'`);
+  return candidate;
+}
+
+export function configuredPluginDefinitionId(id: string): string {
+  return configuredDefinitionId(id, configuredDefinitions({ configurations: [] }).definitions);
+}
 
 export function configuredPluginManifests(): readonly PluginManifest[] {
   return Object.entries(configuredDefinitions({ configurations: [] }).definitions).map(([id, definition]) => configuredManifest(id, definition.provides, definition.credentialDependencies));
@@ -104,12 +122,15 @@ function configuredManifest(id: string, provides: readonly string[], dependencie
 export function inspectConfiguredPlugins(options: Pick<ConfiguredPluginsOptions, 'configurations' | 'environment'>): readonly ConfiguredPluginMetadata[] {
   const definitions = configuredDefinitions({ configurations: [] }).definitions;
   const rows = new Map<string, ConfiguredPluginMetadata>();
-  for (const { id, config } of options.configurations) {
+  for (const { id, connectorId, config } of options.configurations) {
     if (rows.has(id)) throw new Error(`duplicate configured plugin '${id}'`);
-    if (!Object.hasOwn(definitions, id)) throw new Error(`unknown configured plugin '${id}'`);
-    const definition = definitions[id];
+    const definition = definitions[configuredDefinitionId(id, definitions)];
     const { provides, credentialDependencies } = definition.inspect(config ?? {});
-    rows.set(id, { manifest: configuredManifest(id, provides, credentialDependencies), credentialDependencies });
+    const providerPluginId = provides.some(capability => capability === 'tracker.provider' || capability === 'tracker.issue' || capability === 'backlog.provider')
+      ? configuredDefinitionId(id, definitions)
+      : undefined;
+    rows.set(id, { manifest: configuredManifest(id, provides, credentialDependencies), credentialDependencies,
+      ...(providerPluginId ? { providerPluginId, connectorId: connectorId ?? id } : {}) });
   }
   const ordered: ConfiguredPluginMetadata[] = [];
   const visiting = new Set<string>();
@@ -294,8 +315,8 @@ function configuredDefinitions(options: ConfiguredPluginsOptions) {
   });
   const tracker = (provider: TrackerProvider): PreparedPlugin => direct(provider as ManagedProvider, ['tracker.provider', 'backlog.provider'], context => {
     const bundle = createProviderBundle(provider, options.workspaceRoot ?? process.cwd());
-    context.registerTrackerProvider(provider.platform, provider);
-    context.registerBacklogProvider(provider.platform, bundle.backlog);
+    context.registerTrackerProvider(provider.registrationName ?? provider.platform, provider);
+    context.registerBacklogProvider(provider.registrationName ?? provider.platform, bundle.backlog);
   });
   const host = (provider: HostConnectionPort, name: string): PreparedPlugin => direct(provider, 'host.connection', context => context.registerHostProvider(name, provider));
   const trigger = (provider: TriggerProvider & { dispose(): Promise<void> }, triggers: readonly TriggerDescriptor[]): PreparedPlugin => ({
@@ -552,14 +573,20 @@ function configuredDefinitions(options: ConfiguredPluginsOptions) {
 export async function createConfiguredPlugins(options: ConfiguredPluginsOptions): Promise<Plugin[]> {
   const { definitions, redact } = configuredDefinitions(options);
   const seen = new Set<string>();
+  const connectorIds = new Set<string>();
   const dependencies = new Map<string, readonly string[]>();
   const plugins = options.configurations.map(configuration => {
     const { id } = configuration;
     if (seen.has(id)) throw new Error(`duplicate configured plugin '${id}'`);
     seen.add(id);
-    if (!Object.hasOwn(definitions, id)) throw new Error(`unknown configured plugin '${id}'`);
+    const definitionId = configuredDefinitionId(id, definitions);
+    const isProvider = definitions[definitionId].provides.some(capability =>
+      capability === 'tracker.provider' || capability === 'tracker.issue' || capability === 'backlog.provider');
+    const connectorId = isProvider ? (configuration.connectorId ?? id) : undefined;
+    if (connectorId && connectorIds.has(connectorId)) throw new Error(`duplicate connector '${connectorId}'`);
+    if (connectorId) connectorIds.add(connectorId);
     let prepared: PreparedPlugin;
-    try { prepared = definitions[id].create(configuration.config ?? {}); }
+    try { prepared = definitions[definitionId].create(configuration.config ?? {}); }
     catch (error) { throw new Error(`plugin '${id}': ${redact(error instanceof Error ? error.message : 'invalid configuration')}`); }
     const { plugin, triggers } = prepared;
     const prepare = prepared.prepare;
@@ -570,10 +597,16 @@ export async function createConfiguredPlugins(options: ConfiguredPluginsOptions)
     }
     const configured = {
       ...plugin,
-      manifest: { ...plugin.manifest, id, externalTools: configuredExternalTools(id, configuration.config).declarations, ...(prepared.dependencies?.length && !plugin.manifest.provides.includes('credential.provider') ? { requires: [...new Set([...plugin.manifest.requires ?? [], 'credential.provider'])] } : {}) },
+      manifest: { ...plugin.manifest, id, externalTools: configuredExternalTools(definitionId, configuration.config).declarations, ...(prepared.dependencies?.length && !plugin.manifest.provides.includes('credential.provider') ? { requires: [...new Set([...plugin.manifest.requires ?? [], 'credential.provider'])] } : {}) },
       async activate(context) {
         try {
           if (prepare) prepared = await prepare(context);
+          if (connectorId) {
+            Object.defineProperties(prepared.provider, {
+              providerPluginId: { value: configuredDefinitionId(id, definitions), configurable: true },
+              registrationName: { value: connectorId, configurable: true },
+            });
+          }
           await prepared.plugin.activate(context);
           if (options.activateTriggers === true) {
             for (const descriptor of prepared.triggers ?? []) await (prepared.provider as TriggerProvider).register(descriptor);

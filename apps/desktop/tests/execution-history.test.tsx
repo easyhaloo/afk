@@ -65,14 +65,14 @@ describe("execution history", () => {
       : { executions: [run("latest", 3)], nextCursor: "changed-first-page" });
     let loading!: Promise<void>;
     act(() => { loading = history.loadMore(); void history.loadMore(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
     await act(async () => {
       olderPage.resolve({ executions: [run("latest", 2), run("historical")], nextCursor: "oldest" });
       await loading;
     });
     expect(load.mock.calls.filter(([options]) => options.since === "older")).toHaveLength(1);
     expect(history.executions).toEqual([run("latest", 3), run("historical")]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
     expect(history.nextCursor).toBe("oldest");
   });
 
@@ -81,7 +81,7 @@ describe("execution history", () => {
     await act(async () => { renderer = create(createElement(History)); });
     expect(history.nextCursor).toBeUndefined();
     load.mockResolvedValue({ executions: [run("second"), run("first")], nextCursor: "older" });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
     expect(history.nextCursor).toBe("older");
   });
 

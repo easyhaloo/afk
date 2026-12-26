@@ -2,9 +2,15 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { WebhookTriggerProvider, GitPushTriggerProvider, IssueEventTriggerProvider } from '../../infrastructure/providers/triggers.js';
+import { WebhookTriggerProvider, GitPushTriggerProvider, IssueEventTriggerProvider, ScheduleTriggerProvider } from '../../infrastructure/providers/triggers.js';
 import type { PluginRuntime } from './runtime.js';
 import { DurableTriggerQueue, InvalidTriggerDelivery, TriggerDeliveryConflict, TriggerQueueFull, type TriggerQueueOptions } from './trigger-queue.js';
+
+export interface ClosureTriggerDefaultsOptions {
+  readonly pruneIntervalMs?: number;
+  readonly pruneRetentionMs?: number;
+  readonly eventStoreRoot?: string;
+}
 
 export interface PluginListenerOptions {
   readonly token: string;
@@ -13,6 +19,8 @@ export interface PluginListenerOptions {
   readonly queuePath?: string;
   readonly queueOptions?: TriggerQueueOptions;
   readonly warn?: (message: string) => void;
+  readonly withClosureDefaults?: boolean;
+  readonly closureDefaults?: ClosureTriggerDefaultsOptions;
 }
 
 const runtimeQueues = new WeakMap<PluginRuntime, { path: string; queue: DurableTriggerQueue }>();
@@ -91,6 +99,112 @@ function parsePayload(raw: Buffer): unknown {
   return payload;
 }
 
+const DEFAULT_CLOSURE_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_CLOSURE_PRUNE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function attachClosureDefaultTriggers(
+  runtime: PluginRuntime,
+  options: PluginListenerOptions,
+  queue: DurableTriggerQueue | undefined,
+): Promise<string[]> {
+  const activatedPluginIds: string[] = [];
+  const pruneIntervalMs = options.closureDefaults?.pruneIntervalMs ?? DEFAULT_CLOSURE_PRUNE_INTERVAL_MS;
+  if (!Number.isSafeInteger(pruneIntervalMs) || pruneIntervalMs <= 0) {
+    throw new Error('closureDefaults.pruneIntervalMs must be a positive safe integer');
+  }
+  const pruneRetentionMs = options.closureDefaults?.pruneRetentionMs ?? DEFAULT_CLOSURE_PRUNE_RETENTION_MS;
+  if (!Number.isSafeInteger(pruneRetentionMs) || pruneRetentionMs < 0) {
+    throw new Error('closureDefaults.pruneRetentionMs must be a non-negative safe integer');
+  }
+  const eventStoreRoot = options.closureDefaults?.eventStoreRoot;
+
+  if (!runtime.getTriggerProvider('trigger.webhook')) {
+    const pluginId = 'workflow.closure-default.webhook';
+    const provider = new WebhookTriggerProvider({
+      secret: options.token,
+      onEvent: async event => {
+        await runtime.dispatchSystemAction('change.reconcile', event);
+      },
+    });
+    await runtime.activate({
+      manifest: { id: pluginId, version: '0.1.0', apiVersion: 1, provides: ['trigger.provider'], trusted: true },
+      activate(context) {
+        context.registerTriggerProvider(provider.id, provider);
+        context.onDispose(() => provider.dispose());
+      },
+    });
+    await provider.register({
+      id: 'mr-merged-reconcile',
+      kind: 'webhook',
+      payload: { event: 'merge_request.merged' },
+    });
+    activatedPluginIds.push(pluginId);
+  }
+
+  if (!runtime.getTriggerProvider('trigger.issue-event')) {
+    const pluginId = 'workflow.closure-default.issue-event';
+    const provider = new IssueEventTriggerProvider({
+      onIssue: async payload => {
+        const input = payload && typeof payload === 'object' && 'input' in payload
+          ? (payload as { input?: unknown }).input
+          : payload;
+        await runtime.dispatchSystemAction('work-item.execute', input);
+      },
+    });
+    await runtime.activate({
+      manifest: { id: pluginId, version: '0.1.0', apiVersion: 1, provides: ['trigger.provider'], trusted: true },
+      activate(context) {
+        context.registerTriggerProvider(provider.id, provider);
+        context.onDispose(() => provider.dispose());
+      },
+    });
+    await provider.register({
+      id: 'issue-labeled-afk',
+      kind: 'webhook',
+      payload: { action: 'labeled', label: 'afk' },
+    });
+    activatedPluginIds.push(pluginId);
+  }
+
+  if (!runtime.getTriggerProvider('trigger.schedule')) {
+    const pluginId = 'workflow.closure-default.schedule';
+    const provider = new ScheduleTriggerProvider({
+      onFire: async (trigger, tick) => {
+        const input = trigger.input ?? {};
+        if (queue) {
+          queue.enqueue(
+            'trigger.schedule',
+            JSON.stringify({ action: 'system.prune-events', input, triggerId: trigger.id, tick }),
+            tick.id,
+          );
+          return;
+        }
+        await runtime.dispatchSystemAction('system.prune-events', input);
+      },
+    });
+    await runtime.activate({
+      manifest: { id: pluginId, version: '0.1.0', apiVersion: 1, provides: ['trigger.provider'], trusted: true },
+      activate(context) {
+        context.registerTriggerProvider(provider.id, provider);
+        context.onDispose(() => provider.dispose());
+      },
+    });
+    await provider.register({
+      id: 'prune-events-periodic',
+      kind: 'schedule',
+      schedule: String(pruneIntervalMs),
+      input: {
+        retentionMs: pruneRetentionMs,
+        exclusiveAccess: true,
+        ...(eventStoreRoot !== undefined ? { eventStoreRoot } : {}),
+      },
+    });
+    activatedPluginIds.push(pluginId);
+  }
+
+  return activatedPluginIds;
+}
+
 export async function startPluginListener(runtime: PluginRuntime, options: PluginListenerOptions) {
   if (typeof options.token !== 'string' || options.token.length < 16 || /[\r\n]/.test(options.token)) throw new Error('Listener token must contain at least 16 characters');
   const port = options.port ?? 8374;
@@ -98,6 +212,9 @@ export async function startPluginListener(runtime: PluginRuntime, options: Plugi
   const active = new Set<Promise<void>>();
   let closing: Promise<void> | undefined;
   const queue = pluginTriggerQueue(runtime, options);
+  const closurePluginIds = options.withClosureDefaults
+    ? await attachClosureDefaultTriggers(runtime, options, queue)
+    : [];
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     response.setHeader('content-type', 'application/json');
     const replay = /^\/deliveries\/([a-f0-9]{64})\/replay$/.exec(request.url ?? '');
@@ -218,7 +335,11 @@ export async function startPluginListener(runtime: PluginRuntime, options: Plugi
       server.listen(port, options.host ?? '127.0.0.1', () => { server.off('error', onError); resolve(); });
     });
     queue?.start();
-  } catch (error) { await closePluginTriggerQueue(runtime); throw error; }
+  } catch (error) {
+    await Promise.allSettled(closurePluginIds.map(id => runtime.dispose(id)));
+    await closePluginTriggerQueue(runtime);
+    throw error;
+  }
   return {
     address: server.address(),
     queue,
@@ -229,7 +350,12 @@ export async function startPluginListener(runtime: PluginRuntime, options: Plugi
           server.close(error => error ? reject(error) : resolve());
           server.closeAllConnections();
         });
-        Promise.all([stopped, Promise.allSettled([...active]), closePluginTriggerQueue(runtime)])
+        Promise.all([
+          stopped,
+          Promise.allSettled([...active]),
+          Promise.allSettled(closurePluginIds.map(id => runtime.dispose(id))),
+          closePluginTriggerQueue(runtime),
+        ])
           .then(() => { clearTimeout(timer); resolve(); }, error => { clearTimeout(timer); reject(error); });
       });
     },

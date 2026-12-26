@@ -235,4 +235,25 @@ describe('syncManifest', () => {
       expect(JSON.stringify(result)).not.toContain(secret);
     }
   });
+
+  it('supports explicit afk executionMode when confirmed and falls back to hitl for unknown modes', async () => {
+    mirror();
+    mocks.invoke.mockImplementationOnce(async (_binary, args) => {
+      expect(JSON.parse(await readFile(args[4], 'utf8'))).toEqual([{ ...parent, executionMode: 'afk' }]);
+      return reply([{ item: { ...parent, executionMode: 'afk' }, project: parent.project, id: 'github:org/api#44' }]);
+    });
+    await expect(syncManifest([parent], key, false, undefined, undefined, [], 'afk')).resolves.toMatchObject({
+      status: 'created',
+      entries: [{ ref: 'P', id: 'github:org/api#44', status: 'created' }],
+    });
+
+    mocks.invoke.mockImplementationOnce(async (_binary, args) => {
+      expect(JSON.parse(await readFile(args[4], 'utf8'))).toEqual([{ ...parent, executionMode: 'hitl' }]);
+      return reply([{ item: { ...parent, executionMode: 'hitl' }, project: parent.project, id: 'github:org/api#45' }]);
+    });
+    await expect(syncManifest([parent], key, false, undefined, undefined, [], 'invalid' as 'hitl')).resolves.toMatchObject({
+      status: 'created',
+      entries: [{ ref: 'P', id: 'github:org/api#45', status: 'created' }],
+    });
+  });
 });

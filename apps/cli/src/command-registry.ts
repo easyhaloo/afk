@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { Command } from 'commander';
 import type { PluginRuntime } from '@afk/runtime/plugin-sdk';
+
+const packageMetadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+export const CLI_VERSION = packageMetadata.version;
 
 export interface CommandRegistrationContext {
   argv?: readonly string[];
@@ -46,7 +50,7 @@ export function buildCommandArgv(command: string, args: string[], subcommand?: s
 export async function dispatchCommand(command: string, args: string[], context: CommandRegistrationContext = {}): Promise<void> {
   if (command === '--help' || command === '-h') {
     const program = new Command();
-    program.name('afk').version('0.1.0').enablePositionalOptions().exitOverride()
+    program.name('afk').version(CLI_VERSION).enablePositionalOptions().exitOverride()
       .option('--advanced', 'Show core and advanced commands')
       .option('--all', 'Show all command tiers');
     program.parseOptions(args);
@@ -66,7 +70,7 @@ export async function dispatchCommand(command: string, args: string[], context: 
 
   const register = await loader();
   const program = new Command();
-  program.name('afk').version('0.1.0').enablePositionalOptions().exitOverride();
+  program.name('afk').version(CLI_VERSION).enablePositionalOptions().exitOverride();
   register(program, { ...context, argv: ['node', 'afk', command, ...args] });
 
   const matched = program.commands.find(candidate => candidate.name() === command || candidate.aliases().includes(command));

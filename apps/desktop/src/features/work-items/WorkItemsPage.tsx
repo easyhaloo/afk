@@ -296,8 +296,34 @@ export function WorkItemsPage({ workspace, focusWorkItemId, agentRuntimes = [], 
 
   useEffect(() => {
     if (detailTab !== "runs" || !selected?.runs?.some(run => run.status === "starting" || run.status === "running")) return;
-    const timer = setInterval(() => { void load(false, true); }, 3000);
-    return () => clearInterval(timer);
+    const refresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void load(false, true);
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
+        void load(false, true);
+      }
+    };
+    const onFocus = () => {
+      void load(false, true);
+    };
+    const timer = setInterval(refresh, 15_000);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", onFocus);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("focus", onFocus);
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [detailTab, selected?.id, selected?.runs]);
 
   useEffect(() => {

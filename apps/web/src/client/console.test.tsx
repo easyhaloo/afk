@@ -9,6 +9,7 @@ import {
   TaskDescription, writeSplitOpen, writeSplitRatio,
 } from './Console.js';
 import { dependencyGraph, Graph } from './Graph.js';
+import { HitlInbox } from './HitlInbox.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 
 const task = (issueNumber: number, title: string, rest: Partial<Task> = {}): Task => ({
@@ -481,4 +482,37 @@ it('opens the independent market with popular cards, categories and configured m
   for (const category of ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康']) expect(html).toContain(`>${category}</button>`);
   expect(html).toContain('显示更多连接器');
   expect(html).not.toContain('MCP 工具');
+});
+
+describe('HITL inbox and controlled execution', () => {
+  it('mounts the HITL inbox nav entry with pending count badge', () => {
+    const html = render({
+      ...snapshot,
+      tasks: [
+        task(1, '待评审任务', { state: 'merge_ready' }),
+        task(2, '阻塞任务', { state: 'blocked' }),
+        task(3, '已完成任务', { state: 'done' }),
+      ],
+    }, 'tasks');
+    expect(html).toContain('aria-label="HITL 收件箱"');
+    expect(html).toContain('HITL 收件箱</span><small class="afk-rail-label afk-nav-count">2</small>');
+  });
+
+  it('renders merge_ready and blocked items with controlled execute action in HitlInbox', () => {
+    const html = renderToStaticMarkup(
+      <HitlInbox
+        initialItems={[
+          { id: 'github:acme/console#1', title: '待合并 PR', projectId: 'github:acme/console', issueNumber: 1, state: 'merge_ready', dependsOn: [] },
+          { id: 'github:acme/console#2', title: '阻塞待处理', projectId: 'github:acme/console', issueNumber: 2, state: 'blocked', dependsOn: [] },
+        ]}
+        onOpenTask={() => {}}
+      />,
+    );
+    expect(html).toContain('aria-label="HITL 待办收件箱"');
+    expect(html).toContain('待合并 PR');
+    expect(html).toContain('待评审');
+    expect(html).toContain('阻塞待处理');
+    expect(html).toContain('阻塞');
+    expect(html).toContain('执行</span>');
+  });
 });

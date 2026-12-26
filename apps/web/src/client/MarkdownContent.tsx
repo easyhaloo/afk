@@ -1,4 +1,5 @@
 import { Children, isValidElement, memo, useMemo, useState, type ReactNode } from 'react';
+import { Check, Copy } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidDiagram } from './MermaidDiagram.js';
@@ -64,6 +65,51 @@ function ZoomableImage({ src, alt, onError, ...props }: React.ImgHTMLAttributes<
   );
 }
 
+function extractGenericCodeBlock(children: unknown): { code: string; language?: string } | undefined {
+  if (!isValidElement<{ className?: string; children?: unknown }>(children)) return undefined;
+  const className = children.props?.className ?? '';
+  const langMatch = className.match(/\blanguage-([a-z0-9_+-]+)/i);
+  const raw = children.props?.children;
+  const code = typeof raw === 'string'
+    ? raw.replace(/\n$/, '')
+    : Array.isArray(raw) ? raw.join('').replace(/\n$/, '') : undefined;
+  if (code === undefined) return undefined;
+  return { code, language: langMatch?.[1] };
+}
+
+function CodeBlock({ code, language }: { code: string; language?: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard?.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard failures in restricted contexts.
+    }
+  };
+  return (
+    <figure className="afk-mermaid-card afk-code-card">
+      <figcaption className="afk-mermaid-bar">
+        <span className="afk-mermaid-label">{language || '代码'}</span>
+        <div className="afk-mermaid-actions">
+          <button
+            type="button"
+            className="afk-mermaid-btn"
+            onClick={() => void copy()}
+            aria-label={copied ? '已复制' : '复制代码'}
+            title={copied ? '已复制' : '复制代码'}
+            data-copied={copied || undefined}
+          >
+            {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+          </button>
+        </div>
+      </figcaption>
+      <pre className="afk-mermaid-source"><code>{code}</code></pre>
+    </figure>
+  );
+}
+
 function looksLikeMarkdownDocument(code: string): boolean {
   if (code.length < 80) return false;
   return /(?:^|\n)#{1,4}\s+\S/.test(code) || /\n\|[^\n]+\|\n\|[\s:|-]+\|/.test(code);
@@ -92,7 +138,18 @@ function createComponents(
       }
       const mdCode = extractCodeBlock(children, /\blanguage-(?:markdown|md)\b/i);
       if (mdCode !== undefined && looksLikeMarkdownDocument(mdCode)) {
-        return <ReactMarkdown remarkPlugins={[remarkGfm]} components={defaultComponents}>{mdCode}</ReactMarkdown>;
+        return (
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={streaming ? streamingComponents : defaultComponents}
+          >
+            {mdCode}
+          </ReactMarkdown>
+        );
+      }
+      const generic = extractGenericCodeBlock(children);
+      if (generic) {
+        return <CodeBlock code={generic.code} language={generic.language} />;
       }
       return <pre {...props}>{children}</pre>;
     },
@@ -137,11 +194,29 @@ const defaultComponents = createComponents(undefined, false);
 const streamingComponents = createComponents(undefined, true);
 
 function unwrapOuterMarkdownFence(source: string): string {
-  const match = source.match(/^\s*```(?:markdown|md)[ \t]*\r?\n([\s\S]*?)(?:\r?\n```[ \t]*)?\s*$/i);
-  if (!match) return source;
-  const inner = match[1];
-  // Only unwrap when the fence contains a full reply (or closed cleanly with no nested outer mismatch).
-  if (/^\s*```(?:markdown|md)\b/i.test(inner)) return source;
+  const lines = source.split(/\r?\n/);
+  let start = 0;
+  while (start < lines.length && lines[start].trim() === '') start++;
+  let end = lines.length - 1;
+  while (end >= start && lines[end].trim() === '') end--;
+  if (start > end) return source;
+  const openMatch = lines[start].match(/^[ \t]*(`{3,})(?:markdown|md)[ \t]*$/i);
+  if (!openMatch) return source;
+  const fenceLen = openMatch[1].length;
+  const closePattern = new RegExp(`^[ \\t]*\`{${fenceLen},}[ \\t]*$`);
+  // If a closing fence appears before the end line at the same/greater width, there is trailing content outside the fence.
+  let hasClosingAtEnd = false;
+  for (let i = start + 1; i <= end; i++) {
+    if (closePattern.test(lines[i])) {
+      if (i === end) {
+        hasClosingAtEnd = true;
+      } else {
+        return source;
+      }
+    }
+  }
+  const inner = lines.slice(start + 1, hasClosingAtEnd ? end : end + 1).join('\n');
+  if (/^\s*`{3,}(?:markdown|md)\b/i.test(inner)) return source;
   return inner;
 }
 

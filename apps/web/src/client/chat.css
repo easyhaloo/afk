@@ -422,12 +422,15 @@
 .afk-chat-connector-traces {
   display: grid;
   gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
   margin: 6px 0 6px 6.5px;
-  padding: 2px 0 2px 15px;
+  padding: 2px 4px 2px 15px;
   border-left: 1px solid var(--line);
   list-style: none;
   color: var(--sub);
   font-size: var(--fs-sm);
+  scrollbar-width: thin;
 }
 .afk-chat-connector-traces li {
   display: flex;

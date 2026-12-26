@@ -631,5 +631,15 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('<h2>简报</h2>');
     expect(html).toContain('<table>');
     expect(html).not.toContain('<pre>');
+
+    const nested = '````markdown\n## 外层\n\n```mermaid\nflowchart LR\nA-->B\n```\n````';
+    const nestedHtml = renderToStaticMarkup(<MarkdownContent source={nested} streaming />);
+    expect(nestedHtml).toContain('<h2>外层</h2>');
+    expect(nestedHtml).toContain('生成中…');
+
+    const codeHtml = renderToStaticMarkup(<MarkdownContent source={'```ts\nconst x = 1;\n```'} />);
+    expect(codeHtml).toContain('afk-code-card');
+    expect(codeHtml).toContain('aria-label="复制代码"');
+    expect(codeHtml).toContain('>ts<');
   });
 });

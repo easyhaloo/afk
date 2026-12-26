@@ -1057,7 +1057,9 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   const [needsSync, setNeedsSync] = useState(false);
   const active = useRef<Request | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const scrollBox = useRef<HTMLDivElement>(null);
   const tail = useRef<HTMLDivElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const appliedConnector = useRef<typeof tryConnector>(undefined);
   const appliedTemplate = useRef<WorkflowTemplateSelection | undefined>(undefined);
   const lastResetSignal = useRef(resetSignal);
@@ -1300,10 +1302,23 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   }, [resetSignal, conversation, busy, checkingOutcome, needsSync]);
 
   useEffect(() => {
-    if (pendingMessage || streamText || connectorTraces.length || conversation?.history.length || receipt) {
-      tail.current?.scrollIntoView({ block: 'end' });
+    if (!pendingMessage && !streamText && !connectorTraces.length && !conversation?.history.length && !receipt) return;
+    const box = scrollBox.current;
+    // During streaming, avoid yanking the user down if they intentionally scrolled up to read earlier content.
+    if (streamText && box) {
+      const distanceToBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+      if (distanceToBottom > 180) return;
     }
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      tail.current?.scrollIntoView({ block: 'end' });
+    });
   }, [conversation?.history.length, pendingMessage, streamText, connectorTraces.length, receipt]);
+
+  useEffect(() => () => {
+    if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+  }, []);
 
   async function submit(command: Command) {
     const operation = begin(command.action);
@@ -1748,7 +1763,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
   </div>;
 
   return <section className="afk-chat" data-landing={landing} aria-label="对话创建任务">
-    <div className="afk-chat-scroll">
+    <div className="afk-chat-scroll" ref={scrollBox}>
       <div className="afk-chat-width afk-chat-thread">
         {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
         {(() => {
@@ -1827,7 +1842,7 @@ export function Chat({ snapshot, onConnectors, template, tryConnector, resetSign
                   {!hasRunningConnector && !streamThinking && (
                     <div className="afk-chat-thinking"><span className="afk-chat-thinking-dot" aria-hidden="true" /><span>{stageLabel}</span></div>
                   )}
-                  {streamText && <MarkdownContent source={streamText} className="afk-chat-text afk-chat-stream-text" />}
+                  {streamText && <MarkdownContent source={streamText} streaming className="afk-chat-text afk-chat-stream-text" />}
                 </div>
               )}
             </div>

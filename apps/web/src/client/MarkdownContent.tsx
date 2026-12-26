@@ -1,4 +1,4 @@
-import { Children, isValidElement, useState, type ReactNode } from 'react';
+import { Children, isValidElement, memo, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidDiagram } from './MermaidDiagram.js';
@@ -64,7 +64,10 @@ function ZoomableImage({ src, alt, onError, ...props }: React.ImgHTMLAttributes<
   );
 }
 
-function createComponents(resolveUrl?: (url: string, kind: 'image' | 'link') => string): Components {
+function createComponents(
+  resolveUrl?: (url: string, kind: 'image' | 'link') => string,
+  streaming = false,
+): Components {
   return {
     p({ children, node: _node, ...props }) {
       const gallery = extractImagesFromParagraph(children, resolveUrl);
@@ -76,11 +79,11 @@ function createComponents(resolveUrl?: (url: string, kind: 'image' | 'link') => 
     pre({ children, node: _node, ...props }) {
       const mermaidCode = extractCodeBlock(children, /\blanguage-mermaid(?:chart)?\b/i);
       if (mermaidCode !== undefined) {
-        return <MermaidDiagram code={mermaidCode} />;
+        return <MermaidDiagram code={mermaidCode} streaming={streaming} />;
       }
       const htmlCode = extractCodeBlock(children, /\blanguage-html?\b/i);
       if (htmlCode !== undefined) {
-        return <HtmlPreview code={htmlCode} />;
+        return <HtmlPreview code={htmlCode} streaming={streaming} />;
       }
       return <pre {...props}>{children}</pre>;
     },
@@ -121,14 +124,19 @@ function createComponents(resolveUrl?: (url: string, kind: 'image' | 'link') => 
   };
 }
 
-const defaultComponents = createComponents();
+const defaultComponents = createComponents(undefined, false);
+const streamingComponents = createComponents(undefined, true);
 
-export function MarkdownContent({ source, className, resolveUrl }: {
+export const MarkdownContent = memo(function MarkdownContent({ source, className, resolveUrl, streaming = false }: {
   source: string;
   className?: string;
   resolveUrl?: (url: string, kind: 'image' | 'link') => string;
+  streaming?: boolean;
 }) {
-  const components = resolveUrl ? createComponents(resolveUrl) : defaultComponents;
+  const components = useMemo(
+    () => (resolveUrl ? createComponents(resolveUrl, streaming) : (streaming ? streamingComponents : defaultComponents)),
+    [resolveUrl, streaming],
+  );
   return (
     <div className={className ? `afk-markdown ${className}` : 'afk-markdown'}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
@@ -136,4 +144,4 @@ export function MarkdownContent({ source, className, resolveUrl }: {
       </ReactMarkdown>
     </div>
   );
-}
+});

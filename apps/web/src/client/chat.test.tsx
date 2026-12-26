@@ -7,6 +7,7 @@ import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError } from './api.js';
 import { HtmlPreview } from './HtmlPreview.js';
+import { MarkdownContent } from './MarkdownContent.js';
 import { MermaidDiagram } from './MermaidDiagram.js';
 import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, ThinkingBlock, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, connectorTraceActionLabel, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
 
@@ -622,5 +623,13 @@ describe('connector submenu and filtering', () => {
     const streamingMermaid = renderToStaticMarkup(<MermaidDiagram code="flowchart LR\nA-->B" streaming />);
     expect(streamingMermaid).toContain('生成中…');
     expect(streamingMermaid).toContain('afk-mermaid-source');
+  });
+
+  it('unwraps an outer markdown code fence so reports render as rich formatted Markdown', () => {
+    const wrapped = '```markdown\n## 简报\n\n| 栏目 | 主题 |\n| --- | --- |\n| AI | 发布 |\n```';
+    const html = renderToStaticMarkup(<MarkdownContent source={wrapped} />);
+    expect(html).toContain('<h2>简报</h2>');
+    expect(html).toContain('<table>');
+    expect(html).not.toContain('<pre>');
   });
 });

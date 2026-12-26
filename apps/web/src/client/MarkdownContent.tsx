@@ -64,6 +64,11 @@ function ZoomableImage({ src, alt, onError, ...props }: React.ImgHTMLAttributes<
   );
 }
 
+function looksLikeMarkdownDocument(code: string): boolean {
+  if (code.length < 80) return false;
+  return /(?:^|\n)#{1,4}\s+\S/.test(code) || /\n\|[^\n]+\|\n\|[\s:|-]+\|/.test(code);
+}
+
 function createComponents(
   resolveUrl?: (url: string, kind: 'image' | 'link') => string,
   streaming = false,
@@ -84,6 +89,10 @@ function createComponents(
       const htmlCode = extractCodeBlock(children, /\blanguage-html?\b/i);
       if (htmlCode !== undefined) {
         return <HtmlPreview code={htmlCode} streaming={streaming} />;
+      }
+      const mdCode = extractCodeBlock(children, /\blanguage-(?:markdown|md)\b/i);
+      if (mdCode !== undefined && looksLikeMarkdownDocument(mdCode)) {
+        return <ReactMarkdown remarkPlugins={[remarkGfm]} components={defaultComponents}>{mdCode}</ReactMarkdown>;
       }
       return <pre {...props}>{children}</pre>;
     },
@@ -127,12 +136,22 @@ function createComponents(
 const defaultComponents = createComponents(undefined, false);
 const streamingComponents = createComponents(undefined, true);
 
+function unwrapOuterMarkdownFence(source: string): string {
+  const match = source.match(/^\s*```(?:markdown|md)[ \t]*\r?\n([\s\S]*?)(?:\r?\n```[ \t]*)?\s*$/i);
+  if (!match) return source;
+  const inner = match[1];
+  // Only unwrap when the fence contains a full reply (or closed cleanly with no nested outer mismatch).
+  if (/^\s*```(?:markdown|md)\b/i.test(inner)) return source;
+  return inner;
+}
+
 export const MarkdownContent = memo(function MarkdownContent({ source, className, resolveUrl, streaming = false }: {
   source: string;
   className?: string;
   resolveUrl?: (url: string, kind: 'image' | 'link') => string;
   streaming?: boolean;
 }) {
+  const normalized = useMemo(() => unwrapOuterMarkdownFence(source), [source]);
   const components = useMemo(
     () => (resolveUrl ? createComponents(resolveUrl, streaming) : (streaming ? streamingComponents : defaultComponents)),
     [resolveUrl, streaming],
@@ -140,7 +159,7 @@ export const MarkdownContent = memo(function MarkdownContent({ source, className
   return (
     <div className={className ? `afk-markdown ${className}` : 'afk-markdown'}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {source}
+        {normalized}
       </ReactMarkdown>
     </div>
   );

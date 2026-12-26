@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, FileDown, ListChecks, Plus, RotateCw } from 'lucide-react';
 import type { Project, Task } from '../../model.js';
-import type { Command, Conversation, PlanItem, StreamStage } from '../../chatTypes.js';
+import type { Command, Conversation, MessageSegment, PlanItem, StreamStage } from '../../chatTypes.js';
+import { groupMessageSegments } from '../../chatSegments.js';
 import { CardRenderer } from '../cards/CardRenderer.js';
 import { MarkdownContent } from '../MarkdownContent.js';
 import { SearchSelect, type SelectOption } from '../SearchSelect.js';
@@ -253,6 +254,39 @@ export function ItemEditor({
   );
 }
 
+function AssistantSegments({
+  segments,
+  streaming = false,
+  hasRunningConnector = false,
+}: {
+  segments: readonly MessageSegment[];
+  streaming?: boolean;
+  hasRunningConnector?: boolean;
+}) {
+  const groups = groupMessageSegments(segments);
+  return (
+    <div className="afk-chat-segments">
+      {groups.map((group, idx) => {
+        const isLast = idx === groups.length - 1;
+        if (group.type === 'thinking') {
+          return <ThinkingBlock key={`thinking-${idx}`} text={group.text} defaultOpen={streaming ? undefined : false} running={streaming && isLast && !hasRunningConnector} />;
+        }
+        if (group.type === 'tools') {
+          return <ConnectorTraces key={`tools-${idx}`} traces={group.calls} defaultOpen={streaming ? undefined : false} />;
+        }
+        return (
+          <MarkdownContent
+            key={`text-${idx}`}
+            source={group.text}
+            streaming={streaming && isLast}
+            className={streaming && isLast ? 'afk-chat-text afk-chat-stream-text' : 'afk-chat-text'}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function MessageList({
   conversation,
   agent,
@@ -262,6 +296,7 @@ export function MessageList({
   streamStageText,
   streamThinking,
   streamText,
+  streamSegments = [],
   connectorTraces,
   canPlan,
   shrinkingScope,
@@ -276,6 +311,7 @@ export function MessageList({
   streamStageText: string;
   streamThinking: string;
   streamText: string;
+  streamSegments?: MessageSegment[];
   connectorTraces: ConnectorTrace[];
   canPlan: boolean;
   shrinkingScope: boolean;
@@ -320,9 +356,15 @@ export function MessageList({
                       <span className="afk-chat-assistant-name">{agentLabel[entryAgent]}</span>
                       {durationLabel && !hasTraces && <span className="afk-chat-duration-pill">{durationLabel}</span>}
                     </div>
-                    {entry.thinking && <ThinkingBlock text={entry.thinking} defaultOpen={false} />}
-                    {hasTraces && <ConnectorTraces traces={entryTraces} defaultOpen={false} />}
-                    <MarkdownContent source={entry.text} className="afk-chat-text" />
+                    {entry.segments?.length ? (
+                      <AssistantSegments segments={entry.segments} />
+                    ) : (
+                      <>
+                        {entry.thinking && <ThinkingBlock text={entry.thinking} defaultOpen={false} />}
+                        {hasTraces && <ConnectorTraces traces={entryTraces} defaultOpen={false} />}
+                        <MarkdownContent source={entry.text} className="afk-chat-text" />
+                      </>
+                    )}
                     {entry.cards && entry.cards.length > 0 && (
                       <div className="afk-chat-entry-cards">
                         {entry.cards.map(card => (
@@ -371,19 +413,23 @@ export function MessageList({
             <div className="afk-chat-assistant-head">
               <span className="afk-chat-assistant-name">{agentLabel[agent]}</span>
             </div>
-            {streamThinking && (
-              <ThinkingBlock text={streamThinking} running={!streamText && !hasRunningConnector} />
-            )}
-            {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
-            {(!hasRunningConnector || streamText) && (
-              <div className="afk-chat-plan-progress" role="status">
-                {!hasRunningConnector && !streamThinking && (
-                  <div className="afk-chat-thinking">
-                    <span className="afk-chat-thinking-dot" aria-hidden="true" />
-                    <span>{stageLabel}</span>
-                  </div>
+            {streamSegments.length > 0 ? (
+              <AssistantSegments segments={streamSegments} streaming hasRunningConnector={hasRunningConnector} />
+            ) : (
+              <>
+                {streamThinking && (
+                  <ThinkingBlock text={streamThinking} running={!streamText && !hasRunningConnector} />
                 )}
+                {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
                 {streamText && <MarkdownContent source={streamText} streaming className="afk-chat-text afk-chat-stream-text" />}
+              </>
+            )}
+            {!hasRunningConnector && !streamThinking && !streamText && streamSegments.length === 0 && (
+              <div className="afk-chat-plan-progress" role="status">
+                <div className="afk-chat-thinking">
+                  <span className="afk-chat-thinking-dot" aria-hidden="true" />
+                  <span>{stageLabel}</span>
+                </div>
               </div>
             )}
           </div>

@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { CircleAlert, RotateCw } from 'lucide-react';
 import { isChatConnector } from '../model.js';
 import type { Connector, Snapshot } from '../model.js';
-import type { AgentToolMode, Command, Conversation, PlanItem, StreamStage } from '../chatTypes.js';
+import type { AgentToolMode, Command, Conversation, MessageSegment, PlanItem, StreamStage } from '../chatTypes.js';
+import { applyStreamEventToSegments } from '../chatSegments.js';
 import { post, query, streamConversation } from './api.js';
 import { parseSettings, useSettingsRaw } from './pluginSettings.js';
 import { type SetConnectors, useDefaultPlannerAgent } from './Settings.js';
@@ -114,6 +115,7 @@ export function Chat({
   const [streamStageText, setStreamStageText] = useState('');
   const [streamThinking, setStreamThinking] = useState('');
   const [streamText, setStreamText] = useState('');
+  const [streamSegments, setStreamSegments] = useState<MessageSegment[]>([]);
   const [connectorTraces, setConnectorTraces] = useState<ConnectorTrace[]>([]);
   const [settings, setSettings] = useState(false);
   const [scopeView, setScopeView] = useState<'root' | 'repos' | 'issues' | 'skills' | 'connectors' | 'picker'>('root');
@@ -271,6 +273,7 @@ export function Chat({
     setStreamStageText('');
     setStreamThinking('');
     setStreamText('');
+    setStreamSegments([]);
     if (operation.action === 'reset') setConnectorTraces([]);
   }
 
@@ -439,6 +442,7 @@ export function Chat({
       setStreamStageText('正在整理所选仓库与引用…');
       setStreamThinking('');
       setStreamText('');
+      setStreamSegments([]);
       setConnectorTraces([]);
     }
     try {
@@ -463,12 +467,15 @@ export function Chat({
             if (event.type === 'stage') {
               setStreamStage(event.stage);
               setStreamStageText(event.message);
-            } else if (event.type === 'thinking') {
-              setStreamThinking(event.text);
-            } else if (event.type === 'connector') {
-              setConnectorTraces(previous => upsertConnectorTrace(previous, event));
-            } else if (event.type === 'delta') {
-              setStreamText(event.text);
+            } else {
+              setStreamSegments(previous => applyStreamEventToSegments(previous, event));
+              if (event.type === 'thinking') {
+                setStreamThinking(event.text);
+              } else if (event.type === 'connector') {
+                setConnectorTraces(previous => upsertConnectorTrace(previous, event));
+              } else if (event.type === 'delta') {
+                setStreamText(event.text);
+              }
             }
           })
         : await post<Conversation>('conversation', command, operation.controller.signal);
@@ -682,6 +689,7 @@ export function Chat({
             streamStageText={streamStageText}
             streamThinking={streamThinking}
             streamText={streamText}
+            streamSegments={streamSegments}
             connectorTraces={connectorTraces}
             canPlan={canPlan}
             shrinkingScope={shrinkingScope}

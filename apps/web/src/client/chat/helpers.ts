@@ -1,6 +1,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Connector, Project, Task } from '../../model.js';
 import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamEvent, ToolCallTrace } from '../../chatTypes.js';
+import { upsertTraceList } from '../../chatSegments.js';
 import { RequestError, RetryablePlanningError } from '../api.js';
 import type { parseSettings } from '../pluginSettings.js';
 import type { WorkflowTemplateSelection } from '../Workflow.js';
@@ -228,24 +229,7 @@ export function upsertConnectorTrace(
   traces: readonly ConnectorTrace[],
   event: Extract<StreamEvent, { type: 'connector' }>,
 ): ConnectorTrace[] {
-  const index = traces.findIndex(
-    item => item.callId === event.callId && item.connectorId === event.connectorId && item.action === event.action,
-  );
-  const existing = index >= 0 ? traces[index] : undefined;
-  const next: ConnectorTrace = {
-    callId: event.callId,
-    connectorId: event.connectorId,
-    displayName: event.displayName,
-    action: event.action,
-    status: event.status,
-    ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : existing?.durationMs !== undefined ? { durationMs: existing.durationMs } : {}),
-    ...(event.message !== undefined ? { message: event.message } : existing?.message !== undefined ? { message: existing.message } : {}),
-    ...(event.summary !== undefined ? { summary: event.summary } : existing?.summary !== undefined ? { summary: existing.summary } : {}),
-    ...(event.input !== undefined ? { input: event.input } : existing?.input !== undefined ? { input: existing.input } : {}),
-    ...(event.output !== undefined ? { output: event.output } : existing?.output !== undefined ? { output: existing.output } : {}),
-  };
-  if (index === -1) return [...traces, next];
-  return traces.map((item, i) => (i === index ? next : item));
+  return upsertTraceList(traces, event);
 }
 
 export function formatMessageTime(iso?: string): string | undefined {

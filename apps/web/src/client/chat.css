@@ -34,6 +34,9 @@
 .afk-chat-entry { max-width: 100%; color: var(--body); line-height: 1.65; }
 .afk-chat-entry[data-role='assistant'] { display: flex; align-items: flex-start; gap: 10px; }
 .afk-chat-entry-body { flex: 1 1 auto; min-width: 0; }
+.afk-chat-segments { display: grid; gap: 10px; min-width: 0; }
+.afk-chat-segments > .afk-chat-trace-group,
+.afk-chat-segments > .afk-chat-thinking-block { margin-block: 0; }
 .afk-chat-assistant-head {
   display: flex;
   align-items: center;
@@ -425,16 +428,13 @@
 }
 .afk-chat-connector-traces {
   display: grid;
-  gap: 6px;
-  max-height: 320px;
-  overflow-y: auto;
+  gap: 8px;
   margin: 6px 0 6px 6.5px;
   padding: 2px 4px 2px 15px;
   border-left: 1px solid var(--line);
   list-style: none;
   color: var(--sub);
   font-size: var(--fs-sm);
-  scrollbar-width: thin;
 }
 .afk-chat-connector-traces li {
   display: flex;

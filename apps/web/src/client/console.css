@@ -280,10 +280,9 @@ body:has(.afk-console) { margin: 0; }
 .afk-rail-footer { flex: none; padding-top: 8px; margin-top: auto; border-top: 1px solid var(--line); }
 .afk-task-source-session { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--sub); }
 .afk-task-source-session:hover { color: var(--txt); }
-.afk-rail .afk-rail-search-trigger, .afk-rail .afk-theme-toggle, .afk-rail .afk-rail-toggle { width: 26px; height: 26px; min-height: 26px; padding: 0; justify-content: center; border: 0; border-radius: var(--r-xs); color: var(--sub); background: transparent; }
+.afk-rail .afk-rail-search-trigger, .afk-rail .afk-rail-toggle { width: 26px; height: 26px; min-height: 26px; padding: 0; justify-content: center; border: 0; border-radius: var(--r-xs); color: var(--sub); background: transparent; }
 .afk-rail .afk-rail-search-trigger { position: relative; margin-inline-start: auto; flex: none; }
-.afk-rail-search-trigger:hover, .afk-theme-toggle:hover, .afk-rail-toggle:hover { color: var(--txt); background: var(--hover); }
-.afk-theme-toggle { max-width: 32px; overflow: hidden; opacity: 1; transition: opacity .14s ease, max-width .2s cubic-bezier(.22, 1, .36, 1), padding .2s cubic-bezier(.22, 1, .36, 1), background-color .15s ease, color .15s ease; }
+.afk-rail-search-trigger:hover, .afk-rail-toggle:hover { color: var(--txt); background: var(--hover); }
 .afk-shortcut-tip {
   position: absolute;
   top: calc(100% + 6px);
@@ -326,7 +325,6 @@ body:has(.afk-console) { margin: 0; }
 .afk-console[data-rail-collapsed] .afk-brand { justify-content: center; gap: 0; padding: 0 0 14px; }
 .afk-console[data-rail-collapsed] .afk-rail button { padding-inline: 0; gap: 0; justify-content: center; }
 .afk-console[data-rail-collapsed] .afk-rail .afk-rail-label { opacity: 0; max-width: 0; margin: 0; padding-inline: 0; min-width: 0; pointer-events: none; }
-.afk-console[data-rail-collapsed] .afk-rail .afk-theme-toggle { opacity: 0; max-width: 0; padding: 0; margin: 0; pointer-events: none; }
 .afk-console[data-rail-collapsed] .afk-recent { opacity: 0; transform: translateX(-6px); visibility: hidden; pointer-events: none; transition: opacity .12s ease, transform .18s ease, visibility .18s step-end; }
 .afk-console[data-rail-collapsed] .afk-rail .afk-rail-toggle {
   position: absolute;
@@ -729,8 +727,6 @@ button.afk-node-main:hover { background: var(--hover); }
   .afk-brand,
   .afk-console[data-rail-collapsed] .afk-brand { flex-direction: column; gap: 8px; padding-bottom: 6px; }
   .afk-brand, .afk-rail button { padding-inline: 0; justify-content: center; }
-  .afk-theme-toggle,
-  .afk-console[data-rail-collapsed] .afk-rail .afk-theme-toggle { margin: 0; min-width: 42px; min-height: 35px; max-width: none; padding: 5px; opacity: 1; pointer-events: auto; }
   .afk-rail .afk-rail-label, .afk-recent, .afk-rail-scroll { display: none; }
 }
 @media (max-width: 500px) {

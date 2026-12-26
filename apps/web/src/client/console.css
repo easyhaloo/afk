@@ -436,7 +436,7 @@ body:has(.afk-console) { margin: 0; }
 .afk-markdown input[type='checkbox'] { margin: 0 .5em 0 0; vertical-align: -.12em; accent-color: var(--run); }
 .afk-markdown blockquote { margin: .8em 0; padding: .2em .9em; border-inline-start: 3px solid var(--edge); border-radius: 0 6px 6px 0; color: var(--sub); background: var(--low); }
 .afk-markdown hr { margin: 1em 0; border: 0; border-top: 1px solid var(--line); }
-.afk-markdown pre { margin: .8em 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--low); font: var(--fs-sm)/1.6 var(--mono); }
+.afk-markdown pre { margin: .8em 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--low); font: var(--fs-sm)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .afk-markdown code { padding: .12em .35em; border-radius: var(--r-xs); background: color-mix(in srgb, var(--edge) 45%, transparent); font-family: var(--mono); font-size: .88em; }
 .afk-markdown pre code { padding: 0; background: transparent; font-size: inherit; }
 .afk-markdown-table-wrap { margin: .8em 0; overflow-x: auto; }

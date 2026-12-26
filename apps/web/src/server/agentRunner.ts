@@ -856,7 +856,12 @@ function json(value: string): unknown {
   }
 }
 
-function replyText(agent: PlannerInput['agent'], stdout: string, servers: McpGatewayConfig['mcpServers']): string {
+function replyText(
+  agent: PlannerInput['agent'],
+  stdout: string,
+  servers: McpGatewayConfig['mcpServers'],
+  toolMode: PlannerInput['toolMode'] = 'safe',
+): string {
   if (agent === 'claude') {
     const trimmed = stdout.trim();
     const lines = trimmed.split('\n').filter(Boolean);
@@ -890,8 +895,12 @@ function replyText(agent: PlannerInput['agent'], stdout: string, servers: McpGat
       case 'item.updated':
       case 'item.completed': {
         const item = event.item;
-        demand(object(item) && (item.type === 'agent_message' || item.type === 'reasoning' || item.type === 'error' ||
-          (item.type === 'mcp_tool_call' && typeof item.server === 'string' && Object.hasOwn(servers, item.server))));
+        demand(object(item));
+        const allowedBuiltin = toolMode === 'full' && (
+          item.type === 'command_execution' || item.type === 'file_change' || item.type === 'web_search' || item.type === 'todo_list'
+        );
+        demand(item.type === 'agent_message' || item.type === 'reasoning' || item.type === 'error' || allowedBuiltin ||
+          (item.type === 'mcp_tool_call' && typeof item.server === 'string' && Object.hasOwn(servers, item.server)));
         if (event.type === 'item.completed' && item.type === 'agent_message') {
           demand(!completed && nonempty(item.text));
           text = item.text;
@@ -1016,7 +1025,7 @@ export async function runAgentTurn(input: PlannerInput, signal: AbortSignal, onE
     onEvent?.({ type: 'stage', stage: 'thinking', message: '思考中…' });
     const output = await runCli(agent, connection.command, args, cwd, env, request, signal, onEvent);
     if (signal.aborted) throw cancelled();
-    const decoded = decode(replyText(agent, output, servers));
+    const decoded = decode(replyText(agent, output, servers, input.toolMode ?? 'safe'));
     const sessionId = input.session ? extractSessionId(agent, output) : undefined;
     return sessionId ? { ...decoded, sessionId } : decoded;
   } catch (error) {

@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { availableParallelism, loadavg } from 'node:os';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { GlobalWorkItem } from '../../domain/work-item/types.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
@@ -17,7 +20,7 @@ import {
 } from '../../domain/backlog/schedule-scope.js';
 import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/inventory.js';
 import { createGlobalWorkItemCatalogs } from '../../infrastructure/provider/tracker-provider-factory.js';
-import { executionManifestPath } from '../../infrastructure/workspace.js';
+import { executionManifestPath, workspaceStateDirectory } from '../../infrastructure/workspace.js';
 import { logger } from '../../infrastructure/io/logger.js';
 import { readExecutionManifest } from '../workflows/execution-manifest.js';
 import { executeWorkItem, type ExecuteWorkItemResult } from '../workflows/execute-work-item.js';
@@ -26,7 +29,7 @@ import { repositoryLeaseKey } from '../../infrastructure/git/repository-lease.js
 import type { WorkItemPlatform } from '../../domain/work-item/identity.js';
 import type { PluginRuntime } from '../plugins/runtime.js';
 import type { AgentProviderRegistry } from '../../domain/agents/index.js';
-import type { InventoryDiagnostic } from '../../domain/work-item/provider-types.js';
+import type { InventoryDiagnostic, ProviderCatalog } from '../../domain/work-item/provider-types.js';
 
 export interface ScheduleOptions {
   parent: string;
@@ -39,6 +42,12 @@ export interface ScheduleOptions {
   e2eConfig?: PrdE2eDeclaration;
   signal?: AbortSignal;
   onStatus?: (status: ScheduleStatus) => void;
+  /**
+   * Path to persist scheduler state (`attempts` and `terminal` statuses).
+   * Defaults to `~/.afk/workspaces/<sha256(parent)>/schedule-state.json`.
+   * Pass `false` to disable disk persistence.
+   */
+  statePath?: string | false;
 }
 
 /**
@@ -272,16 +281,86 @@ export function schedulerCapacity(repositoryCount: number, cores: number, explic
   return Math.max(1, Math.min(Math.max(1, repositoryCount), explicit ?? Math.max(2, Math.floor(cores / 3))));
 }
 
+interface PersistedScheduleState {
+  version: 1;
+  parent: string;
+  attempts: Record<string, number>;
+  terminal: Record<string, ExecuteWorkItemResult['status']>;
+  observed: Record<string, GlobalWorkItem['state']>;
+}
+
+/**
+ * Default path for persisting scheduler state for a given parent work item.
+ */
+export function defaultScheduleStatePath(parent: string): string {
+  const key = createHash('sha256').update(parent).digest('hex');
+  return join(workspaceStateDirectory(), 'workspaces', key, 'schedule-state.json');
+}
+
+async function loadScheduleState(statePath: string): Promise<PersistedScheduleState> {
+  const empty: PersistedScheduleState = { version: 1, parent: '', attempts: {}, terminal: {}, observed: {} };
+  let raw: string;
+  try {
+    raw = await readFile(statePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty;
+    logger.warn({ statePath, error: String(error) }, 'failed to read schedule state; starting fresh');
+    return empty;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedScheduleState>;
+    const attempts: Record<string, number> = {};
+    if (parsed.attempts && typeof parsed.attempts === 'object') {
+      for (const [id, count] of Object.entries(parsed.attempts)) {
+        if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) attempts[id] = count;
+      }
+    }
+    const terminal: Record<string, ExecuteWorkItemResult['status']> = {};
+    if (parsed.terminal && typeof parsed.terminal === 'object') {
+      for (const [id, status] of Object.entries(parsed.terminal)) {
+        if (typeof status === 'string') terminal[id] = status as ExecuteWorkItemResult['status'];
+      }
+    }
+    const observed: Record<string, GlobalWorkItem['state']> = {};
+    if (parsed.observed && typeof parsed.observed === 'object') {
+      for (const [id, state] of Object.entries(parsed.observed)) {
+        if (typeof state === 'string') observed[id] = state as GlobalWorkItem['state'];
+      }
+    }
+    return { version: 1, parent: typeof parsed.parent === 'string' ? parsed.parent : '', attempts, terminal, observed };
+  } catch (error) {
+    logger.warn({ statePath, error: String(error) }, 'schedule state file is invalid JSON; starting fresh');
+    return empty;
+  }
+}
+
+function filterCatalogByProjects(catalog: ProviderCatalog, projectKeys: ReadonlySet<string>): ProviderCatalog {
+  const descriptors = Object.getOwnPropertyDescriptors(catalog);
+  descriptors.listProjects = {
+    enumerable: true,
+    configurable: true,
+    writable: true,
+    value: async () => {
+      const result = await catalog.listProjects();
+      if (Array.isArray(result)) return result.filter(project => projectKeys.has(project.projectKey));
+      return { ...result, items: result.items.filter(project => projectKeys.has(project.projectKey)) };
+    },
+  };
+  return Object.create(Object.getPrototypeOf(catalog), descriptors) as ProviderCatalog;
+}
+
 /**
  * Read the platform the schedule's parent lives on.
  *
- * The read covers every project the credentials reach, because a PRD's
- * slices live in the repositories the work touches. Whether that read is
- * good enough is not a question about the platform — it is a question about
- * the scope, and the caller answers it there.
+ * When `projectKeys` is provided, only those projects are scanned instead of
+ * every project the credentials reach.
  */
-async function readPlatformInventory(platform: WorkItemPlatform): Promise<ScheduleInventory> {
-  const result = await collectGlobalWorkItemInventory(createGlobalWorkItemCatalogs(platform));
+async function readPlatformInventory(platform: WorkItemPlatform, projectKeys?: readonly string[]): Promise<ScheduleInventory> {
+  const catalogs = createGlobalWorkItemCatalogs(platform);
+  const scopedCatalogs = projectKeys?.length
+    ? catalogs.map(catalog => filterCatalogByProjects(catalog, new Set(projectKeys)))
+    : catalogs;
+  const result = await collectGlobalWorkItemInventory(scopedCatalogs);
   return { items: result.items, diagnostics: result.diagnostics };
 }
 
@@ -389,6 +468,7 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
   plugins?: PluginRuntime;
   agentProviderRegistry?: AgentProviderRegistry;
   inventory?: () => Promise<ScheduleInventory>;
+  inventoryForProjects?: (projectKeys: readonly string[]) => Promise<ScheduleInventory>;
   execute?: (input: { workItemId: string }) => Promise<ExecuteWorkItemResult>;
   repositories?: (item: GlobalWorkItem) => Promise<string[]>;
   cores?: number;
@@ -401,7 +481,11 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
   const loadLimit = options.loadLimit ?? cores;
   const pollInterval = options.pollIntervalMs ?? 5000;
   if (!Number.isFinite(loadLimit) || loadLimit <= 0 || !Number.isFinite(pollInterval) || pollInterval <= 0) throw new Error('scheduler load limit and poll interval must be positive');
-  const read = dependencies.inventory ?? (() => readPlatformInventory(parseWorkItemId(parent).platform));
+  const platform = parseWorkItemId(parent).platform;
+  const readFull = dependencies.inventory ?? (() => readPlatformInventory(platform));
+  const readScoped = dependencies.inventoryForProjects
+    ?? (dependencies.inventory ? undefined : (projectKeys: readonly string[]) => readPlatformInventory(platform, projectKeys));
+  const knownScopeProjects = new Set<string>();
   const execute = dependencies.execute ?? ((input: { workItemId: string }) => executeWorkItem(input, {
     plugins: dependencies.plugins, agentProviderRegistry: dependencies.agentProviderRegistry,
   }));
@@ -411,6 +495,32 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
   const attempts = new Map<string, number>();
   const terminal = new Map<string, ExecuteWorkItemResult['status']>();
   const observed = new Map<string, GlobalWorkItem['state']>();
+  const resolvedStatePath = options.statePath === false
+    ? undefined
+    : (options.statePath ?? defaultScheduleStatePath(parent));
+  if (resolvedStatePath && !options.dryRun) {
+    const loaded = await loadScheduleState(resolvedStatePath);
+    for (const [id, count] of Object.entries(loaded.attempts)) attempts.set(id, count);
+    for (const [id, status] of Object.entries(loaded.terminal)) terminal.set(id, status);
+    for (const [id, state] of Object.entries(loaded.observed)) observed.set(id, state);
+  }
+  let writeQueue = Promise.resolve();
+  const persistState = () => {
+    if (!resolvedStatePath || options.dryRun) return;
+    const snapshot: PersistedScheduleState = {
+      version: 1,
+      parent,
+      attempts: Object.fromEntries(attempts),
+      terminal: Object.fromEntries(terminal),
+      observed: Object.fromEntries(observed),
+    };
+    writeQueue = writeQueue.then(async () => {
+      await mkdir(dirname(resolvedStatePath), { recursive: true });
+      await writeFile(resolvedStatePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+    }).catch(error => {
+      logger.warn({ parent, statePath: resolvedStatePath, error: String(error) }, 'failed to persist schedule state');
+    });
+  };
   const active = new Map<string, { keys: string[]; promise: Promise<void> }>();
   const result: ScheduleResult = { parent, capacity: 1, executions: [], waiting: [], stopped: false };
   // Consecutive failures to read the inventory. The counter decides the
@@ -457,8 +567,23 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
   try {
     while (!options.signal?.aborted) {
       let inventory: ScheduleInventory;
+      let usedScopedRead = false;
       try {
-        inventory = await read();
+        if (readScoped && knownScopeProjects.size > 0) {
+          usedScopedRead = true;
+          inventory = await readScoped([...knownScopeProjects].sort());
+        } else {
+          inventory = await readFull();
+        }
+        inventoryFailures = 0;
+        let currentScope = computeScheduleScope(inventory.items, parent);
+        if (usedScopedRead && readScoped) {
+          while ([...currentScope.projects].some(projectKey => !knownScopeProjects.has(projectKey))) {
+            for (const projectKey of currentScope.projects) knownScopeProjects.add(projectKey);
+            inventory = await readScoped([...knownScopeProjects].sort());
+            currentScope = computeScheduleScope(inventory.items, parent);
+          }
+        }
       } catch (error) {
         // A failed read is not a verdict on the provider. The scheduler
         // stays up, says that it is alive but blind, and tries again after
@@ -467,7 +592,6 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
         await reportUnavailable(message, false);
         continue;
       }
-      inventoryFailures = 0;
       const items = inventory.items;
       // The range this schedule depends on: the parent PRD, its slices, and
       // what those wait for. A failure outside that range says nothing about
@@ -540,6 +664,7 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
         await reportUnavailable(`${reason}: ${failure.message}`, !failure.retryable);
         continue;
       }
+      for (const projectKey of scope.projects) knownScopeProjects.add(projectKey);
       const selected = scheduledDescendants(items, parent);
       if (options.enforcePrdEntryContract && parentItem.kind === 'prd') {
         const entryReport = evaluatePrdEntryContract({
@@ -554,14 +679,20 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
         }
       }
       result.baselineBranch = prdBaselineForParent(parentItem);
+      let stateChanged = false;
       for (const item of selected) {
         if (terminal.has(item.id) && observed.has(item.id) && observed.get(item.id) !== item.state
           && (item.state === 'ready' || item.state === 'rework')) {
           terminal.delete(item.id);
           attempts.delete(item.id);
+          stateChanged = true;
         }
-        observed.set(item.id, item.state);
+        if (observed.get(item.id) !== item.state) {
+          observed.set(item.id, item.state);
+          stateChanged = true;
+        }
       }
+      if (stateChanged) persistState();
       const byId = new Map(items.map(item => [item.id, item]));
       for (const item of selected) {
         if (await findDependencyCycle(item.id, item.dependsOn, async id => byId.get(id)?.dependsOn ?? [])) throw new Error(`dependency cycle involving ${item.id}`);
@@ -645,12 +776,17 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
           continue;
         }
         attempts.set(item.id, (attempts.get(item.id) ?? 0) + 1);
+        persistState();
         const promise = Promise.resolve().then(() => execute({ workItemId: item.id })).then(execution => {
           result.executions.push(execution);
-          if (execution.status !== 'rework') terminal.set(item.id, execution.status);
+          if (execution.status !== 'rework') {
+            terminal.set(item.id, execution.status);
+            persistState();
+          }
         }, error => {
           result.executions.push({ workItemId: item.id, executionId: '', status: 'blocked', error: String(error) });
           terminal.set(item.id, 'blocked');
+          persistState();
         }).finally(() => { active.delete(item.id); });
         active.set(item.id, { keys: itemKeys, promise });
       }
@@ -676,6 +812,7 @@ export async function scheduleWorkItems(options: ScheduleOptions, dependencies: 
     }
   } finally {
     await Promise.all([...active.values()].map(entry => entry.promise));
+    await writeQueue;
     result.stopped = options.signal?.aborted ?? false;
   }
   return result;

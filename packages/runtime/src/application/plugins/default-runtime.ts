@@ -8,7 +8,7 @@ import { loadInstalledPlugins } from './loader.js';
 import { PluginRuntime, type Plugin } from './runtime.js';
 import { invokeCapability } from './operations.js';
 import { createConfiguredPlugins, type ConfiguredPluginsOptions } from './configured.js';
-import { readPluginConfiguration, type PluginConfiguration } from './configuration.js';
+import { readPluginConfiguration, type InstalledPluginEntry, type PluginConfiguration } from './configuration.js';
 import { createCapabilityLifecycle } from './integrations.js';
 import { selectManagedRepository } from './repository-lifecycle.js';
 import type { ContextFragment } from '../../plugin-sdk/capabilities.js';
@@ -19,11 +19,107 @@ import { importManagedIssue, syncManagedIssue, managedIssueStateMapSchema } from
 import { CONTEXT_MAX_CHARS, preparePluginContext, releasePluginContext } from '../workflows/context-file.js';
 import { setPluginAuditArtifacts, setPluginAuditEvidence } from './observability.js';
 import { createLocalEncryptedEvidenceStore } from '../../infrastructure/observability/local-evidence-store.js';
+import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { evidenceStoreSelectionSchema, type EvidenceMirrorOptions } from '../../infrastructure/observability/run-observer-factory.js';
 import { currentTriggerDeliveryId, TriggerQueueFull, TriggerDeliveryConflict, type TriggerQueueOptions } from './trigger-queue.js';
 import { pluginTriggerQueue, closePluginTriggerQueue } from './listener.js';
 
 const identifier = z.string().min(1);
+const DEFAULT_CLOSURE_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_CLOSURE_PRUNE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface BuiltinClosureTriggerPresetOptions {
+  readonly webhookSecret?: string;
+  readonly pruneIntervalMs?: number;
+  readonly pruneRetentionMs?: number;
+  readonly eventStoreRoot?: string;
+}
+
+export interface BuiltinClosureTriggerPreset {
+  readonly plugins: readonly InstalledPluginEntry[];
+}
+
+/**
+ * Build the standard plugin configuration preset for autonomous closure triggers:
+ * - MR merged webhook -> `change.reconcile`
+ * - Issue labeled `afk` -> `work-item.execute`
+ * - Periodic schedule -> `system.prune-events`
+ */
+export function createBuiltinClosureTriggerPreset(
+  options: BuiltinClosureTriggerPresetOptions = {},
+): BuiltinClosureTriggerPreset {
+  const webhookSecret = options.webhookSecret ?? 'afk-closure-webhook-secret';
+  if (typeof webhookSecret !== 'string' || !webhookSecret) {
+    throw new Error('webhookSecret must be a non-empty string');
+  }
+  const pruneIntervalMs = options.pruneIntervalMs ?? DEFAULT_CLOSURE_PRUNE_INTERVAL_MS;
+  if (!Number.isSafeInteger(pruneIntervalMs) || pruneIntervalMs <= 0) {
+    throw new Error('pruneIntervalMs must be a positive safe integer');
+  }
+  const pruneRetentionMs = options.pruneRetentionMs ?? DEFAULT_CLOSURE_PRUNE_RETENTION_MS;
+  if (!Number.isSafeInteger(pruneRetentionMs) || pruneRetentionMs < 0) {
+    throw new Error('pruneRetentionMs must be a non-negative safe integer');
+  }
+  if (options.eventStoreRoot !== undefined && (!options.eventStoreRoot || typeof options.eventStoreRoot !== 'string')) {
+    throw new Error('eventStoreRoot must be a non-empty string');
+  }
+
+  return {
+    plugins: [
+      {
+        id: 'trigger.webhook',
+        builtin: true,
+        enabled: true,
+        action: 'change.reconcile',
+        config: {
+          secret: webhookSecret,
+          triggers: [
+            {
+              id: 'mr-merged-reconcile',
+              kind: 'webhook',
+              payload: { event: 'merge_request.merged' },
+            },
+          ],
+        },
+      },
+      {
+        id: 'trigger.issue-event',
+        builtin: true,
+        enabled: true,
+        action: 'work-item.execute',
+        config: {
+          triggers: [
+            {
+              id: 'issue-labeled-afk',
+              kind: 'webhook',
+              payload: { action: 'labeled', label: 'afk' },
+            },
+          ],
+        },
+      },
+      {
+        id: 'trigger.schedule',
+        builtin: true,
+        enabled: true,
+        action: 'system.prune-events',
+        config: {
+          triggers: [
+            {
+              id: 'prune-events-periodic',
+              kind: 'schedule',
+              schedule: String(pruneIntervalMs),
+              input: {
+                retentionMs: pruneRetentionMs,
+                exclusiveAccess: true,
+                ...(options.eventStoreRoot !== undefined ? { eventStoreRoot: options.eventStoreRoot } : {}),
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+}
 
 export interface DefaultPluginRuntimeOptions {
   readonly homeDir?: string;
@@ -142,6 +238,29 @@ async function configureDefaultPluginRuntime(runtime: PluginRuntime, options: De
             reconciled: result.status === 'done' || result.status === 'integrated',
             status: result.status,
             ...(result.changeUrl !== undefined ? { changeUrl: result.changeUrl } : {}),
+          };
+        });
+        context.registerSystemAction('system.prune-events', async action => {
+          const envelope = action && typeof action === 'object'
+            && ('retentionMs' in action || 'exclusiveAccess' in action || 'eventStoreRoot' in action)
+            ? action
+            : action && typeof action === 'object' && 'input' in action
+              ? (action as { input?: unknown }).input ?? {}
+              : action ?? {};
+          const input = z.object({
+            retentionMs: z.number().int().nonnegative().optional(),
+            exclusiveAccess: z.boolean().optional(),
+            eventStoreRoot: identifier.optional(),
+          }).strict().parse(envelope);
+          const root = input.eventStoreRoot ?? join(homeDir, '.afk', 'events');
+          const store = new JsonlEventStore({ root });
+          const prunedRunIds = await store.prune({
+            ...(input.retentionMs !== undefined ? { retentionMs: input.retentionMs } : {}),
+            ...(input.exclusiveAccess !== undefined ? { exclusiveAccess: input.exclusiveAccess } : {}),
+          });
+          return {
+            prunedRunIds: [...prunedRunIds],
+            count: prunedRunIds.length,
           };
         });
         context.registerSystemAction('capability.invoke', async (context, operation) => {

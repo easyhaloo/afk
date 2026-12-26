@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useState } from 'react';
 import { Check, Code2, Copy, Eye, Maximize, X } from 'lucide-react';
 import mermaid from 'mermaid';
 
@@ -156,7 +156,7 @@ function readIsDark(): boolean {
 
 let renderSeq = 0;
 
-export function MermaidDiagram({ code }: { code: string }) {
+export const MermaidDiagram = memo(function MermaidDiagram({ code, streaming = false }: { code: string; streaming?: boolean }) {
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [dark, setDark] = useState<boolean>(readIsDark);
   const [svg, setSvg] = useState<string>('');
@@ -192,9 +192,11 @@ export function MermaidDiagram({ code }: { code: string }) {
   useEffect(() => {
     let cancelled = false;
     const source = code.trim();
-    if (!source) {
-      setSvg('');
-      setError(undefined);
+    if (!source || streaming) {
+      if (!source) {
+        setSvg('');
+        setError(undefined);
+      }
       return;
     }
     const id = `afk-mermaid-${reactId}-${++renderSeq}`;
@@ -233,7 +235,7 @@ export function MermaidDiagram({ code }: { code: string }) {
     return () => {
       cancelled = true;
     };
-  }, [code, dark, reactId]);
+  }, [code, dark, reactId, streaming]);
 
   const copySource = async () => {
     try {
@@ -248,7 +250,7 @@ export function MermaidDiagram({ code }: { code: string }) {
   return (
     <figure className="afk-mermaid-card" data-error={Boolean(error) || undefined}>
       <figcaption className="afk-mermaid-bar">
-        <span className="afk-mermaid-label">{label}</span>
+        <span className="afk-mermaid-label">{label}{streaming ? ' · 生成中…' : ''}</span>
         <div className="afk-mermaid-actions">
           {!error && svg && (
             <>
@@ -318,4 +320,4 @@ export function MermaidDiagram({ code }: { code: string }) {
       )}
     </figure>
   );
-}
+});

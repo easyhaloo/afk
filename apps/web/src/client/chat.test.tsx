@@ -6,6 +6,8 @@ import type { Connector, Project, Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../planning.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError } from './api.js';
+import { HtmlPreview } from './HtmlPreview.js';
+import { MermaidDiagram } from './MermaidDiagram.js';
 import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, ThinkingBlock, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, connectorTraceActionLabel, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
 
 const repo = 'github:acme/web';
@@ -606,5 +608,19 @@ describe('connector submenu and filtering', () => {
     expect(connectorTraceActionLabel('Vercel', 'create_sandbox')).toBe('操作 Vercel 沙箱');
     expect(connectorTraceActionLabel('Vercel', 'list_projects')).toBe('查询 Vercel 项目');
     expect(connectorTraceActionLabel('Vercel', 'list_deployments')).toBe('查询 Vercel 部署');
+  });
+
+  it('keeps HTML and Mermaid in stable source mode while streaming to prevent iframe reload jitter', () => {
+    const htmlDoc = '<!DOCTYPE html><html><body><h1>报告</h1></body></html>';
+    const streamingHtml = renderToStaticMarkup(<HtmlPreview code={htmlDoc} streaming />);
+    expect(streamingHtml).toContain('生成中…');
+    expect(streamingHtml).not.toContain('<iframe');
+    const finishedHtml = renderToStaticMarkup(<HtmlPreview code={htmlDoc} />);
+    expect(finishedHtml).toContain('<iframe');
+    expect(finishedHtml).toContain('HTML 预览');
+
+    const streamingMermaid = renderToStaticMarkup(<MermaidDiagram code="flowchart LR\nA-->B" streaming />);
+    expect(streamingMermaid).toContain('生成中…');
+    expect(streamingMermaid).toContain('afk-mermaid-source');
   });
 });

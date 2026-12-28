@@ -15,6 +15,7 @@ import type {
   ConnectorKind,
   ConnectorSource,
   ConnectorWritePayload,
+  ToolViewSchema,
 } from '../model.js';
 import { ENV_VAR_PATTERN, validateMcpHttpUrl, validateStdioCommand } from './connectorTest.js';
 import { forgetSso, ssoCredential } from './connectorSso.js';
@@ -47,7 +48,35 @@ interface ConnectorMeta {
   category: ConnectorCategory;
   displayName: string;
   capabilities: ConnectorCapability[];
+  toolViews?: ToolViewSchema[];
 }
+
+const GMAIL_TOOL_VIEWS: ToolViewSchema[] = [
+  {
+    match: 'gmail_get_message|read_message',
+    view: 'detail',
+    root: 'message',
+    fields: { title: 'subject', subtitle: 'from', date: 'date', tags: 'labelIds', body: 'body' },
+    summaryTemplate: '{{title}}',
+  },
+  {
+    match: 'gmail_list_messages|search_messages',
+    view: 'list',
+    root: 'messages',
+    fields: { title: 'subject', subtitle: 'from', date: 'date', summary: 'snippet' },
+    summaryTemplate: '找到 {{count}} 封邮件',
+  },
+];
+
+const NOTION_TOOL_VIEWS: ToolViewSchema[] = [
+  {
+    match: 'notion-search',
+    view: 'list',
+    root: 'results',
+    fields: { title: 'title', url: 'url', subtitle: 'path', date: 'timestamp', summary: 'highlight' },
+    summaryTemplate: '找到 {{count}} 篇文档',
+  },
+];
 
 function normalizePluginId(raw: string): string {
   const lower = raw.trim().toLowerCase();
@@ -75,9 +104,9 @@ export function classifyConnector(pluginIdOrProvider: string, customName?: strin
     case 'tracker.geelib':
       return { connectorKind: 'tracker', category: '需求同步', displayName: 'Geelib', capabilities: ['sync'] };
     case 'connector.gmail':
-      return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'Gmail', capabilities: ['tools', 'notify'] };
+      return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'Gmail', capabilities: ['tools', 'notify'], toolViews: GMAIL_TOOL_VIEWS };
     case 'connector.notion':
-      return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'Notion', capabilities: ['tools'] };
+      return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'Notion', capabilities: ['tools'], toolViews: NOTION_TOOL_VIEWS };
     case 'mcp.custom':
       return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || '自定义连接器', capabilities: ['tools'] };
     default: {
@@ -231,6 +260,7 @@ function connectorFromConfigEntry(entry: InstalledPluginEntry, env: NodeJS.Proce
     enabled,
     configurable: true,
     capabilities: meta.capabilities,
+    ...(meta.toolViews?.length ? { toolViews: meta.toolViews } : {}),
     ...(toolCount !== undefined ? { toolCount } : {}),
     status,
     lastSyncAt: '',

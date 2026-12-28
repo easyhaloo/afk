@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { HistoryEntry, MessageSegment } from '../chatTypes.js';
 import { applyStreamEventToSegments } from '../chatSegments.js';
 import { normalizeToolCall } from '../toolIdentity.js';
-import { truncateToolJson } from '../toolView.js';
+import { truncateToolJson, tryParseJson, unwrapToolPayload } from '../toolView.js';
 import { agentSessionDir } from './agentRunner.js';
 import { redact } from './redact.js';
 
@@ -21,8 +21,60 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+/**
+ * Legacy compatibility helper: recovers intact `content[0].text` from historical
+ * tool outputs that were hard-truncated mid-JSON by older server versions.
+ */
+function repairLegacyTruncatedMcp(raw: string): string {
+  if (!raw.includes('…[truncated]')) return raw;
+  const marker = /"type"\s*:\s*"text"\s*,\s*"text"\s*:\s*"/;
+  const match = marker.exec(raw);
+  if (!match) return raw;
+  const start = match.index + match[0].length;
+  let escaped = false;
+  let end = -1;
+  for (let i = start; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      end = i;
+      break;
+    }
+  }
+  if (end === -1) return raw;
+  try {
+    const decoded = JSON.parse(`"${raw.slice(start, end)}"`) as unknown;
+    if (typeof decoded !== 'string') return raw;
+    const inner = tryParseJson(decoded);
+    if (inner === undefined) return raw;
+    return JSON.stringify(unwrapToolPayload(inner));
+  } catch {
+    return raw;
+  }
+}
+
+function repairLegacyEntry(entry: HistoryEntry): HistoryEntry {
+  if (entry.role !== 'assistant' || !entry.segments?.length) return entry;
+  let changed = false;
+  const segments = entry.segments.map(seg => {
+    if (seg.type !== 'tool' || !seg.call.output?.includes('…[truncated]')) return seg;
+    const repaired = repairLegacyTruncatedMcp(seg.call.output);
+    if (repaired === seg.call.output) return seg;
+    changed = true;
+    return { ...seg, call: { ...seg.call, output: repaired } };
+  });
+  return changed ? { ...entry, segments } : entry;
+}
+
 function boundText(value: string): string {
-  return truncateToolJson(redact(value), MAX_BLOCK_CHARS);
+  return truncateToolJson(repairLegacyTruncatedMcp(redact(value)), MAX_BLOCK_CHARS);
 }
 
 function extractResultText(content: unknown): string {
@@ -192,15 +244,16 @@ export function hydrateHistorySegments(
   history: HistoryEntry[],
   options?: { claudeProjectsDir?: string },
 ): HistoryEntry[] {
-  const needsHydration = history.some(
+  const repairedHistory = history.map(repairLegacyEntry);
+  const needsHydration = repairedHistory.some(
     entry => entry.role === 'assistant' && !entry.segments?.length && entry.agent === 'claude' && entry.agentSessionId,
   );
-  if (!needsHydration) return history;
+  if (!needsHydration) return repairedHistory;
 
   const projectsDirs = options?.claudeProjectsDir ? [options.claudeProjectsDir] : defaultClaudeProjectsDirs();
   const cache = new Map<string, ParsedTurn[]>();
 
-  return history.map((entry, index) => {
+  return repairedHistory.map((entry, index) => {
     if (entry.role !== 'assistant' || entry.segments?.length || entry.agent !== 'claude' || !entry.agentSessionId) {
       return entry;
     }
@@ -212,7 +265,7 @@ export function hydrateHistorySegments(
     const turns = cache.get(sessionId) ?? [];
     if (!turns.length) return entry;
 
-    const prevUserText = index > 0 && history[index - 1]?.role === 'user' ? history[index - 1].text : '';
+    const prevUserText = index > 0 && repairedHistory[index - 1]?.role === 'user' ? repairedHistory[index - 1].text : '';
     const normPrompt = normalizeForMatch(prevUserText);
     const normReply = normalizeForMatch(entry.text);
 

@@ -19,7 +19,7 @@ import {
   type ChatRequest,
   type ConnectorTrace,
 } from './helpers.js';
-import { ConnectorTraces, ThinkingBlock, type InspectedTraceSelection } from './TraceDrawer.js';
+import { ConnectorTraces, type InspectedTraceSelection } from './TraceDrawer.js';
 
 export function AgentAvatar({ agent }: { agent: 'claude' | 'codex' }) {
   return (
@@ -284,55 +284,31 @@ function AssistantSegments({
             />
           );
         }
-        // Preserve exact interleaved order of thoughts (inline) and consecutive tool runs (grouped).
-        const runs: Array<
-          | { type: 'thought'; text: string }
-          | { type: 'tools'; calls: ConnectorTrace[] }
-        > = [];
-        for (const step of block.steps) {
-          if (step.type === 'thought') {
-            const prev = runs[runs.length - 1];
-            if (prev?.type === 'thought') {
-              if (prev.text !== step.text) prev.text = `${prev.text}\n\n${step.text}`;
-            } else {
-              runs.push({ type: 'thought', text: step.text });
-            }
-          } else {
-            const prev = runs[runs.length - 1];
-            if (prev?.type === 'tools') {
-              prev.calls.push(step.call);
-            } else {
-              runs.push({ type: 'tools', calls: [step.call] });
-            }
+        // Hide completed internal thoughts and collapse all tool calls in this activity block into one compact group.
+        const toolCalls = block.steps
+          .filter((step): step is { type: 'tool'; call: ConnectorTrace } => step.type === 'tool')
+          .map(step => step.call);
+        if (toolCalls.length === 0) {
+          if (streaming && isLast && !hasRunningConnector) {
+            return (
+              <div key={`thinking-${idx}`} className="afk-chat-thinking" role="status">
+                <span className="afk-chat-thinking-dot" aria-hidden="true" />
+                <span className="afk-chat-shimmer">思考中…</span>
+              </div>
+            );
           }
+          return null;
         }
+        const isGroupRunning = streaming && toolCalls.some(call => call.status === 'running');
         return (
-          <div key={`activity-${idx}`} className="afk-chat-activity">
-            {runs.map((run, runIdx) => {
-              const isLastRun = isLast && runIdx === runs.length - 1;
-              if (run.type === 'thought') {
-                return (
-                  <ThinkingBlock
-                    key={`thought-${runIdx}`}
-                    text={run.text}
-                    defaultOpen={streaming && isLastRun ? undefined : false}
-                    running={streaming && isLastRun && !hasRunningConnector}
-                  />
-                );
-              }
-              const isGroupRunning = streaming && run.calls.some(call => call.status === 'running');
-              return (
-                <ConnectorTraces
-                  key={`tools-${runIdx}`}
-                  groupKey={`${groupPrefix}-b${idx}-r${runIdx}`}
-                  traces={run.calls}
-                  defaultOpen={isGroupRunning ? undefined : false}
-                  activeTraceKey={activeTraceKey}
-                  onInspectTrace={onInspectTrace}
-                />
-              );
-            })}
-          </div>
+          <ConnectorTraces
+            key={`activity-${idx}`}
+            groupKey={`${groupPrefix}-b${idx}`}
+            traces={toolCalls}
+            defaultOpen={isGroupRunning ? undefined : false}
+            activeTraceKey={activeTraceKey}
+            onInspectTrace={onInspectTrace}
+          />
         );
       })}
     </div>
@@ -420,7 +396,6 @@ export function MessageList({
                     />
                   ) : (
                     <>
-                      {entry.thinking && <ThinkingBlock text={entry.thinking} defaultOpen={false} />}
                       {hasTraces && (
                         <ConnectorTraces
                           groupKey={`msg-${index}-legacy`}
@@ -491,9 +466,6 @@ export function MessageList({
               />
             ) : (
               <>
-                {streamThinking && (
-                  <ThinkingBlock text={streamThinking} running={!streamText && !hasRunningConnector} />
-                )}
                 {connectorTraces.length > 0 && (
                   <ConnectorTraces
                     groupKey="stream-legacy"
@@ -505,7 +477,7 @@ export function MessageList({
                 {streamText && <MarkdownContent source={streamText} streaming className="afk-chat-text afk-chat-stream-text" />}
               </>
             )}
-            {!hasRunningConnector && !streamThinking && !streamText && streamSegments.length === 0 && (
+            {!hasRunningConnector && !streamText && (streamSegments.length === 0 || (!streamThinking && !streamSegments.some(seg => seg.type === 'tool'))) && (
               <div className="afk-chat-plan-progress" role="status">
                 <div className="afk-chat-thinking">
                   <span className="afk-chat-thinking-dot" aria-hidden="true" />

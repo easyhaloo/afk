@@ -5,12 +5,12 @@ import { connectorPluginId, isAddedConnector } from '../../model.js';
 import type { Connector } from '../../model.js';
 import {
   createConnector,
-  fetchGithubMcpDeviceStatus,
+  fetchGithubMcpLoginStatus,
   fetchGitlabMcpLoginStatus,
   fetchNotionLoginStatus,
   fetchOAuthLoginStatus,
   googleAccount,
-  startGithubMcpDeviceFlow,
+  startGithubMcpLogin,
   startGitlabMcpLogin,
   startNotionLogin,
   startOAuthLogin,
@@ -193,7 +193,6 @@ export function ConnectorsPanel({
   const existingOAuth = (pluginId: string) => allConnectors.find(c => connectorPluginId(c) === pluginId);
   const existingNotionConnector = existingOAuth('connector.notion');
   const [remoteMcpBusy, setRemoteMcpBusy] = useState<'github' | 'gitlab' | undefined>();
-  const [marketDeviceHint, setMarketDeviceHint] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
 
   useEffect(() => {
@@ -424,9 +423,9 @@ export function ConnectorsPanel({
       const pluginId = kind === 'github' ? 'connector.github' : 'connector.gitlab';
       const label = kind === 'github' ? 'GitHub' : 'GitLab';
       setConnectorError(undefined);
-      setMarketDeviceHint(null);
       const popup = window.open('about:blank', '_blank');
-      if (popup) popup.opener = null;
+      if (!popup) return setConnectorError(`请允许浏览器打开 ${label} 授权标签页。`);
+      popup.opener = null;
       setRemoteMcpBusy(kind);
       try {
         const connector = current ?? await createConnector({
@@ -436,44 +435,27 @@ export function ConnectorsPanel({
           accessLevel: 'readonly',
           authMode: 'sso',
         });
-        if (kind === 'github') {
-          const flow = await startGithubMcpDeviceFlow({ connectorId: connector.id });
-          setMarketDeviceHint({ userCode: flow.userCode, verificationUri: flow.verificationUri });
-          try { await navigator.clipboard?.writeText(flow.userCode); } catch { /* Ignore clipboard failures. */ }
-          if (popup && !popup.closed) popup.location.replace(flow.verificationUri);
-          const deadline = Date.now() + Math.max(flow.expiresIn, 300) * 1000;
-          let waitMs = Math.max((flow.interval || 5) * 1000, 2000);
-          while (Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, waitMs));
-            const result = await fetchGithubMcpDeviceStatus(flow.flowId);
-            if (result.status === 'verified') {
-              setMarketDeviceHint(null);
-              return;
-            }
-            if (result.status === 'failed') throw new Error(result.message);
-            if (result.interval) waitMs = Math.max(result.interval * 1000, waitMs);
-          }
-          throw new Error('GitHub Device Flow 授权已超时，请重试。');
-        }
-        if (!popup) throw new Error(`请允许浏览器打开 ${label} 授权标签页。`);
-        const flow = await startGitlabMcpLogin({
-          connectorId: connector.id,
-          host: connector.host,
-          mcpUrl: connector.url,
-        });
+        const flow = kind === 'github'
+          ? await startGithubMcpLogin({ connectorId: connector.id })
+          : await startGitlabMcpLogin({
+              connectorId: connector.id,
+              host: connector.host,
+              mcpUrl: connector.url,
+            });
         popup.location.replace(flow.authorizationUrl);
         const deadline = Date.now() + 5 * 60_000;
         while (Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 900));
-          const result = await fetchGitlabMcpLoginStatus(connector.id, flow.flowId);
+          const result = kind === 'github'
+            ? await fetchGithubMcpLoginStatus(flow.flowId)
+            : await fetchGitlabMcpLoginStatus(connector.id, flow.flowId);
           if (result.status === 'verified') return;
           if (result.status === 'failed') throw new Error(result.message);
           if (popup.closed) throw new Error(`${label} 授权标签页已关闭，请重试。`);
         }
         throw new Error(`${label} 授权已超时，请重试。`);
       } catch (err) {
-        if (popup && !popup.closed) popup.close();
-        setMarketDeviceHint(null);
+        popup.close();
         setConnectorError(err instanceof Error ? err.message : `${label} 授权未完成，请重试。`);
         if (current) openEditBackendConnector(current);
         else openNewConnector(pagePlugins.find(plugin => plugin.id === pluginId));
@@ -564,29 +546,6 @@ export function ConnectorsPanel({
         </div>
         {connectorError && <p role="alert">{connectorError}</p>}
         {googleSsoBusy && <p role="status">正在等待 Google 授权…</p>}
-        {marketDeviceHint && (
-          <div className="afk-ms-card" role="status">
-            <div className="afk-ms-row">
-              <span className="afk-ms-row-text">
-                <strong>GitHub 授权码：<code className="afk-code">{marketDeviceHint.userCode}</code></strong>
-                <small>
-                  已尝试复制并打开验证页，请在{' '}
-                  <a href={marketDeviceHint.verificationUri} target="_blank" rel="noopener noreferrer">
-                    {marketDeviceHint.verificationUri}
-                  </a>{' '}
-                  输入以上代码完成授权
-                </small>
-              </span>
-              <button
-                type="button"
-                className="afk-button"
-                onClick={() => void navigator.clipboard?.writeText(marketDeviceHint.userCode).catch(() => {})}
-              >
-                复制授权码
-              </button>
-            </div>
-          </div>
-        )}
         {market ? (
           <ConnectorsMarket
             added={added}

@@ -11,6 +11,7 @@ import { createConnectorGateway, isWriteRequest, sanitizeValue, type ConnectorGa
 import { getGmailConnectorStatus, invokeGmailAction, type GmailAction } from './gmailConnector.js';
 import { invokeNotionAction, NOTION_READONLY_TOOLS } from './notionConnector.js';
 import { redact } from './redact.js';
+import { truncateToolJson } from '../toolView.js';
 
 export interface McpGatewayServerConfig {
   type: 'http';
@@ -120,7 +121,7 @@ function formatTracePayload(value: unknown, token: string): string {
       text = '';
     }
   }
-  return text.length > TRACE_IO_MAX_CHARS ? `${text.slice(0, TRACE_IO_MAX_CHARS)}…[truncated]` : text;
+  return truncateToolJson(text, TRACE_IO_MAX_CHARS);
 }
 
 interface Mount {

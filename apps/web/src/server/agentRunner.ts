@@ -5,6 +5,7 @@ import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parse } from 'smol-toml';
 import type { AgentRuntimeConfig, ClarifyOption, ClarifyQuestion, PlanItem, PlannerInput, PlanReply, StreamEvent } from '../chatTypes.js';
+import { truncateToolJson } from '../toolView.js';
 import type { McpGatewayConfig } from './chatMcp.js';
 import { InputError } from './http.js';
 
@@ -558,13 +559,13 @@ function emitClaudeProgress(line: string, onEvent: (event: StreamEvent) => void,
       const callId = typeof part.tool_use_id === 'string' ? part.tool_use_id : undefined;
       const isError = part.is_error === true;
       let outputText: string | undefined;
-      if (typeof part.content === 'string') outputText = part.content.slice(0, 8000);
+      if (typeof part.content === 'string') outputText = truncateToolJson(part.content, 8000);
       else if (Array.isArray(part.content)) {
-        outputText = part.content
+        const joined = part.content
           .map(item => (object(item) && typeof item.text === 'string' ? item.text : ''))
           .filter(Boolean)
-          .join('\n')
-          .slice(0, 8000);
+          .join('\n');
+        outputText = truncateToolJson(joined, 8000);
       }
       onEvent({
         type: 'connector',

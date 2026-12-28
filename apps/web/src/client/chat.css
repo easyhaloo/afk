@@ -866,6 +866,12 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+.afk-chat-result-truncated {
+  margin: 2px 2px 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
 .afk-chat-inspector-code-wrap {
   position: relative;
   min-width: 0;

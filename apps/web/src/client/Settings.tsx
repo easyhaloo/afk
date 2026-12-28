@@ -699,7 +699,7 @@ export function Settings({
           )}
           {renderPage()}
           <div hidden={page !== 'plugins'}>
-            <PluginCatalog draft={draft} selected={selectedPlugin} select={setSelectedPlugin} />
+            <PluginCatalog draft={draft} update={update} selected={selectedPlugin} select={setSelectedPlugin} />
             {selectedPlugin && (
               <PluginDetails
                 plugin={selectedPlugin}

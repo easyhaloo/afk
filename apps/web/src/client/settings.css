@@ -1975,24 +1975,57 @@ button.afk-builtin-connector-card {
 .afk-plugin-grid > li {
   min-width: 0;
 }
-.afk-settings .afk-plugin-card {
+.afk-plugin-card {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--panel);
-  text-align: left;
-  cursor: pointer;
+  box-sizing: border-box;
   transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
 }
-.afk-settings .afk-plugin-card:is(:hover, :focus-visible) {
+.afk-plugin-card:is(:hover, :focus-within) {
   border-color: var(--edge);
   background: var(--low);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--shade) 8%, transparent);
+}
+.afk-settings .afk-plugin-card-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.afk-settings .afk-plugin-card-main:hover {
+  background: transparent;
+}
+.afk-plugin-card-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+:is(.afk-plugin-card, .afk-plugin-detail-card) .afk-switch-track {
+  background: #aeb4bd;
+  border-color: transparent;
+}
+:is(.afk-plugin-card, .afk-plugin-detail-card) .afk-switch-input:checked + .afk-switch-track {
+  background: #2675f5;
+  border-color: transparent;
+}
+:is(.afk-plugin-card, .afk-plugin-detail-card) .afk-switch-input + .afk-switch-track .afk-switch-thumb {
+  background: #fff;
 }
 .afk-plugin-icon {
   display: grid;

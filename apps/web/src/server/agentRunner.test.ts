@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlannerInput } from '../chatTypes.js';
 import { InputError } from './http.js';
-import { extractJsonTextPrefix, runAgentTurn as plan } from './agentRunner.js';
+import { emitClaudeProgress, extractJsonTextPrefix, runAgentTurn as plan } from './agentRunner.js';
 import { buildMcpGatewayConfig } from './chatMcp.js';
 
 const project = 'github:sample/web';
@@ -824,5 +824,51 @@ describe('buildMcpGatewayConfig', () => {
     expect(JSON.stringify(config)).not.toContain('AFK_PROVIDER_TOKEN');
     expect(JSON.stringify(config)).not.toContain('codex-fixture-key');
     expect(JSON.stringify(config)).not.toContain('claude-fixture-key');
+  });
+});
+
+describe('emitClaudeProgress', () => {
+  it('skips orphaned tool_result events that belong to ignored mcp__ tool_use calls', () => {
+    const events: unknown[] = [];
+    const state = { thinking: false, planning: false, claudeRaw: '', claudeThinking: '', lastThinking: '', lastText: '' };
+    emitClaudeProgress(JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'tool_use', id: 'toolu_mcp_1', name: 'mcp__github__search_repositories', input: { query: 'afk' } },
+          { type: 'tool_use', id: 'toolu_builtin_1', name: 'Bash', input: { command: 'ls' } },
+        ],
+      },
+    }), event => events.push(event), state);
+    emitClaudeProgress(JSON.stringify({
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_mcp_1', content: '{"items":[]}' },
+          { type: 'tool_result', tool_use_id: 'toolu_builtin_1', content: 'README.md' },
+        ],
+      },
+    }), event => events.push(event), state);
+
+    expect(events).toEqual([
+      {
+        type: 'connector',
+        callId: 'toolu_builtin_1',
+        connectorId: 'builtin',
+        displayName: '内置工具',
+        action: 'Bash',
+        status: 'running',
+        input: '{\n  "command": "ls"\n}',
+      },
+      {
+        type: 'connector',
+        callId: 'toolu_builtin_1',
+        connectorId: 'builtin',
+        displayName: '内置工具',
+        action: 'tool_result',
+        status: 'done',
+        output: 'README.md',
+      },
+    ]);
   });
 });

@@ -34,4 +34,12 @@ describe('normalizeToolCall', () => {
     expect(normalizeToolCall({ connectorId: 'builtin', displayName: '内置工具', action: 'Read' }).label).toBe('读取文件');
     expect(normalizeToolCall({ connectorId: 'builtin', displayName: '内置工具', action: 'Write' }).label).toBe('写入文件');
   });
+
+  it('prefers specific GitHub and GitLab resource labels over generic search', () => {
+    expect(normalizeToolCall({ connectorId: 'gh-1', displayName: 'GitHub', action: 'search_repositories' }).label).toBe('检索 GitHub 仓库');
+    expect(normalizeToolCall({ connectorId: 'gh-1', displayName: 'GitHub', action: 'list_repositories' }).label).toBe('查询 GitHub 仓库');
+    expect(normalizeToolCall({ connectorId: 'gh-1', displayName: 'GitHub', action: 'get_me' }).label).toBe('读取 GitHub 账号信息');
+    expect(normalizeToolCall({ connectorId: 'gl-1', displayName: 'GitLab', action: 'list_merge_requests' }).label).toBe('查询 GitLab MR');
+    expect(normalizeToolCall({ connectorId: 'gl-1', displayName: 'GitLab', action: 'list_pipelines' }).label).toBe('查询 GitLab 流水线');
+  });
 });

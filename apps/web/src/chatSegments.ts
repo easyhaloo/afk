@@ -33,7 +33,11 @@ export function mergeConnectorTrace(
     status: event.status,
     ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : existing?.durationMs !== undefined ? { durationMs: existing.durationMs } : {}),
     ...(event.message !== undefined ? { message: event.message } : existing?.message !== undefined ? { message: existing.message } : {}),
-    ...(event.summary !== undefined ? { summary: event.summary } : existing?.summary !== undefined ? { summary: existing.summary } : {}),
+    ...(event.summary !== undefined
+      ? { summary: event.summary }
+      : existing?.summary !== undefined && !(existing.status === 'running' && event.status !== 'running')
+        ? { summary: existing.summary }
+        : {}),
     ...(event.input !== undefined ? { input: event.input } : existing?.input !== undefined ? { input: existing.input } : {}),
     ...(event.output !== undefined ? { output: event.output } : existing?.output !== undefined ? { output: existing.output } : {}),
   };

@@ -77,7 +77,7 @@ describe('browser settings', () => {
     expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
   });
 
-  it('groups capability plugins by category with filter tabs and rich card metadata', () => {
+  it('groups capability plugins with progressive disclosure cards and single-line category tabs', () => {
     const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="dark" onTheme={vi.fn()} close={vi.fn()} />);
     expect(html).toMatch(/<div class="afk-search"><svg[^>]*aria-hidden="true".*?<\/svg><input[^>]*aria-label="搜索插件"/);
     expect(html).toContain('aria-label="按类型筛选插件"');
@@ -86,6 +86,8 @@ describe('browser settings', () => {
     expect(catalog).toContain(ssh.title);
     expect(catalog).toContain('aria-label="执行环境"');
     expect(catalog).toContain('aria-label="验证"');
+    expect(catalog).not.toContain('host.ssh');
+    expect(catalog).not.toContain('已停用');
     expect(catalog).not.toContain('Provider 插件');
     expect(catalog).not.toContain('GitHub');
     expect(html).not.toContain('启用插件');

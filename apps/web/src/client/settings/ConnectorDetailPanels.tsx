@@ -1178,7 +1178,7 @@ export function RemoteMcpDetail({
             type="button"
             className="afk-gmail-try-btn"
             disabled={connected ? !canTry : busy}
-            onClick={() => (connected ? tryConnector() : void (kind === 'github' ? handleDeviceFlow() : handleOAuthLogin()))}
+            onClick={() => (connected ? tryConnector() : void handleOAuthLogin())}
           >
             {connected && <Send size={14} aria-hidden="true" />}
             <span>{connected ? '试一下' : busy ? '等待授权…' : '连接'}</span>
@@ -1197,14 +1197,14 @@ export function RemoteMcpDetail({
             </button>
             {menuOpen && (
               <div className="afk-gmail-account-menu afk-connector-manage-menu" role="menu">
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleOAuthLogin(); }}>
+                  {connected ? '重新授权' : 'OAuth 授权'}
+                </button>
                 {kind === 'github' && (
                   <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleDeviceFlow(); }}>
-                    {connected ? '重新授权 (Device Flow)' : 'Device Flow 登录'}
+                    Device Flow 登录
                   </button>
                 )}
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleOAuthLogin(); }}>
-                  {kind === 'github' ? 'OAuth 回调授权' : (connected ? '重新授权' : 'OAuth 授权')}
-                </button>
                 <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAdvancedOpen(open => !open); }}>
                   {advancedOpen ? '收起高级配置' : '高级配置'}
                 </button>

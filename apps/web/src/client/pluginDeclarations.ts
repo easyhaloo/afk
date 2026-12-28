@@ -79,10 +79,28 @@ export const PLUGINS: readonly PluginDeclaration[] = [
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
     fields: [name('连接器名称')],
   },
-  ...[...googleApps, ...oauthProviders].map<PluginDeclaration>(p => ({
-    id: p.pluginId, kind: 'provider', title: p.name, category: '连接器', testLabel: '检查登录状态',
-    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'], fields: [name('连接器名称')],
-  })),
+  {
+    id: 'connector.github', kind: 'provider', title: 'GitHub MCP', category: '连接器', testLabel: '检查登录状态',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
+    fields: [name('连接器名称'),
+      { key: 'url', label: '企业/自定义 MCP 端点（留空默认官方远端 MCP）', type: 'text' },
+      { key: 'clientId', label: 'OAuth App Client ID（可选，直连授权无需 /register）', type: 'text' },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', options: ['GITHUB_TOKEN'] }],
+  },
+  {
+    id: 'connector.gitlab', kind: 'provider', title: 'GitLab MCP', category: '连接器', testLabel: '检查登录状态',
+    uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
+    fields: [name('连接器名称'),
+      { key: 'host', label: '服务地址或 MCP 端点（如 wisgit.qihoo.net 或 https://gitlab.com/api/v4/mcp）', type: 'text' },
+      { key: 'clientId', label: 'OAuth App Client ID（可选，直连授权无需 /register）', type: 'text' },
+      { key: 'credential', label: '凭据引用', type: 'credentialRef', options: ['GITLAB_TOKEN'] }],
+  },
+  ...[...googleApps, ...oauthProviders]
+    .filter(p => !new Set<string>(['connector.github', 'connector.gitlab']).has(p.pluginId))
+    .map<PluginDeclaration>(p => ({
+      id: p.pluginId, kind: 'provider', title: p.name, category: '连接器', testLabel: '检查登录状态',
+      uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'], fields: [name('连接器名称')],
+    })),
   {
     id: 'mcp.custom', kind: 'provider', title: '自定义连接器', category: '连接器', testLabel: '测试连接',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],

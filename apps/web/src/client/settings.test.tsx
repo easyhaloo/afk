@@ -373,7 +373,8 @@ it('keeps supported OAuth cards out of sources and distinct from preview entries
     expect(connectorProviderLabel(p.pluginId)).toBe(p.name);
     expect(renderToStaticMarkup(<ConsoleIcon name={p.id} />)).toMatch(/<(path|rect|circle)\b/);
     expect(connectorIconKind({ provider: p.pluginId })).toBe(p.id);
-    expect(PLUGINS.find(plugin => plugin.id === p.pluginId)?.fields.map(field => field.key)).toEqual(['name']);
+    const expectedFields = p.id === 'gitlab' ? ['name', 'host', 'clientId', 'credential'] : ['name'];
+    expect(PLUGINS.find(plugin => plugin.id === p.pluginId)?.fields.map(field => field.key)).toEqual(expectedFields);
     expect(connectors.includes(`添加 ${p.name} 连接器`)).toBe(false);
     expect(connectors.includes(`查看 ${p.name} 连接器`)).toBe(false);
     expect(sources.includes(`添加 ${p.name} 连接器`)).toBe(false);
@@ -500,4 +501,14 @@ it('merges backend plugin catalog with formSchema precedence and renders SchemaF
   expect(html).toContain('最大告警数');
   expect(html).toContain('LINT_TOKEN');
   expect(html).toContain('保存配置');
+});
+
+it('declares connector.github and connector.gitlab MCP plugins with optional host/url/clientId fields', () => {
+  const githubMcp = PLUGINS.find(plugin => plugin.id === 'connector.github');
+  const gitlabMcp = PLUGINS.find(plugin => plugin.id === 'connector.gitlab');
+  expect(githubMcp).toMatchObject({ kind: 'provider', title: 'GitHub MCP', category: '连接器', testLabel: '检查登录状态' });
+  expect(githubMcp?.fields.map(field => field.key)).toEqual(['name', 'url', 'clientId', 'credential']);
+  expect(gitlabMcp).toMatchObject({ kind: 'provider', title: 'GitLab MCP', category: '连接器', testLabel: '检查登录状态' });
+  expect(gitlabMcp?.fields.map(field => field.key)).toEqual(['name', 'host', 'clientId', 'credential']);
+  expect(gitlabMcp?.fields.find(field => field.key === 'host')?.required).toBeFalsy();
 });

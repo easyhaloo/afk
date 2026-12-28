@@ -8,6 +8,9 @@ import type { Connector } from '../model.js';
 import type { PlannerConnectorContext, StreamEvent } from '../chatTypes.js';
 import { invoke as invokeOAuth } from './builtinOAuthMcp.js';
 import { createConnectorGateway, isWriteRequest, sanitizeValue, type ConnectorGateway } from './connectorGateway.js';
+import { ENV_VAR_PATTERN } from './connectorTest.js';
+import { invokeGithubMcpAction, isGithubReadonlyTool } from './githubMcpConnector.js';
+import { invokeGitlabMcpAction, normalizeGitlabMcpUrl } from './gitlabMcpConnector.js';
 import { getGmailConnectorStatus, invokeGmailAction, type GmailAction } from './gmailConnector.js';
 import { invokeNotionAction, NOTION_READONLY_TOOLS } from './notionConnector.js';
 import { redact } from './redact.js';
@@ -179,11 +182,16 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
       ? { tools: driveTools, status: getGoogleDriveStatus, invoke: invokeGoogleDriveAction, write: 'drive_create_folder' }
       : undefined;
     const notion = plugin === 'connector.notion';
+    const githubMcp = plugin === 'connector.github';
+    const gitlabCustomMcp = plugin === 'connector.gitlab' && Boolean(c.host?.trim() || c.url?.trim() || c.credentialRef?.trim());
     const oauth = oauthByPlugin(plugin);
     const access = c.accessLevel === 'readwrite' ? 'readwrite' : 'readonly';
+    const envToken = c.credentialRef && ENV_VAR_PATTERN.test(c.credentialRef) ? process.env[c.credentialRef]?.trim() || undefined : undefined;
     const cacheKey = toolsCacheKey(c, plugin, access);
     const invoke = async (method: 'tools/list' | 'tools/call', params: Record<string, unknown>) => {
-      const result = oauth ? await invokeOAuth(oauth.id, method, params, access, deps)
+      const result = githubMcp ? await invokeGithubMcpAction(method, params, access, { mcpUrl: c.url, token: envToken, deps })
+        : gitlabCustomMcp ? await invokeGitlabMcpAction(c.id, method, params, access, { mcpUrl: normalizeGitlabMcpUrl(c.url || c.host), token: envToken, deps })
+        : oauth ? await invokeOAuth(oauth.id, method, params, access, deps)
         : notion ? await invokeNotionAction(method, params, access, deps)
         : await gateway.invoke(session.token, c.id, { action: method, params }, controller.signal);
       if (!result.ok) throw result.status;
@@ -212,7 +220,9 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
             for (const tool of page.tools) {
               const name = tool?.name;
               if (typeof name !== 'string' || !/^[\w.-]{1,128}$/.test(name) || redact(name) !== name) continue;
-              if (access === 'readonly' && !(notion ? NOTION_READONLY_TOOLS.has(name) : oauth ? oauth.readonlyTools.includes(name)
+              if (access === 'readonly' && !(notion ? NOTION_READONLY_TOOLS.has(name)
+                : githubMcp ? isGithubReadonlyTool(name)
+                : oauth ? oauth.readonlyTools.includes(name)
                 : tool.annotations?.destructiveHint !== true && tool.annotations?.readOnlyHint !== false
                   && !isWriteRequest({ action: 'tools/call', params: { name } }))) continue;
               tools.push({ name, description: typeof tool.description === 'string' ? redact(tool.description).slice(0, 2048) : undefined,

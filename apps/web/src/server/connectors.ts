@@ -30,6 +30,8 @@ const CONNECTOR_PLUGIN_IDS = new Set([
   'connector.gmail',
   ...googleApps.map(app => app.pluginId),
   'connector.notion',
+  'connector.github',
+  'connector.gitlab',
   ...oauthProviders.map(p => p.pluginId),
   'mcp.custom',
 ]);
@@ -78,6 +80,60 @@ const NOTION_TOOL_VIEWS: ToolViewSchema[] = [
   },
 ];
 
+const GITHUB_TOOL_VIEWS: ToolViewSchema[] = [
+  {
+    match: 'get_issue|get_pull_request|pull_request_read',
+    view: 'detail',
+    fields: { title: 'title', subtitle: 'user', date: 'updated_at', url: 'html_url', body: 'body', tags: 'labels' },
+    summaryTemplate: '{{title}}',
+  },
+  {
+    match: 'list_issues|search_issues|list_pull_requests|search_pull_requests',
+    view: 'list',
+    fields: { title: 'title', subtitle: 'user', date: 'updated_at', url: 'html_url', summary: 'body', tags: 'labels' },
+    summaryTemplate: '找到 {{count}} 条',
+  },
+  {
+    match: 'search_repositories|list_repositories',
+    view: 'list',
+    fields: { title: 'full_name', subtitle: 'language', date: 'updated_at', url: 'html_url', summary: 'description' },
+    summaryTemplate: '找到 {{count}} 个仓库',
+  },
+  {
+    match: 'list_workflow_runs',
+    view: 'list',
+    fields: { title: 'name', subtitle: 'status', date: 'updated_at', url: 'html_url', summary: 'head_branch' },
+    summaryTemplate: '找到 {{count}} 条运行记录',
+  },
+];
+
+const GITLAB_TOOL_VIEWS: ToolViewSchema[] = [
+  {
+    match: 'get_issue|get_merge_request',
+    view: 'detail',
+    fields: { title: 'title', subtitle: 'author', date: 'updated_at', url: 'web_url', body: 'description', tags: 'labels' },
+    summaryTemplate: '{{title}}',
+  },
+  {
+    match: 'list_issues|list_merge_requests|search',
+    view: 'list',
+    fields: { title: 'title', subtitle: 'author', date: 'updated_at', url: 'web_url', summary: 'description', tags: 'labels' },
+    summaryTemplate: '找到 {{count}} 条',
+  },
+  {
+    match: 'list_projects|search_projects',
+    view: 'list',
+    fields: { title: 'name_with_namespace', subtitle: 'path_with_namespace', date: 'last_activity_at', url: 'web_url', summary: 'description' },
+    summaryTemplate: '找到 {{count}} 个项目',
+  },
+  {
+    match: 'list_pipelines|get_pipeline',
+    view: 'list',
+    fields: { title: 'ref', subtitle: 'status', date: 'updated_at', url: 'web_url', summary: 'sha' },
+    summaryTemplate: '找到 {{count}} 条流水线',
+  },
+];
+
 function normalizePluginId(raw: string): string {
   const lower = raw.trim().toLowerCase();
   if (lower === 'github') return 'tracker.github';
@@ -90,8 +146,6 @@ function normalizePluginId(raw: string): string {
 
 export function classifyConnector(pluginIdOrProvider: string, customName?: string): ConnectorMeta {
   const key = normalizePluginId(pluginIdOrProvider);
-  const oauth = googleAppByPlugin(key) ?? oauthByPlugin(key);
-  if (oauth) return { connectorKind: 'mcp', category: '连接器', displayName: oauth.name, capabilities: ['tools'] };
   switch (key) {
     case 'tracker.github':
       return { connectorKind: 'tracker', category: '代码托管', displayName: 'GitHub', capabilities: ['sync'] };
@@ -107,9 +161,15 @@ export function classifyConnector(pluginIdOrProvider: string, customName?: strin
       return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'Gmail', capabilities: ['tools', 'notify'], toolViews: GMAIL_TOOL_VIEWS };
     case 'connector.notion':
       return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'Notion', capabilities: ['tools'], toolViews: NOTION_TOOL_VIEWS };
+    case 'connector.github':
+      return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'GitHub MCP', capabilities: ['tools'], toolViews: GITHUB_TOOL_VIEWS };
+    case 'connector.gitlab':
+      return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || 'GitLab MCP', capabilities: ['tools'], toolViews: GITLAB_TOOL_VIEWS };
     case 'mcp.custom':
       return { connectorKind: 'mcp', category: '连接器', displayName: customName?.trim() || '自定义连接器', capabilities: ['tools'] };
     default: {
+      const oauth = googleAppByPlugin(key) ?? oauthByPlugin(key);
+      if (oauth) return { connectorKind: 'mcp', category: '连接器', displayName: oauth.name, capabilities: ['tools'] };
       const cleaned = pluginIdOrProvider.replace(/^(?:tracker|mcp|action)\./i, '').trim();
       const label = customName?.trim() || (cleaned ? cleaned[0].toUpperCase() + cleaned.slice(1) : '数据源');
       return {

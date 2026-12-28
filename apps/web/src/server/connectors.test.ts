@@ -39,6 +39,12 @@ describe('classifyConnector', () => {
     expect(classifyConnector('geelib')).toMatchObject({ connectorKind: 'tracker', category: '需求同步', displayName: 'Geelib' });
     expect(classifyConnector('mcp.custom', '文档检索')).toMatchObject({ connectorKind: 'mcp', category: '连接器', displayName: '文档检索' });
     expect(classifyConnector('mcp.custom')).toMatchObject({ connectorKind: 'mcp', category: '连接器', displayName: '自定义连接器' });
+    const githubMcp = classifyConnector('connector.github');
+    expect(githubMcp).toMatchObject({ connectorKind: 'mcp', category: '连接器', displayName: 'GitHub MCP', capabilities: ['tools'] });
+    expect(githubMcp.toolViews?.length).toBeGreaterThanOrEqual(4);
+    const gitlabMcp = classifyConnector('connector.gitlab');
+    expect(gitlabMcp).toMatchObject({ connectorKind: 'mcp', category: '连接器', displayName: 'GitLab MCP', capabilities: ['tools'] });
+    expect(gitlabMcp.toolViews?.length).toBeGreaterThanOrEqual(4);
   });
 });
 

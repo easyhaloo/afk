@@ -371,7 +371,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
         onEvent?.(event);
       };
       try {
-        emitTrace({ type: 'stage', stage: 'context', message: '正在准备上下文…' });
+        emitTrace({ type: 'stage', stage: 'thinking', message: '思考中…' });
         if (connectors.length) mcp = await openChatMcp(connectors, signal, emitTrace, options.gateway);
         const parentAssistant = [...baseHistory].reverse().find(entry => entry.role === 'assistant');
         const canContinueSession = Boolean(parentAssistant?.agentSessionId && parentAssistant.agent === agent);

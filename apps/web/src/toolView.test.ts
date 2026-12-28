@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveToolView, summarizeToolOutcome, truncateToolJson, unwrapToolPayload, type ToolViewSchema } from './toolView.js';
+import { looksLikeHtml, resolveToolView, summarizeToolOutcome, truncateToolJson, unwrapToolPayload, type ToolViewSchema } from './toolView.js';
 
 const GMAIL_SCHEMAS: ToolViewSchema[] = [
   {
@@ -114,6 +114,41 @@ describe('toolView', () => {
     expect(inputView.kind).toBe('kv');
     if (inputView.kind === 'kv') {
       expect(inputView.entries[0]?.label).toBe('工单状态');
+    }
+  });
+
+  it('detects HTML detail bodies automatically and allows schema override', () => {
+    const htmlBody = '<div style="padding:16px;"><p>使用此一次性验证码完成登录。</p><div>350463</div></div>';
+    expect(looksLikeHtml(htmlBody)).toBe(true);
+    expect(looksLikeHtml('Your code is 350463')).toBe(false);
+    expect(looksLikeHtml('a < b and c > d')).toBe(false);
+
+    const htmlMail = JSON.stringify({
+      message: {
+        subject: 'HiFox 验证码：350463',
+        from: 'HiFox <no-reply@hifox.com>',
+        date: 'Wed, 23 Dec 2026 15:11:24 +0000',
+        body: htmlBody,
+      },
+    });
+    const autoView = resolveToolView('gmail_get_message', htmlMail, 'output', GMAIL_SCHEMAS);
+    expect(autoView.kind).toBe('detail');
+    if (autoView.kind === 'detail') {
+      expect(autoView.item.bodyFormat).toBe('html');
+    }
+
+    const forcedTextSchemas: ToolViewSchema[] = [
+      {
+        match: 'gmail_get_message',
+        view: 'detail',
+        root: 'message',
+        fields: { title: 'subject', body: 'body', bodyFormat: 'text' },
+      },
+    ];
+    const textView = resolveToolView('gmail_get_message', htmlMail, 'output', forcedTextSchemas);
+    expect(textView.kind).toBe('detail');
+    if (textView.kind === 'detail') {
+      expect(textView.item.bodyFormat).toBe('text');
     }
   });
 });

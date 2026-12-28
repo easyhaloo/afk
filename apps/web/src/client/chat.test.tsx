@@ -681,6 +681,35 @@ describe('connector submenu and filtering', () => {
     expect(notionHtml).toContain('MCP 指南');
     expect(notionHtml).toContain('设计文档');
     expect(notionHtml).toContain('标准验证流程');
+
+    const htmlMail = {
+      callId: 'm-html',
+      connectorId: 'gmail',
+      displayName: 'Gmail',
+      action: 'gmail_get_message',
+      status: 'done' as const,
+      output: JSON.stringify({
+        message: {
+          subject: 'HiFox 验证码：350463',
+          from: 'HiFox <no-reply@hifox.com>',
+          date: 'Wed, 23 Dec 2026 15:11:24 +0000',
+          body: '<div style="background:#f3f4f6;"><div>350463</div></div>',
+        },
+      }),
+    };
+    const htmlMailMarkup = renderToStaticMarkup(
+      <TraceInspector
+        selection={{ groupKey: 'g', traceKey: 'g::m-html', trace: htmlMail, groupTraces: [htmlMail], index: 0 }}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(htmlMailMarkup).toContain('afk-chat-email-frame');
+    expect(htmlMailMarkup).toContain('sandbox=""');
+    expect(htmlMailMarkup).toContain('referrerPolicy="no-referrer"');
+    expect(htmlMailMarkup).not.toContain('allow-scripts');
+    expect(htmlMailMarkup).toContain('>HTML<');
+    expect(htmlMailMarkup).toContain('>原文<');
   });
 
   it('renders an inline animated ThinkingBlock and distinguishes Vercel tool labels', () => {

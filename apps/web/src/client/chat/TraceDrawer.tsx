@@ -172,9 +172,28 @@ function KvTableView({ entries }: { entries: readonly ToolViewKvEntry[] }) {
   );
 }
 
+function buildSafeHtmlDocument(html: string): string {
+  const isFullDoc = /^\s*(?:<!doctype\s+html\b|<html\b)/i.test(html);
+  const baseHead = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base target="_blank" rel="noopener noreferrer"><style>html,body{margin:0;padding:0;background:#fff;color:#111827;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;overflow-wrap:break-word;}img{max-width:100%;height:auto;}table{max-width:100%;}</style>`;
+  if (isFullDoc) {
+    if (/<head\b[^>]*>/i.test(html)) {
+      return html.replace(/<head\b[^>]*>/i, match => `${match}${baseHead}`);
+    }
+    return html.replace(/<html\b[^>]*>/i, match => `${match}<head>${baseHead}</head>`);
+  }
+  return `<!doctype html><html lang="zh-CN"><head>${baseHead}</head><body>${html}</body></html>`;
+}
+
 function DetailCardView({ item }: { item: ToolViewCardItem }) {
   const title = item.title ?? '（无标题）';
   const body = item.body ?? item.summary;
+  const isHtml = Boolean(body && item.bodyFormat === 'html');
+  const [bodyMode, setBodyMode] = useState<'html' | 'text'>(isHtml ? 'html' : 'text');
+
+  useEffect(() => {
+    setBodyMode(isHtml ? 'html' : 'text');
+  }, [body, isHtml]);
+
   return (
     <article className="afk-chat-result-card afk-chat-email-detail" aria-label="详情卡片">
       <div className="afk-chat-result-card-top">
@@ -193,7 +212,47 @@ function DetailCardView({ item }: { item: ToolViewCardItem }) {
           {item.tags.map(tag => <span key={tag} className="afk-chat-result-tag">{tag}</span>)}
         </div>
       )}
-      {body && <div className="afk-chat-email-body">{body}</div>}
+      {body && (
+        isHtml ? (
+          <div className="afk-chat-email-body-wrap">
+            <div className="afk-chat-email-body-head">
+              <div className="afk-chat-view-switch" role="tablist" aria-label="正文显示方式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={bodyMode === 'html'}
+                  data-active={bodyMode === 'html' || undefined}
+                  onClick={() => setBodyMode('html')}
+                >
+                  HTML
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={bodyMode === 'text'}
+                  data-active={bodyMode === 'text' || undefined}
+                  onClick={() => setBodyMode('text')}
+                >
+                  原文
+                </button>
+              </div>
+            </div>
+            {bodyMode === 'html' ? (
+              <iframe
+                className="afk-chat-email-frame"
+                title="内容 HTML 沙箱预览"
+                srcDoc={buildSafeHtmlDocument(body)}
+                sandbox=""
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="afk-chat-email-body">{body}</div>
+            )}
+          </div>
+        ) : (
+          <div className="afk-chat-email-body">{body}</div>
+        )
+      )}
     </article>
   );
 }

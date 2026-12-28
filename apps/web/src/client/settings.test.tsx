@@ -1,5 +1,6 @@
 import { oauthProviders } from '../builtinOAuthSpecs.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
+import { ConnectorsMarket } from './ConnectorsMarket.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from '../model.js';
@@ -511,4 +512,23 @@ it('declares connector.github and connector.gitlab MCP plugins with optional hos
   expect(gitlabMcp).toMatchObject({ kind: 'provider', title: 'GitLab MCP', category: '连接器', testLabel: '检查登录状态' });
   expect(gitlabMcp?.fields.map(field => field.key)).toEqual(['name', 'host', 'clientId', 'credential']);
   expect(gitlabMcp?.fields.find(field => field.key === 'host')?.required).toBeFalsy();
+});
+
+it('includes GitHub and GitLab in popular market cards with the real GitHub icon', () => {
+  const html = renderToStaticMarkup(
+    <ConnectorsMarket
+      added={[]}
+      query=""
+      category="全部"
+      limit={12}
+      onCategory={vi.fn()}
+      onMore={vi.fn()}
+      onOpen={vi.fn()}
+    />,
+  );
+  const popularSection = html.split('aria-label="连接器目录"')[0] ?? '';
+  expect(popularSection).toContain('添加 GitHub 连接器');
+  expect(popularSection).toContain('添加 GitLab 连接器');
+  // GitHub octocat SVG path must be rendered instead of falling back to Notion's icon.
+  expect(popularSection).toContain('M12 1a11 11 0 0 0-3.5 21.4');
 });

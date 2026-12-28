@@ -5,7 +5,38 @@ import { ConsoleIcon } from './ConsoleIcon.js';
 import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from './manusConnectors.js';
 
 const categories = ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康'];
-const popular = MANUS_CONNECTOR_CATALOG.filter(entry => entry.implemented).slice(0, 10);
+const POPULAR_ORDER = [
+  'gmail',
+  'notion',
+  'google-calendar',
+  'google-drive',
+  'github',
+  'gitlab',
+  'linear',
+  'figma',
+  'vercel',
+  'cloudflare',
+  'stripe',
+  'sentry',
+] as const;
+
+const implementedEntries = MANUS_CONNECTOR_CATALOG.filter(entry => entry.implemented);
+const popular = [
+  ...POPULAR_ORDER.map(id => implementedEntries.find(entry => entry.id === id)).filter((entry): entry is ManusConnectorEntry => Boolean(entry)),
+  ...implementedEntries.filter(entry => !(POPULAR_ORDER as readonly string[]).includes(entry.id)),
+].slice(0, 12);
+
+function marketIconName(entry: ManusConnectorEntry): Parameters<typeof ConsoleIcon>[0]['name'] {
+  if (!entry.pluginId) return 'notion';
+  const google = googleAppByPlugin(entry.pluginId)?.id;
+  if (google) return google;
+  const oauth = oauthByPlugin(entry.pluginId)?.id;
+  if (oauth) return oauth;
+  if (entry.id === 'gmail') return 'gmail';
+  if (entry.id === 'github' || entry.pluginId === 'connector.github') return 'github';
+  if (entry.id === 'gitlab' || entry.pluginId === 'connector.gitlab') return 'gitlab';
+  return 'notion';
+}
 
 export function ConnectorsMarket({ added, query, category, limit, onCategory, onMore, onOpen }: {
   added: Connector[];
@@ -25,7 +56,7 @@ export function ConnectorsMarket({ added, query, category, limit, onCategory, on
     return <button key={entry.id} type="button" className="afk-builtin-connector-card"
       aria-label={`${connected ? '管理' : entry.implemented ? '添加' : '查看'} ${entry.name} 连接器`}
       onClick={() => onOpen(entry)}>
-      {entry.pluginId ? <span className="afk-connector-icon"><ConsoleIcon name={googleAppByPlugin(entry.pluginId)?.id ?? oauthByPlugin(entry.pluginId)?.id ?? (entry.id === 'gmail' ? 'gmail' : 'notion')} size={22} /></span>
+      {entry.pluginId ? <span className="afk-connector-icon"><ConsoleIcon name={marketIconName(entry)} size={22} /></span>
         : <span className="afk-connector-icon afk-catalog-monogram" style={{ background: entry.brandColor, color: '#fff' }} aria-hidden="true">{entry.monogram}</span>}
       <span className="afk-builtin-connector-text"><strong>{entry.name}</strong><small>{entry.shortDescription || entry.category}</small></span>
       {connected ? <Check size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}

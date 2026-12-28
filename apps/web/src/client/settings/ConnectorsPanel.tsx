@@ -197,6 +197,7 @@ export function ConnectorsPanel({
 
   const existingOAuth = (pluginId: string) => allConnectors.find(c => connectorPluginId(c) === pluginId);
   const existingNotionConnector = existingOAuth('connector.notion');
+  const [remoteMcpBusy, setRemoteMcpBusy] = useState<'github' | 'gitlab' | undefined>();
   const connectedOAuth = (provider: (typeof oauthProviders)[number]) =>
     existingOAuth(provider.pluginId)?.authStatus === 'verified' && oauthConnected[provider.id] !== false;
 
@@ -382,12 +383,62 @@ export function ConnectorsPanel({
       if (dirty) setConfirm('market');
       else onBrowseMarket?.();
     };
+    const startDirectRemoteMcpLogin = async (kind: 'github' | 'gitlab', current?: Connector) => {
+      const pluginId = kind === 'github' ? 'connector.github' : 'connector.gitlab';
+      const label = kind === 'github' ? 'GitHub' : 'GitLab';
+      setConnectorError(undefined);
+      const popup = window.open('about:blank', '_blank', 'popup,width=560,height=740');
+      if (!popup) return setConnectorError(`请允许浏览器打开 ${label} 授权窗口。`);
+      popup.opener = null;
+      setRemoteMcpBusy(kind);
+      try {
+        const connector = current ?? await createConnector({
+          pluginId,
+          name: label,
+          enabled: true,
+          accessLevel: 'readonly',
+          authMode: 'sso',
+        });
+        const flow = kind === 'github'
+          ? await startGithubMcpLogin({ connectorId: connector.id })
+          : await startGitlabMcpLogin({
+              connectorId: connector.id,
+              host: connector.host,
+              mcpUrl: connector.url,
+            });
+        popup.location.replace(flow.authorizationUrl);
+        const deadline = Date.now() + 5 * 60_000;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 900));
+          const result = kind === 'github'
+            ? await fetchGithubMcpLoginStatus(flow.flowId)
+            : await fetchGitlabMcpLoginStatus(connector.id, flow.flowId);
+          if (result.status === 'verified') return;
+          if (result.status === 'failed') throw new Error(result.message);
+          if (popup.closed) throw new Error(`${label} 授权窗口已关闭，请重试。`);
+        }
+        throw new Error(`${label} 授权已超时，请重试。`);
+      } catch (err) {
+        popup.close();
+        setConnectorError(err instanceof Error ? err.message : `${label} 授权未完成，请重试。`);
+        if (current) openEditBackendConnector(current);
+        else openNewConnector(pagePlugins.find(plugin => plugin.id === pluginId));
+      } finally {
+        await refreshRemoteConnectors();
+        setRemoteMcpBusy(undefined);
+      }
+    };
+
     const openEntry = (entry: ManusConnectorEntry) => {
       if (!entry.pluginId) return setSelectedCatalogEntry(entry);
       const current = existingOAuth(entry.pluginId);
       const app = googleAccount(entry.pluginId);
       if (app && (!current || !added.includes(current))) {
         if (!googleSsoBusy) void startGoogleSso(app);
+        return;
+      }
+      if ((entry.pluginId === 'connector.github' || entry.pluginId === 'connector.gitlab') && (!current || !added.includes(current))) {
+        if (!remoteMcpBusy) void startDirectRemoteMcpLogin(entry.pluginId === 'connector.github' ? 'github' : 'gitlab', current);
         return;
       }
       if (current) openEditBackendConnector(current);

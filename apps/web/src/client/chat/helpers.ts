@@ -314,18 +314,21 @@ export function extractTraceTargetPreview(trace: Pick<ToolCallTrace, 'input' | '
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const rec = parsed as Record<string, unknown>;
-      for (const key of ['command', 'cmd', 'file_path', 'path', 'pattern', 'query', 'q', 'url', 'title', 'prompt', 'page_id', 'message_id']) {
+      for (const key of ['command', 'cmd', 'file_path', 'path', 'pattern', 'query', 'q', 'url', 'title', 'prompt', 'page_id', 'pageId', 'message_id', 'messageId', 'id']) {
         const val = rec[key];
         if (typeof val === 'string' && val.trim()) {
           return val.trim().replace(/\s+/g, ' ').slice(0, 80);
         }
       }
+      const firstStr = Object.values(rec).find(val => typeof val === 'string' && val.trim());
+      if (typeof firstStr === 'string') return firstStr.trim().replace(/\s+/g, ' ').slice(0, 80);
+      return undefined;
     }
   } catch {
     // Plain-text input preview below.
   }
   const firstLine = raw.split(/\r?\n/, 1)[0]?.trim();
-  return firstLine ? firstLine.slice(0, 80) : undefined;
+  return firstLine && firstLine !== '{' && firstLine !== '[' ? firstLine.slice(0, 80) : undefined;
 }
 
 export function formatTraceDuration(durationMs?: number): string | undefined {

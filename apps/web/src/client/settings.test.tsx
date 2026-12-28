@@ -131,25 +131,26 @@ describe('browser settings', () => {
     expect(filterPlugins(' ', 'all')).toEqual(PLUGINS);
   });
 
-  it('shows the selected configuration and guards navigation while editing an instance', () => {
+  it('keeps two-level breadcrumb navigation and opens a modal dialog when editing an instance', () => {
     const props = { plugin: ssh, draft: updateInstance(DEFAULT_SETTINGS, ssh, host), back: vi.fn(), update: vi.fn(), setEditor: vi.fn() };
     const detail = renderToStaticMarkup(<PluginDetails {...props} editor={null} />);
-    expect(detail).toContain('返回插件列表');
+    expect(detail).toContain('插件管理');
     expect(detail).toContain('启用插件');
     expect(detail).toContain('构建机');
     expect(detail).toContain('新增主机');
+    expect(detail).not.toContain('role="dialog"');
     expect(detail).not.toContain('搜索插件');
     const editor = renderToStaticMarkup(<PluginDetails {...props} editor={host} />);
-    expect(editor).toMatch(/<button[^>]*disabled[^>]*>.*?返回插件列表/);
+    expect(editor).toContain('role="dialog"');
+    expect(editor).toContain('aria-label="编辑主机"');
     expect(editor).toContain('主机地址');
-    expect(editor).toContain('取消编辑');
+    expect(editor).toContain('取消');
     expect(editor).toContain('完成');
     const hostedEditor = renderToStaticMarkup(<PluginDetails {...props} editor={host} hideActions externalError="主机地址无效" />);
-    expect(hostedEditor).not.toContain('取消编辑');
-    expect(hostedEditor).toContain('返回 SSH 主机');
-    expect(hostedEditor).not.toMatch(/<button[^>]*disabled[^>]*>.*?返回 SSH 主机/);
-    expect(hostedEditor).not.toContain('>完成<');
+    expect(hostedEditor).toContain('role="dialog"');
     expect(hostedEditor).toContain('主机地址无效');
+    expect(hostedEditor).toContain('构建机');
+    expect(hostedEditor).toContain('>完成<');
   });
 
   it('renders a disabled picker when an enabled plugin has no bindable instances', () => {

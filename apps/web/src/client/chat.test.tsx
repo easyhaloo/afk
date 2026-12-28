@@ -9,7 +9,7 @@ import { invokeGoogleCalendar, invokeGoogleDrive, post, RetryablePlanningError }
 import { HtmlPreview } from './HtmlPreview.js';
 import { MarkdownContent } from './MarkdownContent.js';
 import { MermaidDiagram } from './MermaidDiagram.js';
-import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, ThinkingBlock, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, connectorTraceActionLabel, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
+import { Chat, ComposerAction, ConnectorSubmenu, GoogleAccounts, ConnectorTraces, ThinkingBlock, TraceInspector, MessageActions, formatDurationLabel, formatMessageDayLabel, formatMessageTime, composeChatMessage, connectorDisplayName, connectorSubtitleText, connectorTraceActionLabel, displayRepoId, isConfirmationMessage, normalizeConnectors, projectMatchesConnectors, runtimeAgentConfig, shouldSubmitOnEnter, Receipt, canRetryPlanning, retryAfterFailure, retryPlanningCommand, confirmationDigest, conversationError, dependencyConflict, MAX_CHAT_MESSAGE_LENGTH, planProblem, referenceId, resolvePlannerAgent, templateDraft, upsertConnectorTrace } from './Chat.js';
 
 const repo = 'github:acme/web';
 const issue = `${repo}#42`;
@@ -488,9 +488,10 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('调用 Notion');
     expect(html).toContain('0.1s');
     expect(html).toContain('2.4s');
-    expect(html).toContain('工具调用失败');
+    expect(html).toContain('失败');
     expect(html).not.toContain('tools/list');
     expect(html).not.toContain('notion-search');
+    expect(html).not.toContain('afk-chat-trace-io');
     expect(html).not.toContain('unknown_internal_rpc');
     expect(html).not.toContain('已返回 1191 个字符');
     expect(html).toContain('data-status="running"');
@@ -575,37 +576,56 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('11:40');
   });
 
-  it('renders expandable tool-call Input and Output drawers inside ConnectorTraces', () => {
-    const html = renderToStaticMarkup(
+  it('renders compact rows in ConnectorTraces and opens full I/O inside TraceInspector', () => {
+    const traces = [
+      {
+        callId: '1',
+        connectorId: 'gmail',
+        displayName: 'Gmail',
+        action: 'gmail_list_messages',
+        status: 'done' as const,
+        durationMs: 380,
+        input: '{\n  "query": "is:unread"\n}',
+        output: '找到 3 封未读邮件',
+      },
+    ];
+    const listHtml = renderToStaticMarkup(
       <ConnectorTraces
         defaultOpen
-        traces={[
-          {
-            callId: '1',
-            connectorId: 'gmail',
-            displayName: 'Gmail',
-            action: 'gmail_list_messages',
-            status: 'done',
-            durationMs: 380,
-            input: '{\n  "query": "is:unread"\n}',
-            output: '找到 3 封未读邮件',
-          },
-        ]}
+        groupKey="g1"
+        activeTraceKey="g1::1"
+        traces={traces}
+        onInspectTrace={() => {}}
       />,
     );
-    expect(html).toContain('afk-chat-trace-step');
-    expect(html).toContain('输入');
-    expect(html).toContain('输出');
-    expect(html).toContain('is:unread');
-    expect(html).toContain('找到 3 封未读邮件');
-    expect(html).toContain('0.4s');
+    expect(listHtml).toContain('afk-chat-trace-row');
+    expect(listHtml).toContain('data-selected="true"');
+    expect(listHtml).toContain('0.4s');
+    expect(listHtml).not.toContain('找到 3 封未读邮件');
+    expect(listHtml).not.toContain('afk-chat-trace-io-pre');
+
+    const inspectorHtml = renderToStaticMarkup(
+      <TraceInspector
+        selection={{ groupKey: 'g1', traceKey: 'g1::1', trace: traces[0], groupTraces: traces, index: 0 }}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(inspectorHtml).toContain('afk-chat-inspector');
+    expect(inspectorHtml).toContain('输入 / 参数');
+    expect(inspectorHtml).toContain('输出结果');
+    expect(inspectorHtml).toContain('is:unread');
+    expect(inspectorHtml).toContain('找到 3 封未读邮件');
+    expect(inspectorHtml).toContain('0.4s');
   });
 
-  it('renders an expandable ThinkingBlock and distinguishes Vercel tool labels', () => {
+  it('renders an inline animated ThinkingBlock and distinguishes Vercel tool labels', () => {
     const html = renderToStaticMarkup(<ThinkingBlock text="先检查已挂载的连接器权限，再汇总报告。" defaultOpen />);
     expect(html).toContain('思考过程');
     expect(html).toContain('先检查已挂载的连接器权限');
-    expect(html).toContain(' open=""');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('afk-collapse');
+    expect(html).toContain('data-open="true"');
     expect(connectorTraceActionLabel('Vercel', 'create_sandbox')).toBe('操作 Vercel 沙箱');
     expect(connectorTraceActionLabel('Vercel', 'list_projects')).toBe('查询 Vercel 项目');
     expect(connectorTraceActionLabel('Vercel', 'list_deployments')).toBe('查询 Vercel 部署');

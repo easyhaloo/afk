@@ -306,10 +306,44 @@ export function connectorTraceActionLabel(displayName: string, action: string): 
   return normalizeToolCall({ displayName, action }).label;
 }
 
+export function extractTraceTargetPreview(trace: Pick<ToolCallTrace, 'input' | 'summary' | 'message'>): string | undefined {
+  if (trace.summary?.trim()) return trace.summary.trim().replace(/\s+/g, ' ').slice(0, 80);
+  const raw = trace.input?.trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>;
+      for (const key of ['command', 'cmd', 'file_path', 'path', 'pattern', 'query', 'q', 'url', 'title', 'prompt', 'page_id', 'message_id']) {
+        const val = rec[key];
+        if (typeof val === 'string' && val.trim()) {
+          return val.trim().replace(/\s+/g, ' ').slice(0, 80);
+        }
+      }
+    }
+  } catch {
+    // Plain-text input preview below.
+  }
+  const firstLine = raw.split(/\r?\n/, 1)[0]?.trim();
+  return firstLine ? firstLine.slice(0, 80) : undefined;
+}
+
 export function formatTraceDuration(durationMs?: number): string | undefined {
   if (durationMs === undefined || !Number.isFinite(durationMs)) return undefined;
   if (durationMs < 100) return '<0.1s';
   return `${(durationMs / 1000).toFixed(1)}s`;
+}
+
+export function formatGroupDuration(traces: readonly ConnectorTrace[]): string | undefined {
+  let total = 0;
+  let hasAny = false;
+  for (const trace of traces) {
+    if (trace.durationMs !== undefined && Number.isFinite(trace.durationMs)) {
+      total += trace.durationMs;
+      hasAny = true;
+    }
+  }
+  return hasAny ? formatTraceDuration(total) : undefined;
 }
 
 export function connectorTraceSummary(traces: readonly ConnectorTrace[]): string {

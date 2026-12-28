@@ -562,7 +562,7 @@ function buildConfigFromPayload(payload: ConnectorWritePayload, existingConfig?:
     }
   }
 
-  const isBuiltinSsoPlugin = pluginId === 'connector.gmail' || pluginId === 'connector.notion' || !!googleAppByPlugin(pluginId) || !!oauthByPlugin(pluginId);
+  const isBuiltinSsoPlugin = pluginId === 'connector.gmail' || pluginId === 'connector.notion' || pluginId === 'connector.github' || !!googleAppByPlugin(pluginId) || !!oauthByPlugin(pluginId);
   if (payload.authMode === 'sso' || isBuiltinSsoPlugin) {
     if (!isBuiltinSsoPlugin && (config.transport !== 'http' || !config.url)) {
       throw new InputError('SSO 仅支持 HTTP 连接器。');

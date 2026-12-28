@@ -343,4 +343,18 @@ describe('connector config CRUD and security', () => {
 
     expect(recordConnectorVerification('non-existent', true, home)).toBeNull();
   });
+
+  it('allows creating connector.github with authMode sso without requiring a custom HTTP url', () => {
+    const home = createHome();
+    const created = createConnectorConfig({
+      pluginId: 'connector.github',
+      name: 'GitHub',
+      enabled: true,
+      accessLevel: 'readonly',
+      authMode: 'sso',
+    }, home);
+    expect(created.providerPluginId).toBe('connector.github');
+    expect(created.authMode).toBe('sso');
+    expect(created.connectorKind).toBe('mcp');
+  });
 });

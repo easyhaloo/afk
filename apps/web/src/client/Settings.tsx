@@ -395,7 +395,7 @@ export function Settings({
       payload.credentialRef ??= '';
     }
     const isGenericSso = login && !google;
-    const popup = isGenericSso ? window.open('about:blank', '_blank', 'popup,width=540,height=700') : null;
+    const popup = isGenericSso ? window.open('about:blank', '_blank') : null;
     if (isGenericSso && !popup) {
       setConnectorError('请允许打开 SSO 登录窗口。');
       return;

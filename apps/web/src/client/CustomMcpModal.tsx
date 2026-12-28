@@ -214,7 +214,7 @@ export function CustomMcpModal({
       ...(!sso && credentialRef.trim() ? { credentialRef: credentialRef.trim() } : {}),
       ...(!sso && headerNames.length ? { headerNames } : {}),
     };
-    const popup = sso ? window.open('about:blank', '_blank', 'popup,width=540,height=700') : null;
+    const popup = sso ? window.open('about:blank', '_blank') : null;
     if (sso && !popup) { setError('请允许打开 SSO 登录窗口。'); return; }
     if (popup) popup.opener = null;
     loginWindow.current = popup;

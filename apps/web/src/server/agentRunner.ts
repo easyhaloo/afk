@@ -398,6 +398,7 @@ interface StreamState {
   claudeThinking: string;
   lastThinking: string;
   lastText: string;
+  ignoredMcpToolUseIds?: Set<string>;
 }
 
 function emitThinking(text: string | undefined, onEvent: (event: StreamEvent) => void, state: StreamState) {
@@ -479,7 +480,7 @@ function emitCodexProgress(line: string, onEvent: (event: StreamEvent) => void, 
   }
 }
 
-function emitClaudeProgress(line: string, onEvent: (event: StreamEvent) => void, state: StreamState) {
+export function emitClaudeProgress(line: string, onEvent: (event: StreamEvent) => void, state: StreamState) {
   if (!line.trim()) return;
   let event: unknown;
   try { event = JSON.parse(line); } catch { return; }
@@ -532,24 +533,30 @@ function emitClaudeProgress(line: string, onEvent: (event: StreamEvent) => void,
       emitDelta(streamDisplayText(joined), onEvent, state);
     }
     for (const part of event.message.content) {
-      if (object(part) && part.type === 'tool_use' && typeof part.name === 'string' && !part.name.startsWith('mcp__')) {
-        const callId = typeof part.id === 'string' ? part.id : undefined;
-        let inputText: string | undefined;
-        try {
-          if (part.input !== undefined) inputText = JSON.stringify(part.input, null, 2).slice(0, 8000);
-        } catch {
-          inputText = undefined;
+      if (!object(part) || part.type !== 'tool_use' || typeof part.name !== 'string') continue;
+      const callId = typeof part.id === 'string' ? part.id : undefined;
+      if (part.name.startsWith('mcp__')) {
+        if (callId) {
+          state.ignoredMcpToolUseIds ??= new Set();
+          state.ignoredMcpToolUseIds.add(callId);
         }
-        onEvent({
-          type: 'connector',
-          callId,
-          connectorId: 'builtin',
-          displayName: '内置工具',
-          action: part.name,
-          status: 'running',
-          ...(inputText ? { input: inputText } : {}),
-        });
+        continue;
       }
+      let inputText: string | undefined;
+      try {
+        if (part.input !== undefined) inputText = JSON.stringify(part.input, null, 2).slice(0, 8000);
+      } catch {
+        inputText = undefined;
+      }
+      onEvent({
+        type: 'connector',
+        callId,
+        connectorId: 'builtin',
+        displayName: '内置工具',
+        action: part.name,
+        status: 'running',
+        ...(inputText ? { input: inputText } : {}),
+      });
     }
     return;
   }
@@ -557,6 +564,7 @@ function emitClaudeProgress(line: string, onEvent: (event: StreamEvent) => void,
     for (const part of event.message.content) {
       if (!object(part) || part.type !== 'tool_result') continue;
       const callId = typeof part.tool_use_id === 'string' ? part.tool_use_id : undefined;
+      if (callId && state.ignoredMcpToolUseIds?.delete(callId)) continue;
       const isError = part.is_error === true;
       let outputText: string | undefined;
       if (typeof part.content === 'string') outputText = truncateToolJson(part.content, 8000);

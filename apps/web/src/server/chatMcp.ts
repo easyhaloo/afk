@@ -162,12 +162,17 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
   function trace(context: PlannerConnectorContext, action: string, message: string, input?: string) {
     const callId = String(++sequence);
     const start = Date.now();
-    const emit = (status: 'running' | 'done' | 'error', summary: string, output?: string) => onEvent?.({
-      type: 'connector', connectorId: context.id, displayName: context.displayName, action, callId,
-      status, durationMs: Date.now() - start, summary, message: summary,
-      ...(input !== undefined ? { input } : {}),
-      ...(output !== undefined ? { output } : {}),
-    });
+    const emit = (status: 'running' | 'done' | 'error', summary?: string, output?: string, fallbackMessage?: string) => {
+      const msg = fallbackMessage ?? summary;
+      onEvent?.({
+        type: 'connector', connectorId: context.id, displayName: context.displayName, action, callId,
+        status, durationMs: Date.now() - start,
+        ...(summary !== undefined ? { summary } : {}),
+        ...(msg !== undefined ? { message: msg } : {}),
+        ...(input !== undefined ? { input } : {}),
+        ...(output !== undefined ? { output } : {}),
+      });
+    };
     emit('running', message);
     return emit;
   }
@@ -263,7 +268,7 @@ export async function openChatMcp(connectors: Connector[], signal: AbortSignal, 
             } else data = await invoke('tools/call', { name, arguments: args });
             const text = toolText(data, session.token);
             const output = formatTracePayload(text, session.token);
-            finishCall('done', `已返回 ${text.length} 个字符`, output);
+            finishCall('done', undefined, output, `已返回 ${text.length} 个字符`);
             return { content: [{ type: 'text', text }] };
           } catch {
             finishCall('error', '工具调用失败', '工具调用失败');

@@ -53,6 +53,13 @@ function formatConnectorActionLabel(connectorName: string, action: string): stri
   if (normalized.includes('list_messages') || normalized.includes('search_messages')) return `检索 ${connectorName} 邮件`;
   if (normalized.includes('get_message') || normalized.includes('read_message')) return `读取 ${connectorName} 邮件内容`;
   if (normalized.includes('send_message')) return `发送 ${connectorName} 邮件`;
+  if (normalized === 'get_me' || normalized === 'whoami') return `读取 ${connectorName} 账号信息`;
+  if (normalized.includes('pull_request')) return normalized.includes('get') || normalized.includes('read') ? `读取 ${connectorName} PR` : `查询 ${connectorName} PR`;
+  if (normalized.includes('merge_request')) return normalized.includes('get') || normalized.includes('read') ? `读取 ${connectorName} MR` : `查询 ${connectorName} MR`;
+  if (normalized.includes('workflow')) return `查询 ${connectorName} 工作流`;
+  if (normalized.includes('pipeline')) return `查询 ${connectorName} 流水线`;
+  if (normalized.includes('issue')) return normalized.includes('search') ? `检索 ${connectorName} Issue` : `查询 ${connectorName} Issue`;
+  if (normalized.includes('repo')) return normalized.includes('search') ? `检索 ${connectorName} 仓库` : `查询 ${connectorName} 仓库`;
   if (normalized.includes('notion-search') || normalized.includes('search')) return `检索 ${connectorName} 内容`;
   if (normalized.includes('fetch') || normalized.includes('get_page')) return `读取 ${connectorName} 页面`;
   if (normalized.includes('calendar') || normalized.includes('event')) return `查询 ${connectorName} 日程`;
@@ -64,8 +71,6 @@ function formatConnectorActionLabel(connectorName: string, action: string): stri
   if (normalized.includes('log')) return `读取 ${connectorName} 日志`;
   if (normalized.includes('domain')) return `查询 ${connectorName} 域名`;
   if (normalized.includes('team')) return `查询 ${connectorName} 团队`;
-  if (normalized.includes('issue')) return `查询 ${connectorName} Issue`;
-  if (normalized.includes('repo')) return `查询 ${connectorName} 仓库`;
   if (normalized.includes('env')) return `读取 ${connectorName} 环境变量`;
   if (/^[a-z0-9_./:-]+$/i.test(trimmed)) return `调用 ${connectorName}`;
   return `${connectorName} · ${trimmed}`;

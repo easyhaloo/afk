@@ -32,6 +32,32 @@ describe('chatSegments', () => {
     });
   });
 
+  it('clears the running placeholder summary when a tool transitions to done without an explicit summary', () => {
+    let traces = upsertTraceList([], {
+      type: 'connector',
+      callId: '1',
+      connectorId: 'gh-1',
+      displayName: 'GitHub',
+      action: 'search_repositories',
+      status: 'running',
+      summary: '正在调用…',
+      message: '正在调用…',
+    });
+    traces = upsertTraceList(traces, {
+      type: 'connector',
+      callId: '1',
+      connectorId: 'gh-1',
+      displayName: 'GitHub',
+      action: 'search_repositories',
+      status: 'done',
+      message: '已返回 9156 个字符',
+      output: '[{"full_name":"a/b"}]',
+    });
+    expect(traces[0].summary).toBeUndefined();
+    expect(traces[0].message).toBe('已返回 9156 个字符');
+    expect(traces[0].output).toBe('[{"full_name":"a/b"}]');
+  });
+
   it('projects interleaved text and tool segments into prose and activity blocks', () => {
     let segments: MessageSegment[] = [];
     segments = applyStreamEventToSegments(segments, { type: 'delta', text: '我先看一下工作目录里的文件。' });

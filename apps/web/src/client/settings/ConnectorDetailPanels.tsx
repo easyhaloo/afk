@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -930,7 +930,29 @@ export function RemoteMcpDetail({
   const [status, setStatus] = useState<RemoteMcpAuthStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [menuOpen]);
   const [deviceHint, setDeviceHint] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | undefined>();
 
@@ -1157,7 +1179,7 @@ export function RemoteMcpDetail({
             {connected && <Send size={14} aria-hidden="true" />}
             <span>{connected ? '试一下' : busy ? '等待授权…' : '连接'}</span>
           </button>
-          <div className="afk-gmail-account-menu-wrap">
+          <div className="afk-gmail-account-menu-wrap" ref={menuWrapRef}>
             <button
               type="button"
               className="afk-connector-manage-btn"

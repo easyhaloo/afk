@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowDown, CircleAlert, RotateCw } from 'lucide-react';
 import { isChatConnector } from '../model.js';
 import type { Connector, Snapshot } from '../model.js';
@@ -177,7 +177,10 @@ export function Chat({
   }, [toolModeOpen]);
 
   const allConnectors = onConnectors ? snapshot.connectors ?? [] : localConnectors;
-  const toolViewSchemas = allConnectors.flatMap(connector => connector.toolViews ?? []);
+  const toolViewSchemas = useMemo(
+    () => allConnectors.flatMap(connector => connector.toolViews ?? []),
+    [allConnectors],
+  );
   const connectors = normalizeConnectors(allConnectors.filter(isChatConnector));
   const activeConnectors = connectors.filter(connector => selectedConnectors.includes(connector.id));
   const connectorIds = activeConnectors.map(connector => connector.id);

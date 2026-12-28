@@ -622,9 +622,15 @@
 }
 .afk-chat-trace-duration {
   flex: none;
+  min-width: 3.2em;
+  text-align: right;
   color: var(--muted);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
+  transition: color 180ms ease;
+}
+.afk-chat-trace-duration[data-live='true'] {
+  color: var(--sub);
 }
 
 /* Right-side Tool Execution Inspector Panel */

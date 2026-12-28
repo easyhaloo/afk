@@ -134,6 +134,14 @@ const GITLAB_TOOL_VIEWS: ToolViewSchema[] = [
   },
 ];
 
+function isBuiltinSsoPluginId(pluginId: string): boolean {
+  return pluginId === 'connector.gmail'
+    || pluginId === 'connector.notion'
+    || pluginId === 'connector.github'
+    || !!googleAppByPlugin(pluginId)
+    || !!oauthByPlugin(pluginId);
+}
+
 function normalizePluginId(raw: string): string {
   const lower = raw.trim().toLowerCase();
   if (lower === 'github') return 'tracker.github';
@@ -268,7 +276,7 @@ function connectorFromConfigEntry(entry: InstalledPluginEntry, env: NodeJS.Proce
   const isGmail = entry.id === 'connector.gmail';
   const isNotion = entry.id === 'connector.notion';
   const oauth = googleAppByPlugin(entry.id) ?? oauthByPlugin(entry.id);
-  const isBuiltinSso = isGmail || isNotion || !!oauth;
+  const isBuiltinSso = isBuiltinSsoPluginId(entry.id);
   const defaultSub = isGmail ? '撰写邮件，搜索会话并快速生成摘要' : isNotion ? '搜索、读取并整理 Notion 页面与数据库' : oauth?.shortDescription ?? '本地数据源';
   const rawSubtitle = url || command || effectiveHost || defaultSub;
   const subtitle = sanitizeSubtitle(rawSubtitle, defaultSub);
@@ -562,7 +570,7 @@ function buildConfigFromPayload(payload: ConnectorWritePayload, existingConfig?:
     }
   }
 
-  const isBuiltinSsoPlugin = pluginId === 'connector.gmail' || pluginId === 'connector.notion' || pluginId === 'connector.github' || !!googleAppByPlugin(pluginId) || !!oauthByPlugin(pluginId);
+  const isBuiltinSsoPlugin = isBuiltinSsoPluginId(pluginId);
   if (payload.authMode === 'sso' || isBuiltinSsoPlugin) {
     if (!isBuiltinSsoPlugin && (config.transport !== 'http' || !config.url)) {
       throw new InputError('SSO 仅支持 HTTP 连接器。');

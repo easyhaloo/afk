@@ -1,4 +1,4 @@
-import { preferenceKey } from './api.js';
+import { fetchAppSettings, preferenceKey, saveAppSecret, saveAppSetting } from './api.js';
 import { useSyncExternalStore } from 'react';
 import type { Conversation } from '../chatTypes.js';
 import { PLUGINS, validateFields } from './pluginDeclarations.js';
@@ -35,8 +35,39 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
 };
 export const SETTINGS_KEY = 'afk.web.browser-settings.v1';
 const CHANGED = 'afk:web-settings-changed';
-// API keys entered in the UI stay strictly in page memory and are never persisted to localStorage.
+// API keys stay in page memory on the client and are persisted encrypted in afk.sqlite on the server.
 const runtimeApiKeys = new Map<string, string>();
+let storedSecretKeys = new Set<string>();
+let hydratedFromServer = false;
+
+export function getStoredSecretKeys(): ReadonlySet<string> {
+  return storedSecretKeys;
+}
+
+export async function hydrateSettingsFromServer(): Promise<void> {
+  if (hydratedFromServer || typeof window === 'undefined') return;
+  hydratedFromServer = true;
+  try {
+    const payload = await fetchAppSettings();
+    storedSecretKeys = new Set(payload.secretKeys ?? []);
+    const remote = payload.settings?.browser_settings;
+    if (remote && typeof remote === 'object') {
+      const serialized = JSON.stringify(stripAgentApiKeys(remote as BrowserSettings));
+      try { window.localStorage.setItem(preferenceKey(SETTINGS_KEY), serialized); } catch { /* Ignore storage quota errors. */ }
+      window.dispatchEvent(new Event(CHANGED));
+      return;
+    }
+    // One-time automatic migration from localStorage into afk.sqlite.
+    const localRaw = (() => {
+      try { return window.localStorage.getItem(preferenceKey(SETTINGS_KEY)); } catch { return null; }
+    })();
+    if (localRaw) {
+      await saveAppSetting('browser_settings', stripAgentApiKeys(parseSettings(localRaw)));
+    }
+  } catch {
+    hydratedFromServer = false;
+  }
+}
 
 export function getRuntimeApiKey(agentId: string): string {
   return runtimeApiKeys.get(agentId) ?? '';
@@ -118,12 +149,21 @@ export function saveSettings(settings: BrowserSettings, base: string | null): st
     if (settings.agentConfigs) {
       for (const [id, cfg] of Object.entries(settings.agentConfigs)) {
         const key = cfg?.apiKey?.trim() ?? '';
-        if (key) runtimeApiKeys.set(id, key.slice(0, 256));
-        else runtimeApiKeys.delete(id);
+        if (key) {
+          const bounded = key.slice(0, 256);
+          runtimeApiKeys.set(id, bounded);
+          void saveAppSecret(`agent.${id}.apiKey`, bounded).then(res => {
+            storedSecretKeys = new Set(res.secretKeys);
+          }).catch(() => { /* Keep in-memory key if server call fails. */ });
+        } else {
+          runtimeApiKeys.delete(id);
+        }
       }
     }
-    storage.setItem(preferenceKey(SETTINGS_KEY), JSON.stringify(stripAgentApiKeys(settings)));
+    const stripped = stripAgentApiKeys(settings);
+    storage.setItem(preferenceKey(SETTINGS_KEY), JSON.stringify(stripped));
     window.dispatchEvent(new Event(CHANGED));
+    void saveAppSetting('browser_settings', stripped).catch(() => { /* Local cache remains updated. */ });
   } catch {
     return '浏览器存储不可用。更改尚未保存。';
   }

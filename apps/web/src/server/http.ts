@@ -40,6 +40,7 @@ import { getNotionConnectorStatus, getNotionLoginStatus, handleNotionCallback, i
 import { defaultConnectorGateway, type ConnectorGateway, type GatewayInvokeRequest } from './connectorGateway.js';
 import { deleteWorkflow, getWorkflow, listWorkflows, saveWorkflow } from './workflows.js';
 import { listArtifacts, readArtifact } from './artifacts.js';
+import { getAfkStore, type AfkStore } from './afkStore.js';
 
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AFK · 任务控制台</title>
@@ -143,16 +144,39 @@ export interface ConsoleOptions {
   sessionFile?: string;
   skipAuth?: boolean;
   gateway?: ConnectorGateway;
+  store?: AfkStore;
+}
+
+function sanitizeSettingValue(key: string, value: unknown): unknown {
+  if (key !== 'browser_settings' || !value || typeof value !== 'object') return value;
+  const record = value as Record<string, unknown>;
+  if (!record.agentConfigs || typeof record.agentConfigs !== 'object') return value;
+  const sanitizedConfigs: Record<string, unknown> = {};
+  for (const [id, cfg] of Object.entries(record.agentConfigs as Record<string, unknown>)) {
+    sanitizedConfigs[id] = cfg && typeof cfg === 'object' ? { ...(cfg as Record<string, unknown>), apiKey: '' } : cfg;
+  }
+  return { ...record, agentConfigs: sanitizedConfigs };
 }
 
 export async function startConsole(queries: Queries, port = 0, options: ConsoleOptions = {}) {
   const skipAuth = options.skipAuth ?? false;
   const gateway = options.gateway ?? queries.gateway ?? defaultConnectorGateway;
+  const store = options.store ?? getAfkStore();
+  const storeNs = queries.namespace ?? 'default';
   const sso = createConnectorSso();
   let invitation = token();
   const invitationExpiresAt = Date.now() + 5 * 60_000;
-  const sessionFile = options.sessionFile ?? join(localStoragePaths().root, 'web', 'console-session.json');
-  const persisted = readSession(sessionFile);
+  const useSessionFile = Boolean(options.sessionFile);
+  const sessionFile = options.sessionFile ?? '';
+  const persistedRaw = useSessionFile ? readSession(sessionFile) : store.getSession<PersistedSession>('default');
+  const persisted = persistedRaw
+    && typeof persistedRaw.session === 'string'
+    && typeof persistedRaw.csrf === 'string'
+    && typeof persistedRaw.expiresAt === 'number'
+    && Number.isSafeInteger(persistedRaw.expiresAt)
+    && persistedRaw.expiresAt > Date.now()
+    ? persistedRaw
+    : undefined;
   const session = persisted?.session ?? token();
   const csrf = persisted?.csrf ?? token();
   let sessionExpiresAt = persisted?.expiresAt ?? 0;
@@ -180,7 +204,8 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         if (validInvitation) invitation = '';
         sessionExpiresAt = Date.now() + sessionLifetime;
         sessionActive = true;
-        writeSession(sessionFile, { session, csrf, expiresAt: sessionExpiresAt });
+        if (useSessionFile) writeSession(sessionFile, { session, csrf, expiresAt: sessionExpiresAt });
+        else store.setSession('default', { session, csrf, expiresAt: sessionExpiresAt });
         return reply(200, { session, csrf, namespace: queries.namespace });
       }
       const isSso = url.pathname.startsWith('/api/connectors/sso/');
@@ -214,6 +239,8 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       );
       const executeRoute = /^\/api\/work-items\/([^/]+)\/execute$/.exec(url.pathname);
       const isWorkItemExecute = !!executeRoute && req.method === 'POST';
+      const isSettingsWrite = (url.pathname === '/api/settings' && req.method === 'PUT')
+        || (url.pathname === '/api/settings/secret' && (req.method === 'PUT' || req.method === 'DELETE'));
       const changes = ((url.pathname === '/api/conversation' || url.pathname === '/api/connectors/test') && req.method === 'POST')
         || isSsoStart
         || googlePost
@@ -226,6 +253,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         || isWorkflowWrite
         || isSessionWrite
         || isWorkItemExecute
+        || isSettingsWrite
         || (isGatewayInvoke && req.method === 'POST');
       if (!changes && req.method !== 'GET') return reply(405);
       if (url.pathname === '/') {
@@ -886,6 +914,86 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         return reply(200, await queries.conversation.change(command, controller.signal));
       }
       if (url.pathname === '/api/snapshot') return reply(200, await queries.snapshot());
+      if (url.pathname === '/api/settings') {
+        if (req.method === 'GET') {
+          return reply(200, {
+            settings: store.getAllSettings(storeNs),
+            secretKeys: store.listSecretKeys(storeNs),
+          });
+        }
+        if (req.method === 'PUT') {
+          const contentType = req.headers['content-type'] ?? '';
+          if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return reply(415);
+          let length = 0;
+          const chunks = [];
+          for await (const chunk of req) {
+            length += chunk.length;
+            if (length > 256 * 1024) return reply(413);
+            chunks.push(chunk);
+          }
+          let body: unknown;
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply(400); }
+          if (!body || typeof body !== 'object') return reply(400);
+          const payload = body as { key?: unknown; value?: unknown; settings?: unknown };
+          if (typeof payload.key === 'string' && payload.key.trim() && payload.key.length <= 200) {
+            store.setSetting(storeNs, payload.key.trim(), sanitizeSettingValue(payload.key.trim(), payload.value));
+          } else if (payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings)) {
+            for (const [k, v] of Object.entries(payload.settings as Record<string, unknown>)) {
+              if (!k.trim() || k.length > 200) return reply(400);
+              store.setSetting(storeNs, k.trim(), sanitizeSettingValue(k.trim(), v));
+            }
+          } else {
+            return reply(400);
+          }
+          return reply(200, {
+            settings: store.getAllSettings(storeNs),
+            secretKeys: store.listSecretKeys(storeNs),
+          });
+        }
+      }
+      if (url.pathname === '/api/settings/secret') {
+        if (req.method === 'PUT') {
+          const contentType = req.headers['content-type'] ?? '';
+          if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return reply(415);
+          let length = 0;
+          const chunks = [];
+          for await (const chunk of req) {
+            length += chunk.length;
+            if (length > 16 * 1024) return reply(413);
+            chunks.push(chunk);
+          }
+          let body: unknown;
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply(400); }
+          if (!body || typeof body !== 'object') return reply(400);
+          const { key, value } = body as { key?: unknown; value?: unknown };
+          if (typeof key !== 'string' || !key.trim() || key.length > 200 || typeof value !== 'string' || value.length > 8192) {
+            return reply(400);
+          }
+          store.setSecret(storeNs, key.trim(), value);
+          return reply(200, { ok: true, secretKeys: store.listSecretKeys(storeNs) });
+        }
+        if (req.method === 'DELETE') {
+          let key = url.searchParams.get('key')?.trim() ?? '';
+          if (!key) {
+            let length = 0;
+            const chunks = [];
+            for await (const chunk of req) {
+              length += chunk.length;
+              if (length > 4 * 1024) return reply(413);
+              chunks.push(chunk);
+            }
+            if (chunks.length > 0) {
+              try {
+                const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { key?: unknown };
+                if (typeof parsed.key === 'string') key = parsed.key.trim();
+              } catch { return reply(400); }
+            }
+          }
+          if (!key || key.length > 200) return reply(400);
+          store.deleteSecret(storeNs, key);
+          return reply(200, { ok: true, secretKeys: store.listSecretKeys(storeNs) });
+        }
+      }
       if (url.pathname === '/api/repository') {
         const id = url.searchParams.get('id');
         if (!id || id.length > 1024 || url.searchParams.size !== 1) return reply(400);

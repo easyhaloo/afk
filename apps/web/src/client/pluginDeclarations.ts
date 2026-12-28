@@ -85,6 +85,7 @@ const PLUGIN_DISPLAY_META: Readonly<Record<string, { title: string; description:
   'trigger.git-push': { title: 'Git 推送触发', description: '监听分支推送事件并自动触发流程', category: '触发器' },
   'trigger.schedule': { title: '定时触发器', description: '按预设 Cron 计划定期运行任务', category: '触发器' },
   'trigger.webhook': { title: 'Webhook 触发器', description: '接收外部 Webhook 请求触发自动化任务', category: '触发器' },
+  'workflow.capabilities': { title: '工作流能力扩展', description: '提供工作流步骤所需的通用动作与能力注册', category: '其他' },
 };
 
 const name = (label: string): Field => ({ key: 'name', label, type: 'text', required: true });

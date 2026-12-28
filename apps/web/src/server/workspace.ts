@@ -149,7 +149,7 @@ export function projectWorkspaceSteps(events: readonly Event[]): WorkspaceStep[]
 
 function readResources(root: string, runId: string): WorkspaceResource[] {
   // The runtime registry opener initializes the schema. The console opens only the existing DB.
-  const path = join(root, '..', 'resources.sqlite');
+  const path = join(root, '..', '..', 'storage', 'afk.sqlite');
   if (!lstatSync(path).isFile()) throw new Error('Resource registry is not a regular file');
   const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
   const db = new DatabaseSync(path, { readOnly: true });

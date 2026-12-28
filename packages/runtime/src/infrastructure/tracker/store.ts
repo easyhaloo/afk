@@ -167,7 +167,7 @@ type UnknownObject = { [key: string]: unknown };
 
 /** The database holding the local tracker index, under the state directory. */
 export function trackerDatabasePath(directory?: string): string {
-  return join(directory ?? workspaceStateDirectory(), 'storage', 'tracker.sqlite');
+  return join(directory ?? workspaceStateDirectory(), 'storage', 'afk.sqlite');
 }
 
 /** Where the retired JSON index lived, for the one-release import and fallback. */
@@ -180,6 +180,7 @@ function openTrackerDatabase(directory?: string): SqliteDatabase {
   return openSqlite({
     file: trackerDatabasePath(stateDirectory),
     schema: TRACKER_SCHEMA,
+    schemaKey: 'tracker',
     version: STORE_VERSION,
     migrations: TRACKER_MIGRATIONS,
     initialize: database => importLegacyStore(database, stateDirectory),

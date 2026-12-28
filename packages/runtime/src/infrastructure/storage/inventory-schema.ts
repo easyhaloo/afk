@@ -1,5 +1,74 @@
 import type { SqliteDatabase, SqliteMigration } from './sqlite.js';
 
+const INVENTORY_IDENTIFIERS = [
+  'inventory_meta',
+  'sync_scopes_v3',
+  'repositories_v3',
+  'sync_scopes_v4',
+  'repositories_v4',
+  'sync_scopes',
+  'repositories',
+  'work_items',
+  'work_item_sources',
+  'work_item_repositories',
+  'work_item_dependencies',
+  'work_item_tags',
+  'work_item_steps',
+  'work_item_run_receipts',
+  'work_item_run_repositories',
+  'sync_diagnostics',
+  'legacy_imports',
+  'work_item_search',
+  'repository_search',
+  'idx_repositories_catalog',
+  'idx_items_recent',
+  'idx_items_state_recent',
+  'idx_items_project_recent',
+  'idx_items_mode_recent',
+  'idx_items_parent',
+  'idx_items_kind',
+  'idx_sources_project',
+  'idx_tags_lookup',
+  'idx_dependencies_target',
+  'idx_run_receipts_recent',
+  'idx_diagnostics_scope_attempt',
+  'work_items_search_delete',
+  'repositories_search_delete',
+] as const;
+
+const INVENTORY_ID_REGEX = new RegExp(`\\b(${INVENTORY_IDENTIFIERS.join('|')})\\b`, 'g');
+
+export function prefixInventorySql(sql: string, prefix: string): string {
+  if (!prefix) return sql;
+  return sql.replace(INVENTORY_ID_REGEX, match => `${prefix}${match}`);
+}
+
+export function inventoryTablePrefix(namespaceKey: string): string {
+  if (!/^[a-f\d]{64}$/.test(namespaceKey)) {
+    throw new Error('Inventory namespace key must be a SHA-256 hex string');
+  }
+  return `inv_${namespaceKey.slice(0, 16)}_`;
+}
+
+export function buildInventorySchema(prefix = ''): string {
+  return prefixInventorySql(INVENTORY_SCHEMA, prefix);
+}
+
+export function buildInventoryMigrations(prefix = ''): readonly SqliteMigration[] {
+  if (!prefix) return INVENTORY_MIGRATIONS;
+  return INVENTORY_MIGRATIONS.map(migration => ({
+    ...migration,
+    migrate: (database: SqliteDatabase): void => {
+      const wrapped: SqliteDatabase = {
+        exec: (sql: string) => database.exec(prefixInventorySql(sql, prefix)),
+        prepare: (sql: string) => database.prepare(prefixInventorySql(sql, prefix)),
+        close: () => database.close(),
+      };
+      migration.migrate(wrapped);
+    },
+  }));
+}
+
 export const INVENTORY_SCHEMA = `
 CREATE TABLE inventory_meta (
  singleton INTEGER PRIMARY KEY CHECK (singleton = 1), namespace_key TEXT NOT NULL CHECK (length(namespace_key) = 64), namespace_kind TEXT NOT NULL CHECK (namespace_kind IN ('authenticated','legacy_unverified')), revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0), created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)

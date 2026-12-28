@@ -6,7 +6,7 @@ import { inventoryNamespace, localStoragePaths, verifiedInventoryNamespace } fro
 describe('shared storage paths', () => {
   it('uses the same user-level root independently of the execution workspace', () => {
     expect(localStoragePaths().root).toBe(join(homedir(), '.afk', 'storage'));
-    expect(localStoragePaths('temporary-data').config).toBe(join(resolve('temporary-data'), 'local-config.sqlite'));
+    expect(localStoragePaths('temporary-data').config).toBe(join(resolve('temporary-data'), 'afk.sqlite'));
   });
 
   it('canonicalizes verified identity sets and isolates accounts and hosts', () => {

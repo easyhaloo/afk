@@ -42,7 +42,7 @@ function defaultSelections(homeDir: string, workspaceRoot: string) {
         'policy.secret-scan', 'policy.license-policy', 'policy.compliance-policy'],
       create: () => createBuiltinCapabilityPlugins({
         notifications: [new DesktopNotificationProvider()],
-        contexts: [new ExperienceContextProvider(join(homeDir, '.afk', 'learning', 'experience.sqlite'), { homeDir }),
+        contexts: [new ExperienceContextProvider(join(homeDir, '.afk', 'storage', 'afk.sqlite'), { homeDir }),
           new CodeContextProvider({ root: workspaceRoot, useAuthorizedWorkspace: true }), new RetrievalProvider([]),
           new ProjectMemoryProvider({ file: join(homeDir, '.afk', 'memory.json') })],
         credentials: [new SystemKeychainProvider()],

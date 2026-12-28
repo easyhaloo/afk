@@ -126,6 +126,7 @@ export class SqliteLocalConfigStore implements LocalConfigStore {
     this.database = openSqlite({
       file: options.file ?? localStoragePaths(options.root).config,
       schema: localConfigSchema,
+      schemaKey: 'local-config',
       durability: options.durability,
       initialize: database => {
         database.prepare('INSERT INTO local_config_meta (singleton, created_at_ms) SELECT 1, ? WHERE NOT EXISTS (SELECT 1 FROM local_config_meta)').run(Date.now());

@@ -612,11 +612,12 @@ describe('connector submenu and filtering', () => {
       />,
     );
     expect(inspectorHtml).toContain('afk-chat-inspector');
-    expect(inspectorHtml).toContain('输入 / 参数');
-    expect(inspectorHtml).toContain('输出结果');
+    expect(inspectorHtml).toContain('参数');
+    expect(inspectorHtml).toContain('结果');
     expect(inspectorHtml).toContain('is:unread');
     expect(inspectorHtml).toContain('找到 3 封未读邮件');
     expect(inspectorHtml).toContain('0.4s');
+    expect(listHtml).not.toContain('is:unread');
   });
 
   it('renders an inline animated ThinkingBlock and distinguishes Vercel tool labels', () => {

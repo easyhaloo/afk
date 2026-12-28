@@ -15,7 +15,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { resolveToolView, type ToolViewCardItem, type ToolViewKvEntry } from '../../toolView.js';
+import { resolveToolView, summarizeToolOutcome, type ToolViewCardItem, type ToolViewKvEntry } from '../../toolView.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
 import {
   connectorTraceActionLabel,
@@ -399,6 +399,7 @@ export function ConnectorTraces({
             {traces.map((trace, index) => {
               const duration = formatTraceDuration(trace.durationMs);
               const label = connectorTraceActionLabel(trace.displayName, trace.action);
+              const outcomeSummary = summarizeToolOutcome(trace.action, trace);
               const hasDetail = Boolean(
                 (trace.input !== undefined && trace.input !== '')
                 || (trace.output !== undefined && trace.output !== '')
@@ -412,7 +413,11 @@ export function ConnectorTraces({
                     <TraceBrandIcon trace={trace} size={14} />
                   </span>
                   <span className="afk-chat-trace-row-label">{label}</span>
-                  <span className="afk-chat-trace-row-spacer" />
+                  {outcomeSummary ? (
+                    <span className="afk-chat-trace-row-summary" title={outcomeSummary}>{outcomeSummary}</span>
+                  ) : (
+                    <span className="afk-chat-trace-row-spacer" />
+                  )}
                   {trace.status === 'error' && <span className="afk-chat-trace-badge" data-status="error">失败</span>}
                   {duration && <span className="afk-chat-trace-duration">{duration}</span>}
                   {hasDetail && <ChevronRight size={13} className="afk-chat-trace-row-arrow" aria-hidden="true" />}

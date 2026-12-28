@@ -1846,6 +1846,9 @@ button.afk-builtin-connector-card {
   display: grid;
   gap: 18px;
 }
+.afk-plugin-catalog-wrap[hidden] {
+  display: none;
+}
 .afk-plugin-toolbar {
   display: grid;
   gap: 10px;

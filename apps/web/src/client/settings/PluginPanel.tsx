@@ -492,7 +492,8 @@ export function PluginDetails({
   const record = pluginConfig(draft, plugin);
   const refs = draft.bindings.filter(binding => binding.pluginId === plugin.id);
   const compatible = record.version === plugin.uiVersion;
-  const health = pluginHealth(plugin, record);
+  const health = resolveCardHealth(plugin, draft);
+  const unitLabel = plugin.unit === '配置' ? '参数' : plugin.unit;
 
   function openEditor(instance: PluginInstance) {
     setError(undefined);
@@ -608,7 +609,7 @@ export function PluginDetails({
       ) : (
         <div className="afk-ms-section">
           <div className="afk-ms-section-head">
-            <p className="afk-ms-section-label">{plugin.view === 'collection' ? `${plugin.unit}列表` : `${plugin.unit}配置`}</p>
+            <p className="afk-ms-section-label">{plugin.view === 'collection' ? `${plugin.unit}列表` : `${plugin.unit}项`}</p>
             {(plugin.view === 'collection' || !record.instances.length) && (
               <button
                 type="button"
@@ -619,7 +620,7 @@ export function PluginDetails({
                 })}
               >
                 <Plus size={14} />
-                {plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}
+                {plugin.view === 'collection' ? `新增${unitLabel}` : `编辑${unitLabel}`}
               </button>
             )}
           </div>
@@ -654,7 +655,7 @@ export function PluginDetails({
             <div className="afk-ms-card">
               <div className="afk-ms-row">
                 <span className="afk-ms-row-text">
-                  <small>暂无{plugin.unit}，点击右上角「{plugin.view === 'collection' ? `新增${plugin.unit}` : `配置${plugin.unit}`}」开始添加。</small>
+                  <small>暂无{plugin.unit}，点击右上角「{plugin.view === 'collection' ? `新增${unitLabel}` : `编辑${unitLabel}`}」开始添加。</small>
                 </span>
               </div>
             </div>

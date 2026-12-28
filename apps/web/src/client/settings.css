@@ -1992,7 +1992,10 @@ button.afk-builtin-connector-card {
 .afk-plugin-card:is(:hover, :focus-within) {
   border-color: var(--edge);
   background: var(--low);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--shade) 8%, transparent);
+}
+.afk-plugin-card:has(.afk-plugin-card-main:focus-visible) {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
 }
 .afk-settings .afk-plugin-card-main {
   display: flex;
@@ -2008,10 +2011,21 @@ button.afk-builtin-connector-card {
   text-align: left;
   cursor: pointer;
 }
-.afk-settings .afk-plugin-card-main:hover {
+.afk-settings .afk-plugin-card-main:not(:disabled):is(:hover, :active, :focus-visible) {
   background: transparent;
 }
+.afk-settings .afk-plugin-card-main:focus-visible {
+  outline: none;
+}
+.afk-plugin-card-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-md);
+}
 .afk-plugin-card-switch {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   flex: none;

@@ -19,6 +19,23 @@ import { createConnectorConfig, deleteConnectorConfig, mergeConnectors, readConf
 import { createConnectorSso } from './connectorSso.js';
 import { testConnectorConnection } from './connectorTest.js';
 import { getGmailConnectorStatus, invokeGmailAction, loginGmailConnector, logoutGmailConnector, type GmailAction } from './gmailConnector.js';
+import {
+  disconnectGithubMcp,
+  finishGithubOAuthCallback,
+  getGithubMcpStatus,
+  getGithubOAuthLoginStatus,
+  pollGithubDeviceFlow,
+  startGithubDeviceFlow,
+  startGithubOAuthLogin,
+} from './githubMcpConnector.js';
+import {
+  disconnectGitlabMcp,
+  finishGitlabOAuthCallback,
+  getGitlabMcpStatus,
+  getGitlabOAuthLoginStatus,
+  normalizeGitlabMcpUrl,
+  startGitlabOAuthLogin,
+} from './gitlabMcpConnector.js';
 import { getNotionConnectorStatus, getNotionLoginStatus, handleNotionCallback, invokeNotionAction, logoutNotionConnector, startNotionSso } from './notionConnector.js';
 import { defaultConnectorGateway, type ConnectorGateway, type GatewayInvokeRequest } from './connectorGateway.js';
 import { deleteWorkflow, getWorkflow, listWorkflows, saveWorkflow } from './workflows.js';
@@ -173,13 +190,19 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
       const googlePost = !!googleRoute && googleOperation !== 'status' && req.method === 'POST';
       const isNotion = url.pathname.startsWith('/api/connectors/notion/');
       const isNotionPost = (url.pathname === '/api/connectors/notion/login/start' || url.pathname === '/api/connectors/notion/logout' || url.pathname === '/api/connectors/notion/invoke') && req.method === 'POST';
+      const githubMcpRoute = /^\/api\/connectors\/github\/(status|login\/start|callback|login\/status|device\/start|device\/status|logout)$/.exec(url.pathname);
+      const githubMcpOp = githubMcpRoute?.[1];
+      const githubMcpPost = !!githubMcpRoute && req.method === 'POST' && ['login/start', 'device/start', 'logout'].includes(githubMcpOp!);
+      const gitlabMcpRoute = /^\/api\/connectors\/gitlab\/(status|login\/start|callback|login\/status|logout)$/.exec(url.pathname);
+      const gitlabMcpOp = gitlabMcpRoute?.[1];
+      const gitlabMcpPost = !!gitlabMcpRoute && req.method === 'POST' && ['login/start', 'logout'].includes(gitlabMcpOp!);
       const oauthRoute = /^\/api\/connectors\/oauth\/([^/]+)\/(status|login\/start|callback|login\/status|logout|invoke)$/.exec(url.pathname);
       const provider = oauthRoute && oauthProviders.find(p => p.id === oauthRoute[1]);
       if (url.pathname.startsWith('/api/connectors/oauth/') && !provider) return reply(404);
       const operation = oauthRoute?.[2];
       const oauthPost = !!provider && req.method === 'POST' && ['login/start', 'logout', 'invoke'].includes(operation!);
       const isGatewayInvoke = url.pathname.startsWith('/api/gateway/');
-      const isConnectorItemPath = !isSso && !googleRoute && !isNotion && !provider && url.pathname.startsWith('/api/connectors/') && url.pathname !== '/api/connectors/test';
+      const isConnectorItemPath = !isSso && !googleRoute && !isNotion && !githubMcpRoute && !gitlabMcpRoute && !provider && url.pathname.startsWith('/api/connectors/') && url.pathname !== '/api/connectors/test';
       const isConnectorCollectionWrite = url.pathname === '/api/connectors' && req.method === 'POST';
       const isConnectorItemWrite = isConnectorItemPath && (req.method === 'PATCH' || req.method === 'DELETE');
       const workflowRoute = /^\/api\/workflows(?:\/([^/]+))?$/.exec(url.pathname);
@@ -195,6 +218,8 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         || isSsoStart
         || googlePost
         || isNotionPost
+        || githubMcpPost
+        || gitlabMcpPost
         || oauthPost
         || isConnectorCollectionWrite
         || isConnectorItemWrite
@@ -282,6 +307,28 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         }
         res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end(result.ok ? 'Notion 授权成功，可以关闭此窗口。' : (result.error ?? 'Notion 授权失败，请返回设置重试。'));
+      }
+      if (githubMcpOp === 'callback') {
+        if (!skipAuth && !active) return reply(401);
+        const result = await finishGithubOAuthCallback({
+          state: url.searchParams.get('state') ?? undefined,
+          code: url.searchParams.get('code') ?? undefined,
+          error: url.searchParams.get('error') ?? undefined,
+        });
+        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(result.message);
+      }
+      if (gitlabMcpOp === 'callback') {
+        if (!skipAuth && !active) return reply(401);
+        const connectorId = url.searchParams.get('connectorId') ?? 'gitlab-mcp';
+        const result = await finishGitlabOAuthCallback({
+          connectorId,
+          state: url.searchParams.get('state') ?? undefined,
+          code: url.searchParams.get('code') ?? undefined,
+          error: url.searchParams.get('error') ?? undefined,
+        });
+        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(result.message);
       }
       if ((!skipAuth || isSso) && (!active || req.headers.authorization !== `Bearer ${session}`)) return reply(401);
       if (url.pathname === '/api/plugins') {
@@ -524,6 +571,101 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
           const result = google ? await google.invoke(action, params, accessLevel)
             : await invokeGmailAction(action as GmailAction, params, accessLevel);
           return reply(result.status, result);
+        }
+        return reply(404);
+      }
+      if (githubMcpRoute || gitlabMcpRoute) {
+        if (githubMcpOp === 'status' && req.method === 'GET') {
+          try { return reply(200, await getGithubMcpStatus()); }
+          catch (error) { return reply(500, { connected: false, error: error instanceof Error ? error.message : '读取 GitHub MCP 状态失败。' }); }
+        }
+        if (githubMcpOp === 'login/status' && req.method === 'GET') {
+          return reply(200, getGithubOAuthLoginStatus(url.searchParams.get('flowId') ?? ''));
+        }
+        if (githubMcpOp === 'device/status' && req.method === 'GET') {
+          return reply(200, await pollGithubDeviceFlow(url.searchParams.get('flowId') ?? ''));
+        }
+        if (gitlabMcpOp === 'status' && req.method === 'GET') {
+          const connectorId = url.searchParams.get('connectorId') ?? 'gitlab-mcp';
+          try { return reply(200, await getGitlabMcpStatus(connectorId)); }
+          catch (error) { return reply(500, { connected: false, error: error instanceof Error ? error.message : '读取 GitLab MCP 状态失败。' }); }
+        }
+        if (gitlabMcpOp === 'login/status' && req.method === 'GET') {
+          const connectorId = url.searchParams.get('connectorId') ?? 'gitlab-mcp';
+          return reply(200, getGitlabOAuthLoginStatus(connectorId, url.searchParams.get('flowId') ?? ''));
+        }
+        if (!githubMcpPost && !gitlabMcpPost) return reply(405);
+        if (req.headers['x-afk-csrf'] !== csrf) return reply(403, skipAuth ? { code: 'stale_local_session' } : undefined);
+        const contentType = req.headers['content-type'] ?? '';
+        if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return reply(415);
+        let length = 0;
+        const chunks = [];
+        for await (const chunk of req) {
+          length += chunk.length;
+          if (length > 16 * 1024) return reply(413);
+          chunks.push(chunk);
+        }
+        let body: Record<string, unknown> = {};
+        if (length > 0) {
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+          } catch { return reply(400); }
+        }
+        if (githubMcpOp === 'login/start') {
+          try {
+            return reply(200, await startGithubOAuthLogin({
+              redirectUri: `${origin}/api/connectors/github/callback`,
+              clientId: typeof body.clientId === 'string' && body.clientId.trim() ? body.clientId.trim() : undefined,
+              connectorId: typeof body.connectorId === 'string' ? body.connectorId : undefined,
+            }));
+          } catch (error) {
+            return reply(400, { message: error instanceof Error ? error.message : '启动 GitHub 授权失败。' });
+          }
+        }
+        if (githubMcpOp === 'device/start') {
+          try {
+            return reply(200, await startGithubDeviceFlow({
+              clientId: typeof body.clientId === 'string' && body.clientId.trim() ? body.clientId.trim() : undefined,
+              connectorId: typeof body.connectorId === 'string' ? body.connectorId : undefined,
+            }));
+          } catch (error) {
+            return reply(400, { message: error instanceof Error ? error.message : '启动 GitHub Device Flow 失败。' });
+          }
+        }
+        if (githubMcpOp === 'logout') {
+          try {
+            await disconnectGithubMcp();
+            return reply(200, { connected: false });
+          } catch {
+            return reply(500, { message: '断开 GitHub MCP 失败，请检查钥匙串。' });
+          }
+        }
+        const connectorId = typeof body.connectorId === 'string' && body.connectorId.trim() ? body.connectorId.trim() : 'gitlab-mcp';
+        if (gitlabMcpOp === 'login/start') {
+          try {
+            const rawTarget = typeof body.mcpUrl === 'string' && body.mcpUrl.trim()
+              ? body.mcpUrl.trim()
+              : typeof body.host === 'string' && body.host.trim()
+                ? body.host.trim()
+                : undefined;
+            return reply(200, await startGitlabOAuthLogin({
+              connectorId,
+              mcpUrl: rawTarget ? normalizeGitlabMcpUrl(rawTarget) : undefined,
+              redirectUri: `${origin}/api/connectors/gitlab/callback?connectorId=${encodeURIComponent(connectorId)}`,
+              clientId: typeof body.clientId === 'string' && body.clientId.trim() ? body.clientId.trim() : undefined,
+            }));
+          } catch (error) {
+            return reply(400, { message: error instanceof Error ? error.message : '启动 GitLab 授权失败。' });
+          }
+        }
+        if (gitlabMcpOp === 'logout') {
+          try {
+            await disconnectGitlabMcp(connectorId);
+            return reply(200, { connected: false });
+          } catch {
+            return reply(500, { message: '断开 GitLab MCP 失败，请检查钥匙串。' });
+          }
         }
         return reply(404);
       }

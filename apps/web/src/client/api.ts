@@ -205,6 +205,54 @@ export async function logoutNotion(connectorId?: string, signal?: AbortSignal): 
   await post<unknown>('connectors/notion/logout', connectorId ? { connectorId } : {}, signal);
 }
 
+export interface RemoteMcpAuthStatus {
+  connected: boolean;
+  authMode?: 'oauth' | 'pat';
+  mcpUrl?: string;
+  expiresAt?: string;
+  error?: string;
+}
+
+export function fetchGithubMcpStatus(signal?: AbortSignal) {
+  return query<RemoteMcpAuthStatus>('connectors/github/status', signal);
+}
+
+export function startGithubMcpLogin(body: { connectorId?: string; clientId?: string }, signal?: AbortSignal) {
+  return post<{ flowId: string; authorizationUrl: string }>('connectors/github/login/start', body, signal);
+}
+
+export function fetchGithubMcpLoginStatus(flowId: string, signal?: AbortSignal) {
+  return query<{ status: 'pending' | 'verified' | 'failed'; message: string }>(`connectors/github/login/status?flowId=${encodeURIComponent(flowId)}`, signal);
+}
+
+export function startGithubMcpDeviceFlow(body: { connectorId?: string; clientId?: string }, signal?: AbortSignal) {
+  return post<{ flowId: string; userCode: string; verificationUri: string; interval: number; expiresIn: number }>('connectors/github/device/start', body, signal);
+}
+
+export function fetchGithubMcpDeviceStatus(flowId: string, signal?: AbortSignal) {
+  return query<{ status: 'pending' | 'verified' | 'failed'; message: string; interval?: number }>(`connectors/github/device/status?flowId=${encodeURIComponent(flowId)}`, signal);
+}
+
+export function logoutGithubMcp(signal?: AbortSignal) {
+  return post<{ connected: boolean }>('connectors/github/logout', {}, signal);
+}
+
+export function fetchGitlabMcpStatus(connectorId: string, signal?: AbortSignal) {
+  return query<RemoteMcpAuthStatus>(`connectors/gitlab/status?connectorId=${encodeURIComponent(connectorId)}`, signal);
+}
+
+export function startGitlabMcpLogin(body: { connectorId: string; host?: string; mcpUrl?: string; clientId?: string }, signal?: AbortSignal) {
+  return post<{ flowId: string; authorizationUrl: string }>('connectors/gitlab/login/start', body, signal);
+}
+
+export function fetchGitlabMcpLoginStatus(connectorId: string, flowId: string, signal?: AbortSignal) {
+  return query<{ status: 'pending' | 'verified' | 'failed'; message: string }>(`connectors/gitlab/login/status?connectorId=${encodeURIComponent(connectorId)}&flowId=${encodeURIComponent(flowId)}`, signal);
+}
+
+export function logoutGitlabMcp(connectorId: string, signal?: AbortSignal) {
+  return post<{ connected: boolean }>('connectors/gitlab/logout', { connectorId }, signal);
+}
+
 export async function streamConversation(
   body: unknown,
   signal: AbortSignal,

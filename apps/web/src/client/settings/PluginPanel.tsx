@@ -574,7 +574,7 @@ export function PluginDetails({
             </span>
           </div>
           <div className="afk-ms-row-trailing">
-            <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
+            {health.tone === 'bad' && <StatusBadge tone={health.tone}>{health.label}</StatusBadge>}
             <ToggleSwitch
               checked={isPluginSwitchChecked(plugin, draft)}
               disabled={!compatible || editing}

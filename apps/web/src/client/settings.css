@@ -1916,16 +1916,6 @@ button.afk-builtin-connector-card {
 .afk-plugin-group-title svg {
   color: var(--sub);
 }
-.afk-plugin-group[data-category='env'] .afk-plugin-group-title svg { color: var(--run); }
-.afk-plugin-group[data-category='verify'] .afk-plugin-group-title svg { color: var(--good); }
-.afk-plugin-group[data-category='notify'] .afk-plugin-group-title svg { color: var(--warn); }
-.afk-plugin-group[data-category='learning'] .afk-plugin-group-title svg { color: var(--coral); }
-.afk-plugin-group[data-category='context'] .afk-plugin-group-title svg { color: var(--run); }
-.afk-plugin-group[data-category='credential'] .afk-plugin-group-title svg { color: var(--warn); }
-.afk-plugin-group[data-category='repo'] .afk-plugin-group-title svg { color: var(--good); }
-.afk-plugin-group[data-category='policy'] .afk-plugin-group-title svg { color: var(--bad); }
-.afk-plugin-group[data-category='artifact'] .afk-plugin-group-title svg { color: var(--run); }
-.afk-plugin-group[data-category='trigger'] .afk-plugin-group-title svg { color: var(--warn); }
 .afk-settings .afk-plugin-group-more {
   display: inline-flex;
   align-items: center;
@@ -2050,57 +2040,7 @@ button.afk-builtin-connector-card {
   border-radius: var(--r-sm);
   background: var(--low);
   border: 1px solid var(--line);
-  color: var(--sub);
-}
-.afk-plugin-icon[data-category='env'] {
-  background: color-mix(in srgb, var(--run) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--run) 20%, transparent);
-  color: var(--run);
-}
-.afk-plugin-icon[data-category='verify'] {
-  background: color-mix(in srgb, var(--good) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--good) 20%, transparent);
-  color: var(--good);
-}
-.afk-plugin-icon[data-category='notify'] {
-  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--warn) 22%, transparent);
-  color: var(--warn);
-}
-.afk-plugin-icon[data-category='learning'] {
-  background: color-mix(in srgb, var(--coral) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--coral) 20%, transparent);
-  color: var(--coral);
-}
-.afk-plugin-icon[data-category='context'] {
-  background: color-mix(in srgb, var(--run) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--run) 20%, transparent);
-  color: var(--run);
-}
-.afk-plugin-icon[data-category='credential'] {
-  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--warn) 22%, transparent);
-  color: var(--warn);
-}
-.afk-plugin-icon[data-category='repo'] {
-  background: color-mix(in srgb, var(--good) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--good) 20%, transparent);
-  color: var(--good);
-}
-.afk-plugin-icon[data-category='policy'] {
-  background: color-mix(in srgb, var(--bad) 9%, var(--panel));
-  border-color: color-mix(in srgb, var(--bad) 20%, transparent);
-  color: var(--bad);
-}
-.afk-plugin-icon[data-category='artifact'] {
-  background: color-mix(in srgb, var(--run) 8%, var(--panel));
-  border-color: color-mix(in srgb, var(--run) 18%, transparent);
-  color: var(--run);
-}
-.afk-plugin-icon[data-category='trigger'] {
-  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--warn) 20%, transparent);
-  color: var(--warn);
+  color: var(--body);
 }
 .afk-plugin-card-body {
   display: grid;

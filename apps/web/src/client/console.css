@@ -653,8 +653,38 @@ body:has(.afk-console) { margin: 0; }
 .afk-markdown th,
 .afk-markdown td { padding: 6px 10px; border: 1px solid var(--line); text-align: start; }
 .afk-markdown th { background: var(--low); color: var(--txt); font-weight: var(--fw-semibold); }
-.afk-markdown a { color: var(--run); text-decoration: underline; text-underline-offset: 3px; }
-.afk-markdown a:hover { text-decoration-thickness: 2px; }
+.afk-markdown a {
+  color: color-mix(in srgb, var(--run) 32%, var(--txt));
+  font-weight: var(--fw-medium);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: color-mix(in srgb, var(--txt) 24%, transparent);
+  transition: color 140ms ease, text-decoration-color 140ms ease;
+}
+.afk-markdown a:hover {
+  color: var(--run);
+  text-decoration-color: color-mix(in srgb, var(--run) 65%, transparent);
+}
+.afk-markdown a:focus-visible {
+  border-radius: var(--r-xs);
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+}
+.afk-markdown a[target='_blank']::after {
+  content: '↗';
+  display: inline-block;
+  margin-inline-start: 2px;
+  font-size: .82em;
+  line-height: 1;
+  text-decoration: none;
+  opacity: .42;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.afk-markdown a[target='_blank']:hover::after {
+  opacity: .85;
+  transform: translate(1px, -1px);
+}
 .afk-markdown img { max-width: 100%; height: auto; border-radius: var(--r-xs); }
 .afk-mermaid-card { margin: 12px 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
 .afk-mermaid-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 0 8px 0 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); background: transparent; color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); }

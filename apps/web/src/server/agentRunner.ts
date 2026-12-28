@@ -989,6 +989,10 @@ function decode(text: string): PlanReply {
   return { text: trimmed };
 }
 
+export function agentSessionDir(agent: 'claude' | 'codex'): string {
+  return join(homedir(), '.afk', 'storage', 'web', 'agent-sessions', agent);
+}
+
 export async function runAgentTurn(input: PlannerInput, signal: AbortSignal, onEvent?: (event: StreamEvent) => void,
   gateway?: McpGatewayConfig): Promise<PlanReply> {
   if (signal.aborted) throw cancelled();
@@ -1011,7 +1015,7 @@ export async function runAgentTurn(input: PlannerInput, signal: AbortSignal, onE
     root = await mkdtemp(join(await realpath(tmpdir()), 'afk-planner-'));
     const cwd = join(root, 'workspace');
     const home = input.session
-      ? join(homedir(), '.afk', 'storage', 'web', 'agent-sessions', agent)
+      ? agentSessionDir(agent)
       : join(root, 'home');
     await Promise.all([mkdir(cwd), mkdir(home, { recursive: true, mode: 0o700 })]);
     const args = await cliArgs(agent, root, [...connection.args, ...connection.extraArgs], servers, input.session, input.toolMode ?? 'safe');

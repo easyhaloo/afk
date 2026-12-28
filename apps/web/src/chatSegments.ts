@@ -112,21 +112,52 @@ export function applyStreamEventToSegments(
   return [...segments];
 }
 
-export type RenderSegmentGroup =
-  | { type: 'thinking'; text: string }
-  | { type: 'text'; text: string }
-  | { type: 'tools'; calls: ToolCallTrace[] };
+import { normalizeToolCall } from './toolIdentity.js';
 
-export function groupMessageSegments(segments: readonly MessageSegment[]): RenderSegmentGroup[] {
-  const groups: RenderSegmentGroup[] = [];
+export type ActivityStep =
+  | { type: 'thought'; text: string }
+  | { type: 'tool'; call: ToolCallTrace };
+
+export type TurnBlock =
+  | { type: 'prose'; text: string }
+  | { type: 'activity'; steps: ActivityStep[] };
+
+export function projectTurnBlocks(segments: readonly MessageSegment[]): TurnBlock[] {
+  const blocks: TurnBlock[] = [];
   for (const seg of segments) {
-    if (seg.type === 'tool') {
-      const last = groups[groups.length - 1];
-      if (last?.type === 'tools') last.calls.push(seg.call);
-      else groups.push({ type: 'tools', calls: [seg.call] });
+    if (seg.type === 'text') {
+      blocks.push({ type: 'prose', text: seg.text });
+      continue;
+    }
+    const last = blocks[blocks.length - 1];
+    const step: ActivityStep = seg.type === 'thinking'
+      ? { type: 'thought', text: seg.text }
+      : {
+          type: 'tool',
+          call: (() => {
+            const id = normalizeToolCall({
+              connectorId: seg.call.connectorId,
+              displayName: seg.call.displayName,
+              action: seg.call.action,
+            });
+            return {
+              ...seg.call,
+              connectorId: id.connectorId,
+              displayName: id.connectorName,
+              action: id.action,
+            };
+          })(),
+        };
+    if (last?.type === 'activity') {
+      const prevStep = last.steps[last.steps.length - 1];
+      if (step.type === 'thought' && prevStep?.type === 'thought') {
+        if (prevStep.text !== step.text) prevStep.text = `${prevStep.text}\n\n${step.text}`;
+      } else {
+        last.steps.push(step);
+      }
     } else {
-      groups.push(seg);
+      blocks.push({ type: 'activity', steps: [step] });
     }
   }
-  return groups;
+  return blocks;
 }

@@ -3,6 +3,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { HistoryEntry, MessageSegment } from '../chatTypes.js';
 import { applyStreamEventToSegments } from '../chatSegments.js';
+import { normalizeToolCall } from '../toolIdentity.js';
+import { agentSessionDir } from './agentRunner.js';
 import { redact } from './redact.js';
 
 const SESSION_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
@@ -38,7 +40,7 @@ function extractResultText(content: unknown): string {
 
 function defaultClaudeProjectsDirs(): string[] {
   const dirs = [
-    join(homedir(), '.afk', 'storage', 'web', 'agent-sessions', 'claude', 'projects'),
+    join(agentSessionDir('claude'), 'projects'),
   ];
   if (process.env.CLAUDE_CONFIG_DIR) dirs.push(join(process.env.CLAUDE_CONFIG_DIR, 'projects'));
   dirs.push(join(homedir(), '.claude', 'projects'));
@@ -158,6 +160,7 @@ function parseClaudeSessionTurns(filePath: string): ParsedTurn[] {
           }
         } else if (part.type === 'tool_use' && typeof part.name === 'string') {
           const callId = typeof part.id === 'string' ? part.id : undefined;
+          const identity = normalizeToolCall({ action: part.name });
           let input: string | undefined;
           try {
             if (part.input !== undefined) input = boundText(JSON.stringify(part.input, null, 2));
@@ -167,9 +170,9 @@ function parseClaudeSessionTurns(filePath: string): ParsedTurn[] {
           current.segments = applyStreamEventToSegments(current.segments, {
             type: 'connector',
             ...(callId ? { callId } : {}),
-            connectorId: 'builtin',
-            displayName: '内置工具',
-            action: part.name,
+            connectorId: identity.connectorId,
+            displayName: identity.connectorName,
+            action: identity.action,
             status: 'done',
             ...(input ? { input } : {}),
           });

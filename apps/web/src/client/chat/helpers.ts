@@ -2,6 +2,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Connector, Project, Task } from '../../model.js';
 import type { AgentRuntimeConfig, Command, Conversation, PlanItem, StreamEvent, ToolCallTrace } from '../../chatTypes.js';
 import { upsertTraceList } from '../../chatSegments.js';
+import { normalizeToolCall } from '../../toolIdentity.js';
 import { RequestError, RetryablePlanningError } from '../api.js';
 import type { parseSettings } from '../pluginSettings.js';
 import type { WorkflowTemplateSelection } from '../Workflow.js';
@@ -302,37 +303,7 @@ export function exportElementToPdf(source: HTMLElement | null) {
 }
 
 export function connectorTraceActionLabel(displayName: string, action: string): string {
-  const normalized = action.trim().toLowerCase();
-  if (displayName === '内置工具') {
-    if (normalized === 'bash' || normalized === 'command') return '执行命令';
-    if (normalized === 'file_change' || normalized === 'edit' || normalized === 'multiedit') return '修改文件';
-    if (normalized === 'read') return '读取文件';
-    if (normalized === 'write') return '写入文件';
-    if (normalized === 'glob' || normalized === 'grep' || normalized === 'ls') return '检索文件';
-    if (normalized === 'websearch' || normalized === 'webfetch') return '联网检索';
-    if (normalized === 'tool_result') return '工具执行结果';
-    return `内置工具 · ${action}`;
-  }
-  if (normalized === 'tools/list') return `读取 ${displayName} 可用能力`;
-  if (normalized.includes('list_messages') || normalized.includes('search_messages')) return `检索 ${displayName} 邮件`;
-  if (normalized.includes('get_message') || normalized.includes('read_message')) return `读取 ${displayName} 邮件内容`;
-  if (normalized.includes('send_message')) return `发送 ${displayName} 邮件`;
-  if (normalized.includes('notion-search') || normalized.includes('search')) return `检索 ${displayName} 内容`;
-  if (normalized.includes('fetch') || normalized.includes('get_page')) return `读取 ${displayName} 页面`;
-  if (normalized.includes('calendar') || normalized.includes('event')) return `查询 ${displayName} 日程`;
-  if (normalized.includes('drive') || normalized.includes('file')) return `检索 ${displayName} 文件`;
-  if (normalized.includes('sandbox')) return normalized.includes('create') || normalized.includes('write') ? `操作 ${displayName} 沙箱` : `查询 ${displayName} 沙箱`;
-  if (normalized.includes('deploy')) return normalized.includes('create') ? `创建 ${displayName} 部署` : `查询 ${displayName} 部署`;
-  if (normalized.includes('project')) return normalized.includes('create') ? `创建 ${displayName} 项目` : `查询 ${displayName} 项目`;
-  if (normalized.includes('build')) return `查询 ${displayName} 构建`;
-  if (normalized.includes('log')) return `读取 ${displayName} 日志`;
-  if (normalized.includes('domain')) return `查询 ${displayName} 域名`;
-  if (normalized.includes('team')) return `查询 ${displayName} 团队`;
-  if (normalized.includes('issue')) return `查询 ${displayName} Issue`;
-  if (normalized.includes('repo')) return `查询 ${displayName} 仓库`;
-  if (normalized.includes('env')) return `读取 ${displayName} 环境变量`;
-  if (/^[a-z0-9_./:-]+$/i.test(action.trim())) return `调用 ${displayName}`;
-  return `${displayName} · ${action.trim()}`;
+  return normalizeToolCall({ displayName, action }).label;
 }
 
 export function formatTraceDuration(durationMs?: number): string | undefined {

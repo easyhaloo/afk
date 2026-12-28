@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { planBacklogManifest } from '@afk/application';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { localStoragePaths, requireNodeSqlite } from '@afk/runtime/storage';
+import { defaultAfkDbPath } from './afkStore.js';
 import type { AgentRuntimeConfig, ChatSessionRecord, ChatSessionSummary, Command, Conversation, MessageSegment, PlanItem, PlanReply, Receipt, StreamEvent, ToolCallTrace, UiCard } from '../chatTypes.js';
 import { applyStreamEventToSegments, upsertTraceList } from '../chatSegments.js';
 import { hydrateHistorySegments } from './agentSessionReader.js';
@@ -134,13 +135,22 @@ function latestAgentSessionId(history: Conversation['history']): string | undefi
 // One local conversation per inventory. Immutable revisions double as a compare-and-swap
 // across separate console processes. Persist the write intent before starting the CLI.
 export function openConversation(namespace: string, options: { gateway?: ConnectorGateway; listProviderCatalogs?: () => readonly ProviderCatalog[] } = {}) {
-  const root = join(localStoragePaths().root, 'web');
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const dbPath = defaultAfkDbPath();
+  mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
   const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
-  const db = new DatabaseSync(join(root, `${namespace}.sqlite`));
-  db.exec(`CREATE TABLE IF NOT EXISTS revisions (revision INTEGER PRIMARY KEY, recorded_at INTEGER NOT NULL, body TEXT NOT NULL)`);
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec(`CREATE TABLE IF NOT EXISTS revisions (
+    namespace TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (namespace, revision)
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS chat_sessions (
-    id TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL,
+    id TEXT NOT NULL,
     title TEXT NOT NULL,
     agent TEXT NOT NULL,
     agent_session_id TEXT,
@@ -149,13 +159,60 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     message_count INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    PRIMARY KEY (namespace, id)
   )`);
   const sessionColumns = db.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{ name?: string }>;
   if (!sessionColumns.some(col => col.name === 'agent_session_id')) {
     db.exec('ALTER TABLE chat_sessions ADD COLUMN agent_session_id TEXT');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_chat_sessions_agent_session_id ON chat_sessions(agent_session_id)');
+
+  // One-time automatic migration from legacy ~/.afk/web/<namespace>.sqlite into afk.sqlite.
+  const revCount = Number((db.prepare('SELECT COUNT(*) AS cnt FROM revisions WHERE namespace = ?').get(namespace) as { cnt: number } | undefined)?.cnt ?? 0);
+  const existingSessionCount = Number((db.prepare('SELECT COUNT(*) AS cnt FROM chat_sessions WHERE namespace = ?').get(namespace) as { cnt: number } | undefined)?.cnt ?? 0);
+  const legacyPath = join(localStoragePaths().root, 'web', `${namespace}.sqlite`);
+  if (revCount === 0 && existingSessionCount === 0 && existsSync(legacyPath)) {
+    try {
+      const legacyDb = new DatabaseSync(legacyPath, { readOnly: true });
+      try {
+        const legacyRevs = legacyDb.prepare('SELECT revision, recorded_at, body FROM revisions').all() as Array<{ revision: number; recorded_at: number; body: string }>;
+        const insertRev = db.prepare('INSERT OR IGNORE INTO revisions (namespace, revision, recorded_at, body) VALUES (?, ?, ?, ?)');
+        for (const r of legacyRevs) {
+          insertRev.run(namespace, r.revision, r.recorded_at, r.body);
+        }
+        const legacyCols = legacyDb.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{ name?: string }>;
+        if (legacyCols.length > 0) {
+          const hasAgentSessionId = legacyCols.some(col => col.name === 'agent_session_id');
+          const selectSql = hasAgentSessionId
+            ? 'SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions'
+            : 'SELECT id, title, agent, NULL AS agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions';
+          const legacySessions = legacyDb.prepare(selectSql).all() as Array<Record<string, unknown>>;
+          const insertSess = db.prepare(`INSERT OR IGNORE INTO chat_sessions (namespace, id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const s of legacySessions) {
+            insertSess.run(
+              namespace,
+              String(s.id),
+              String(s.title),
+              String(s.agent),
+              s.agent_session_id === null || s.agent_session_id === undefined ? null : String(s.agent_session_id),
+              Number(s.archived ?? 0),
+              String(s.linked_task_ids ?? '[]'),
+              Number(s.message_count ?? 0),
+              Number(s.created_at ?? 0),
+              Number(s.updated_at ?? 0),
+              String(s.body),
+            );
+          }
+        }
+      } finally {
+        legacyDb.close();
+      }
+    } catch {
+      // If legacy DB cannot be read, start cleanly in afk.sqlite.
+    }
+  }
 
   function readSessionRow(row: Record<string, unknown>): ChatSessionSummary {
     let linkedTaskIds: string[] = [];
@@ -184,7 +241,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
   function syncSession(state: Conversation, now = Date.now()) {
     if (!state.history.length) return;
     const id = state.sessionId || randomUUID();
-    const existing = db.prepare('SELECT id, title, archived, linked_task_ids, created_at FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const existing = db.prepare('SELECT id, title, archived, linked_task_ids, created_at FROM chat_sessions WHERE namespace = ? AND id = ?').get(namespace, id) as Record<string, unknown> | undefined;
     const existingLinked = existing ? readSessionRow({ ...existing, agent: state.agent, updated_at: now }).linkedTaskIds : [];
     const linked = [...new Set([...existingLinked, ...(state.linkedTaskIds ?? []), ...createdTaskIds(state.receipt)])];
     const title = existing ? String(existing.title) : deriveSessionTitle(state.history);
@@ -192,8 +249,9 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     const createdAt = existing ? Number(existing.created_at) : now;
     const agentSessionId = latestAgentSessionId(state.history) ?? null;
     const storedState: Conversation = { ...state, sessionId: id, ...(linked.length ? { linkedTaskIds: linked } : {}) };
-    db.prepare(`INSERT OR REPLACE INTO chat_sessions (id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    db.prepare(`INSERT OR REPLACE INTO chat_sessions (namespace, id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      namespace,
       id,
       title,
       state.agent,
@@ -208,16 +266,16 @@ export function openConversation(namespace: string, options: { gateway?: Connect
   }
 
   function current(): Conversation {
-    const row = db.prepare('SELECT body FROM revisions ORDER BY revision DESC LIMIT 1').get();
+    const row = db.prepare('SELECT body FROM revisions WHERE namespace = ? ORDER BY revision DESC LIMIT 1').get(namespace);
     if (!row) return initial;
     const parsed = JSON.parse(String(row.body)) as Conversation;
     return { ...parsed, history: hydrateHistorySegments(parsed.history ?? []) };
   }
 
   // Migrate the latest non-empty legacy single-conversation revision into chat_sessions once.
-  const sessionCount = Number((db.prepare('SELECT COUNT(*) AS cnt FROM chat_sessions').get() as { cnt: number } | undefined)?.cnt ?? 0);
+  const sessionCount = Number((db.prepare('SELECT COUNT(*) AS cnt FROM chat_sessions WHERE namespace = ?').get(namespace) as { cnt: number } | undefined)?.cnt ?? 0);
   if (sessionCount === 0) {
-    const latestRev = db.prepare('SELECT recorded_at, body FROM revisions ORDER BY revision DESC LIMIT 1').get() as { recorded_at: number; body: string } | undefined;
+    const latestRev = db.prepare('SELECT recorded_at, body FROM revisions WHERE namespace = ? ORDER BY revision DESC LIMIT 1').get(namespace) as { recorded_at: number; body: string } | undefined;
     if (latestRev) {
       const legacy = JSON.parse(String(latestRev.body)) as Conversation;
       if (legacy.history?.length) {
@@ -237,14 +295,14 @@ export function openConversation(namespace: string, options: { gateway?: Connect
       revision: state.revision + 1,
     };
     const now = Date.now();
-    const insert = db.prepare('INSERT OR IGNORE INTO revisions VALUES (?, ?, ?)');
-    check(insert.run(next.revision, now, JSON.stringify(next)).changes === 1, conflict);
+    const insert = db.prepare('INSERT OR IGNORE INTO revisions (namespace, revision, recorded_at, body) VALUES (?, ?, ?, ?)');
+    check(insert.run(namespace, next.revision, now, JSON.stringify(next)).changes === 1, conflict);
     if (next.history.length > 0) syncSession(next, now);
     return next;
   }
 
   function listSessions(options: { taskId?: string; agentSessionId?: string; includeArchived?: boolean; q?: string } = {}): ChatSessionSummary[] {
-    const rows = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC LIMIT 100').all() as Array<Record<string, unknown>>;
+    const rows = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions WHERE namespace = ? ORDER BY updated_at DESC LIMIT 100').all(namespace) as Array<Record<string, unknown>>;
     const query = options.q?.trim().toLowerCase();
     return rows.map(readSessionRow).filter(item => {
       if (!options.includeArchived && item.archived) return false;
@@ -257,20 +315,20 @@ export function openConversation(namespace: string, options: { gateway?: Connect
 
   function getSession(id: string): ChatSessionRecord | undefined {
     if (!string(id, 128)) return undefined;
-    const row = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const row = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at, body FROM chat_sessions WHERE namespace = ? AND id = ?').get(namespace, id) as Record<string, unknown> | undefined;
     if (!row) return undefined;
     const parsed = JSON.parse(String(row.body)) as Conversation;
     return { ...readSessionRow(row), conversation: { ...parsed, history: hydrateHistorySegments(parsed.history ?? []) } };
   }
 
   // Backfill agent_session_id for rows created before the column existed.
-  const unlinkedRows = db.prepare('SELECT id, body FROM chat_sessions WHERE agent_session_id IS NULL').all() as Array<{ id: string; body: string }>;
+  const unlinkedRows = db.prepare('SELECT id, body FROM chat_sessions WHERE namespace = ? AND agent_session_id IS NULL').all(namespace) as Array<{ id: string; body: string }>;
   for (const row of unlinkedRows) {
     try {
       const parsed = JSON.parse(String(row.body)) as Conversation;
       const agentSessionId = latestAgentSessionId(parsed.history ?? []);
       if (agentSessionId) {
-        db.prepare('UPDATE chat_sessions SET agent_session_id = ? WHERE id = ?').run(agentSessionId, String(row.id));
+        db.prepare('UPDATE chat_sessions SET agent_session_id = ? WHERE namespace = ? AND id = ?').run(agentSessionId, namespace, String(row.id));
       }
     } catch {
       // Ignore malformed legacy body entries.
@@ -292,8 +350,8 @@ export function openConversation(namespace: string, options: { gateway?: Connect
     const nextArchived = patch.archived !== undefined ? (patch.archived ? 1 : 0) : (existing.archived ? 1 : 0);
     const nextLinked = patch.linkedTaskIds !== undefined ? [...new Set([...existing.linkedTaskIds, ...ids(patch.linkedTaskIds)])] : existing.linkedTaskIds;
     const nextConversation: Conversation = { ...existing.conversation, sessionId: id, ...(nextLinked.length ? { linkedTaskIds: nextLinked } : {}) };
-    db.prepare('UPDATE chat_sessions SET title = ?, archived = ?, linked_task_ids = ?, body = ? WHERE id = ?')
-      .run(nextTitle, nextArchived, JSON.stringify(nextLinked), JSON.stringify(nextConversation), id);
+    db.prepare('UPDATE chat_sessions SET title = ?, archived = ?, linked_task_ids = ?, body = ? WHERE namespace = ? AND id = ?')
+      .run(nextTitle, nextArchived, JSON.stringify(nextLinked), JSON.stringify(nextConversation), namespace, id);
     return {
       id,
       title: nextTitle,
@@ -308,7 +366,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
 
   function deleteSession(id: string): boolean {
     if (!string(id, 128)) return false;
-    return db.prepare('DELETE FROM chat_sessions WHERE id = ?').run(id).changes > 0;
+    return db.prepare('DELETE FROM chat_sessions WHERE namespace = ? AND id = ?').run(namespace, id).changes > 0;
   }
   async function change(command: Command, signal: AbortSignal, onEvent?: (event: StreamEvent) => void): Promise<Conversation> {
     const state = current();

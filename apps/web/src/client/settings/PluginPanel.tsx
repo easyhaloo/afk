@@ -1,10 +1,24 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Plus } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bell,
+  ChevronRight,
+  FileText,
+  Lock,
+  Plus,
+  Puzzle,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
 import { fetchPlugins } from '../api.js';
 import { SchemaForm } from '../cards/SchemaForm.js';
 import {
   initialFields,
   mergePluginDeclarations,
+  PLUGIN_CATEGORY_ORDER,
   PLUGINS,
   pluginKindLabel,
   pluginScopeLabels,
@@ -222,6 +236,52 @@ function PluginFieldRow({
   );
 }
 
+interface PluginCategoryMeta {
+  icon: LucideIcon;
+  tone: string;
+}
+
+const PLUGIN_CATEGORY_META: Readonly<Record<string, PluginCategoryMeta>> = {
+  执行环境: { icon: Terminal, tone: 'env' },
+  验证: { icon: ShieldCheck, tone: 'verify' },
+  通知: { icon: Bell, tone: 'notify' },
+  智能学习: { icon: Sparkles, tone: 'learning' },
+  策略: { icon: Lock, tone: 'policy' },
+  产物: { icon: FileText, tone: 'artifact' },
+  触发器: { icon: Zap, tone: 'trigger' },
+  其他: { icon: Puzzle, tone: 'other' },
+};
+
+function getCategoryMeta(category: string): PluginCategoryMeta {
+  return PLUGIN_CATEGORY_META[category] ?? PLUGIN_CATEGORY_META['其他'];
+}
+
+function PluginCategoryIcon({ category, size = 16 }: { category: string; size?: number }) {
+  const { icon: Icon, tone } = getCategoryMeta(category);
+  return (
+    <span className="afk-plugin-icon" data-category={tone} aria-hidden="true">
+      <Icon size={size} strokeWidth={1.9} />
+    </span>
+  );
+}
+
+function groupPluginsByCategory(plugins: readonly PluginDeclaration[]) {
+  const groups = new Map<string, PluginDeclaration[]>();
+  for (const plugin of plugins) {
+    const category = plugin.category || '其他';
+    const list = groups.get(category);
+    if (list) list.push(plugin);
+    else groups.set(category, [plugin]);
+  }
+  const rank = (category: string) => {
+    const idx = PLUGIN_CATEGORY_ORDER.indexOf(category as (typeof PLUGIN_CATEGORY_ORDER)[number]);
+    return idx === -1 ? PLUGIN_CATEGORY_ORDER.length : idx;
+  };
+  return [...groups.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b, 'zh-CN'))
+    .map(([category, items]) => ({ category, items }));
+}
+
 export function PluginCatalog({
   draft,
   selected,
@@ -232,6 +292,7 @@ export function PluginCatalog({
   select: (plugin: PluginDeclaration) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState<string>('全部');
   const [catalog, setCatalog] = useState<readonly PluginDeclaration[]>(PLUGINS);
   const opener = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -250,37 +311,112 @@ export function PluginCatalog({
       });
     return () => controller.abort();
   }, []);
+
+  const capabilityPlugins = catalog.filter(item => item.kind === 'capability');
+  const categoryCounts = new Map<string, number>();
+  for (const item of capabilityPlugins) {
+    const cat = item.category || '其他';
+    categoryCounts.set(cat, (categoryCounts.get(cat) ?? 0) + 1);
+  }
+  const orderedCategories = groupPluginsByCategory(capabilityPlugins).map(group => ({
+    name: group.category,
+    count: group.items.length,
+  }));
+
   const normalized = search.trim().toLowerCase();
-  const matches = catalog.filter(item =>
-    item.kind === 'capability' &&
-    `${item.title} ${item.id} ${item.category} ${pluginKindLabel(item.kind)}`.toLowerCase().includes(normalized),
-  );
+  const matches = capabilityPlugins.filter(item => {
+    if (activeCategory !== '全部' && (item.category || '其他') !== activeCategory) return false;
+    if (!normalized) return true;
+    return `${item.title} ${item.id} ${item.description ?? ''} ${item.category} ${pluginKindLabel(item.kind)}`
+      .toLowerCase()
+      .includes(normalized);
+  });
+  const groups = groupPluginsByCategory(matches);
+
   return (
-    <div hidden={!!selected}>
-      <div className="afk-settings-toolbar">
-        <SettingsSearch label="搜索插件" placeholder="搜索名称、标识或类型" value={search} onChange={setSearch} />
+    <div className="afk-plugin-catalog-wrap" hidden={!!selected}>
+      <div className="afk-plugin-toolbar">
+        <SettingsSearch label="搜索插件" placeholder="搜索名称、标识、描述或类型" value={search} onChange={setSearch} />
+        <div className="afk-connector-filters afk-plugin-filters" role="tablist" aria-label="按类型筛选插件">
+          <button
+            type="button"
+            role="tab"
+            className="afk-connector-filter"
+            aria-selected={activeCategory === '全部'}
+            aria-pressed={activeCategory === '全部'}
+            onClick={() => setActiveCategory('全部')}
+          >
+            <span>全部</span>
+            <strong>{capabilityPlugins.length}</strong>
+          </button>
+          {orderedCategories.map(({ name, count }) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              className="afk-connector-filter"
+              aria-selected={activeCategory === name}
+              aria-pressed={activeCategory === name}
+              onClick={() => setActiveCategory(name)}
+            >
+              <span>{name}</span>
+              <strong>{count}</strong>
+            </button>
+          ))}
+        </div>
       </div>
-      <ul className="afk-list afk-settings-catalog" aria-label="内置插件">
-        {matches.map(item => {
-          const health = pluginHealth(item, pluginConfig(draft, item));
+
+      <section className="afk-plugin-groups" aria-label="内置插件">
+        {groups.map(group => {
+          const { icon: GroupIcon } = getCategoryMeta(group.category);
           return (
-            <li key={item.id}>
-              <button
-                type="button"
-                onClick={event => {
-                  opener.current = event.currentTarget;
-                  select(item);
-                }}
-              >
-                <span><strong>{item.title}</strong><small>{item.category}</small></span>
-                <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            </li>
+            <div className="afk-plugin-group" key={group.category} data-category={getCategoryMeta(group.category).tone}>
+              <div className="afk-plugin-group-head">
+                <span className="afk-plugin-group-title">
+                  <GroupIcon size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>{group.category}</span>
+                </span>
+                <span className="afk-plugin-group-count">{group.items.length}</span>
+              </div>
+              <ul className="afk-plugin-grid" aria-label={group.category}>
+                {group.items.map(item => {
+                  const health = pluginHealth(item, pluginConfig(draft, item));
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className="afk-plugin-card"
+                        onClick={event => {
+                          opener.current = event.currentTarget;
+                          select(item);
+                        }}
+                      >
+                        <PluginCategoryIcon category={item.category} />
+                        <span className="afk-plugin-card-body">
+                          <span className="afk-plugin-card-head">
+                            <strong>{item.title}</strong>
+                            <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
+                          </span>
+                          {item.description && <small className="afk-plugin-card-desc">{item.description}</small>}
+                          <span className="afk-plugin-card-meta">
+                            <code>{item.id}</code>
+                            <ChevronRight size={14} className="afk-plugin-card-chevron" aria-hidden="true" />
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           );
         })}
-      </ul>
-      {!matches.length && <p role="status">没有匹配的插件。</p>}
+      </section>
+      {!matches.length && (
+        <div className="afk-plugin-empty" role="status">
+          <p>没有匹配的插件。</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -344,10 +480,15 @@ export function PluginDetails({
       </div>
       <div className="afk-ms-card">
         <div className="afk-ms-row">
-          <span className="afk-ms-row-text">
-            <strong>启用插件</strong>
-            <small>{pluginScopeLabels(plugin).join(' · ')} · {health.detail}</small>
-          </span>
+          <div className="afk-plugin-detail-head">
+            <PluginCategoryIcon category={plugin.category} size={18} />
+            <span className="afk-ms-row-text">
+              <strong>启用插件</strong>
+              <small>
+                {plugin.category} · {pluginScopeLabels(plugin).join(' · ')}{pluginScopeLabels(plugin).length ? ' · ' : ''}{health.detail}
+              </small>
+            </span>
+          </div>
           <div className="afk-ms-row-trailing">
             <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
             <ToggleSwitch

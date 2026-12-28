@@ -77,16 +77,45 @@ describe('browser settings', () => {
     expect(renderToStaticMarkup(<PluginSlot slot="task" scope="github:acme/web#7" />)).toBe('');
   });
 
-  it('uses the shared search and a single list of plugin buttons without a preselected configuration', () => {
+  it('groups capability plugins by category with filter tabs and rich card metadata', () => {
     const html = renderToStaticMarkup(<Settings snapshot={snapshot} theme="dark" onTheme={vi.fn()} close={vi.fn()} />);
     expect(html).toMatch(/<div class="afk-search"><svg[^>]*aria-hidden="true".*?<\/svg><input[^>]*aria-label="搜索插件"/);
-    expect(html).not.toContain('role="group" aria-label="插件类型筛选"');
-    const list = html.match(/<ul[^>]*aria-label="内置插件">(.*?)<\/ul>/)?.[1];
-    expect(list?.match(/<li><button type="button">/g)).toHaveLength(PLUGINS.filter(item => item.kind === 'capability').length);
-    expect(list).toContain(ssh.title);
-    expect(list).not.toContain('Provider 插件');
-    expect(list).not.toContain('GitHub');
+    expect(html).toContain('aria-label="按类型筛选插件"');
+    const catalog = html.match(/<section[^>]*aria-label="内置插件">(.*?)<\/section>/)?.[1];
+    expect(catalog?.match(/class="afk-plugin-card"/g)).toHaveLength(PLUGINS.filter(item => item.kind === 'capability').length);
+    expect(catalog).toContain(ssh.title);
+    expect(catalog).toContain('aria-label="执行环境"');
+    expect(catalog).toContain('aria-label="验证"');
+    expect(catalog).not.toContain('Provider 插件');
+    expect(catalog).not.toContain('GitHub');
     expect(html).not.toContain('启用插件');
+  });
+
+  it('maps backend plugin IDs without titles to friendly Chinese names, descriptions, and categories', () => {
+    const jumpserver = fromBackendPluginCatalog({
+      id: 'host.jumpserver',
+      title: 'host.jumpserver',
+      capabilities: ['host.connection'],
+      builtin: true,
+      enabled: false,
+      configuration: 'default',
+      slots: ['task'],
+      diagnostics: [],
+    });
+    expect(jumpserver.title).toBe('JumpServer 堡垒机');
+    expect(jumpserver.category).toBe('执行环境');
+    expect(jumpserver.description).toBeTruthy();
+
+    const distiller = fromBackendPluginCatalog({
+      id: 'learning.distiller',
+      capabilities: ['workflow.action'],
+      builtin: true,
+      enabled: false,
+      configuration: 'default',
+      diagnostics: [],
+    });
+    expect(distiller.title).toBe('经验蒸馏');
+    expect(distiller.category).toBe('智能学习');
   });
 
   it('combines plugin name, ID, category and type searches with the active filter', () => {

@@ -40,6 +40,27 @@ export interface PluginDeclaration {
   diagnostics?: BackendPluginCatalogEntry['diagnostics'];
 }
 
+export const PLUGIN_CATEGORY_ORDER = ['执行环境', '验证', '通知', '智能学习', '策略', '产物', '触发器', '其他'] as const;
+
+const PLUGIN_DISPLAY_META: Readonly<Record<string, { title: string; description: string; category?: string }>> = {
+  'host.ssh': { title: 'SSH 主机', description: '通过 SSH 远程连接构建机或开发机执行任务', category: '执行环境' },
+  'host.jumpserver': { title: 'JumpServer 堡垒机', description: '通过 JumpServer 会话代理访问受控主机', category: '执行环境' },
+  'host.aws-ssm': { title: 'AWS SSM', description: '通过 AWS Systems Manager 免密连接实例', category: '执行环境' },
+  'host.kubernetes-exec': { title: 'Kubernetes Exec', description: '在指定集群 Pod 内直接执行任务命令', category: '执行环境' },
+  'sandbox.local': { title: '本地沙箱', description: '在本地隔离环境执行命令与脚本', category: '执行环境' },
+  'sandbox.docker': { title: 'Docker 沙箱', description: '在 Docker 容器内安全运行构建与测试', category: '执行环境' },
+  'sandbox.podman': { title: 'Podman 沙箱', description: '使用 Podman 无守护进程容器运行任务', category: '执行环境' },
+  'verification.test-runner': { title: '测试执行器', description: '运行单元测试与集成测试并记录结果证据', category: '验证' },
+  'verification.static-scan': { title: '静态扫描', description: '执行 Lint、类型检查或安全静态扫描', category: '验证' },
+  'verification.browser-check': { title: '浏览器检查', description: '使用 Playwright 验证页面渲染与交互流程', category: '验证' },
+  'notification.desktop': { title: '桌面通知', description: '在本机系统发送任务状态变更提醒', category: '通知' },
+  'notification.feishu': { title: '飞书通知', description: '向指定飞书群聊推送任务摘要或通知', category: '通知' },
+  'learning.distiller': { title: '经验蒸馏', description: '从历史执行记录中提炼可复用的工作经验', category: '智能学习' },
+  'policy.secret-scan': { title: '敏感信息扫描', description: '检测密钥与凭证泄露，必要时阻止后续流程', category: '策略' },
+  'artifact.team-report': { title: '团队报告', description: '生成包含验证证据的标准化团队报告模板', category: '产物' },
+  'trigger.issue-event': { title: 'Issue 事件', description: '监听 Issue 新建或更新事件并触发自动化', category: '触发器' },
+};
+
 const name = (label: string): Field => ({ key: 'name', label, type: 'text', required: true });
 
 // These bundled UI declarations contain only data and never execute plugin code.
@@ -112,7 +133,7 @@ export const PLUGINS: readonly PluginDeclaration[] = [
       { key: 'credential', label: '凭据引用', type: 'credentialRef', options: ['MCP_API_KEY'] }],
   },
   {
-    id: 'host.ssh', kind: 'capability', title: 'SSH 主机', category: '执行环境', testLabel: '测试连接',
+    id: 'host.ssh', kind: 'capability', title: 'SSH 主机', description: '通过 SSH 远程连接构建机或开发机执行任务', category: '执行环境', testLabel: '测试连接',
     uiVersion: 1, view: 'collection', unit: '主机', slots: ['task', 'step'],
     fields: [name('主机别名'), { key: 'host', label: '主机地址', type: 'text', required: true },
       { key: 'port', label: '端口', type: 'number', initial: 22, min: 1, max: 65535 },
@@ -120,29 +141,29 @@ export const PLUGINS: readonly PluginDeclaration[] = [
       { key: 'credential', label: 'SSH 凭据引用', type: 'credentialRef', required: true, options: ['SSH_BUILD', 'SSH_STAGING'] }],
   },
   {
-    id: 'notification.feishu', kind: 'capability', title: '飞书通知', category: '通知', testLabel: '测试通知',
+    id: 'notification.feishu', kind: 'capability', title: '飞书通知', description: '向指定飞书群聊推送任务摘要或通知', category: '通知', testLabel: '测试通知',
     uiVersion: 1, view: 'collection', unit: '渠道', slots: ['personal', 'step'],
     fields: [name('群聊名称'),
       { key: 'webhook', label: 'Webhook 凭据引用', type: 'credentialRef', required: true, options: ['FEISHU_WEBHOOK'] },
       { key: 'format', label: '消息格式', type: 'enum', options: ['任务摘要', '仅标题'] }],
   },
   {
-    id: 'verification.test-runner', kind: 'capability', title: '测试执行器', category: '验证',
+    id: 'verification.test-runner', kind: 'capability', title: '测试执行器', description: '运行单元测试与集成测试并记录结果证据', category: '验证',
     uiVersion: 1, view: 'collection', unit: '验证配置', slots: ['task', 'step'],
     fields: [name('配置名称'), { key: 'timeout', label: '超时（秒）', type: 'number', initial: 300, min: 1, max: 3600 }],
   },
   {
-    id: 'policy.secret-scan', kind: 'capability', title: '敏感信息扫描', category: '策略',
+    id: 'policy.secret-scan', kind: 'capability', title: '敏感信息扫描', description: '检测密钥与凭证泄露，必要时阻止后续流程', category: '策略',
     uiVersion: 1, view: 'settings', unit: '策略', slots: ['repository'],
     fields: [{ key: 'block', label: '发现敏感信息时阻止后续流程', type: 'boolean', initial: true }],
   },
   {
-    id: 'artifact.team-report', kind: 'capability', title: '团队报告', category: '产物',
+    id: 'artifact.team-report', kind: 'capability', title: '团队报告', description: '生成包含验证证据的标准化团队报告模板', category: '产物',
     uiVersion: 1, view: 'collection', unit: '模板', slots: ['step', 'repository'],
     fields: [name('模板名称'), { key: 'includeEvidence', label: '包含验证证据', type: 'boolean', initial: true }],
   },
   {
-    id: 'trigger.issue-event', kind: 'capability', title: 'Issue 事件', category: '触发器',
+    id: 'trigger.issue-event', kind: 'capability', title: 'Issue 事件', description: '监听 Issue 新建或更新事件并触发自动化', category: '触发器',
     uiVersion: 1, view: 'collection', unit: '规则', slots: ['repository'],
     fields: [name('规则名称'), { key: 'event', label: '事件', type: 'enum', options: ['新建', '更新'] }],
   },
@@ -254,27 +275,32 @@ function inferPluginCategory(entry: BackendPluginCatalogEntry, kind: PluginDecla
     if (entry.id.startsWith('tracker.')) return '代码托管';
     return '连接器';
   }
-  if (entry.id.startsWith('host.')) return '执行环境';
+  const meta = PLUGIN_DISPLAY_META[entry.id];
+  if (meta?.category) return meta.category;
+  if (entry.id.startsWith('host.') || entry.id.startsWith('sandbox.')) return '执行环境';
   if (entry.id.startsWith('notification.')) return '通知';
   if (entry.id.startsWith('verification.')) return '验证';
+  if (entry.id.startsWith('learning.')) return '智能学习';
   if (entry.id.startsWith('policy.')) return '策略';
   if (entry.id.startsWith('artifact.')) return '产物';
   if (entry.id.startsWith('trigger.')) return '触发器';
-  return '插件';
+  return '其他';
 }
 
 export function fromBackendPluginCatalog(entry: BackendPluginCatalogEntry): PluginDeclaration {
   const kind = inferPluginKind(entry);
+  const meta = PLUGIN_DISPLAY_META[entry.id];
   const fields = entry.formSchema ? entry.formSchema.fields.map(schemaFieldToField) : [];
   const slots = (entry.slots ?? []).filter(isValidSlot);
   const hasNameField = fields.some(field => field.key === 'name');
+  const rawTitle = entry.title?.trim() || entry.formSchema?.title?.trim();
+  const title = (rawTitle && rawTitle !== entry.id ? rawTitle : undefined) ?? meta?.title ?? entry.id;
+  const description = entry.description?.trim() || entry.formSchema?.description?.trim() || meta?.description;
   return {
     id: entry.id,
     kind,
-    title: entry.title?.trim() || entry.formSchema?.title?.trim() || entry.id,
-    ...(entry.description || entry.formSchema?.description
-      ? { description: entry.description ?? entry.formSchema?.description }
-      : {}),
+    title,
+    ...(description ? { description } : {}),
     category: inferPluginCategory(entry, kind),
     uiVersion: entry.formSchema?.schemaVersion ?? 1,
     view: kind === 'provider' || hasNameField ? 'collection' : 'settings',
@@ -308,10 +334,11 @@ export function mergePluginDeclarations(
     }
     merged.push({
       ...base,
-      title: entry.title?.trim() || entry.formSchema?.title?.trim() || base.title,
-      ...(entry.description || entry.formSchema?.description || base.description
-        ? { description: entry.description ?? entry.formSchema?.description ?? base.description }
+      title: converted.title !== entry.id ? converted.title : base.title,
+      ...(converted.description || base.description
+        ? { description: converted.description ?? base.description }
         : {}),
+      category: converted.category || base.category,
       slots: entry.slots ? converted.slots : base.slots,
       fields: entry.formSchema ? converted.fields : base.fields,
       ...(entry.formSchema ?? base.formSchema ? { formSchema: entry.formSchema ?? base.formSchema } : {}),

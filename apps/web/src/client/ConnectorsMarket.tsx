@@ -38,7 +38,7 @@ function marketIconName(entry: ManusConnectorEntry): Parameters<typeof ConsoleIc
   return 'notion';
 }
 
-export function ConnectorsMarket({ added, query, category, limit, onCategory, onMore, onOpen }: {
+export function ConnectorsMarket({ added, query, category, limit, onCategory, onMore, onOpen, onPreview, onConnect }: {
   added: Connector[];
   query: string;
   category: string;
@@ -46,21 +46,38 @@ export function ConnectorsMarket({ added, query, category, limit, onCategory, on
   onCategory: (category: string) => void;
   onMore: () => void;
   onOpen: (entry: ManusConnectorEntry) => void;
+  onPreview?: (entry: ManusConnectorEntry) => void;
+  onConnect?: (entry: ManusConnectorEntry) => void;
 }) {
   const configured = new Set(added.map(connectorPluginId));
   const search = query.trim().toLowerCase();
   const matches = MANUS_CONNECTOR_CATALOG.filter(entry => (category === '全部' || category === entry.category)
     && `${entry.name} ${entry.shortDescription} ${entry.category} ${entry.author}`.toLowerCase().includes(search));
+  const handlePreview = onPreview ?? onOpen;
+  const handleConnect = onConnect ?? onOpen;
   function card(entry: ManusConnectorEntry) {
     const connected = entry.pluginId && configured.has(entry.pluginId);
-    return <button key={entry.id} type="button" className="afk-builtin-connector-card"
-      aria-label={`${connected ? '管理' : entry.implemented ? '添加' : '查看'} ${entry.name} 连接器`}
-      onClick={() => onOpen(entry)}>
-      {entry.pluginId ? <span className="afk-connector-icon"><ConsoleIcon name={marketIconName(entry)} size={22} /></span>
-        : <span className="afk-connector-icon afk-catalog-monogram" style={{ background: entry.brandColor, color: '#fff' }} aria-hidden="true">{entry.monogram}</span>}
-      <span className="afk-builtin-connector-text"><strong>{entry.name}</strong><small>{entry.shortDescription || entry.category}</small></span>
-      {connected ? <Check size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
-    </button>;
+    return <div key={entry.id} className="afk-builtin-connector-card">
+      <button
+        type="button"
+        className="afk-oauth-card-details"
+        aria-label={`查看 ${entry.name} 详情`}
+        onClick={() => handlePreview(entry)}
+      >
+        {entry.pluginId ? <span className="afk-connector-icon"><ConsoleIcon name={marketIconName(entry)} size={22} /></span>
+          : <span className="afk-connector-icon afk-catalog-monogram" style={{ background: entry.brandColor, color: '#fff' }} aria-hidden="true">{entry.monogram}</span>}
+        <span className="afk-builtin-connector-text"><strong>{entry.name}</strong><small>{entry.shortDescription || entry.category}</small></span>
+      </button>
+      <button
+        type="button"
+        className="afk-builtin-connector-action"
+        aria-label={`${connected ? '管理' : entry.implemented ? '添加' : '查看'} ${entry.name} 连接器`}
+        title={connected ? `管理 ${entry.name}` : entry.implemented ? `授权连接 ${entry.name}` : `查看 ${entry.name} 详情`}
+        onClick={() => handleConnect(entry)}
+      >
+        {connected ? <Check size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
+      </button>
+    </div>;
   }
   return <>
     {!search && <section aria-label="热门连接器">

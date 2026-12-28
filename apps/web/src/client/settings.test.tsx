@@ -422,9 +422,11 @@ it.each([['google-drive', 'Google Drive'], ['google-calendar', 'Google Calendar'
   for (const auth of ['unverified', 'verified'] as const) {
     const popular = render(auth, true).split('aria-label="热门连接器"')[1].split('</section>')[0];
     const label = `${auth === 'verified' ? '管理' : '添加'} ${name} 连接器`;
-    const card = popular.split(label)[1]?.split('</button>')[0];
-    expect(card).toContain('fill="#4285F4"');
-    expect(card).toContain(auth === 'verified' ? 'lucide-check' : 'lucide-plus');
+    const previewLabel = `查看 ${name} 详情`;
+    const previewBtn = popular.split(previewLabel)[1]?.split('</button>')[0];
+    const actionBtn = popular.split(label)[1]?.split('</button>')[0];
+    expect(previewBtn).toContain('fill="#4285F4"');
+    expect(actionBtn).toContain(auth === 'verified' ? 'lucide-check' : 'lucide-plus');
   }
 });
 

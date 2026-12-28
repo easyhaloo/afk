@@ -458,6 +458,64 @@ button.afk-builtin-connector-card {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.afk-builtin-connector-action {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--sub);
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+.afk-builtin-connector-action:hover {
+  background: var(--panel);
+  color: var(--txt);
+}
+.afk-connector-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--backdrop, rgba(0, 0, 0, .35));
+}
+.afk-connector-detail-modal {
+  position: relative;
+  width: min(680px, 100%);
+  max-height: min(86vh, 780px);
+  overflow: auto;
+  padding: 28px 30px 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--panel);
+  box-shadow: 0 24px 64px var(--shade);
+}
+.afk-connector-detail-close {
+  position: absolute;
+  top: 16px;
+  inset-inline-end: 16px;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--sub);
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+.afk-connector-detail-close:hover {
+  background: var(--hover);
+  color: var(--txt);
+}
 /* Manus-style Gmail connector detail view */
 .afk-gmail-detail {
   display: grid;

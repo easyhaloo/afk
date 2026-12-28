@@ -420,8 +420,11 @@ export function ConnectorTraces({
     if (defaultOpen !== undefined) return;
     if (hasRunning) {
       setExpanded(true);
-    } else if (traces.length > 0) {
-      setExpanded(false);
+      return;
+    }
+    if (traces.length > 0) {
+      const timer = window.setTimeout(() => setExpanded(false), 420);
+      return () => window.clearTimeout(timer);
     }
   }, [hasRunning, traces.length, defaultOpen]);
 

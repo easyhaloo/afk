@@ -1,5 +1,7 @@
 import { googleAppByPlugin } from './builtinOAuthSpecs.js';
 
+import type { ToolViewSchema } from './toolView.js';
+export type { ToolViewSchema } from './toolView.js';
 export type ConnectorKind = 'tracker' | 'mcp' | 'action';
 export type ConnectorCategory = '代码托管' | '需求同步' | '连接器' | '执行环境' | '通知';
 export type ConnectorCapability = 'sync' | 'tools' | 'resources' | 'notify' | 'exec';
@@ -39,6 +41,7 @@ export interface Connector {
   authStatus?: ConnectorAuthStatus;
   lastVerifiedAt?: string;
   enabled?: boolean;
+  toolViews?: ToolViewSchema[];
   configurable?: boolean;
   capabilities?: ConnectorCapability[];
   toolCount?: number;
@@ -74,6 +77,7 @@ export interface ConnectorWritePayload {
   name: string;
   description?: string;
   enabled?: boolean;
+  toolViews?: ToolViewSchema[];
   host?: string;
   url?: string;
   transport?: 'http' | 'stdio';

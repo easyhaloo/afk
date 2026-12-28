@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveToolView, summarizeToolOutcome, truncateToolJson, unwrapToolPayload } from './toolView.js';
+import { resolveToolView, summarizeToolOutcome, truncateToolJson, unwrapToolPayload, type ToolViewSchema } from './toolView.js';
 
 describe('toolView', () => {
   it('unwraps MCP structuredContent and nested text JSON envelopes', () => {
@@ -30,7 +30,7 @@ describe('toolView', () => {
     expect(parsed.results.length).toBeLessThan(20);
   });
 
-  it('applies declarative schema for single Gmail message and Notion search', () => {
+  it('applies built-in declarative schemas for single Gmail message and Notion search', () => {
     const mailRaw = JSON.stringify({
       message: {
         subject: 'Security code',
@@ -97,16 +97,41 @@ describe('toolView', () => {
     }
   });
 
-  it('summarizes outcomes concisely without exposing raw inputs', () => {
+  it('summarizes outcomes using declarative templates and supports external connector overrides', () => {
     const listOut = JSON.stringify({ messages: [{ id: '1', subject: 'A' }, { id: '2', subject: 'B' }] });
-    expect(summarizeToolOutcome('gmail_list_messages', { status: 'done', output: listOut })).toBe('找到 2 条');
+    expect(summarizeToolOutcome('gmail_list_messages', { status: 'done', output: listOut })).toBe('找到 2 封邮件');
 
     const truncatedList = JSON.stringify({ results: [{ id: '1', title: 'Doc' }], _truncated: true, _totalCount: 10 });
-    expect(summarizeToolOutcome('notion-search', { status: 'done', output: truncatedList })).toBe('找到 10 条');
+    expect(summarizeToolOutcome('notion-search', { status: 'done', output: truncatedList })).toBe('找到 10 篇文档');
 
     const detailOut = JSON.stringify({ message: { subject: 'Your Vercel security code: 823772', body: 'code' } });
     expect(summarizeToolOutcome('gmail_get_message', { status: 'done', output: detailOut })).toBe('Your Vercel security code: 823772');
 
     expect(summarizeToolOutcome('gmail_get_message', { status: 'done', output: 'raw plain text' })).toBeUndefined();
+
+    const customSchemas: ToolViewSchema[] = [
+      {
+        match: 'custom_tickets',
+        view: 'list',
+        root: 'tickets',
+        fields: { title: 'headline', summary: 'excerpt' },
+        summaryTemplate: '共 {{count}} 张工单',
+        paramLabels: { filterStatus: '工单状态' },
+      },
+    ];
+    const ticketsOut = JSON.stringify({ tickets: [{ id: 't1', headline: 'Login 500', excerpt: 'Timeout' }] });
+    const view = resolveToolView('custom_tickets', ticketsOut, 'output', customSchemas);
+    expect(view.kind).toBe('list');
+    if (view.kind === 'list') {
+      expect(view.items[0]?.title).toBe('Login 500');
+      expect(view.items[0]?.summary).toBe('Timeout');
+    }
+    expect(summarizeToolOutcome('custom_tickets', { status: 'done', output: ticketsOut }, customSchemas)).toBe('共 1 张工单');
+
+    const inputView = resolveToolView('custom_tickets', JSON.stringify({ filterStatus: 'open' }), 'input', customSchemas);
+    expect(inputView.kind).toBe('kv');
+    if (inputView.kind === 'kv') {
+      expect(inputView.entries[0]?.label).toBe('工单状态');
+    }
   });
 });

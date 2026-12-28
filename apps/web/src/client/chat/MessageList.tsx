@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, FileDown, ListChecks, Plus, RotateCw } from 'lucide-react';
 import type { Project, Task } from '../../model.js';
 import type { Command, Conversation, MessageSegment, PlanItem, StreamStage } from '../../chatTypes.js';
+import type { ToolViewSchema } from '../../toolView.js';
 import { projectTurnBlocks } from '../../chatSegments.js';
 import { CardRenderer } from '../cards/CardRenderer.js';
 import { MarkdownContent } from '../MarkdownContent.js';
@@ -260,6 +261,7 @@ function AssistantSegments({
   streaming = false,
   hasRunningConnector = false,
   activeTraceKey,
+  schemas,
   onInspectTrace,
 }: {
   segments: readonly MessageSegment[];
@@ -267,6 +269,7 @@ function AssistantSegments({
   streaming?: boolean;
   hasRunningConnector?: boolean;
   activeTraceKey?: string;
+  schemas?: readonly ToolViewSchema[];
   onInspectTrace?: (selection: InspectedTraceSelection) => void;
 }) {
   const blocks = projectTurnBlocks(segments);
@@ -307,6 +310,7 @@ function AssistantSegments({
             traces={toolCalls}
             defaultOpen={isGroupRunning ? undefined : false}
             activeTraceKey={activeTraceKey}
+            schemas={schemas}
             onInspectTrace={onInspectTrace}
           />
         );
@@ -330,6 +334,7 @@ export function MessageList({
   shrinkingScope,
   busy,
   activeTraceKey,
+  schemas,
   onInspectTrace,
   onSendText,
 }: {
@@ -347,6 +352,7 @@ export function MessageList({
   shrinkingScope: boolean;
   busy: boolean;
   activeTraceKey?: string;
+  schemas?: readonly ToolViewSchema[];
   onInspectTrace?: (selection: InspectedTraceSelection) => void;
   onSendText: (rawText: string, options?: { regenerate?: boolean }) => void;
 }) {
@@ -392,6 +398,7 @@ export function MessageList({
                       segments={entry.segments}
                       groupPrefix={`msg-${index}`}
                       activeTraceKey={activeTraceKey}
+                      schemas={schemas}
                       onInspectTrace={onInspectTrace}
                     />
                   ) : (
@@ -402,6 +409,7 @@ export function MessageList({
                           traces={entryTraces}
                           defaultOpen={false}
                           activeTraceKey={activeTraceKey}
+                          schemas={schemas}
                           onInspectTrace={onInspectTrace}
                         />
                       )}
@@ -462,6 +470,7 @@ export function MessageList({
                 streaming
                 hasRunningConnector={hasRunningConnector}
                 activeTraceKey={activeTraceKey}
+                schemas={schemas}
                 onInspectTrace={onInspectTrace}
               />
             ) : (
@@ -471,6 +480,7 @@ export function MessageList({
                     groupKey="stream-legacy"
                     traces={connectorTraces}
                     activeTraceKey={activeTraceKey}
+                    schemas={schemas}
                     onInspectTrace={onInspectTrace}
                   />
                 )}

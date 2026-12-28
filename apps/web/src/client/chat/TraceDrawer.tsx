@@ -15,7 +15,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { resolveToolView, summarizeToolOutcome, type ToolViewCardItem, type ToolViewKvEntry } from '../../toolView.js';
+import { resolveToolView, summarizeToolOutcome, type ToolViewCardItem, type ToolViewKvEntry, type ToolViewSchema } from '../../toolView.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
 import {
   connectorTraceActionLabel,
@@ -250,15 +250,17 @@ function TracePayloadBlock({
   value,
   isError,
   kind,
+  schemas,
 }: {
   action: string;
   label: string;
   value: string;
   isError?: boolean;
   kind: 'input' | 'output' | 'message';
+  schemas?: readonly ToolViewSchema[];
 }) {
   const [copied, setCopied] = useState(false);
-  const viewModel = resolveToolView(action, value, kind);
+  const viewModel = resolveToolView(action, value, kind, schemas);
   const hasStructured = viewModel.kind !== 'raw';
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>(hasStructured ? 'formatted' : 'raw');
 
@@ -342,12 +344,14 @@ export function ConnectorTraces({
   defaultOpen,
   groupKey = 'traces',
   activeTraceKey,
+  schemas,
   onInspectTrace,
 }: {
   traces: readonly ConnectorTrace[];
   defaultOpen?: boolean;
   groupKey?: string;
   activeTraceKey?: string;
+  schemas?: readonly ToolViewSchema[];
   onInspectTrace?: (selection: InspectedTraceSelection) => void;
 }) {
   const hasRunning = traces.some(trace => trace.status === 'running');
@@ -399,7 +403,7 @@ export function ConnectorTraces({
             {traces.map((trace, index) => {
               const duration = formatTraceDuration(trace.durationMs);
               const label = connectorTraceActionLabel(trace.displayName, trace.action);
-              const outcomeSummary = summarizeToolOutcome(trace.action, trace);
+              const outcomeSummary = summarizeToolOutcome(trace.action, trace, schemas);
               const hasDetail = Boolean(
                 (trace.input !== undefined && trace.input !== '')
                 || (trace.output !== undefined && trace.output !== '')
@@ -458,10 +462,12 @@ export function ConnectorTraces({
 
 export function TraceInspector({
   selection,
+  schemas,
   onSelect,
   onClose,
 }: {
   selection?: InspectedTraceSelection;
+  schemas?: readonly ToolViewSchema[];
   onSelect: (next: InspectedTraceSelection) => void;
   onClose: () => void;
 }) {
@@ -549,7 +555,7 @@ export function TraceInspector({
           </div>
         </header>
         <div className="afk-chat-inspector-body">
-          {hasInput && <TracePayloadBlock action={trace.action} kind="input" label="参数" value={trace.input!} />}
+          {hasInput && <TracePayloadBlock action={trace.action} kind="input" label="参数" value={trace.input!} schemas={schemas} />}
           {hasOutput && (
             <TracePayloadBlock
               action={trace.action}
@@ -557,6 +563,7 @@ export function TraceInspector({
               label="结果"
               value={trace.output!}
               isError={trace.status === 'error'}
+              schemas={schemas}
             />
           )}
           {!hasOutput && trace.message && (
@@ -566,6 +573,7 @@ export function TraceInspector({
               label={trace.status === 'error' ? '错误信息' : '摘要信息'}
               value={trace.message}
               isError={trace.status === 'error'}
+              schemas={schemas}
             />
           )}
           {!hasInput && !hasOutput && !trace.message && (

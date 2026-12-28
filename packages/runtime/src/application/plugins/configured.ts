@@ -4,7 +4,8 @@ import { configuredExternalTools } from './builtin-manifests.js';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import type { HostConnectionPort } from '@afk/core';
-import type { PluginManifest, PluginConfigValue } from '../../plugin-sdk/profile.js';
+import type { PluginManifest, PluginConfigSchema, PluginConfigValue } from '../../plugin-sdk/profile.js';
+import { zodToPluginConfigSchema } from './zod-schema.js';
 import type { PolicyCheckInput, PolicyDecision, ProviderDiagnostic, ProviderHealth, TriggerDescriptor, TriggerProvider, ArtifactSink } from '../../plugin-sdk/capabilities.js';
 import type { Plugin, PluginSetupContext } from './runtime.js';
 import { createBuiltinCapabilityPlugins } from './builtin-capabilities.js';
@@ -91,6 +92,7 @@ export interface ConfiguredPluginMetadata {
 type Definition = {
   readonly provides: readonly string[];
   readonly credentialDependencies?: readonly string[];
+  readonly configSchema?: PluginConfigSchema;
   inspect(config: unknown): { readonly provides: readonly string[]; readonly credentialDependencies: readonly string[] };
   create(config: unknown): PreparedPlugin;
 };
@@ -111,11 +113,14 @@ export function configuredPluginDefinitionId(id: string): string {
 }
 
 export function configuredPluginManifests(): readonly PluginManifest[] {
-  return Object.entries(configuredDefinitions({ configurations: [] }).definitions).map(([id, definition]) => configuredManifest(id, definition.provides, definition.credentialDependencies));
+  return Object.entries(configuredDefinitions({ configurations: [] }).definitions).map(([id, definition]) => configuredManifest(id, definition.provides, definition.credentialDependencies, definition.configSchema));
 }
 
-function configuredManifest(id: string, provides: readonly string[], dependencies: readonly string[] = []): PluginManifest {
-  return { ...(id === 'learning.distiller' ? learningPluginManifest : { version: '0.1.0', apiVersion: 1 as const, trusted: true }), id, provides,
+function configuredManifest(id: string, provides: readonly string[], dependencies: readonly string[] = [], configSchema?: PluginConfigSchema): PluginManifest {
+  const base = id === 'learning.distiller'
+    ? learningPluginManifest
+    : { version: '0.1.0', apiVersion: 1 as const, trusted: true, ...(configSchema ? { configSchema } : {}) };
+  return { ...base, id, provides,
     ...(dependencies.length && !provides.includes('credential.provider') ? { requires: ['credential.provider'] } : {}) };
 }
 
@@ -129,7 +134,7 @@ export function inspectConfiguredPlugins(options: Pick<ConfiguredPluginsOptions,
     const providerPluginId = provides.some(capability => capability === 'tracker.provider' || capability === 'tracker.issue' || capability === 'backlog.provider')
       ? configuredDefinitionId(id, definitions)
       : undefined;
-    rows.set(id, { manifest: configuredManifest(id, provides, credentialDependencies), credentialDependencies,
+    rows.set(id, { manifest: configuredManifest(id, provides, credentialDependencies, definition.configSchema), credentialDependencies,
       ...(providerPluginId ? { providerPluginId, connectorId: connectorId ?? id } : {}) });
   }
   const ordered: ConfiguredPluginMetadata[] = [];
@@ -260,9 +265,15 @@ function configuredDefinitions(options: ConfiguredPluginsOptions) {
     for (const value of [...secrets].sort((left, right) => right.length - left.length)) message = message.split(value).join('[redacted]');
     return message;
   };
-  const defineWithSecret = <SecretSchema extends z.ZodTypeAny>(secretFactory: (context?: PluginSetupContext, dependencies?: Set<string>) => SecretSchema, referenceSchema: typeof credentialReference | typeof operationCredentialReference = credentialReference) => <Schema extends z.ZodTypeAny>(provides: string | readonly string[], schema: Schema | ((value: SecretSchema) => Schema), create: (config: z.output<Schema>) => PreparedPlugin, providesForConfig?: (config: z.output<Schema>) => readonly string[], credentialDependencies: readonly string[] = []): Definition => ({
+  const defineWithSecret = <SecretSchema extends z.ZodTypeAny>(secretFactory: (context?: PluginSetupContext, dependencies?: Set<string>) => SecretSchema, referenceSchema: typeof credentialReference | typeof operationCredentialReference = credentialReference) => <Schema extends z.ZodTypeAny>(provides: string | readonly string[], schema: Schema | ((value: SecretSchema) => Schema), create: (config: z.output<Schema>) => PreparedPlugin, providesForConfig?: (config: z.output<Schema>) => readonly string[], credentialDependencies: readonly string[] = []): Definition => {
+    const schemaForMeta = typeof schema === 'function'
+      ? schema(z.string().describe('secret') as unknown as SecretSchema)
+      : schema;
+    const configSchema = zodToPluginConfigSchema(schemaForMeta);
+    return {
     provides: typeof provides === 'string' ? [provides] : provides,
     credentialDependencies,
+    ...(configSchema ? { configSchema } : {}),
     inspect(config) {
       const dependencies = new Set(credentialDependencies);
       const shapeSecret = z.union([
@@ -297,7 +308,8 @@ function configuredDefinitions(options: ConfiguredPluginsOptions) {
           : prepared.prepare,
       };
     },
-  });
+  };
+  };
   const define = defineWithSecret(secret);
   const defineOperation = defineWithSecret(operationSecret, operationCredentialReference);
   const capability = (provider: ManagedProvider, selection: Parameters<typeof createBuiltinCapabilityPlugins>[0]): PreparedPlugin => ({

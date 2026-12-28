@@ -369,6 +369,59 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
           plugins: entries.map(entry => serializePluginEntry(entry as Record<string, unknown>)),
         });
       }
+      if (url.pathname.startsWith('/api/plugins/')) {
+        if (req.method !== 'PUT' && req.method !== 'PATCH') return reply(405);
+        const pluginId = decodeURIComponent(url.pathname.slice('/api/plugins/'.length));
+        if (!/^[a-z][a-z0-9._-]{0,127}$/i.test(pluginId)) return reply(400, { error: 'invalid plugin id' });
+        const contentType = req.headers['content-type'] ?? '';
+        if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return reply(415);
+        let length = 0;
+        const chunks = [];
+        for await (const chunk of req) {
+          length += chunk.length;
+          if (length > 256 * 1024) return reply(413);
+          chunks.push(chunk);
+        }
+        let body: unknown;
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reply(400, { error: 'invalid json' }); }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, { error: 'invalid payload' });
+        const payload = body as { enabled?: unknown; config?: unknown };
+        if (payload.enabled !== undefined && typeof payload.enabled !== 'boolean') {
+          return reply(400, { error: 'enabled must be a boolean' });
+        }
+        if (payload.config !== undefined && (!payload.config || typeof payload.config !== 'object' || Array.isArray(payload.config))) {
+          return reply(400, { error: 'config must be an object' });
+        }
+        try {
+          const current = pluginSdk.readPluginConfiguration();
+          const idx = current.plugins.findIndex(entry => entry.id === pluginId);
+          const existing = idx >= 0 ? current.plugins[idx] : undefined;
+          const nextEntry = {
+            ...(existing ?? { id: pluginId, builtin: true }),
+            id: pluginId,
+            ...(payload.enabled !== undefined ? { enabled: payload.enabled } : {}),
+            ...(payload.config !== undefined
+              ? { config: payload.config as Record<string, pluginSdk.PluginConfigValue> }
+              : {}),
+          };
+          const nextPlugins = idx >= 0
+            ? current.plugins.map((entry, i) => (i === idx ? nextEntry : entry))
+            : [...current.plugins, nextEntry];
+          pluginSdk.writePluginConfiguration({ ...current, plugins: nextPlugins });
+          const listPlugins = (pluginSdk as unknown as {
+            listPluginCatalog?: () => Promise<readonly object[]>;
+          }).listPluginCatalog ?? (() => pluginSdk.listPluginInventory());
+          const entries = await listPlugins();
+          const matched = entries.find(entry => (entry as { id?: string }).id === pluginId);
+          return reply(200, {
+            ok: true,
+            id: pluginId,
+            ...(matched ? { plugin: serializePluginEntry(matched as Record<string, unknown>) } : {}),
+          });
+        } catch (err) {
+          return reply(400, { error: redact(err instanceof Error ? err.message : 'Failed to save plugin configuration') });
+        }
+      }
       if (url.pathname === '/api/hitl-inbox') {
         if (req.method !== 'GET') return reply(405);
         const snap = await queries.snapshot();

@@ -17,7 +17,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { fetchPlugins } from '../api.js';
+import { fetchPlugins, savePluginConfig } from '../api.js';
 import { SchemaForm } from '../cards/SchemaForm.js';
 import {
   initialFields,
@@ -144,7 +144,14 @@ function fieldPlaceholder(plugin: PluginDeclaration, field: Field): string | und
 
 function fieldHint(field: Field): string | undefined {
   if (field.type === 'credentialRef') return '仅填写本机环境变量名，不保存明文密钥';
-  if (field.type === 'number') return FIELD_HINTS[field.key]?.hint ?? `范围 ${field.min}–${field.max}`;
+  if (field.type === 'json') return '请输入合法 JSON 格式（对象或数组）';
+  if (field.type === 'number') {
+    if (FIELD_HINTS[field.key]?.hint) return FIELD_HINTS[field.key]?.hint;
+    if (field.min !== undefined && field.max !== undefined) return `范围 ${field.min}–${field.max}`;
+    if (field.min !== undefined) return `最小值 ${field.min}`;
+    if (field.max !== undefined) return `最大值 ${field.max}`;
+    return undefined;
+  }
   return FIELD_HINTS[field.key]?.hint;
 }
 
@@ -223,6 +230,41 @@ function PluginFieldRow({
       </label>
     );
   }
+  if (field.type === 'textarea' || field.type === 'json') {
+    return (
+      <label className="afk-ms-row">
+        <span className="afk-ms-row-text">
+          <strong>{field.label}</strong>
+          {hint && <small>{hint}</small>}
+        </span>
+        <textarea
+          className={field.type === 'json' ? 'afk-env-input' : undefined}
+          rows={field.type === 'json' ? 4 : 3}
+          value={String(value ?? '')}
+          placeholder={field.type === 'json' ? '例如 [] 或 {}' : placeholder}
+          spellCheck={field.type === 'json' ? false : undefined}
+          onChange={event => change(event.target.value)}
+        />
+      </label>
+    );
+  }
+  if (field.type === 'secret') {
+    return (
+      <label className="afk-ms-row">
+        <span className="afk-ms-row-text">
+          <strong>{field.label}</strong>
+          {hint && <small>{hint}</small>}
+        </span>
+        <input
+          type="password"
+          value={String(value ?? '')}
+          autoComplete="off"
+          placeholder={placeholder}
+          onChange={event => change(event.target.value)}
+        />
+      </label>
+    );
+  }
   return (
     <label className="afk-ms-row">
       <span className="afk-ms-row-text">
@@ -232,7 +274,7 @@ function PluginFieldRow({
       <input
         type="text"
         value={String(value ?? '')}
-        maxLength={200}
+        maxLength={16384}
         placeholder={placeholder}
         onChange={event => change(event.target.value)}
       />
@@ -471,6 +513,9 @@ export function PluginCatalog({
                                   [item.id]: { ...record, enabled },
                                 },
                               });
+                              void savePluginConfig(item.id, { enabled }).catch(() => {
+                                // Keep local draft responsive when offline.
+                              });
                             }}
                           />
                         </div>
@@ -535,6 +580,24 @@ export function PluginDetails({
     setError(undefined);
     setEditor(null);
   }
+  function serializeConfigPayload(values: PluginInstance['values']): Record<string, unknown> {
+    const config: Record<string, unknown> = {};
+    for (const field of plugin.fields) {
+      const val = values[field.key];
+      if (val === '' || val === undefined) continue;
+      if (field.type === 'json' && typeof val === 'string') {
+        try {
+          config[field.key] = JSON.parse(val);
+        } catch {
+          config[field.key] = val;
+        }
+      } else {
+        config[field.key] = val;
+      }
+    }
+    return config;
+  }
+
   function finish() {
     if (!editor) return;
     const problem = validateFields(plugin, editor.values);
@@ -543,6 +606,9 @@ export function PluginDetails({
       return;
     }
     update(updateInstance(draft, plugin, editor));
+    void savePluginConfig(plugin.id, { config: serializeConfigPayload(editor.values) }).catch(() => {
+      // Keep local draft when backend API is unavailable.
+    });
     setEditor(null);
   }
 
@@ -579,7 +645,12 @@ export function PluginDetails({
               checked={isPluginSwitchChecked(plugin, draft)}
               disabled={!compatible || editing}
               ariaLabel="启用插件"
-              onChange={enabled => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled } } })}
+              onChange={enabled => {
+                update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled } } });
+                void savePluginConfig(plugin.id, { enabled }).catch(() => {
+                  // Keep local draft responsive when offline.
+                });
+              }}
             />
           </div>
         </div>
@@ -596,7 +667,17 @@ export function PluginDetails({
           </ul>
         </details>
       )}
-      {compatible && (
+      {compatible && (plugin.fields.length === 0 && !plugin.formSchema ? (
+        <div className="afk-ms-section">
+          <div className="afk-ms-card">
+            <div className="afk-ms-row">
+              <span className="afk-ms-row-text">
+                <small>该插件无需额外参数配置，可直接通过上方开关启用或停用。</small>
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : (
         <div className="afk-ms-section">
           <div className="afk-ms-section-head">
             <p className="afk-ms-section-label">{plugin.view === 'collection' ? `${plugin.unit}列表` : `${plugin.unit}项`}</p>
@@ -651,7 +732,7 @@ export function PluginDetails({
             </div>
           )}
         </div>
-      )}
+      ))}
       {compatible && editor && (
         <div
           className="afk-mcp-modal-backdrop"
@@ -686,6 +767,10 @@ export function PluginDetails({
                   <SchemaForm
                     form={plugin.formSchema}
                     initialValues={editor.values}
+                    onChange={nextValues => {
+                      setError(undefined);
+                      setEditor({ ...editor, values: nextValues });
+                    }}
                     onSubmit={values => {
                       const nextInstance: PluginInstance = { ...editor, values };
                       const problem = validateFields(plugin, nextInstance.values);
@@ -694,6 +779,9 @@ export function PluginDetails({
                         return;
                       }
                       update(updateInstance(draft, plugin, nextInstance));
+                      void savePluginConfig(plugin.id, { config: serializeConfigPayload(nextInstance.values) }).catch(() => {
+                        // Keep local draft when backend API is unavailable.
+                      });
                       setEditor(null);
                     }}
                   />

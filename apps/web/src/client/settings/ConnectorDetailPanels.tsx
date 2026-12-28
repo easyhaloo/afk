@@ -1095,12 +1095,15 @@ export function RemoteMcpDetail({
 
   const handleDeviceFlow = async () => {
     setConnectorError(undefined);
+    const tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null;
     setBusy(true);
-    setAdvancedOpen(true);
     try {
       const connector = await ensureConnector();
       const flow = await startGithubMcpDeviceFlow({ connectorId: connector.id, clientId: clientIdValue });
       setDeviceHint({ userCode: flow.userCode, verificationUri: flow.verificationUri });
+      try { await navigator.clipboard?.writeText(flow.userCode); } catch { /* Ignore clipboard failures. */ }
+      if (tab && !tab.closed) tab.location.replace(flow.verificationUri);
       const deadline = Date.now() + Math.max(flow.expiresIn, 300) * 1000;
       let waitMs = Math.max((flow.interval || 5) * 1000, 2000);
       while (Date.now() < deadline) {
@@ -1115,6 +1118,7 @@ export function RemoteMcpDetail({
       }
       throw new Error('GitHub Device Flow 授权超时，请重试。');
     } catch (err) {
+      if (tab && !tab.closed) tab.close();
       setConnectorError(err instanceof Error ? err.message : 'GitHub Device Flow 授权失败。');
     } finally {
       await refreshStatus();
@@ -1174,7 +1178,7 @@ export function RemoteMcpDetail({
             type="button"
             className="afk-gmail-try-btn"
             disabled={connected ? !canTry : busy}
-            onClick={() => (connected ? tryConnector() : void handleOAuthLogin())}
+            onClick={() => (connected ? tryConnector() : void (kind === 'github' ? handleDeviceFlow() : handleOAuthLogin()))}
           >
             {connected && <Send size={14} aria-hidden="true" />}
             <span>{connected ? '试一下' : busy ? '等待授权…' : '连接'}</span>
@@ -1193,14 +1197,14 @@ export function RemoteMcpDetail({
             </button>
             {menuOpen && (
               <div className="afk-gmail-account-menu afk-connector-manage-menu" role="menu">
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleOAuthLogin(); }}>
-                  {connected ? '重新授权' : 'OAuth 授权'}
-                </button>
                 {kind === 'github' && (
                   <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleDeviceFlow(); }}>
-                    Device Flow 登录
+                    {connected ? '重新授权 (Device Flow)' : 'Device Flow 登录'}
                   </button>
                 )}
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleOAuthLogin(); }}>
+                  {kind === 'github' ? 'OAuth 回调授权' : (connected ? '重新授权' : 'OAuth 授权')}
+                </button>
                 <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAdvancedOpen(open => !open); }}>
                   {advancedOpen ? '收起高级配置' : '高级配置'}
                 </button>
@@ -1224,15 +1228,22 @@ export function RemoteMcpDetail({
         <div className="afk-ms-card">
           <div className="afk-ms-row">
             <span className="afk-ms-row-text">
-              <strong>一次性授权码：{deviceHint.userCode}</strong>
+              <strong>一次性授权码：<code className="afk-code">{deviceHint.userCode}</code></strong>
               <small>
-                请打开{' '}
+                已尝试自动复制并打开验证页，请前往{' '}
                 <a href={deviceHint.verificationUri} target="_blank" rel="noopener noreferrer">
                   {deviceHint.verificationUri}
                 </a>{' '}
                 输入以上代码完成授权
               </small>
             </span>
+            <button
+              type="button"
+              className="afk-button"
+              onClick={() => void navigator.clipboard?.writeText(deviceHint.userCode).catch(() => {})}
+            >
+              复制授权码
+            </button>
           </div>
         </div>
       )}

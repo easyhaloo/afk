@@ -542,9 +542,22 @@ export function PluginDetails({
   return (
     <section className="afk-settings-stack" aria-label={plugin.title}>
       <div className="afk-settings-page-head afk-settings-subhead">
-        <button type="button" className="afk-settings-head-back" ref={backButton} disabled={editing} onClick={back}>
+        <button
+          type="button"
+          className="afk-settings-head-back"
+          ref={backButton}
+          disabled={editing && !hideActions}
+          onClick={() => {
+            if (editing && hideActions) {
+              setError(undefined);
+              setEditor(null);
+            } else {
+              back();
+            }
+          }}
+        >
           <ArrowLeft size={15} aria-hidden="true" />
-          <span>返回插件列表</span>
+          <span>{editing && hideActions ? `返回 ${plugin.title}` : '返回插件列表'}</span>
         </button>
         <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
         <span className="afk-settings-subhead-title">{editing ? `编辑${plugin.unit}` : plugin.title}</span>

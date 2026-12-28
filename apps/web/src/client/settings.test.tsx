@@ -146,6 +146,8 @@ describe('browser settings', () => {
     expect(editor).toContain('完成');
     const hostedEditor = renderToStaticMarkup(<PluginDetails {...props} editor={host} hideActions externalError="主机地址无效" />);
     expect(hostedEditor).not.toContain('取消编辑');
+    expect(hostedEditor).toContain('返回 SSH 主机');
+    expect(hostedEditor).not.toMatch(/<button[^>]*disabled[^>]*>.*?返回 SSH 主机/);
     expect(hostedEditor).not.toContain('>完成<');
     expect(hostedEditor).toContain('主机地址无效');
   });

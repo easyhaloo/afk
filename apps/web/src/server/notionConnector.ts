@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { createConnectorSecretStore } from './connectorSecretStore.js';
 import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
 import { READONLY_MCP_METHODS, readResponseWithLimit, rpcResponse, sanitizeValue } from './connectorGateway.js';
@@ -58,7 +58,7 @@ type NotionFlow = {
   error?: string;
 };
 
-const defaultStore = new ConnectorKeychainStore(KEYCHAIN_SERVICE, 'Notion');
+const defaultStore = createConnectorSecretStore(KEYCHAIN_SERVICE, 'Notion');
 const flows = new Map<string, NotionFlow>();
 const clientIdCache = new Map<string, string>();
 

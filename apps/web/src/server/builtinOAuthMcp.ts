@@ -3,7 +3,7 @@ import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructu
 import { BUILTIN_OAUTH_MCP_SPECS, type OAuthConnectorId } from '../builtinOAuthSpecs.js';
 import type { ConnectorAccessLevel } from '../model.js';
 import { readMcpJson as json, requestMcpTool, sanitizeValue } from './connectorGateway.js';
-import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
 
 export { BUILTIN_OAUTH_MCP_SPECS };
@@ -28,7 +28,7 @@ interface Session extends Client { accessToken: string; refreshToken?: string; e
 const flows = new Map<OAuthConnectorId, Flow>();
 const nonce = () => randomBytes(32).toString('base64url');
 const now = (deps: Deps) => (deps.now ?? Date.now)();
-const keychain = (spec: Spec, deps: Deps) => deps.store ?? new ConnectorKeychainStore(spec.keychainService, spec.name);
+const keychain = (spec: Spec, deps: Deps) => deps.store ?? createConnectorSecretStore(spec.keychainService, spec.name);
 const clientName = 'AFK Web Console';
 
 // Serialize rotating refresh tokens, callback writes and disconnects per Keychain service.

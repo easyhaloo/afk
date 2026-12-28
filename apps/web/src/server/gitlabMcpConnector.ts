@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
 import { READONLY_MCP_METHODS, readMcpJson, requestMcpTool, sanitizeValue } from './connectorGateway.js';
-import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
 import { redact } from './redact.js';
 
@@ -91,7 +91,7 @@ function keychainServiceFor(connectorId: string): string {
 }
 
 function getStore(connectorId: string, deps: GitlabMcpDeps): OAuthSecretStore {
-  return deps.store ?? new ConnectorKeychainStore(keychainServiceFor(connectorId), 'GitLab MCP');
+  return deps.store ?? createConnectorSecretStore(keychainServiceFor(connectorId), 'GitLab MCP');
 }
 
 async function exclusive<T>(connectorId: string, operation: () => Promise<T>): Promise<T> {

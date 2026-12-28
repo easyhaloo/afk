@@ -2,7 +2,7 @@ import { GoogleOAuthCredentialProvider } from '@afk/runtime/infrastructure/provi
 import type { googleApps } from '../builtinOAuthSpecs.js';
 import type { ConnectorAccessLevel } from '../model.js';
 import { readMcpJson, readResponseWithLimit, sanitizeValue } from './connectorGateway.js';
-import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
 import { resolveGoogleClientFile, type GmailConnectorDeps } from './gmailConnector.js';
 
@@ -13,7 +13,7 @@ export type GoogleResult = { ok: boolean; status: number; data?: Record<string, 
 const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
 
 function store(app: GoogleApp, deps: GoogleDeps) {
-  return deps.store ?? new ConnectorKeychainStore(`afk.${app.pluginId}`, app.name);
+  return deps.store ?? createConnectorSecretStore(`afk.${app.pluginId}`, app.name);
 }
 
 function provider(app: GoogleApp, deps: GoogleDeps, write = false, returnUrl?: string) {

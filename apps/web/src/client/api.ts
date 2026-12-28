@@ -503,3 +503,15 @@ export async function fetchPlugins(signal?: AbortSignal): Promise<BackendPluginC
   const data = await query<{ plugins?: BackendPluginCatalogEntry[] }>('plugins', signal);
   return Array.isArray(data?.plugins) ? data.plugins : [];
 }
+
+export async function savePluginConfig(
+  id: string,
+  payload: { enabled?: boolean; config?: Record<string, unknown> },
+): Promise<{ ok: boolean; id: string; plugin?: BackendPluginCatalogEntry }> {
+  return query<{ ok: boolean; id: string; plugin?: BackendPluginCatalogEntry }>(
+    `plugins/${encodeURIComponent(id)}`,
+    undefined,
+    JSON.stringify(payload),
+    'PUT',
+  );
+}

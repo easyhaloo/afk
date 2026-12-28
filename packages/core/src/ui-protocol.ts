@@ -4,7 +4,8 @@ export type SchemaFieldType =
   | 'boolean'
   | 'select'
   | 'secret'
-  | 'textarea';
+  | 'textarea'
+  | 'json';
 
 export interface SchemaFieldOption {
   value: string;
@@ -171,6 +172,7 @@ const SCHEMA_FIELD_TYPES = new Set<string>([
   'select',
   'secret',
   'textarea',
+  'json',
 ]);
 
 const UI_CARD_STATES = new Set<string>([

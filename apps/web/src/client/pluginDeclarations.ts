@@ -16,10 +16,10 @@ export function pluginScopeLabels(plugin: Pick<PluginDeclaration, 'slots'>) {
 export type FieldValue = string | number | boolean;
 export type FieldValues = Record<string, FieldValue>;
 export type Field = { key: string; label: string; required?: boolean } & (
-  | { type: 'text' }
-  | { type: 'number'; initial: number; min: number; max: number }
+  | { type: 'text' | 'textarea' | 'secret' | 'json'; initial?: string }
+  | { type: 'number'; initial: number | ''; min?: number; max?: number }
   | { type: 'boolean'; initial: boolean }
-  | { type: 'enum' | 'credentialRef'; options: readonly string[] }
+  | { type: 'enum' | 'credentialRef'; options: readonly string[]; initial?: string }
 );
 export interface PluginDeclaration {
   id: string;
@@ -198,8 +198,9 @@ export const PLUGINS: readonly PluginDeclaration[] = [
 
 export function initialFields(plugin: PluginDeclaration): FieldValues {
   return Object.fromEntries(plugin.fields.map(field => {
-    if (field.type === 'enum') return [field.key, field.options[0] ?? ''];
-    return [field.key, 'initial' in field ? field.initial : ''];
+    if (field.type === 'enum') return [field.key, field.initial ?? field.options[0] ?? ''];
+    if ('initial' in field && field.initial !== undefined) return [field.key, field.initial];
+    return [field.key, ''];
   }));
 }
 
@@ -208,11 +209,35 @@ export const ENV_VAR_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 export function validateFields(plugin: PluginDeclaration, values: FieldValues): string | undefined {
   for (const field of plugin.fields) {
     const value = values[field.key];
-    if (field.type === 'number' && (!Number.isInteger(value) || Number(value) < field.min || Number(value) > field.max)) {
-      return `${field.label}须为 ${field.min} 到 ${field.max} 的整数。`;
+    if (field.type === 'number') {
+      if (value === '' || value === undefined) {
+        if (field.required) return `请填写${field.label}。`;
+        continue;
+      }
+      const num = Number(value);
+      if (!Number.isFinite(num)) return `${field.label}须为有效数字。`;
+      if (field.min !== undefined && num < field.min) return `${field.label}不能小于 ${field.min}。`;
+      if (field.max !== undefined && num > field.max) return `${field.label}不能大于 ${field.max}。`;
+      continue;
     }
-    if (field.type === 'text' && (typeof value !== 'string' || (field.required && !value.trim()) || value.length > 200)) {
-      return `请填写有效的${field.label}（最多 200 字）。`;
+    if (field.type === 'json') {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        if (field.required) return `请填写${field.label}。`;
+        continue;
+      }
+      try {
+        JSON.parse(trimmed);
+      } catch {
+        return `${field.label}须为合法的 JSON。`;
+      }
+      continue;
+    }
+    if (field.type === 'text' || field.type === 'textarea' || field.type === 'secret') {
+      if (typeof value !== 'string' || (field.required && !value.trim()) || value.length > 16384) {
+        return `请填写有效的${field.label}。`;
+      }
+      continue;
     }
     if (field.type === 'credentialRef') {
       const trimmed = typeof value === 'string' ? value.trim() : '';
@@ -248,9 +273,9 @@ function schemaFieldToField(field: SchemaFieldDescriptor): Field {
       label: field.label,
       required: field.required,
       type: 'number',
-      initial: typeof field.defaultValue === 'number' ? field.defaultValue : (field.min ?? 0),
-      min: field.min ?? 0,
-      max: field.max ?? Number.MAX_SAFE_INTEGER,
+      initial: typeof field.defaultValue === 'number' ? field.defaultValue : '',
+      ...(field.min !== undefined ? { min: field.min } : {}),
+      ...(field.max !== undefined ? { max: field.max } : {}),
     };
   }
   if (field.type === 'select') {
@@ -260,6 +285,7 @@ function schemaFieldToField(field: SchemaFieldDescriptor): Field {
       required: field.required,
       type: 'enum',
       options: (field.options ?? []).map(option => option.value),
+      ...(typeof field.defaultValue === 'string' ? { initial: field.defaultValue } : {}),
     };
   }
   if (field.type === 'secret' && field.envVar) {
@@ -271,11 +297,21 @@ function schemaFieldToField(field: SchemaFieldDescriptor): Field {
       options: [field.envVar],
     };
   }
+  if (field.type === 'secret' || field.type === 'textarea' || field.type === 'json') {
+    return {
+      key: field.key,
+      label: field.label,
+      required: field.required,
+      type: field.type,
+      ...(typeof field.defaultValue === 'string' ? { initial: field.defaultValue } : {}),
+    };
+  }
   return {
     key: field.key,
     label: field.label,
     required: field.required,
     type: 'text',
+    ...(typeof field.defaultValue === 'string' ? { initial: field.defaultValue } : {}),
   };
 }
 

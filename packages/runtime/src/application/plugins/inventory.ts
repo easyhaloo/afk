@@ -59,7 +59,8 @@ export function inferPluginSlots(capabilities: readonly string[]): PluginSlot[] 
 
 function resolveSchemaFieldType(key: string, schema: PluginConfigSchema): SchemaFieldType {
   if (schema.enum && schema.enum.length > 0) return 'select';
-  if (SECRET_KEY_PATTERN.test(key) && !ENV_KEY_SUFFIX_PATTERN.test(key)) return 'secret';
+  if (schema.type === 'array' || schema.type === 'object') return 'json';
+  if ((schema.description === 'secret' || SECRET_KEY_PATTERN.test(key)) && !ENV_KEY_SUFFIX_PATTERN.test(key)) return 'secret';
   switch (schema.type) {
     case 'boolean':
       return 'boolean';

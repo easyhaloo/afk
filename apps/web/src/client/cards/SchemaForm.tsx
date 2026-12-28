@@ -11,7 +11,8 @@ export type SchemaFieldType =
   | 'boolean'
   | 'select'
   | 'secret'
-  | 'textarea';
+  | 'textarea'
+  | 'json';
 
 export interface SchemaFieldOption {
   value: string;
@@ -115,6 +116,19 @@ export function validateSchemaFormValues(
       }
       continue;
     }
+    if (field.type === 'json') {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (!text) {
+        if (field.required) errors[field.key] = `请填写${field.label}。`;
+        continue;
+      }
+      try {
+        JSON.parse(text);
+      } catch {
+        errors[field.key] = `${field.label}须为合法的 JSON。`;
+      }
+      continue;
+    }
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (!text && field.required) {
       errors[field.key] = `请填写${field.label}。`;
@@ -127,16 +141,21 @@ export interface SchemaFormProps {
   form: SchemaFormDescriptor;
   initialValues?: SchemaFieldValues;
   disabled?: boolean;
+  onChange?: (values: SchemaFieldValues) => void;
   onSubmit?: (values: SchemaFieldValues) => void;
 }
 
-export function SchemaForm({ form, initialValues, disabled = false, onSubmit }: SchemaFormProps) {
+export function SchemaForm({ form, initialValues, disabled = false, onChange, onSubmit }: SchemaFormProps) {
   const [values, setValues] = useState<SchemaFieldValues>(() => getInitialSchemaFormValues(form, initialValues));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
 
   function updateValue(key: string, value: SchemaFieldValue) {
-    setValues(previous => ({ ...previous, [key]: value }));
+    setValues(previous => {
+      const next = { ...previous, [key]: value };
+      onChange?.(next);
+      return next;
+    });
     setErrors(previous => {
       if (!(key in previous)) return previous;
       const next = { ...previous };
@@ -205,15 +224,16 @@ export function SchemaForm({ form, initialValues, disabled = false, onSubmit }: 
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
-          ) : field.type === 'textarea' ? (
+          ) : field.type === 'textarea' || field.type === 'json' ? (
             <textarea
               id={inputId}
-              className="afk-schema-control afk-schema-textarea"
+              className={field.type === 'json' ? 'afk-schema-control afk-schema-textarea afk-env-input' : 'afk-schema-control afk-schema-textarea'}
               value={typeof value === 'string' ? value : ''}
-              placeholder={field.placeholder}
+              placeholder={field.placeholder ?? (field.type === 'json' ? '例如 [] 或 {}' : undefined)}
               required={field.required}
               disabled={disabled}
-              rows={3}
+              rows={field.type === 'json' ? 4 : 3}
+              spellCheck={field.type === 'json' ? false : undefined}
               aria-invalid={error ? true : undefined}
               onChange={event => updateValue(field.key, event.target.value)}
             />

@@ -177,6 +177,7 @@ export function Chat({
   }, [toolModeOpen]);
 
   const allConnectors = onConnectors ? snapshot.connectors ?? [] : localConnectors;
+  const toolViewSchemas = allConnectors.flatMap(connector => connector.toolViews ?? []);
   const connectors = normalizeConnectors(allConnectors.filter(isChatConnector));
   const activeConnectors = connectors.filter(connector => selectedConnectors.includes(connector.id));
   const connectorIds = activeConnectors.map(connector => connector.id);
@@ -740,6 +741,7 @@ export function Chat({
               shrinkingScope={shrinkingScope}
               busy={busy}
               activeTraceKey={liveInspectedTrace?.traceKey}
+              schemas={toolViewSchemas}
               onInspectTrace={selection => setInspectedTrace(prev => (prev?.traceKey === selection.traceKey ? undefined : selection))}
               onSendText={sendText}
             />
@@ -831,6 +833,7 @@ export function Chat({
       </div>
       <TraceInspector
         selection={liveInspectedTrace}
+        schemas={toolViewSchemas}
         onSelect={setInspectedTrace}
         onClose={() => setInspectedTrace(undefined)}
       />

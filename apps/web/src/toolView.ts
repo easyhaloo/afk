@@ -9,12 +9,16 @@ export interface ToolViewFields {
 }
 
 export interface ToolViewSchema {
-  /** Action name substring or regex matcher (matched case-insensitively). */
+  /** Action name substring tokens separated by "|" (matched case-insensitively, ReDoS-safe). */
   match: string;
   view: 'list' | 'detail' | 'kv';
   /** Optional dot-path to the payload root (e.g. "message", "results"). */
   root?: string;
   fields?: ToolViewFields;
+  /** Optional inline row summary template (supports {{count}}, {{title}}, {{subtitle}}, {{date}}). */
+  summaryTemplate?: string;
+  /** Optional parameter label overrides for input key-value tables. */
+  paramLabels?: Record<string, string>;
 }
 
 export interface ToolViewCardItem {
@@ -51,18 +55,21 @@ export const TOOL_VIEW_SCHEMAS: readonly ToolViewSchema[] = [
     view: 'detail',
     root: 'message',
     fields: { title: 'subject', subtitle: 'from', date: 'date', tags: 'labelIds', body: 'body' },
+    summaryTemplate: '{{title}}',
   },
   {
     match: 'gmail_list_messages|search_messages',
     view: 'list',
     root: 'messages',
     fields: { title: 'subject', subtitle: 'from', date: 'date', summary: 'snippet' },
+    summaryTemplate: '找到 {{count}} 封邮件',
   },
   {
     match: 'notion-search',
     view: 'list',
     root: 'results',
     fields: { title: 'title', url: 'url', subtitle: 'path', date: 'timestamp', summary: 'highlight' },
+    summaryTemplate: '找到 {{count}} 篇文档',
   },
 ];
 
@@ -318,29 +325,48 @@ function formatValueCell(value: unknown): string {
   }
 }
 
-function toKvEntries(record: Record<string, unknown>): ToolViewKvEntry[] {
+function toKvEntries(record: Record<string, unknown>, customLabels?: Record<string, string>): ToolViewKvEntry[] {
   return Object.entries(record)
     .filter(([key]) => !key.startsWith('_'))
     .map(([key, value]) => ({
       key,
-      label: PARAM_LABELS[key] ?? key,
+      label: customLabels?.[key] ?? PARAM_LABELS[key] ?? key,
       value: formatValueCell(value),
       mono: MONO_KEYS.has(key),
     }));
 }
 
-function matchSchema(action: string): ToolViewSchema | undefined {
+function matchSchema(action: string, extraSchemas?: readonly ToolViewSchema[]): ToolViewSchema | undefined {
   const normalized = action.trim().toLowerCase();
-  return TOOL_VIEW_SCHEMAS.find(schema => new RegExp(schema.match, 'i').test(normalized));
+  const candidates = extraSchemas?.length ? [...extraSchemas, ...TOOL_VIEW_SCHEMAS] : TOOL_VIEW_SCHEMAS;
+  return candidates.find(schema =>
+    schema.match
+      .split('|')
+      .map(token => token.trim().toLowerCase())
+      .filter(Boolean)
+      .some(token => normalized.includes(token)),
+  );
+}
+
+function formatSummaryTemplate(template: string, vars: Record<string, string | number | undefined>): string | undefined {
+  let hasValue = false;
+  const rendered = template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
+    const val = vars[key];
+    if (val === undefined || val === '') return '';
+    hasValue = true;
+    return String(val);
+  }).trim();
+  return hasValue && rendered ? rendered.slice(0, 60) : undefined;
 }
 
 /**
- * Layer 2 + Layer 3: Schema-driven or shape-inferred view model resolution.
+ * Layer 2 + Layer 3: Schema-driven (connector config -> built-in default) or shape-inferred view model resolution.
  */
 export function resolveToolView(
   action: string,
   rawValue: string,
   kind: 'input' | 'output' | 'message',
+  extraSchemas?: readonly ToolViewSchema[],
 ): ToolViewModel {
   if (kind === 'message') return { kind: 'raw', text: rawValue };
   const rawParsed = tryParseJson(rawValue);
@@ -349,16 +375,16 @@ export function resolveToolView(
     : (kind === 'output' ? tryExtractTruncatedMcpText(rawValue) : undefined);
   if (parsed === undefined) return { kind: 'raw', text: rawValue };
   const rawFormatted = JSON.stringify(parsed, null, 2);
+  const schema = matchSchema(action, extraSchemas);
 
   if (kind === 'input') {
     if (isRecord(parsed)) {
-      return { kind: 'kv', entries: toKvEntries(parsed), rawFormatted };
+      return { kind: 'kv', entries: toKvEntries(parsed, schema?.paramLabels), rawFormatted };
     }
     return { kind: 'raw', text: rawFormatted };
   }
 
-  // Output: try declarative schema first.
-  const schema = matchSchema(action);
+  // Output: try declarative schema first (external connector config overrides built-ins).
   if (schema) {
     const target = getByPath(parsed, schema.root) ?? parsed;
     if (schema.view === 'detail' && isRecord(target)) {
@@ -378,7 +404,7 @@ export function resolveToolView(
       }
     }
     if (schema.view === 'kv' && isRecord(target)) {
-      return { kind: 'kv', entries: toKvEntries(target), rawFormatted };
+      return { kind: 'kv', entries: toKvEntries(target, schema.paramLabels), rawFormatted };
     }
   }
 
@@ -413,16 +439,29 @@ export function resolveToolView(
 export function summarizeToolOutcome(
   action: string,
   trace: { status: 'running' | 'done' | 'error'; summary?: string; output?: string },
+  extraSchemas?: readonly ToolViewSchema[],
 ): string | undefined {
   if (trace.summary?.trim()) return trace.summary.trim().replace(/\s+/g, ' ').slice(0, 60);
   if (trace.status === 'running' || !trace.output?.trim()) return undefined;
   if (trace.status === 'error') return undefined;
-  const view = resolveToolView(action, trace.output, 'output');
+  const schema = matchSchema(action, extraSchemas);
+  const view = resolveToolView(action, trace.output, 'output', extraSchemas);
   if (view.kind === 'list') {
     const count = view.totalCount ?? view.items.length;
-    return count > 0 ? `找到 ${count} 条` : undefined;
+    if (count <= 0) return undefined;
+    if (schema?.summaryTemplate) {
+      return formatSummaryTemplate(schema.summaryTemplate, { count }) ?? `找到 ${count} 条`;
+    }
+    return `找到 ${count} 条`;
   }
   if (view.kind === 'detail') {
+    if (schema?.summaryTemplate) {
+      return formatSummaryTemplate(schema.summaryTemplate, {
+        title: view.item.title,
+        subtitle: view.item.subtitle,
+        date: view.item.date,
+      }) ?? view.item.title?.trim().slice(0, 60);
+    }
     return view.item.title?.trim().slice(0, 60);
   }
   return undefined;

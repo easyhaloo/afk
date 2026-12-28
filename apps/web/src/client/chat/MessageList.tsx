@@ -19,12 +19,12 @@ import {
   type ChatRequest,
   type ConnectorTrace,
 } from './helpers.js';
-import { ConnectorTraces, ThinkingBlock } from './TraceDrawer.js';
+import { ConnectorTraces, ThinkingBlock, type InspectedTraceSelection } from './TraceDrawer.js';
 
 export function AgentAvatar({ agent }: { agent: 'claude' | 'codex' }) {
   return (
     <span className="afk-chat-avatar" data-agent={agent} title={agentLabel[agent]}>
-      <img src={agentIcon[agent]} alt={agentLabel[agent]} width={18} height={18} />
+      <img src={agentIcon[agent]} alt={agentLabel[agent]} width={16} height={16} />
     </span>
   );
 }
@@ -256,12 +256,18 @@ export function ItemEditor({
 
 function AssistantSegments({
   segments,
+  groupPrefix,
   streaming = false,
   hasRunningConnector = false,
+  activeTraceKey,
+  onInspectTrace,
 }: {
   segments: readonly MessageSegment[];
+  groupPrefix: string;
   streaming?: boolean;
   hasRunningConnector?: boolean;
+  activeTraceKey?: string;
+  onInspectTrace?: (selection: InspectedTraceSelection) => void;
 }) {
   const blocks = projectTurnBlocks(segments);
   return (
@@ -278,24 +284,55 @@ function AssistantSegments({
             />
           );
         }
-        const toolCalls = block.steps
-          .filter((step): step is { type: 'tool'; call: ConnectorTrace } => step.type === 'tool')
-          .map(step => step.call);
-        if (toolCalls.length === 0) {
-          const thoughtText = block.steps
-            .filter((step): step is { type: 'thought'; text: string } => step.type === 'thought')
-            .map(step => step.text)
-            .join('\n\n');
-          if (!thoughtText) return null;
-          return <ThinkingBlock key={`thought-${idx}`} text={thoughtText} defaultOpen={streaming ? undefined : false} running={streaming && isLast && !hasRunningConnector} />;
+        // Preserve exact interleaved order of thoughts (inline) and consecutive tool runs (grouped).
+        const runs: Array<
+          | { type: 'thought'; text: string }
+          | { type: 'tools'; calls: ConnectorTrace[] }
+        > = [];
+        for (const step of block.steps) {
+          if (step.type === 'thought') {
+            const prev = runs[runs.length - 1];
+            if (prev?.type === 'thought') {
+              if (prev.text !== step.text) prev.text = `${prev.text}\n\n${step.text}`;
+            } else {
+              runs.push({ type: 'thought', text: step.text });
+            }
+          } else {
+            const prev = runs[runs.length - 1];
+            if (prev?.type === 'tools') {
+              prev.calls.push(step.call);
+            } else {
+              runs.push({ type: 'tools', calls: [step.call] });
+            }
+          }
         }
-        const isGroupRunning = streaming && toolCalls.some(call => call.status === 'running');
         return (
-          <ConnectorTraces
-            key={`activity-${idx}`}
-            traces={toolCalls}
-            defaultOpen={isGroupRunning ? undefined : false}
-          />
+          <div key={`activity-${idx}`} className="afk-chat-activity">
+            {runs.map((run, runIdx) => {
+              const isLastRun = isLast && runIdx === runs.length - 1;
+              if (run.type === 'thought') {
+                return (
+                  <ThinkingBlock
+                    key={`thought-${runIdx}`}
+                    text={run.text}
+                    defaultOpen={streaming && isLastRun ? undefined : false}
+                    running={streaming && isLastRun && !hasRunningConnector}
+                  />
+                );
+              }
+              const isGroupRunning = streaming && run.calls.some(call => call.status === 'running');
+              return (
+                <ConnectorTraces
+                  key={`tools-${runIdx}`}
+                  groupKey={`${groupPrefix}-b${idx}-r${runIdx}`}
+                  traces={run.calls}
+                  defaultOpen={isGroupRunning ? undefined : false}
+                  activeTraceKey={activeTraceKey}
+                  onInspectTrace={onInspectTrace}
+                />
+              );
+            })}
+          </div>
         );
       })}
     </div>
@@ -316,6 +353,8 @@ export function MessageList({
   canPlan,
   shrinkingScope,
   busy,
+  activeTraceKey,
+  onInspectTrace,
   onSendText,
 }: {
   conversation?: Conversation;
@@ -331,6 +370,8 @@ export function MessageList({
   canPlan: boolean;
   shrinkingScope: boolean;
   busy: boolean;
+  activeTraceKey?: string;
+  onInspectTrace?: (selection: InspectedTraceSelection) => void;
   onSendText: (rawText: string, options?: { regenerate?: boolean }) => void;
 }) {
   const history = conversation?.history ?? [];
@@ -364,46 +405,57 @@ export function MessageList({
             <article className="afk-chat-entry" data-role={entry.role}>
               <span className="afk-chat-sr">{entry.role === 'user' ? '你' : agentLabel[entryAgent]}</span>
               {entry.role === 'assistant' ? (
-                <>
-                  <AgentAvatar agent={entryAgent} />
-                  <div className="afk-chat-entry-body">
-                    <div className="afk-chat-assistant-head">
-                      <span className="afk-chat-assistant-name">{agentLabel[entryAgent]}</span>
-                      {durationLabel && !hasTraces && <span className="afk-chat-duration-pill">{durationLabel}</span>}
-                    </div>
-                    {entry.segments?.length ? (
-                      <AssistantSegments segments={entry.segments} />
-                    ) : (
-                      <>
-                        {entry.thinking && <ThinkingBlock text={entry.thinking} defaultOpen={false} />}
-                        {hasTraces && <ConnectorTraces traces={entryTraces} defaultOpen={false} />}
-                        <MarkdownContent source={entry.text} className="afk-chat-text" />
-                      </>
-                    )}
-                    {entry.cards && entry.cards.length > 0 && (
-                      <div className="afk-chat-entry-cards">
-                        {entry.cards.map(card => (
-                          <CardRenderer
-                            key={card.id}
-                            card={card}
-                            handlers={{
-                              disabled: !canPlan || shrinkingScope,
-                              replyText: visibleHistory[index + 1]?.role === 'user' ? visibleHistory[index + 1]?.text : undefined,
-                              onClarifySubmit: answer => onSendText(answer),
-                            }}
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <MessageActions
-                      role="assistant"
-                      text={entry.text}
-                      createdAt={entry.createdAt}
-                      disabled={!canPlan || busy}
-                      onRetry={retryText ? () => onSendText(retryText, { regenerate: true }) : undefined}
-                    />
+                <div className="afk-chat-entry-body">
+                  <div className="afk-chat-assistant-head">
+                    <AgentAvatar agent={entryAgent} />
+                    <span className="afk-chat-assistant-name">{agentLabel[entryAgent]}</span>
+                    {durationLabel && !hasTraces && <span className="afk-chat-duration-pill">{durationLabel}</span>}
                   </div>
-                </>
+                  {entry.segments?.length ? (
+                    <AssistantSegments
+                      segments={entry.segments}
+                      groupPrefix={`msg-${index}`}
+                      activeTraceKey={activeTraceKey}
+                      onInspectTrace={onInspectTrace}
+                    />
+                  ) : (
+                    <>
+                      {entry.thinking && <ThinkingBlock text={entry.thinking} defaultOpen={false} />}
+                      {hasTraces && (
+                        <ConnectorTraces
+                          groupKey={`msg-${index}-legacy`}
+                          traces={entryTraces}
+                          defaultOpen={false}
+                          activeTraceKey={activeTraceKey}
+                          onInspectTrace={onInspectTrace}
+                        />
+                      )}
+                      <MarkdownContent source={entry.text} className="afk-chat-text" />
+                    </>
+                  )}
+                  {entry.cards && entry.cards.length > 0 && (
+                    <div className="afk-chat-entry-cards">
+                      {entry.cards.map(card => (
+                        <CardRenderer
+                          key={card.id}
+                          card={card}
+                          handlers={{
+                            disabled: !canPlan || shrinkingScope,
+                            replyText: visibleHistory[index + 1]?.role === 'user' ? visibleHistory[index + 1]?.text : undefined,
+                            onClarifySubmit: answer => onSendText(answer),
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <MessageActions
+                    role="assistant"
+                    text={entry.text}
+                    createdAt={entry.createdAt}
+                    disabled={!canPlan || busy}
+                    onRetry={retryText ? () => onSendText(retryText, { regenerate: true }) : undefined}
+                  />
+                </div>
               ) : (
                 <div className="afk-chat-user-wrap">
                   <div className="afk-chat-user-bubble"><MarkdownContent source={entry.text} className="afk-chat-text" /></div>
@@ -423,19 +475,33 @@ export function MessageList({
       )}
       {pendingMessage && (
         <article className="afk-chat-entry" data-role="assistant" aria-live="polite">
-          <AgentAvatar agent={agent} />
           <div className="afk-chat-entry-body">
             <div className="afk-chat-assistant-head">
+              <AgentAvatar agent={agent} />
               <span className="afk-chat-assistant-name">{agentLabel[agent]}</span>
             </div>
             {streamSegments.length > 0 ? (
-              <AssistantSegments segments={streamSegments} streaming hasRunningConnector={hasRunningConnector} />
+              <AssistantSegments
+                segments={streamSegments}
+                groupPrefix="stream"
+                streaming
+                hasRunningConnector={hasRunningConnector}
+                activeTraceKey={activeTraceKey}
+                onInspectTrace={onInspectTrace}
+              />
             ) : (
               <>
                 {streamThinking && (
                   <ThinkingBlock text={streamThinking} running={!streamText && !hasRunningConnector} />
                 )}
-                {connectorTraces.length > 0 && <ConnectorTraces traces={connectorTraces} />}
+                {connectorTraces.length > 0 && (
+                  <ConnectorTraces
+                    groupKey="stream-legacy"
+                    traces={connectorTraces}
+                    activeTraceKey={activeTraceKey}
+                    onInspectTrace={onInspectTrace}
+                  />
+                )}
                 {streamText && <MarkdownContent source={streamText} streaming className="afk-chat-text afk-chat-stream-text" />}
               </>
             )}
@@ -443,7 +509,7 @@ export function MessageList({
               <div className="afk-chat-plan-progress" role="status">
                 <div className="afk-chat-thinking">
                   <span className="afk-chat-thinking-dot" aria-hidden="true" />
-                  <span>{stageLabel}</span>
+                  <span className="afk-chat-shimmer">{stageLabel}</span>
                 </div>
               </div>
             )}

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CircleAlert, RotateCw } from 'lucide-react';
+import { ArrowDown, CircleAlert, RotateCw } from 'lucide-react';
 import { isChatConnector } from '../model.js';
 import type { Connector, Snapshot } from '../model.js';
 import type { AgentToolMode, Command, Conversation, MessageSegment, PlanItem, StreamStage } from '../chatTypes.js';
@@ -74,7 +74,8 @@ export {
   type ConnectorTrace,
   type SessionSummary,
 } from './chat/helpers.js';
-export { ConnectorTraces, ThinkingBlock } from './chat/TraceDrawer.js';
+import { TraceInspector, type InspectedTraceSelection } from './chat/TraceDrawer.js';
+export { ConnectorTraces, ThinkingBlock, TraceInspector, type InspectedTraceSelection } from './chat/TraceDrawer.js';
 export { ConnectorSubmenu, GoogleAccounts } from './chat/ConnectorMenu.js';
 export { MessageActions, Receipt } from './chat/MessageList.js';
 export { ComposerAction } from './chat/Composer.js';
@@ -134,6 +135,8 @@ export function Chat({
   const [localConnectors, setLocalConnectors] = useState(snapshot.connectors ?? []);
   const [toolMode, setToolMode] = useState<AgentToolMode>(() => (conversation?.toolMode === 'full' ? 'full' : 'safe'));
   const [toolModeOpen, setToolModeOpen] = useState(false);
+  const [inspectedTrace, setInspectedTrace] = useState<InspectedTraceSelection>();
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const scopeAnchor = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -355,9 +358,44 @@ export function Chat({
   }, [template, conversation, canPlan]);
 
   useEffect(() => {
+    if (!inspectedTrace || settings || toolModeOpen || editor) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.isComposing) setInspectedTrace(undefined);
+    }
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [inspectedTrace, settings, toolModeOpen, editor]);
+
+  const scrollBoxNode = scrollBox.current;
+  useEffect(() => {
+    const box = scrollBox.current;
+    if (!box) return;
+    const onScroll = () => {
+      const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
+      setShowScrollBottom(distance > 180);
+    };
+    box.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => box.removeEventListener('scroll', onScroll);
+  }, [scrollBoxNode, landing]);
+
+  const liveInspectedTrace = inspectedTrace && inspectedTrace.groupKey.startsWith('stream')
+    ? (() => {
+        const matched = connectorTraces.find(
+          (trace, idx) =>
+            (inspectedTrace.trace.callId && trace.callId === inspectedTrace.trace.callId)
+            || (!inspectedTrace.trace.callId && idx === inspectedTrace.index && trace.connectorId === inspectedTrace.trace.connectorId),
+        );
+        if (!matched) return inspectedTrace;
+        return { ...inspectedTrace, trace: matched };
+      })()
+    : inspectedTrace;
+
+  useEffect(() => {
     if (!restoredSession) return;
     needsFreshResetRef.current = false;
     setConnectorTraces([]);
+    setInspectedTrace(undefined);
     setConversation(restoredSession.conversation);
     setSelection(selectionOf(restoredSession.conversation));
     setSelectedConnectors(restoredSession.conversation.connectorIds ?? []);
@@ -488,6 +526,7 @@ export function Chat({
         setDraft('');
         setIssueInput('');
         setIssueError('');
+        setInspectedTrace(undefined);
         defaultConnectorsApplied.current = false;
         setSelectedConnectors([]);
         setSettings(false);
@@ -676,100 +715,125 @@ export function Chat({
   );
 
   return (
-    <section className="afk-chat" data-landing={landing} aria-label="对话创建任务">
-      <div className="afk-chat-scroll" ref={scrollBox}>
-        <div className="afk-chat-width afk-chat-thread">
-          {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
-          <MessageList
-            conversation={conversation}
-            agent={agent}
-            pendingMessage={pendingMessage}
-            regenerating={regenerating}
-            streamStage={streamStage}
-            streamStageText={streamStageText}
-            streamThinking={streamThinking}
-            streamText={streamText}
-            streamSegments={streamSegments}
-            connectorTraces={connectorTraces}
-            canPlan={canPlan}
-            shrinkingScope={shrinkingScope}
-            busy={busy}
-            onSendText={sendText}
-          />
-          {conversation && items.length > 0 && (
-            <PlanPanel
+    <section
+      className="afk-chat"
+      data-landing={landing}
+      data-inspector-open={liveInspectedTrace ? 'true' : undefined}
+      aria-label="对话创建任务"
+    >
+      <div className="afk-chat-main">
+        <div className="afk-chat-scroll" ref={scrollBox}>
+          <div className="afk-chat-width afk-chat-thread">
+            {landing && <header className="afk-chat-welcome"><h1>今天想完成什么任务？</h1></header>}
+            <MessageList
               conversation={conversation}
-              items={items}
-              editor={editor}
-              setEditor={setEditor}
-              editedItems={editedItems}
-              editProblem={editProblem}
-              downstream={downstream}
-              savedProjects={savedProjects}
-              savedReferences={savedReferences}
-              inScope={inScope}
-              problem={problem}
-              shrinkingScope={shrinkingScope}
+              agent={agent}
+              pendingMessage={pendingMessage}
+              regenerating={regenerating}
+              streamStage={streamStage}
+              streamStageText={streamStageText}
+              streamThinking={streamThinking}
+              streamText={streamText}
+              streamSegments={streamSegments}
+              connectorTraces={connectorTraces}
               canPlan={canPlan}
+              shrinkingScope={shrinkingScope}
               busy={busy}
-              request={request}
-              writeFinished={writeFinished}
-              checkingOutcome={checkingOutcome}
-              digest={digest}
-              receipt={receipt}
-              editorForm={editorForm}
-              onCloseEditor={closeEditor}
-              onEdit={edit}
-              onCreateChild={createChild}
-              onSubmit={submit}
-              onCloseSettings={() => setSettings(false)}
+              activeTraceKey={liveInspectedTrace?.traceKey}
+              onInspectTrace={selection => setInspectedTrace(prev => (prev?.traceKey === selection.traceKey ? undefined : selection))}
+              onSendText={sendText}
             />
+            {conversation && items.length > 0 && (
+              <PlanPanel
+                conversation={conversation}
+                items={items}
+                editor={editor}
+                setEditor={setEditor}
+                editedItems={editedItems}
+                editProblem={editProblem}
+                downstream={downstream}
+                savedProjects={savedProjects}
+                savedReferences={savedReferences}
+                inScope={inScope}
+                problem={problem}
+                shrinkingScope={shrinkingScope}
+                canPlan={canPlan}
+                busy={busy}
+                request={request}
+                writeFinished={writeFinished}
+                checkingOutcome={checkingOutcome}
+                digest={digest}
+                receipt={receipt}
+                editorForm={editorForm}
+                onCloseEditor={closeEditor}
+                onEdit={edit}
+                onCreateChild={createChild}
+                onSubmit={submit}
+                onCloseSettings={() => setSettings(false)}
+              />
+            )}
+            {receipt && receipt.status !== 'preview' && <Receipt key={conversation?.digest} receipt={receipt} digest={conversation?.digest} />}
+            <div ref={tail} />
+          </div>
+        </div>
+        <div className="afk-chat-footer">
+          {!landing && showScrollBottom && (
+            <button
+              type="button"
+              className="afk-chat-scroll-bottom"
+              aria-label="回到底部"
+              title="回到底部"
+              onClick={() => tail.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+            >
+              <ArrowDown size={15} aria-hidden="true" />
+            </button>
           )}
-          {receipt && receipt.status !== 'preview' && <Receipt key={conversation?.digest} receipt={receipt} digest={conversation?.digest} />}
-          <div ref={tail} />
+          <div className="afk-chat-width">
+            {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在加载对话…</p>}
+            {message?.error || reloadLabel ? (
+              <div className="afk-chat-feedback">
+                {request !== 'read' && <CircleAlert size={16} aria-hidden="true" />}
+                <p role={message?.error ? 'alert' : 'status'}>
+                  {request === 'read'
+                    ? (checkingOutcome ? '正在查询创建结果…' : '正在同步对话…')
+                    : message?.text ?? '任务创建结果待确认，请勿重复提交。'}
+                </p>
+                {reloadLabel && (
+                  <button type="button" className="afk-text-button" disabled={busy} onClick={() => void load(!conversation)}>
+                    <RotateCw size={14} aria-hidden="true" />
+                    {reloadLabel}
+                  </button>
+                )}
+                {!reloadLabel && canPlan && retryCommand && (
+                  <button
+                    type="button"
+                    className="afk-text-button"
+                    disabled={busy}
+                    onClick={() => {
+                      setFailedSend(undefined);
+                      void submit(retryCommand);
+                    }}
+                  >
+                    <RotateCw size={14} aria-hidden="true" /> 重发消息
+                  </button>
+                )}
+              </div>
+            ) : (
+              message && <p className="afk-subtle" role="status">{message.text}</p>
+            )}
+            {template && composer && !editor && <p className="afk-subtle">已引入工作流「{template.name}」，可按当前任务继续编辑。</p>}
+            {composedDraft.length > MAX_CHAT_MESSAGE_LENGTH && (
+              <p className="afk-chat-error" role="alert">消息超过 16000 字符，请缩短后发送。</p>
+            )}
+            {composer}
+          </div>
         </div>
       </div>
-      <div className="afk-chat-footer">
-        <div className="afk-chat-width">
-          {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在加载对话…</p>}
-          {message?.error || reloadLabel ? (
-            <div className="afk-chat-feedback">
-              {request !== 'read' && <CircleAlert size={16} aria-hidden="true" />}
-              <p role={message?.error ? 'alert' : 'status'}>
-                {request === 'read'
-                  ? (checkingOutcome ? '正在查询创建结果…' : '正在同步对话…')
-                  : message?.text ?? '任务创建结果待确认，请勿重复提交。'}
-              </p>
-              {reloadLabel && (
-                <button type="button" className="afk-text-button" disabled={busy} onClick={() => void load(!conversation)}>
-                  <RotateCw size={14} aria-hidden="true" />
-                  {reloadLabel}
-                </button>
-              )}
-              {!reloadLabel && canPlan && retryCommand && (
-                <button
-                  type="button"
-                  className="afk-text-button"
-                  disabled={busy}
-                  onClick={() => {
-                    setFailedSend(undefined);
-                    void submit(retryCommand);
-                  }}
-                >
-                  <RotateCw size={14} aria-hidden="true" /> 重发消息
-                </button>
-              )}
-            </div>
-          ) : (
-            message && <p className="afk-subtle" role="status">{message.text}</p>
-          )}
-          {template && composer && !editor && <p className="afk-subtle">已引入工作流「{template.name}」，可按当前任务继续编辑。</p>}
-          {composedDraft.length > MAX_CHAT_MESSAGE_LENGTH && (
-            <p className="afk-chat-error" role="alert">消息超过 16000 字符，请缩短后发送。</p>
-          )}
-          {composer}
-        </div>
-      </div>
+      <TraceInspector
+        selection={liveInspectedTrace}
+        onSelect={setInspectedTrace}
+        onClose={() => setInspectedTrace(undefined)}
+      />
     </section>
   );
 }

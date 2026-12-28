@@ -9,6 +9,7 @@ import { parseSettings, useSettingsRaw } from './pluginSettings.js';
 import { type SetConnectors, useDefaultPlannerAgent } from './Settings.js';
 import type { WorkflowTemplateSelection } from './Workflow.js';
 import { Composer } from './chat/Composer.js';
+import { ChatSkeleton } from './Skeleton.js';
 import { MessageList, PlanPanel, Receipt } from './chat/MessageList.js';
 import {
   BUILTIN_SKILLS,
@@ -794,7 +795,7 @@ export function Chat({
             </button>
           )}
           <div className="afk-chat-width">
-            {!conversation && request === 'read' && <p className="afk-subtle" role="status">正在加载对话…</p>}
+            {!conversation && request === 'read' && <ChatSkeleton />}
             {message?.error || reloadLabel ? (
               <div className="afk-chat-feedback">
                 {request !== 'read' && <CircleAlert size={16} aria-hidden="true" />}

@@ -9,6 +9,7 @@ import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, Repository
 import type { ChatSessionSummary } from '../chatTypes.js';
 import { activateSession, deleteSession, executeWorkItemApi, fetchSessions, patchSession, preferenceKey, query, type ExecuteWorkItemResponse } from './api.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
+import { PanelSkeleton } from './Skeleton.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { Chat, type SessionSummary } from './Chat.js';
 import { PluginSlot, Settings as SettingsPanel, type SettingsPage } from './Settings.js';
@@ -1250,7 +1251,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               }}
             />
           </div>
-        </section> : repoLoading ? <section className="afk-repo-panel"><p className="afk-repo-panel-empty">正在读取仓库内容…</p></section> : !commit && !languages.length && !weeks?.length ? <section className="afk-repo-panel">
+        </section> : repoLoading ? <section className="afk-repo-panel"><PanelSkeleton lines={5} label="正在读取仓库内容…" /></section> : !commit && !languages.length && !weeks?.length ? <section className="afk-repo-panel">
           <p className="afk-repo-panel-empty">暂未获取到该仓库的远端或本地 Git 内容（可检查 Token 配置或本地克隆）。</p>
         </section> : null}
       </div> : <>

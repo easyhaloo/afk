@@ -1231,3 +1231,125 @@ body:has(.afk-console) { margin: 0; }
   .afk-connectors-market .afk-builtin-connectors-grid { grid-template-columns: minmax(0, 1fr); }
   .afk-connectors-market .afk-search { order: 1; flex-basis: 100%; max-width: none; }
 }
+
+/* Shared skeleton loading placeholders */
+.afk-skeleton {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--r-sm);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hover) 72%, transparent) 0%,
+    color-mix(in srgb, var(--line) 78%, var(--panel)) 48%,
+    color-mix(in srgb, var(--hover) 72%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: afk-skeleton-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.afk-skeleton-circle {
+  flex: none;
+  border-radius: var(--r-pill);
+}
+.afk-skeleton-pill {
+  border-radius: var(--r-pill);
+}
+.afk-skeleton-icon {
+  flex: none;
+  border-radius: var(--r-md);
+}
+.afk-skeleton-bubble {
+  border-radius: var(--r-xl);
+}
+.afk-skeleton-composer {
+  border-radius: var(--r-xl);
+}
+.afk-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.afk-skeleton-chat {
+  display: grid;
+  gap: 20px;
+  padding: 12px 0;
+}
+.afk-skeleton-user {
+  display: flex;
+  justify-content: flex-end;
+}
+.afk-skeleton-assistant {
+  display: grid;
+  gap: 10px;
+}
+.afk-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.afk-skeleton-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+.afk-skeleton-card-foot {
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.afk-skeleton-panel {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  padding: 16px 0;
+}
+.afk-skeleton-lines {
+  display: grid;
+  gap: 10px;
+}
+.afk-skeleton-boot {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--bg);
+}
+.afk-skeleton-rail {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 18px 16px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.afk-skeleton-main {
+  display: grid;
+  place-items: center;
+  padding: 32px 24px;
+}
+.afk-skeleton-boot-center {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  width: min(720px, 100%);
+}
+.afk-skeleton-boot-chips {
+  justify-content: center;
+}
+@media (max-width: 760px) {
+  .afk-skeleton-boot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .afk-skeleton-rail {
+    display: none;
+  }
+}
+@keyframes afk-skeleton-shimmer {
+  0% { background-position: 180% 0; }
+  100% { background-position: -40% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .afk-skeleton {
+    animation: none;
+  }
+}

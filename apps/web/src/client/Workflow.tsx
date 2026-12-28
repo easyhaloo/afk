@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Snapshot } from '../model.js';
+import { ListSkeleton } from './Skeleton.js';
 import { query } from './api.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { WorkflowCanvas, computeAutoLayout, type NodePosition } from './WorkflowCanvas.js';
@@ -471,7 +472,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
           {notice && <p className="afk-wf-banner" role="status">{notice}</p>}
 
           {loading ? (
-            <p className="afk-wf-empty">正在读取工作流…</p>
+            <ListSkeleton rows={4} label="正在读取工作流…" />
           ) : !filteredRecords.length ? (
             <div className="afk-wf-empty-box">
               <p>{search ? '没有匹配的工作流。' : '还没有自定义工作流。'}</p>

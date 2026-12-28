@@ -458,6 +458,27 @@ export async function executeWorkItemApi(workItemId: string, signal?: AbortSigna
   return post<ExecuteWorkItemResponse>(`work-items/${encodeURIComponent(workItemId)}/execute`, {}, signal);
 }
 
+export interface AppSettingsPayload {
+  settings: Record<string, unknown>;
+  secretKeys: string[];
+}
+
+export async function fetchAppSettings(signal?: AbortSignal): Promise<AppSettingsPayload> {
+  return query<AppSettingsPayload>('settings', signal);
+}
+
+export async function saveAppSetting(key: string, value: unknown, signal?: AbortSignal): Promise<AppSettingsPayload> {
+  return query<AppSettingsPayload>('settings', signal, JSON.stringify({ key, value }), 'PUT');
+}
+
+export async function saveAppSecret(key: string, value: string, signal?: AbortSignal): Promise<{ ok: true; secretKeys: string[] }> {
+  return query<{ ok: true; secretKeys: string[] }>('settings/secret', signal, JSON.stringify({ key, value }), 'PUT');
+}
+
+export async function deleteAppSecret(key: string, signal?: AbortSignal): Promise<{ ok: true; secretKeys: string[] }> {
+  return query<{ ok: true; secretKeys: string[] }>('settings/secret', signal, JSON.stringify({ key }), 'DELETE');
+}
+
 export interface BackendPluginDiagnostic {
   pluginId: string;
   severity: 'error' | 'warning' | 'info' | (string & {});

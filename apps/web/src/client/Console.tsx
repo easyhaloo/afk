@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, RepositoryDetails, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
 import type { ChatSessionSummary } from '../chatTypes.js';
-import { activateSession, deleteSession, executeWorkItemApi, fetchSessions, patchSession, preferenceKey, query, type ExecuteWorkItemResponse } from './api.js';
+import { activateSession, deleteSession, executeWorkItemApi, fetchSessions, patchSession, preferenceKey, query, saveAppSetting, type ExecuteWorkItemResponse } from './api.js';
+import { hydrateSettingsFromServer } from './pluginSettings.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
 import { PanelSkeleton } from './Skeleton.js';
 import { GlobalSearchModal } from './GlobalSearchModal.js';
@@ -662,10 +663,15 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     if (focusTitle.current) { titleRef.current?.focus({ preventScroll: true }); focusTitle.current = false; }
   }, [scrollKey]);
   useEffect(() => {
+    void hydrateSettingsFromServer();
+  }, []);
+  useEffect(() => {
     try { localStorage.setItem('afk.console.theme', theme); } catch { /* The current view still updates. */ }
+    void saveAppSetting('theme', theme).catch(() => { /* Local cache remains updated. */ });
   }, [theme]);
   useEffect(() => {
     try { localStorage.setItem(recentTasksKey(), JSON.stringify(recent)); } catch { /* Recent navigation is optional. */ }
+    void saveAppSetting('recent_tasks', recent).catch(() => { /* Local cache remains updated. */ });
   }, [recent]);
   useEffect(() => {
     if (recent.length || snapshot.runs.length === 0) return;

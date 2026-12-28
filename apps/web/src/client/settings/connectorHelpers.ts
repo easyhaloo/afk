@@ -141,9 +141,9 @@ export function connectorIconKind(
   const hint = [connector.provider, connector.providerPluginId, connector.host].filter(Boolean).join(' ').toLowerCase();
   if (hint.includes('gmail')) return 'gmail';
   if (hint.includes('notion')) return 'notion';
-  if (connector.connectorKind === 'mcp' || hint.includes('mcp')) return 'mcp';
   if (hint.includes('gitlab')) return 'gitlab';
   if (hint.includes('github')) return 'github';
+  if (connector.connectorKind === 'mcp' || hint.includes('mcp')) return 'mcp';
   return 'other';
 }
 
@@ -153,9 +153,9 @@ export function connectorProviderLabel(provider: string, providerPluginId?: stri
   const hint = [providerPluginId, provider].filter(Boolean).join(' ').toLowerCase();
   if (hint.includes('gmail')) return 'Gmail';
   if (hint.includes('notion')) return 'Notion';
-  if (hint.includes('mcp')) return '自定义连接器';
   if (hint.includes('github')) return 'GitHub';
   if (hint.includes('gitlab')) return 'GitLab';
+  if (hint.includes('mcp')) return '自定义连接器';
   if (hint.includes('linear')) return 'Linear';
   if (hint.includes('jira')) return 'Jira';
   if (hint.includes('geelib')) return 'Geelib';

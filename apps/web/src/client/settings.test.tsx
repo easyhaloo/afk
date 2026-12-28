@@ -52,6 +52,8 @@ describe('browser settings', () => {
   it('derives connector icons, deduplicated titles and compact sync times', () => {
     expect(connectorIconKind({ provider: 'gitlab', providerPluginId: 'tracker.gitlab', host: 'w.src.corp.qihoo.net' })).toBe('gitlab');
     expect(connectorIconKind({ provider: 'github', providerPluginId: 'tracker.github', host: 'github.com' })).toBe('github');
+    expect(connectorIconKind({ provider: 'github', providerPluginId: 'connector.github', connectorKind: 'mcp' })).toBe('github');
+    expect(connectorIconKind({ provider: 'gitlab', providerPluginId: 'connector.gitlab', connectorKind: 'mcp' })).toBe('gitlab');
     expect(connectorIconKind({ provider: 'linear', providerPluginId: 'tracker.linear' })).toBe('other');
     expect(connectorProviderLabel('github', 'tracker.github')).toBe('GitHub');
     expect(connectorProviderLabel('gitlab', 'tracker.gitlab')).toBe('GitLab');

@@ -1,7 +1,7 @@
 .afk-dialog:has(.afk-settings) {
-  width: min(820px, calc(100% - 24px));
+  width: min(1160px, calc(100% - 32px));
   max-width: none;
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
 }
 
@@ -10,19 +10,19 @@
   background: var(--panel);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  height: min(680px, calc(100dvh - 28px));
+  height: min(820px, calc(100dvh - 36px));
 }
 
 .afk-settings-header, .afk-settings-footer { padding: 15px 22px; }
 .afk-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
 .afk-settings-header h2 { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-semibold); }
 .afk-settings-footer { border-top: 1px solid var(--line); }
-.afk-settings-main { min-height: 0; display: grid; grid-template-columns: 172px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.afk-settings-main { min-height: 0; display: grid; grid-template-columns: 204px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .afk-settings-nav { overflow: auto; border-right: 1px solid var(--line); padding: 14px 10px; background: var(--low); }
 .afk-settings label.afk-settings-mobile-nav { display: none; }
 .afk-settings-nav h3 { color: var(--sub); margin: 8px 9px 3px; font-size: var(--fs-sm); font-weight: var(--fw-medium); }
 .afk-settings-nav > div + div { margin-top: 16px; }
-.afk-settings-page { overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; min-height: 0; grid-auto-rows: max-content; padding: 18px 22px; align-content: start; }
+.afk-settings-page { overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; min-height: 0; grid-auto-rows: max-content; padding: 22px 28px; align-content: start; }
 .afk-settings-page > h3 { margin: 0 0 4px; font-size: var(--fs-xl); }
 .afk-settings h4 { margin: 0; font-size: var(--fs-base); }
 .afk-settings p, .afk-settings-slots p { margin: 0; color: var(--body); }

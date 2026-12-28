@@ -206,7 +206,7 @@ export function ConnectorsPanel({
     const name = provider?.name ?? 'Notion';
     const pluginId = provider?.pluginId ?? 'connector.notion';
     setConnectorError(undefined);
-    const popup = window.open('about:blank', '_blank', 'popup,width=560,height=740');
+    const popup = window.open('about:blank', '_blank');
     if (!popup) return setConnectorError(`请允许浏览器打开 ${name} 登录窗口。`);
     popup.opener = null;
     setOAuthBusy(id);
@@ -387,7 +387,7 @@ export function ConnectorsPanel({
       const pluginId = kind === 'github' ? 'connector.github' : 'connector.gitlab';
       const label = kind === 'github' ? 'GitHub' : 'GitLab';
       setConnectorError(undefined);
-      const popup = window.open('about:blank', '_blank', 'popup,width=560,height=740');
+      const popup = window.open('about:blank', '_blank');
       if (!popup) return setConnectorError(`请允许浏览器打开 ${label} 授权窗口。`);
       popup.opener = null;
       setRemoteMcpBusy(kind);
@@ -720,7 +720,7 @@ function RemoteMcpAuthBar({
   const handleOAuthLogin = async () => {
     setConnectorError(undefined);
     setDeviceHint(null);
-    const popup = window.open('about:blank', '_blank', 'popup,width=560,height=740');
+    const popup = window.open('about:blank', '_blank');
     if (!popup) return setConnectorError(`请允许浏览器打开 ${label} 授权窗口。`);
     popup.opener = null;
     setBusy(true);

@@ -15,6 +15,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { resolveToolView, type ToolViewCardItem, type ToolViewKvEntry } from '../../toolView.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
 import {
   connectorTraceActionLabel,
@@ -157,281 +158,119 @@ export function ThinkingBlock({
   );
 }
 
-function tryParseJson(value: string): unknown | undefined {
-  const trimmed = value.trim();
-  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return undefined;
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-function unwrapMcpEnvelope(parsed: unknown, depth = 0): unknown {
-  if (depth >= 3 || !isRecord(parsed)) return parsed;
-  if (Array.isArray(parsed.content)) {
-    const texts = parsed.content
-      .filter((item): item is { type: string; text: string } => isRecord(item) && item.type === 'text' && typeof item.text === 'string')
-      .map(item => item.text.trim())
-      .filter(Boolean);
-    if (texts.length === 1) {
-      const inner = tryParseJson(texts[0]);
-      if (inner !== undefined) return unwrapMcpEnvelope(inner, depth + 1);
-    }
-  }
-  return parsed;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
-
-function formatShortDate(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || !raw.trim()) return undefined;
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return raw.trim();
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  return `${month}月${day}日 ${hh}:${mm}`;
-}
-
-function cleanSenderName(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  const match = raw.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/);
-  return (match?.[1] ?? raw).trim();
-}
-
-function cleanHighlightText(raw: string): string {
-  return raw
-    .replace(/\*\*/g, '')
-    .replace(/\s*---+\s*/g, ' · ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function extractSingleEmail(parsed: unknown): Record<string, unknown> | undefined {
-  if (!isRecord(parsed)) return undefined;
-  const candidate = isRecord(parsed.message) ? parsed.message : parsed;
-  if (('subject' in candidate || 'from' in candidate) && ('body' in candidate || 'snippet' in candidate)) {
-    return candidate;
-  }
-  return undefined;
-}
-
-const PARAM_LABELS: Record<string, string> = {
-  query: '检索词',
-  q: '检索词',
-  maxResults: '返回上限',
-  page_size: '返回上限',
-  id: '目标 ID',
-  messageId: '邮件 ID',
-  message_id: '邮件 ID',
-  pageId: '页面 ID',
-  page_id: '页面 ID',
-  command: '执行命令',
-  cmd: '执行命令',
-  file_path: '文件路径',
-  path: '路径',
-  url: '链接',
-  title: '标题',
-  pattern: '匹配模式',
-};
-
-function renderValueCell(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (value === null) return 'null';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function StructuredParameters({ data }: { data: Record<string, unknown> }) {
-  const entries = Object.entries(data);
+function KvTableView({ entries }: { entries: readonly ToolViewKvEntry[] }) {
   if (!entries.length) return <p className="afk-chat-inspector-muted">无参数</p>;
   return (
     <dl className="afk-chat-kv-list">
-      {entries.map(([key, value]) => {
-        const display = renderValueCell(value);
-        const isMono = key === 'id' || key === 'messageId' || key === 'message_id' || key === 'pageId' || key === 'page_id' || key === 'command' || key === 'cmd' || key === 'file_path' || key === 'path';
-        return (
-          <div key={key} className="afk-chat-kv-row">
-            <dt title={key}>{PARAM_LABELS[key] ?? key}</dt>
-            <dd className={isMono ? 'afk-code' : undefined}>{display}</dd>
-          </div>
-        );
-      })}
+      {entries.map(entry => (
+        <div key={entry.key} className="afk-chat-kv-row">
+          <dt title={entry.key}>{entry.label}</dt>
+          <dd className={entry.mono ? 'afk-code' : undefined}>{entry.value}</dd>
+        </div>
+      ))}
     </dl>
   );
 }
 
-function extractEmailList(parsed: unknown): Array<Record<string, unknown>> | undefined {
-  if (!isRecord(parsed) || !Array.isArray(parsed.messages)) return undefined;
-  const items = parsed.messages.filter(isRecord);
-  if (!items.length) return undefined;
-  const looksLikeEmail = items.some(item => 'subject' in item || 'from' in item || 'snippet' in item);
-  return looksLikeEmail ? items : undefined;
-}
-
-function extractGenericItems(parsed: unknown): Array<Record<string, unknown>> | undefined {
-  const list = Array.isArray(parsed)
-    ? parsed
-    : isRecord(parsed) && Array.isArray(parsed.results)
-      ? parsed.results
-      : isRecord(parsed) && Array.isArray(parsed.items)
-        ? parsed.items
-        : undefined;
-  if (!list?.length) return undefined;
-  const records = list.filter(isRecord);
-  return records.length ? records : undefined;
-}
-
-function pickTitle(item: Record<string, unknown>): string | undefined {
-  for (const key of ['title', 'subject', 'name']) {
-    const val = item[key];
-    if (typeof val === 'string' && val.trim()) return val.trim();
-  }
-  return undefined;
-}
-
-function pickSummary(item: Record<string, unknown>): string | undefined {
-  for (const key of ['snippet', 'summary', 'description', 'highlight', 'text']) {
-    const val = item[key];
-    if (typeof val === 'string' && val.trim()) return val.trim();
-  }
-  return undefined;
-}
-
-function StructuredResult({ parsed }: { parsed: unknown }) {
-  const singleEmail = extractSingleEmail(parsed);
-  if (singleEmail) {
-    const subject = typeof singleEmail.subject === 'string' && singleEmail.subject.trim()
-      ? singleEmail.subject.trim()
-      : '（无主题）';
-    const sender = cleanSenderName(singleEmail.from);
-    const date = formatShortDate(singleEmail.date);
-    const labels = Array.isArray(singleEmail.labelIds)
-      ? singleEmail.labelIds.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 4)
-      : [];
-    const body = typeof singleEmail.body === 'string' && singleEmail.body.trim()
-      ? singleEmail.body.replace(/\r\n/g, '\n').trim()
-      : typeof singleEmail.snippet === 'string'
-        ? singleEmail.snippet.trim()
-        : '';
-    return (
-      <article className="afk-chat-result-card afk-chat-email-detail" aria-label="邮件详情">
-        <div className="afk-chat-result-card-top">
-          <strong className="afk-chat-result-card-title">{subject}</strong>
-          {date && <span className="afk-chat-result-card-meta">{date}</span>}
-        </div>
-        {sender && <div className="afk-chat-result-card-sub">{sender}</div>}
-        {labels.length > 0 && (
-          <div className="afk-chat-result-tags">
-            {labels.map(label => <span key={label} className="afk-chat-result-tag">{label}</span>)}
-          </div>
+function DetailCardView({ item }: { item: ToolViewCardItem }) {
+  const title = item.title ?? '（无标题）';
+  const body = item.body ?? item.summary;
+  return (
+    <article className="afk-chat-result-card afk-chat-email-detail" aria-label="详情卡片">
+      <div className="afk-chat-result-card-top">
+        {item.url ? (
+          <a href={item.url} target="_blank" rel="noopener noreferrer" className="afk-chat-result-card-link">
+            {title}
+          </a>
+        ) : (
+          <strong className="afk-chat-result-card-title">{title}</strong>
         )}
-        {body && <div className="afk-chat-email-body">{body}</div>}
-      </article>
-    );
-  }
+        {item.date && <span className="afk-chat-result-card-meta">{item.date}</span>}
+      </div>
+      {item.subtitle && <div className="afk-chat-result-card-sub">{item.subtitle}</div>}
+      {item.tags && item.tags.length > 0 && (
+        <div className="afk-chat-result-tags">
+          {item.tags.map(tag => <span key={tag} className="afk-chat-result-tag">{tag}</span>)}
+        </div>
+      )}
+      {body && <div className="afk-chat-email-body">{body}</div>}
+    </article>
+  );
+}
 
-  const emails = extractEmailList(parsed);
-  if (emails) {
-    return (
-      <ul className="afk-chat-result-cards" aria-label="邮件结果列表">
-        {emails.map((mail, idx) => {
-          const subject = typeof mail.subject === 'string' && mail.subject.trim() ? mail.subject.trim() : '（无主题）';
-          const sender = cleanSenderName(mail.from);
-          const date = formatShortDate(mail.date);
-          const snippet = typeof mail.snippet === 'string' ? mail.snippet.trim() : '';
-          return (
-            <li key={String(mail.id ?? idx)} className="afk-chat-result-card">
-              <div className="afk-chat-result-card-top">
-                <strong className="afk-chat-result-card-title">{subject}</strong>
-                {date && <span className="afk-chat-result-card-meta">{date}</span>}
-              </div>
-              {sender && <div className="afk-chat-result-card-sub">{sender}</div>}
-              {snippet && <p className="afk-chat-result-card-snippet">{snippet}</p>}
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }
-
-  const items = extractGenericItems(parsed);
-  if (items) {
-    return (
+function CardListView({
+  items,
+  totalCount,
+  truncated,
+}: {
+  items: readonly ToolViewCardItem[];
+  totalCount?: number;
+  truncated?: boolean;
+}) {
+  return (
+    <>
       <ul className="afk-chat-result-cards" aria-label="结果列表">
         {items.map((item, idx) => {
-          const title = pickTitle(item) ?? `结果 ${idx + 1}`;
-          const rawSummary = pickSummary(item);
-          const summary = rawSummary ? cleanHighlightText(rawSummary) : undefined;
-          const url = typeof item.url === 'string' && /^https?:\/\//i.test(item.url) ? item.url : undefined;
-          const path = typeof item.path === 'string' && item.path.trim() ? item.path.trim() : undefined;
-          const date = formatShortDate(item.timestamp ?? item.date ?? item.updatedAt);
+          const title = item.title ?? `结果 ${idx + 1}`;
           return (
-            <li key={String(item.id ?? idx)} className="afk-chat-result-card">
+            <li key={item.id ?? idx} className="afk-chat-result-card">
               <div className="afk-chat-result-card-top">
-                {url ? (
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="afk-chat-result-card-link">
+                {item.url ? (
+                  <a href={item.url} target="_blank" rel="noopener noreferrer" className="afk-chat-result-card-link">
                     {title}
                   </a>
                 ) : (
                   <strong className="afk-chat-result-card-title">{title}</strong>
                 )}
-                {date && <span className="afk-chat-result-card-meta">{date}</span>}
+                {item.date && <span className="afk-chat-result-card-meta">{item.date}</span>}
               </div>
-              {path && <div className="afk-chat-result-card-sub">{path}</div>}
-              {summary && <p className="afk-chat-result-card-snippet">{summary}</p>}
+              {item.subtitle && <div className="afk-chat-result-card-sub">{item.subtitle}</div>}
+              {item.tags && item.tags.length > 0 && (
+                <div className="afk-chat-result-tags">
+                  {item.tags.map(tag => <span key={tag} className="afk-chat-result-tag">{tag}</span>)}
+                </div>
+              )}
+              {item.summary && <p className="afk-chat-result-card-snippet">{item.summary}</p>}
             </li>
           );
         })}
       </ul>
-    );
-  }
-
-  if (isRecord(parsed)) {
-    return <StructuredParameters data={parsed} />;
-  }
-
-  return null;
+      {truncated && (
+        <p className="afk-chat-result-truncated">
+          {totalCount ? `已展示前 ${items.length} / ${totalCount} 条结果` : `已展示前 ${items.length} 条结果`}
+        </p>
+      )}
+    </>
+  );
 }
 
 function TracePayloadBlock({
+  action,
   label,
   value,
   isError,
   kind,
 }: {
+  action: string;
   label: string;
   value: string;
   isError?: boolean;
   kind: 'input' | 'output' | 'message';
 }) {
   const [copied, setCopied] = useState(false);
-  const rawParsed = kind !== 'message' ? tryParseJson(value) : undefined;
-  const parsed = kind === 'output' && rawParsed !== undefined ? unwrapMcpEnvelope(rawParsed) : rawParsed;
-  const hasStructured = kind === 'input'
-    ? isRecord(parsed)
-    : kind === 'output'
-      ? Boolean(extractSingleEmail(parsed) || extractEmailList(parsed) || extractGenericItems(parsed) || isRecord(parsed))
-      : false;
+  const viewModel = resolveToolView(action, value, kind);
+  const hasStructured = viewModel.kind !== 'raw';
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>(hasStructured ? 'formatted' : 'raw');
 
   useEffect(() => {
     setViewMode(hasStructured ? 'formatted' : 'raw');
   }, [value, hasStructured]);
 
-  const rawFormatted = parsed !== undefined ? JSON.stringify(parsed, null, 2) : value;
+  const rawText = viewModel.kind === 'raw' ? viewModel.text : viewModel.rawFormatted;
 
   async function handleCopy() {
     try {
-      await navigator.clipboard?.writeText(rawFormatted);
+      await navigator.clipboard?.writeText(rawText);
     } catch {
       // Clipboard may be unavailable in restricted contexts.
     }
@@ -466,11 +305,17 @@ function TracePayloadBlock({
           </div>
         )}
       </header>
-      {viewMode === 'formatted' && hasStructured ? (
-        kind === 'input' && isRecord(parsed) ? (
-          <StructuredParameters data={parsed} />
+      {viewMode === 'formatted' && viewModel.kind !== 'raw' ? (
+        viewModel.kind === 'kv' ? (
+          <KvTableView entries={viewModel.entries} />
+        ) : viewModel.kind === 'detail' ? (
+          <DetailCardView item={viewModel.item} />
         ) : (
-          <StructuredResult parsed={parsed} />
+          <CardListView
+            items={viewModel.items}
+            totalCount={viewModel.totalCount}
+            truncated={viewModel.truncated}
+          />
         )
       ) : (
         <div className="afk-chat-inspector-code-wrap">
@@ -485,7 +330,7 @@ function TracePayloadBlock({
             {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
             <span>{copied ? '已复制' : '复制'}</span>
           </button>
-          <pre className="afk-chat-inspector-pre"><code>{rawFormatted}</code></pre>
+          <pre className="afk-chat-inspector-pre"><code>{rawText}</code></pre>
         </div>
       )}
     </section>
@@ -699,9 +544,10 @@ export function TraceInspector({
           </div>
         </header>
         <div className="afk-chat-inspector-body">
-          {hasInput && <TracePayloadBlock kind="input" label="参数" value={trace.input!} />}
+          {hasInput && <TracePayloadBlock action={trace.action} kind="input" label="参数" value={trace.input!} />}
           {hasOutput && (
             <TracePayloadBlock
+              action={trace.action}
               kind="output"
               label="结果"
               value={trace.output!}
@@ -710,6 +556,7 @@ export function TraceInspector({
           )}
           {!hasOutput && trace.message && (
             <TracePayloadBlock
+              action={trace.action}
               kind="message"
               label={trace.status === 'error' ? '错误信息' : '摘要信息'}
               value={trace.message}

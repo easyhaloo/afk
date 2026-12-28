@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { HistoryEntry, MessageSegment } from '../chatTypes.js';
 import { applyStreamEventToSegments } from '../chatSegments.js';
 import { normalizeToolCall } from '../toolIdentity.js';
+import { truncateToolJson } from '../toolView.js';
 import { agentSessionDir } from './agentRunner.js';
 import { redact } from './redact.js';
 
@@ -21,8 +22,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function boundText(value: string): string {
-  const clean = redact(value);
-  return clean.length > MAX_BLOCK_CHARS ? `${clean.slice(0, MAX_BLOCK_CHARS)}…[truncated]` : clean;
+  return truncateToolJson(redact(value), MAX_BLOCK_CHARS);
 }
 
 function extractResultText(content: unknown): string {

@@ -8,6 +8,7 @@ import type { Run, Task, Workspace, WorkspaceStep } from '../model.js';
 import { downloadWorkspaceArtifact, query } from './api.js';
 import { downloadText, formatBytes, formatDuration, formatStepDuration, timeLabel } from './runFormat.js';
 import { clearWorkspaceConsent, grantWorkspaceConsent, hasWorkspaceConsent } from './workspaceConsent.js';
+import { PanelSkeleton } from './Skeleton.js';
 import './run.css';
 
 export type WorkspacePanelProps = {
@@ -301,7 +302,7 @@ export function WorkspacePanel({
             <CircleAlert size={18} aria-hidden="true" />
             <div><strong>工作区暂时不可用</strong><span>{error}</span></div>
             <button type="button" className="afk-button" onClick={reconnect}><RefreshCw size={14} aria-hidden="true" />重试</button>
-          </div> : !view ? <p className="afk-loading afk-workspace-loading" role="status"><RefreshCw size={15} aria-hidden="true" />正在读取工作区…</p> : <>
+          </div> : !view ? <div className="afk-workspace-loading"><PanelSkeleton lines={6} label="正在读取工作区…" /></div> : <>
             <div className={`afk-workspace-status afk-workspace-status-${view.available ? 'live' : 'idle'}`} role="status">
               <div className="afk-workspace-status-copy">
                 <span className="afk-status"><i aria-hidden="true" />{view.available ? '只读接入中' : '只读接入不可用'}</span>

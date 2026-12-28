@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, Info, RefreshCw } from 'lucide-react';
 import type { ContentTab, Run, RunContent, Task } from '../model.js';
 import { query } from './api.js';
+import { PanelSkeleton } from './Skeleton.js';
 import './run.css';
 
 export type RunContentPanelProps = {
@@ -56,7 +57,7 @@ export function RunContentPanel({ task, run, tab }: RunContentPanelProps) {
       <CircleAlert size={18} aria-hidden="true" />
       <div><strong>内容暂时不可用</strong><span>{error}</span></div>
       <button type="button" className="afk-button" onClick={retryLoad}><RefreshCw size={14} aria-hidden="true" />重试</button>
-    </div> : !content && <p className="afk-loading" role="status"><RefreshCw size={15} aria-hidden="true" />正在读取…</p>}
+    </div> : !content && <PanelSkeleton lines={5} label="正在读取…" />}
 
     {error && content && <div className="afk-run-warning" role="alert">
       <CircleAlert size={15} aria-hidden="true" />

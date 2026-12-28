@@ -459,6 +459,7 @@ export function ConnectorsPanel({
         setConnectorError(err instanceof Error ? err.message : `${label} 授权未完成，请重试。`);
         if (current) openEditBackendConnector(current);
         else openNewConnector(pagePlugins.find(plugin => plugin.id === pluginId));
+        setDetailModalOpen(true);
       } finally {
         await refreshRemoteConnectors();
         setRemoteMcpBusy(undefined);
@@ -485,7 +486,7 @@ export function ConnectorsPanel({
         if (!googleSsoBusy) void startGoogleSso(app);
         return;
       }
-      if ((entry.pluginId === 'connector.github' || entry.pluginId === 'connector.gitlab') && (!current || !added.includes(current))) {
+      if ((entry.pluginId === 'connector.github' || entry.pluginId === 'connector.gitlab') && (!current || current.authStatus !== 'verified')) {
         if (!remoteMcpBusy) void startDirectRemoteMcpLogin(entry.pluginId === 'connector.github' ? 'github' : 'gitlab', current);
         return;
       }

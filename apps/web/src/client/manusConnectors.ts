@@ -5,7 +5,7 @@ import { googleApps, oauthProviders, type OAuthConnectorId } from '../builtinOAu
 
 export interface ManusConnectorEntry {
   id: string;
-  pluginId?: 'connector.gmail' | 'connector.notion' | typeof googleApps[number]['pluginId'] | `connector.${OAuthConnectorId}`;
+  pluginId?: 'connector.gmail' | 'connector.notion' | 'connector.github' | typeof googleApps[number]['pluginId'] | `connector.${OAuthConnectorId}`;
   name: string;
   shortDescription: string;
   detailDescription: string;
@@ -144,7 +144,8 @@ export const MANUS_CONNECTOR_CATALOG: readonly ManusConnectorEntry[] = [
     "author": "Manus",
     "brandColor": "#18181b",
     "monogram": "GI",
-    "implemented": false,
+    "implemented": true,
+    "pluginId": "connector.github",
     "websiteUrl": "https://github.com/",
     "privacyUrl": "https://docs.github.com/site-policy/privacy-policies/github-privacy-statement",
     "samplePrompts": [

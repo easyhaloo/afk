@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Code2, Globe, KeyRound, Plus, Server } from 'lucide-react';
+import { ChevronDown, ChevronRight, Code2, Globe, KeyRound, Plus, Server, X } from 'lucide-react';
 import { oauthByPlugin, oauthProviders, type OAuthConnectorId } from '../../builtinOAuthSpecs.js';
 import { connectorPluginId, isAddedConnector } from '../../model.js';
 import type { Connector } from '../../model.js';
@@ -193,6 +193,26 @@ export function ConnectorsPanel({
   const existingOAuth = (pluginId: string) => allConnectors.find(c => connectorPluginId(c) === pluginId);
   const existingNotionConnector = existingOAuth('connector.notion');
   const [remoteMcpBusy, setRemoteMcpBusy] = useState<'github' | 'gitlab' | undefined>();
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!detailModalOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDetailModalOpen(false);
+        setConnectorEditor(null);
+        setSelectedCatalogEntry(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailModalOpen]);
+
+  const closeDetailModal = () => {
+    setDetailModalOpen(false);
+    setConnectorEditor(null);
+    setSelectedCatalogEntry(null);
+  };
   const connectedOAuth = (provider: (typeof oauthProviders)[number]) =>
     existingOAuth(provider.pluginId)?.authStatus === 'verified' && oauthConnected[provider.id] !== false;
 
@@ -254,7 +274,9 @@ export function ConnectorsPanel({
     }
   };
 
-  if (connectorEditor) {
+  let modalContent: React.ReactNode = null;
+  const renderEditorNode = (): React.ReactNode => {
+    if (!connectorEditor) return null;
     const activePlugin = pagePlugins.find(item => item.id === connectorEditor.pluginId)
       ?? PROVIDER_PLUGINS.find(item => item.id === connectorEditor.pluginId)
       ?? pagePlugins[0];
@@ -366,16 +388,28 @@ export function ConnectorsPanel({
         refreshRemoteConnectors={refreshRemoteConnectors}
       />
     );
-  }
+  };
 
-  if (selectedCatalogEntry && !isSourcePage) {
-    return (
+  if (connectorEditor) {
+    const node = renderEditorNode();
+    if (detailModalOpen && !isSourcePage) {
+      modalContent = node;
+    } else {
+      return node;
+    }
+  } else if (selectedCatalogEntry && !isSourcePage) {
+    const node = (
       <CatalogEntryDetail
         entry={selectedCatalogEntry}
-        onClear={() => setSelectedCatalogEntry(null)}
+        onClear={() => { setSelectedCatalogEntry(null); setDetailModalOpen(false); }}
         onOpenCustomMcp={setCustomMcpModal}
       />
     );
+    if (detailModalOpen) {
+      modalContent = node;
+    } else {
+      return node;
+    }
   }
 
   if (!isSourcePage) {
@@ -431,8 +465,20 @@ export function ConnectorsPanel({
       }
     };
 
-    const openEntry = (entry: ManusConnectorEntry) => {
-      if (!entry.pluginId) return setSelectedCatalogEntry(entry);
+    const openEntryPreview = (entry: ManusConnectorEntry) => {
+      if (!entry.pluginId) {
+        setSelectedCatalogEntry(entry);
+        setDetailModalOpen(true);
+        return;
+      }
+      const current = existingOAuth(entry.pluginId);
+      if (current) openEditBackendConnector(current);
+      else openNewConnector(pagePlugins.find(plugin => plugin.id === entry.pluginId));
+      setDetailModalOpen(true);
+    };
+
+    const openEntryConnect = (entry: ManusConnectorEntry) => {
+      if (!entry.pluginId) return openEntryPreview(entry);
       const current = existingOAuth(entry.pluginId);
       const app = googleAccount(entry.pluginId);
       if (app && (!current || !added.includes(current))) {
@@ -443,8 +489,7 @@ export function ConnectorsPanel({
         if (!remoteMcpBusy) void startDirectRemoteMcpLogin(entry.pluginId === 'connector.github' ? 'github' : 'gitlab', current);
         return;
       }
-      if (current) openEditBackendConnector(current);
-      else openNewConnector(pagePlugins.find(plugin => plugin.id === entry.pluginId));
+      openEntryPreview(entry);
     };
 
     return (
@@ -511,7 +556,9 @@ export function ConnectorsPanel({
               setCatalogLimit(40);
             }}
             onMore={() => setCatalogLimit(limit => limit + 60)}
-            onOpen={openEntry}
+            onOpen={openEntryPreview}
+            onPreview={openEntryPreview}
+            onConnect={openEntryConnect}
           />
         ) : (
           <section aria-label="已添加连接器">
@@ -551,6 +598,27 @@ export function ConnectorsPanel({
               </div>
             )}
           </section>
+        )}
+        {modalContent && (
+          <div
+            className="afk-connector-detail-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="连接器详情"
+            onClick={closeDetailModal}
+          >
+            <div className="afk-connector-detail-modal" onClick={event => event.stopPropagation()}>
+              <button
+                type="button"
+                className="afk-connector-detail-close"
+                aria-label="关闭详情弹框"
+                onClick={closeDetailModal}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+              {modalContent}
+            </div>
+          </div>
         )}
       </>
     );

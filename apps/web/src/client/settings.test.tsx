@@ -84,6 +84,8 @@ describe('browser settings', () => {
     const catalog = html.match(/<section[^>]*aria-label="内置插件">(.*?)<\/section>/)?.[1];
     expect(catalog?.match(/class="afk-plugin-card"/g)).toHaveLength(PLUGINS.filter(item => item.kind === 'capability').length);
     expect(catalog).toContain(ssh.title);
+    expect(catalog).toContain('aria-label="启用 SSH 主机"');
+    expect(catalog).toContain('afk-switch-track');
     expect(catalog).toContain('aria-label="执行环境"');
     expect(catalog).toContain('aria-label="验证"');
     expect(catalog).not.toContain('host.ssh');
@@ -431,7 +433,9 @@ it('shows only added connectors with persisted switch values, including disabled
   const html = renderToStaticMarkup(<Settings snapshot={{ ...snapshot, connectors }} theme="system" onTheme={vi.fn()} close={vi.fn()} initialPage="connectors" />);
   expect(html).toContain('已添加');
   expect(html).toContain('更多连接器');
-  expect(html.match(/role="switch"/g)).toHaveLength(2);
+  const addedSection = html.match(/<section[^>]*class="afk-added-connectors"[^>]*>(.*?)<\/section>/)?.[1]
+    ?? html.slice(html.indexOf('class="afk-added-connectors"'), html.indexOf('aria-label="内置插件"'));
+  expect(addedSection.match(/role="switch"/g)).toHaveLength(2);
   expect(html).toContain('aria-label="启用 Gmail"/>');
   expect(html).toContain('aria-label="启用 文档" checked=""');
   expect(html).not.toContain('空配置');

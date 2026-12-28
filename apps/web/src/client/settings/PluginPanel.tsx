@@ -274,16 +274,23 @@ function PluginCategoryIcon({ category, size = 16 }: { category: string; size?: 
 const DEFAULT_GROUP_PREVIEW_LIMIT = 4;
 
 function resolveCardHealth(plugin: PluginDeclaration, draft: BrowserSettings) {
+  const hasLocalOverride = Object.prototype.hasOwnProperty.call(draft.plugins, plugin.id);
   const local = pluginHealth(plugin, pluginConfig(draft, plugin));
   if (local.tone === 'bad') return local;
   if (plugin.configuration === 'invalid') {
     return { tone: 'bad' as const, label: '需修复', detail: '插件配置校验未通过' };
   }
-  if (local.tone === 'good') return local;
+  if (hasLocalOverride) return local;
   if (plugin.enabled === true && plugin.configuration === 'valid') {
     return { tone: 'good' as const, label: '已启用', detail: '已由系统配置启用' };
   }
   return local;
+}
+
+function isPluginSwitchChecked(plugin: PluginDeclaration, draft: BrowserSettings): boolean {
+  const hasLocalOverride = Object.prototype.hasOwnProperty.call(draft.plugins, plugin.id);
+  if (hasLocalOverride) return pluginConfig(draft, plugin).enabled;
+  return plugin.enabled === true && plugin.configuration === 'valid';
 }
 
 function healthSortRank(tone: 'good' | 'warn' | 'bad' | 'off'): number {
@@ -321,10 +328,12 @@ function groupPluginsByCategory(plugins: readonly PluginDeclaration[], draft?: B
 
 export function PluginCatalog({
   draft,
+  update,
   selected,
   select,
 }: {
   draft: BrowserSettings;
+  update?: (settings: BrowserSettings) => void;
   selected?: PluginDeclaration;
   select: (plugin: PluginDeclaration) => void;
 }) {
@@ -422,29 +431,49 @@ export function PluginCatalog({
               </div>
               <ul className="afk-plugin-grid" aria-label={group.category}>
                 {visibleItems.map(item => {
+                  const record = pluginConfig(draft, item);
+                  const compatible = record.version === item.uiVersion;
                   const health = resolveCardHealth(item, draft);
-                  const showBadge = health.tone !== 'off';
+                  const checked = isPluginSwitchChecked(item, draft);
+                  const showIssueBadge = health.tone === 'bad';
                   return (
                     <li key={item.id}>
-                      <button
-                        type="button"
-                        className="afk-plugin-card"
-                        data-tone={health.tone}
-                        onClick={event => {
-                          opener.current = event.currentTarget;
-                          select(item);
-                        }}
-                      >
-                        <PluginCategoryIcon category={item.category} />
-                        <span className="afk-plugin-card-body">
-                          <span className="afk-plugin-card-head">
-                            <strong>{item.title}</strong>
-                            {showBadge && <StatusBadge tone={health.tone}>{health.label}</StatusBadge>}
+                      <div className="afk-plugin-card" data-tone={health.tone}>
+                        <button
+                          type="button"
+                          className="afk-plugin-card-main"
+                          onClick={event => {
+                            opener.current = event.currentTarget;
+                            select(item);
+                          }}
+                        >
+                          <PluginCategoryIcon category={item.category} />
+                          <span className="afk-plugin-card-body">
+                            <span className="afk-plugin-card-head">
+                              <strong>{item.title}</strong>
+                              {showIssueBadge && <StatusBadge tone={health.tone}>{health.label}</StatusBadge>}
+                            </span>
+                            {item.description && <small className="afk-plugin-card-desc">{item.description}</small>}
                           </span>
-                          {item.description && <small className="afk-plugin-card-desc">{item.description}</small>}
-                        </span>
-                        <ChevronRight size={15} className="afk-plugin-card-chevron" aria-hidden="true" />
-                      </button>
+                        </button>
+                        <div className="afk-plugin-card-switch">
+                          <ToggleSwitch
+                            checked={checked}
+                            disabled={!compatible || !update}
+                            ariaLabel={`启用 ${item.title}`}
+                            onChange={enabled => {
+                              if (!update) return;
+                              update({
+                                ...draft,
+                                plugins: {
+                                  ...draft.plugins,
+                                  [item.id]: { ...record, enabled },
+                                },
+                              });
+                            }}
+                          />
+                        </div>
+                      </div>
                     </li>
                   );
                 })}
@@ -520,7 +549,7 @@ export function PluginDetails({
         <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
         <span className="afk-settings-subhead-title">{editing ? `编辑${plugin.unit}` : plugin.title}</span>
       </div>
-      <div className="afk-ms-card">
+      <div className="afk-ms-card afk-plugin-detail-card">
         <div className="afk-ms-row">
           <div className="afk-plugin-detail-head">
             <PluginCategoryIcon category={plugin.category} size={18} />
@@ -535,7 +564,7 @@ export function PluginDetails({
           <div className="afk-ms-row-trailing">
             <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
             <ToggleSwitch
-              checked={record.enabled}
+              checked={isPluginSwitchChecked(plugin, draft)}
               disabled={!compatible || editing}
               ariaLabel="启用插件"
               onChange={enabled => update({ ...draft, plugins: { ...draft.plugins, [plugin.id]: { ...record, enabled } } })}

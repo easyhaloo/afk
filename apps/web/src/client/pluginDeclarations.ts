@@ -40,7 +40,7 @@ export interface PluginDeclaration {
   diagnostics?: BackendPluginCatalogEntry['diagnostics'];
 }
 
-export const PLUGIN_CATEGORY_ORDER = ['执行环境', '验证', '通知', '智能学习', '策略', '产物', '触发器', '其他'] as const;
+export const PLUGIN_CATEGORY_ORDER = ['执行环境', '验证', '通知', '智能学习', '上下文', '凭据', '仓库', '策略', '产物', '触发器', '其他'] as const;
 
 const PLUGIN_DISPLAY_META: Readonly<Record<string, { title: string; description: string; category?: string }>> = {
   'host.ssh': { title: 'SSH 主机', description: '通过 SSH 远程连接构建机或开发机执行任务', category: '执行环境' },
@@ -50,15 +50,41 @@ const PLUGIN_DISPLAY_META: Readonly<Record<string, { title: string; description:
   'sandbox.local': { title: '本地沙箱', description: '在本地隔离环境执行命令与脚本', category: '执行环境' },
   'sandbox.docker': { title: 'Docker 沙箱', description: '在 Docker 容器内安全运行构建与测试', category: '执行环境' },
   'sandbox.podman': { title: 'Podman 沙箱', description: '使用 Podman 无守护进程容器运行任务', category: '执行环境' },
+  'sandbox.remote-container': { title: '远程容器沙箱', description: '在远程容器环境中隔离执行任务', category: '执行环境' },
   'verification.test-runner': { title: '测试执行器', description: '运行单元测试与集成测试并记录结果证据', category: '验证' },
   'verification.static-scan': { title: '静态扫描', description: '执行 Lint、类型检查或安全静态扫描', category: '验证' },
   'verification.browser-check': { title: '浏览器检查', description: '使用 Playwright 验证页面渲染与交互流程', category: '验证' },
   'notification.desktop': { title: '桌面通知', description: '在本机系统发送任务状态变更提醒', category: '通知' },
   'notification.feishu': { title: '飞书通知', description: '向指定飞书群聊推送任务摘要或通知', category: '通知' },
+  'notification.gmail': { title: 'Gmail 邮件通知', description: '通过已授权的 Gmail 账号发送任务邮件提醒', category: '通知' },
+  'notification.email': { title: '邮件通知', description: '通过 SMTP 或邮件服务发送任务状态邮件', category: '通知' },
+  'notification.slack': { title: 'Slack 通知', description: '向指定 Slack 频道推送任务状态与摘要', category: '通知' },
   'learning.distiller': { title: '经验蒸馏', description: '从历史执行记录中提炼可复用的工作经验', category: '智能学习' },
+  'context.code': { title: '代码上下文', description: '索引并检索仓库代码结构与符号引用', category: '上下文' },
+  'context.experience': { title: '经验上下文', description: '在规划与执行阶段注入已验证的历史经验', category: '上下文' },
+  'context.knowledge-base': { title: '知识库上下文', description: '连接内部文档与知识库为任务提供背景信息', category: '上下文' },
+  'context.project-memory': { title: '项目记忆', description: '沉淀并复用项目级架构决策与约定', category: '上下文' },
+  'context.retrieval': { title: '上下文检索', description: '按需召回与当前任务相关的代码和文档片段', category: '上下文' },
+  'credential.system-keychain': { title: '系统钥匙串', description: '使用操作系统钥匙串安全托管凭据', category: '凭据' },
+  'credential.google-oauth': { title: 'Google OAuth 凭据', description: '管理 Google 生态连接器的 OAuth 授权令牌', category: '凭据' },
+  'credential.oauth': { title: 'OAuth 凭据', description: '通用 OAuth 授权与令牌刷新支持', category: '凭据' },
+  'credential.oidc': { title: 'OIDC 凭据', description: '通过 OpenID Connect 进行身份验证与授权', category: '凭据' },
+  'credential.enterprise': { title: '企业凭据源', description: '对接企业级密钥管理或单点登录服务', category: '凭据' },
+  'repository.multi-repository': { title: '多仓库协同', description: '支持跨多个代码仓库联合规划与执行任务', category: '仓库' },
+  'repository.remote-workspace': { title: '远程工作区', description: '将代码工作区托管在远程环境并同步变更', category: '仓库' },
+  'repository.special-git-backend': { title: '扩展 Git 后端', description: '适配自定义或特殊的 Git 仓库存储协议', category: '仓库' },
   'policy.secret-scan': { title: '敏感信息扫描', description: '检测密钥与凭证泄露，必要时阻止后续流程', category: '策略' },
+  'policy.license-policy': { title: '开源协议策略', description: '校验依赖开源许可证合规性', category: '策略' },
+  'policy.compliance-policy': { title: '合规策略', description: '在流水线中执行安全与组织合规规则', category: '策略' },
   'artifact.team-report': { title: '团队报告', description: '生成包含验证证据的标准化团队报告模板', category: '产物' },
+  'artifact.test-report-local': { title: '本地测试报告', description: '在本地归档测试输出与执行结果报告', category: '产物' },
+  'artifact.evidence-bundle': { title: '证据包', description: '打包日志、截图与校验结果作为验收证据', category: '产物' },
+  'artifact.object-storage': { title: '对象存储产物', description: '将构建与验证产物上传至对象存储服务', category: '产物' },
+  'artifact.report-platform': { title: '报告平台', description: '将任务报告推送至外部报告平台', category: '产物' },
   'trigger.issue-event': { title: 'Issue 事件', description: '监听 Issue 新建或更新事件并触发自动化', category: '触发器' },
+  'trigger.git-push': { title: 'Git 推送触发', description: '监听分支推送事件并自动触发流程', category: '触发器' },
+  'trigger.schedule': { title: '定时触发器', description: '按预设 Cron 计划定期运行任务', category: '触发器' },
+  'trigger.webhook': { title: 'Webhook 触发器', description: '接收外部 Webhook 请求触发自动化任务', category: '触发器' },
 };
 
 const name = (label: string): Field => ({ key: 'name', label, type: 'text', required: true });
@@ -281,6 +307,9 @@ function inferPluginCategory(entry: BackendPluginCatalogEntry, kind: PluginDecla
   if (entry.id.startsWith('notification.')) return '通知';
   if (entry.id.startsWith('verification.')) return '验证';
   if (entry.id.startsWith('learning.')) return '智能学习';
+  if (entry.id.startsWith('context.')) return '上下文';
+  if (entry.id.startsWith('credential.')) return '凭据';
+  if (entry.id.startsWith('repository.')) return '仓库';
   if (entry.id.startsWith('policy.')) return '策略';
   if (entry.id.startsWith('artifact.')) return '产物';
   if (entry.id.startsWith('trigger.')) return '触发器';

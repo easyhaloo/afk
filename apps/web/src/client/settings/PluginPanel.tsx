@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Terminal,
+  X,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -512,7 +513,7 @@ export function PluginDetails({
 }) {
   const [error, setError] = useState<string>();
   const backButton = useRef<HTMLButtonElement>(null);
-  const editorTitle = useRef<HTMLParagraphElement>(null);
+  const editorTitle = useRef<HTMLHeadingElement>(null);
   const editing = !!editor;
   const shownError = externalError ?? error;
   useLayoutEffect(() => {
@@ -523,10 +524,16 @@ export function PluginDetails({
   const compatible = record.version === plugin.uiVersion;
   const health = resolveCardHealth(plugin, draft);
   const unitLabel = plugin.unit === '配置' ? '参数' : plugin.unit;
+  const isNewInstance = !!editor && !record.instances.some(item => item.id === editor.id);
+  const editorHeading = isNewInstance ? `新增${unitLabel}` : `编辑${unitLabel}`;
 
   function openEditor(instance: PluginInstance) {
     setError(undefined);
     setEditor(instance);
+  }
+  function closeEditor() {
+    setError(undefined);
+    setEditor(null);
   }
   function finish() {
     if (!editor) return;
@@ -546,21 +553,13 @@ export function PluginDetails({
           type="button"
           className="afk-settings-head-back"
           ref={backButton}
-          disabled={editing && !hideActions}
-          onClick={() => {
-            if (editing && hideActions) {
-              setError(undefined);
-              setEditor(null);
-            } else {
-              back();
-            }
-          }}
+          onClick={back}
         >
           <ArrowLeft size={15} aria-hidden="true" />
-          <span>{editing && hideActions ? `返回 ${plugin.title}` : '返回插件列表'}</span>
+          <span>插件管理</span>
         </button>
         <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
-        <span className="afk-settings-subhead-title">{editing ? `编辑${plugin.unit}` : plugin.title}</span>
+        <span className="afk-settings-subhead-title">{plugin.title}</span>
       </div>
       <div className="afk-ms-card afk-plugin-detail-card">
         <div className="afk-ms-row">
@@ -597,58 +596,7 @@ export function PluginDetails({
           </ul>
         </details>
       )}
-      {compatible && (editor ? (
-        <div className="afk-ms-section">
-          <p className="afk-ms-section-label" ref={editorTitle} tabIndex={-1}>编辑{plugin.unit}</p>
-          {plugin.formSchema ? (
-            <div className="afk-ms-card">
-              <SchemaForm
-                form={plugin.formSchema}
-                initialValues={editor.values}
-                onSubmit={values => {
-                  const nextInstance: PluginInstance = { ...editor, values };
-                  const problem = validateFields(plugin, nextInstance.values);
-                  if (problem) {
-                    setError(problem);
-                    return;
-                  }
-                  update(updateInstance(draft, plugin, nextInstance));
-                  setEditor(null);
-                }}
-              />
-              {!hideActions && (
-                <div className="afk-settings-actions">
-                  <button type="button" onClick={() => setEditor(null)}>取消编辑</button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="afk-ms-card">
-                {plugin.fields.map(field => (
-                  <PluginFieldRow
-                    key={field.key}
-                    plugin={plugin}
-                    field={field}
-                    value={editor.values[field.key]}
-                    change={value => {
-                      setError(undefined);
-                      setEditor({ ...editor, values: { ...editor.values, [field.key]: value } });
-                    }}
-                  />
-                ))}
-              </div>
-              {!hideActions && (
-                <div className="afk-settings-actions">
-                  <button type="button" onClick={() => setEditor(null)}>取消编辑</button>
-                  <button type="button" onClick={finish}>完成</button>
-                </div>
-              )}
-            </>
-          )}
-          {shownError && <p role="alert">{shownError}</p>}
-        </div>
-      ) : (
+      {compatible && (
         <div className="afk-ms-section">
           <div className="afk-ms-section-head">
             <p className="afk-ms-section-label">{plugin.view === 'collection' ? `${plugin.unit}列表` : `${plugin.unit}项`}</p>
@@ -703,7 +651,82 @@ export function PluginDetails({
             </div>
           )}
         </div>
-      ))}
+      )}
+      {compatible && editor && (
+        <div
+          className="afk-mcp-modal-backdrop"
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) closeEditor();
+          }}
+        >
+          <div
+            className="afk-mcp-modal afk-plugin-editor-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={editorHeading}
+          >
+            <div className="afk-mcp-modal-head">
+              <div className="afk-mcp-modal-title-wrap">
+                <PluginCategoryIcon category={plugin.category} size={16} />
+                <h4 ref={editorTitle} tabIndex={-1}>{editorHeading}</h4>
+              </div>
+              <button
+                type="button"
+                className="afk-icon afk-plugin-modal-close"
+                aria-label="关闭弹窗"
+                onClick={closeEditor}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="afk-mcp-modal-body">
+              {plugin.formSchema ? (
+                <div className="afk-ms-card">
+                  <SchemaForm
+                    form={plugin.formSchema}
+                    initialValues={editor.values}
+                    onSubmit={values => {
+                      const nextInstance: PluginInstance = { ...editor, values };
+                      const problem = validateFields(plugin, nextInstance.values);
+                      if (problem) {
+                        setError(problem);
+                        return;
+                      }
+                      update(updateInstance(draft, plugin, nextInstance));
+                      setEditor(null);
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="afk-ms-card">
+                  {plugin.fields.map(field => (
+                    <PluginFieldRow
+                      key={field.key}
+                      plugin={plugin}
+                      field={field}
+                      value={editor.values[field.key]}
+                      change={value => {
+                        setError(undefined);
+                        setEditor({ ...editor, values: { ...editor.values, [field.key]: value } });
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              {shownError && <p role="alert">{shownError}</p>}
+            </div>
+            {(!hideActions || !plugin.formSchema) && (
+              <div className="afk-plugin-modal-foot">
+                <button type="button" onClick={closeEditor}>取消</button>
+                {!plugin.formSchema && (
+                  <button type="button" className="afk-settings-save" onClick={finish}>完成</button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

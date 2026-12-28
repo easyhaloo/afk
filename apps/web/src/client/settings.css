@@ -2146,6 +2146,35 @@ button.afk-builtin-connector-card {
   font-size: var(--fs-xs);
   color: var(--sub);
 }
+.afk-plugin-editor-modal {
+  width: min(100%, 580px);
+}
+.afk-settings .afk-plugin-modal-close {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--sub);
+  cursor: pointer;
+}
+.afk-settings .afk-plugin-modal-close:hover {
+  background: var(--hover);
+  color: var(--txt);
+}
+.afk-plugin-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 13px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
 .afk-plugin-empty {
   display: grid;
   place-items: center;

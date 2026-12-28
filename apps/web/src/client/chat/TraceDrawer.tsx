@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -81,6 +81,59 @@ function resolveConnectorIconName(trace: Pick<ConnectorTrace, 'connectorId' | 'd
     if (pattern.test(haystack)) return iconName;
   }
   return undefined;
+}
+
+function useLiveElapsedMs(active: boolean, baseMs = 0): number {
+  const startRef = useRef<number | null>(null);
+  const [elapsed, setElapsed] = useState<number>(baseMs);
+
+  useEffect(() => {
+    if (!active) {
+      startRef.current = null;
+      setElapsed(baseMs);
+      return;
+    }
+    if (startRef.current === null) {
+      startRef.current = Date.now() - Math.max(0, baseMs);
+    }
+    const tick = () => {
+      if (startRef.current !== null) {
+        setElapsed(Math.max(0, Date.now() - startRef.current));
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 100);
+    return () => window.clearInterval(timer);
+  }, [active, baseMs]);
+
+  return elapsed;
+}
+
+function LiveTraceDuration({
+  active,
+  durationMs,
+}: {
+  active: boolean;
+  durationMs?: number;
+}) {
+  const liveMs = useLiveElapsedMs(active, durationMs ?? 0);
+  const label = formatTraceDuration(active ? liveMs : durationMs);
+  if (!label) return null;
+  return (
+    <span className="afk-chat-trace-duration" data-live={active || undefined}>
+      {label}
+    </span>
+  );
+}
+
+function sumFinishedDuration(traces: readonly ConnectorTrace[]): number {
+  let total = 0;
+  for (const trace of traces) {
+    if (trace.status !== 'running' && trace.durationMs !== undefined && Number.isFinite(trace.durationMs)) {
+      total += trace.durationMs;
+    }
+  }
+  return total;
 }
 
 function TraceBrandIcon({ trace, size = 14 }: { trace: ConnectorTrace; size?: number }) {
@@ -431,6 +484,12 @@ export function ConnectorTraces({
   if (!traces.length) return null;
   const summary = connectorTraceSummary(traces);
   const groupDuration = formatGroupDuration(traces);
+  const finishedGroupMs = sumFinishedDuration(traces);
+  const activeRunBaseMs = traces.find(trace => trace.status === 'running')?.durationMs ?? 0;
+  const liveGroupMs = useLiveElapsedMs(hasRunning, activeRunBaseMs);
+  const groupDurationLabel = hasRunning
+    ? formatTraceDuration(finishedGroupMs + liveGroupMs)
+    : groupDuration;
   const failed = traces.some(trace => trace.status === 'error');
 
   return (
@@ -450,7 +509,11 @@ export function ConnectorTraces({
       >
         {hasRunning && <span className="afk-chat-thinking-dot" aria-hidden="true" />}
         <span className={`afk-chat-trace-summary-text${hasRunning ? ' afk-chat-shimmer' : ''}`}>{summary}</span>
-        {!hasRunning && groupDuration && <span className="afk-chat-trace-duration">{groupDuration}</span>}
+        {groupDurationLabel && (
+          <span className="afk-chat-trace-duration" data-live={hasRunning || undefined}>
+            {groupDurationLabel}
+          </span>
+        )}
         <ChevronDown size={13} className="afk-collapse-chevron" aria-hidden="true" />
       </button>
       <div
@@ -485,7 +548,9 @@ export function ConnectorTraces({
                     <span className="afk-chat-trace-row-spacer" />
                   )}
                   {trace.status === 'error' && <span className="afk-chat-trace-badge" data-status="error">失败</span>}
-                  {duration && <span className="afk-chat-trace-duration">{duration}</span>}
+                  {(duration || trace.status === 'running') && (
+                    <LiveTraceDuration active={trace.status === 'running'} durationMs={trace.durationMs} />
+                  )}
                   {hasDetail && <ChevronRight size={13} className="afk-chat-trace-row-arrow" aria-hidden="true" />}
                 </>
               );

@@ -876,6 +876,32 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+.afk-chat-email-body-wrap {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.afk-chat-email-body-wrap .afk-chat-email-body {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.afk-chat-email-body-head {
+  display: flex;
+  justify-content: flex-end;
+}
+.afk-chat-email-frame {
+  display: block;
+  width: 100%;
+  min-height: 360px;
+  height: 520px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  resize: vertical;
+}
 .afk-chat-result-truncated {
   margin: 2px 2px 0;
   color: var(--muted);

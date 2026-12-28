@@ -5,6 +5,8 @@ export interface ToolViewFields {
   url?: string;
   summary?: string;
   body?: string;
+  /** Controls how detail body text is rendered: 'auto' detects HTML fragments safely. */
+  bodyFormat?: 'auto' | 'html' | 'text';
   tags?: string;
 }
 
@@ -29,6 +31,7 @@ export interface ToolViewCardItem {
   url?: string;
   summary?: string;
   body?: string;
+  bodyFormat?: 'html' | 'text';
   tags?: string[];
 }
 
@@ -199,6 +202,18 @@ function pickUrl(record: Record<string, unknown>, key?: string): string | undefi
   return undefined;
 }
 
+const HTML_TAG_PATTERN = /<(?:!doctype\s+html|html|head|body|div|p|table|thead|tbody|tr|td|th|section|article|header|footer|h[1-6]|ul|ol|li|br|hr|img|a|style|span|blockquote)\b[^>]*>/i;
+
+/**
+ * Detects whether a detail body string looks like an HTML document or fragment.
+ * Uses a flat, non-backtracking tag check so callers can safely choose sandboxed iframe rendering.
+ */
+export function looksLikeHtml(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.includes('<') || !trimmed.includes('>')) return false;
+  return HTML_TAG_PATTERN.test(trimmed);
+}
+
 function mapRecordToCard(record: Record<string, unknown>, fields?: ToolViewFields): ToolViewCardItem {
   const title = fields?.title ? pickString(record, [fields.title]) : pickString(record, ['title', 'subject', 'name', 'summary']);
   const rawSubtitle = fields?.subtitle
@@ -216,6 +231,15 @@ function mapRecordToCard(record: Record<string, unknown>, fields?: ToolViewField
   const summary = rawSummary ? cleanSummaryText(rawSummary) : undefined;
   const rawBody = fields?.body ? pickString(record, [fields.body]) : pickString(record, ['body', 'content', 'markdown']);
   const body = rawBody ? rawBody.replace(/\r\n/g, '\n').trim() : undefined;
+  const bodyFormat: 'html' | 'text' | undefined = body
+    ? fields?.bodyFormat === 'html'
+      ? 'html'
+      : fields?.bodyFormat === 'text'
+        ? 'text'
+        : looksLikeHtml(body)
+          ? 'html'
+          : 'text'
+    : undefined;
   const tags = pickTags(record, fields?.tags);
   const id = typeof record.id === 'string' || typeof record.id === 'number' ? String(record.id) : undefined;
   return {
@@ -226,6 +250,7 @@ function mapRecordToCard(record: Record<string, unknown>, fields?: ToolViewField
     ...(url ? { url } : {}),
     ...(summary ? { summary } : {}),
     ...(body ? { body } : {}),
+    ...(bodyFormat ? { bodyFormat } : {}),
     ...(tags?.length ? { tags } : {}),
   };
 }

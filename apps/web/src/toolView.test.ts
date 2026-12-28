@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveToolView, truncateToolJson, unwrapToolPayload } from './toolView.js';
+import { resolveToolView, summarizeToolOutcome, truncateToolJson, unwrapToolPayload } from './toolView.js';
 
 describe('toolView', () => {
   it('unwraps MCP structuredContent and nested text JSON envelopes', () => {
@@ -95,5 +95,18 @@ describe('toolView', () => {
       expect(view.items[0]?.subtitle).toBe('个人简介');
       expect(view.items[0]?.summary).toBe('验证机制');
     }
+  });
+
+  it('summarizes outcomes concisely without exposing raw inputs', () => {
+    const listOut = JSON.stringify({ messages: [{ id: '1', subject: 'A' }, { id: '2', subject: 'B' }] });
+    expect(summarizeToolOutcome('gmail_list_messages', { status: 'done', output: listOut })).toBe('找到 2 条');
+
+    const truncatedList = JSON.stringify({ results: [{ id: '1', title: 'Doc' }], _truncated: true, _totalCount: 10 });
+    expect(summarizeToolOutcome('notion-search', { status: 'done', output: truncatedList })).toBe('找到 10 条');
+
+    const detailOut = JSON.stringify({ message: { subject: 'Your Vercel security code: 823772', body: 'code' } });
+    expect(summarizeToolOutcome('gmail_get_message', { status: 'done', output: detailOut })).toBe('Your Vercel security code: 823772');
+
+    expect(summarizeToolOutcome('gmail_get_message', { status: 'done', output: 'raw plain text' })).toBeUndefined();
   });
 });

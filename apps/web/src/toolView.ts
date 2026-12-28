@@ -406,6 +406,28 @@ export function resolveToolView(
   return { kind: 'raw', text: rawFormatted };
 }
 
+/**
+ * Produces a concise, human-readable outcome summary for an inline tool row.
+ * Never falls back to raw input parameters, query strings, IDs, or `{}`.
+ */
+export function summarizeToolOutcome(
+  action: string,
+  trace: { status: 'running' | 'done' | 'error'; summary?: string; output?: string },
+): string | undefined {
+  if (trace.summary?.trim()) return trace.summary.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (trace.status === 'running' || !trace.output?.trim()) return undefined;
+  if (trace.status === 'error') return undefined;
+  const view = resolveToolView(action, trace.output, 'output');
+  if (view.kind === 'list') {
+    const count = view.totalCount ?? view.items.length;
+    return count > 0 ? `找到 ${count} 条` : undefined;
+  }
+  if (view.kind === 'detail') {
+    return view.item.title?.trim().slice(0, 60);
+  }
+  return undefined;
+}
+
 function truncateStringsInside(value: unknown, maxStringLen: number): unknown {
   if (typeof value === 'string') {
     return value.length > maxStringLen ? `${value.slice(0, maxStringLen)}…` : value;

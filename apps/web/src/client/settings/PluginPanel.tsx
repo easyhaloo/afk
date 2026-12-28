@@ -271,7 +271,29 @@ function PluginCategoryIcon({ category, size = 16 }: { category: string; size?: 
   );
 }
 
-function groupPluginsByCategory(plugins: readonly PluginDeclaration[]) {
+const DEFAULT_GROUP_PREVIEW_LIMIT = 4;
+
+function resolveCardHealth(plugin: PluginDeclaration, draft: BrowserSettings) {
+  const local = pluginHealth(plugin, pluginConfig(draft, plugin));
+  if (local.tone === 'bad') return local;
+  if (plugin.configuration === 'invalid') {
+    return { tone: 'bad' as const, label: '需修复', detail: '插件配置校验未通过' };
+  }
+  if (local.tone === 'good') return local;
+  if (plugin.enabled === true && plugin.configuration === 'valid') {
+    return { tone: 'good' as const, label: '已启用', detail: '已由系统配置启用' };
+  }
+  return local;
+}
+
+function healthSortRank(tone: 'good' | 'warn' | 'bad' | 'off'): number {
+  if (tone === 'good') return 0;
+  if (tone === 'bad') return 1;
+  if (tone === 'warn') return 2;
+  return 3;
+}
+
+function groupPluginsByCategory(plugins: readonly PluginDeclaration[], draft?: BrowserSettings) {
   const groups = new Map<string, PluginDeclaration[]>();
   for (const plugin of plugins) {
     const category = plugin.category || '其他';
@@ -285,7 +307,16 @@ function groupPluginsByCategory(plugins: readonly PluginDeclaration[]) {
   };
   return [...groups.entries()]
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b, 'zh-CN'))
-    .map(([category, items]) => ({ category, items }));
+    .map(([category, items]) => {
+      const sorted = draft
+        ? [...items].sort((a, b) => {
+            const ra = healthSortRank(resolveCardHealth(a, draft).tone);
+            const rb = healthSortRank(resolveCardHealth(b, draft).tone);
+            return ra - rb;
+          })
+        : items;
+      return { category, items: sorted };
+    });
 }
 
 export function PluginCatalog({
@@ -319,17 +350,13 @@ export function PluginCatalog({
   }, []);
 
   const capabilityPlugins = catalog.filter(item => item.kind === 'capability');
-  const categoryCounts = new Map<string, number>();
-  for (const item of capabilityPlugins) {
-    const cat = item.category || '其他';
-    categoryCounts.set(cat, (categoryCounts.get(cat) ?? 0) + 1);
-  }
   const orderedCategories = groupPluginsByCategory(capabilityPlugins).map(group => ({
     name: group.category,
     count: group.items.length,
   }));
 
   const normalized = search.trim().toLowerCase();
+  const isFilteredView = activeCategory !== '全部' || normalized.length > 0;
   const matches = capabilityPlugins.filter(item => {
     if (activeCategory !== '全部' && (item.category || '其他') !== activeCategory) return false;
     if (!normalized) return true;
@@ -337,36 +364,32 @@ export function PluginCatalog({
       .toLowerCase()
       .includes(normalized);
   });
-  const groups = groupPluginsByCategory(matches);
+  const groups = groupPluginsByCategory(matches, draft);
 
   return (
     <div className="afk-plugin-catalog-wrap" hidden={!!selected}>
       <div className="afk-plugin-toolbar">
-        <SettingsSearch label="搜索插件" placeholder="搜索名称、标识、描述或类型" value={search} onChange={setSearch} />
-        <div className="afk-connector-filters afk-plugin-filters" role="tablist" aria-label="按类型筛选插件">
+        <SettingsSearch label="搜索插件" placeholder="搜索插件名称、功能或类型" value={search} onChange={setSearch} />
+        <div className="afk-plugin-filter-scroll" role="tablist" aria-label="按类型筛选插件">
           <button
             type="button"
             role="tab"
-            className="afk-connector-filter"
+            className="afk-plugin-filter-tab"
             aria-selected={activeCategory === '全部'}
-            aria-pressed={activeCategory === '全部'}
             onClick={() => setActiveCategory('全部')}
           >
-            <span>全部</span>
-            <strong>{capabilityPlugins.length}</strong>
+            全部
           </button>
-          {orderedCategories.map(({ name, count }) => (
+          {orderedCategories.map(({ name }) => (
             <button
               key={name}
               type="button"
               role="tab"
-              className="afk-connector-filter"
+              className="afk-plugin-filter-tab"
               aria-selected={activeCategory === name}
-              aria-pressed={activeCategory === name}
               onClick={() => setActiveCategory(name)}
             >
-              <span>{name}</span>
-              <strong>{count}</strong>
+              {name}
             </button>
           ))}
         </div>
@@ -374,24 +397,39 @@ export function PluginCatalog({
 
       <section className="afk-plugin-groups" aria-label="内置插件">
         {groups.map(group => {
-          const { icon: GroupIcon } = getCategoryMeta(group.category);
+          const { icon: GroupIcon, tone: groupTone } = getCategoryMeta(group.category);
+          const hasOverflow = !isFilteredView && group.items.length > DEFAULT_GROUP_PREVIEW_LIMIT;
+          const visibleItems = hasOverflow ? group.items.slice(0, DEFAULT_GROUP_PREVIEW_LIMIT) : group.items;
           return (
-            <div className="afk-plugin-group" key={group.category} data-category={getCategoryMeta(group.category).tone}>
+            <div className="afk-plugin-group" key={group.category} data-category={groupTone}>
               <div className="afk-plugin-group-head">
                 <span className="afk-plugin-group-title">
                   <GroupIcon size={14} strokeWidth={2} aria-hidden="true" />
                   <span>{group.category}</span>
                 </span>
-                <span className="afk-plugin-group-count">{group.items.length}</span>
+                {hasOverflow ? (
+                  <button
+                    type="button"
+                    className="afk-plugin-group-more"
+                    onClick={() => setActiveCategory(group.category)}
+                  >
+                    <span>查看全部 {group.items.length} 个</span>
+                    <ChevronRight size={13} aria-hidden="true" />
+                  </button>
+                ) : (
+                  isFilteredView && <span className="afk-plugin-group-count">{group.items.length}</span>
+                )}
               </div>
               <ul className="afk-plugin-grid" aria-label={group.category}>
-                {group.items.map(item => {
-                  const health = pluginHealth(item, pluginConfig(draft, item));
+                {visibleItems.map(item => {
+                  const health = resolveCardHealth(item, draft);
+                  const showBadge = health.tone !== 'off';
                   return (
                     <li key={item.id}>
                       <button
                         type="button"
                         className="afk-plugin-card"
+                        data-tone={health.tone}
                         onClick={event => {
                           opener.current = event.currentTarget;
                           select(item);
@@ -401,14 +439,11 @@ export function PluginCatalog({
                         <span className="afk-plugin-card-body">
                           <span className="afk-plugin-card-head">
                             <strong>{item.title}</strong>
-                            <StatusBadge tone={health.tone}>{health.label}</StatusBadge>
+                            {showBadge && <StatusBadge tone={health.tone}>{health.label}</StatusBadge>}
                           </span>
                           {item.description && <small className="afk-plugin-card-desc">{item.description}</small>}
-                          <span className="afk-plugin-card-meta">
-                            <code>{item.id}</code>
-                            <ChevronRight size={14} className="afk-plugin-card-chevron" aria-hidden="true" />
-                          </span>
                         </span>
+                        <ChevronRight size={15} className="afk-plugin-card-chevron" aria-hidden="true" />
                       </button>
                     </li>
                   );
@@ -491,7 +526,8 @@ export function PluginDetails({
             <span className="afk-ms-row-text">
               <strong>启用插件</strong>
               <small>
-                {plugin.category} · {pluginScopeLabels(plugin).join(' · ')}{pluginScopeLabels(plugin).length ? ' · ' : ''}{health.detail}
+                {plugin.category} · <code className="afk-plugin-detail-id">{plugin.id}</code>
+                {pluginScopeLabels(plugin).length ? ` · ${pluginScopeLabels(plugin).join(' · ')}` : ''} · {health.detail}
               </small>
             </span>
           </div>

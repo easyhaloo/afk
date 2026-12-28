@@ -566,7 +566,9 @@ button.afk-builtin-connector-card {
   cursor: pointer;
   transition: opacity .15s ease;
 }
-.afk-settings .afk-gmail-try-btn:hover {
+.afk-settings .afk-gmail-try-btn:not(:disabled):hover {
+  background: var(--brand);
+  color: var(--onbrand);
   opacity: 0.88;
 }
 .afk-gmail-hero-actions {

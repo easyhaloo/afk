@@ -15,10 +15,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { ConsoleIcon } from '../ConsoleIcon.js';
 import {
   connectorTraceActionLabel,
   connectorTraceSummary,
-  extractTraceTargetPreview,
   formatGroupDuration,
   formatTraceDuration,
   type ConnectorTrace,
@@ -36,9 +36,59 @@ export function traceIdentityKey(groupKey: string, trace: ConnectorTrace, index:
   return `${groupKey}::${trace.callId ?? `${trace.connectorId}:${trace.action}:${index}`}`;
 }
 
-function TraceTypeIcon({ trace, size = 13 }: { trace: ConnectorTrace; size?: number }) {
+type ConsoleIconName = Parameters<typeof ConsoleIcon>[0]['name'];
+
+const CONNECTOR_ICON_ALIASES: Array<[RegExp, ConsoleIconName]> = [
+  [/gmail|google[_-]?mail/, 'gmail'],
+  [/notion/, 'notion'],
+  [/github/, 'github'],
+  [/gitlab/, 'gitlab'],
+  [/calendar/, 'google-calendar'],
+  [/drive/, 'google-drive'],
+  [/linear/, 'linear'],
+  [/vercel/, 'vercel'],
+  [/cloudflare/, 'cloudflare'],
+  [/figma/, 'figma'],
+  [/stripe/, 'stripe'],
+  [/sentry/, 'sentry'],
+  [/atlassian|jira|confluence/, 'atlassian'],
+  [/datadog/, 'datadog'],
+  [/grafana/, 'grafana'],
+  [/airtable/, 'airtable'],
+  [/clickup/, 'clickup'],
+  [/sanity/, 'sanity'],
+  [/amplitude/, 'amplitude'],
+  [/canva/, 'canva'],
+  [/intercom/, 'intercom'],
+  [/paypal/, 'paypal'],
+  [/webflow/, 'webflow'],
+  [/postman/, 'postman'],
+  [/netlify/, 'netlify'],
+  [/neon/, 'neon'],
+  [/prisma/, 'prisma'],
+  [/zapier/, 'zapier'],
+  [/miro/, 'miro'],
+  [/context7/, 'context7'],
+  [/granola/, 'granola'],
+  [/fireflies/, 'fireflies'],
+  [/railway/, 'railway'],
+];
+
+function resolveConnectorIconName(trace: Pick<ConnectorTrace, 'connectorId' | 'displayName' | 'action'>): ConsoleIconName | undefined {
+  const haystack = `${trace.connectorId} ${trace.displayName} ${trace.action}`.toLowerCase();
+  for (const [pattern, iconName] of CONNECTOR_ICON_ALIASES) {
+    if (pattern.test(haystack)) return iconName;
+  }
+  return undefined;
+}
+
+function TraceBrandIcon({ trace, size = 14 }: { trace: ConnectorTrace; size?: number }) {
   if (trace.status === 'running') return <span className="afk-chat-thinking-dot" aria-hidden="true" />;
   if (trace.status === 'error') return <AlertCircle size={size} className="afk-chat-trace-glyph" data-kind="error" aria-hidden="true" />;
+  const connectorIcon = resolveConnectorIconName(trace);
+  if (connectorIcon) {
+    return <ConsoleIcon name={connectorIcon} size={size} />;
+  }
   const action = trace.action.toLowerCase();
   if (action === 'bash' || action === 'command' || action.includes('sandbox')) {
     return <Terminal size={size} className="afk-chat-trace-glyph" data-kind="terminal" aria-hidden="true" />;
@@ -107,44 +157,266 @@ export function ThinkingBlock({
   );
 }
 
-function formatPayloadForDisplay(value: string): string {
+function tryParseJson(value: string): unknown | undefined {
   const trimmed = value.trim();
-  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return value;
+  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return undefined;
   try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
+    return JSON.parse(trimmed) as unknown;
   } catch {
-    return value;
+    return undefined;
   }
 }
 
-function TracePayloadBlock({ label, value, isError }: { label: string; value: string; isError?: boolean }) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function formatShortDate(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw.trim();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${month}月${day}日 ${hh}:${mm}`;
+}
+
+function cleanSenderName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const match = raw.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/);
+  return (match?.[1] ?? raw).trim();
+}
+
+const PARAM_LABELS: Record<string, string> = {
+  query: '检索词',
+  q: '检索词',
+  maxResults: '返回上限',
+  page_size: '返回上限',
+  id: '目标 ID',
+  messageId: '邮件 ID',
+  message_id: '邮件 ID',
+  pageId: '页面 ID',
+  page_id: '页面 ID',
+  command: '执行命令',
+  cmd: '执行命令',
+  file_path: '文件路径',
+  path: '路径',
+  url: '链接',
+  title: '标题',
+  pattern: '匹配模式',
+};
+
+function renderValueCell(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value === null) return 'null';
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function StructuredParameters({ data }: { data: Record<string, unknown> }) {
+  const entries = Object.entries(data);
+  if (!entries.length) return <p className="afk-chat-inspector-muted">无参数</p>;
+  return (
+    <dl className="afk-chat-kv-list">
+      {entries.map(([key, value]) => {
+        const display = renderValueCell(value);
+        const isMono = key === 'id' || key === 'messageId' || key === 'message_id' || key === 'pageId' || key === 'page_id' || key === 'command' || key === 'cmd' || key === 'file_path' || key === 'path';
+        return (
+          <div key={key} className="afk-chat-kv-row">
+            <dt title={key}>{PARAM_LABELS[key] ?? key}</dt>
+            <dd className={isMono ? 'afk-code' : undefined}>{display}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function extractEmailList(parsed: unknown): Array<Record<string, unknown>> | undefined {
+  if (!isRecord(parsed) || !Array.isArray(parsed.messages)) return undefined;
+  const items = parsed.messages.filter(isRecord);
+  if (!items.length) return undefined;
+  const looksLikeEmail = items.some(item => 'subject' in item || 'from' in item || 'snippet' in item);
+  return looksLikeEmail ? items : undefined;
+}
+
+function extractGenericItems(parsed: unknown): Array<Record<string, unknown>> | undefined {
+  const list = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.results)
+      ? parsed.results
+      : isRecord(parsed) && Array.isArray(parsed.items)
+        ? parsed.items
+        : undefined;
+  if (!list?.length) return undefined;
+  const records = list.filter(isRecord);
+  return records.length ? records : undefined;
+}
+
+function pickTitle(item: Record<string, unknown>): string | undefined {
+  for (const key of ['title', 'subject', 'name']) {
+    const val = item[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+function pickSummary(item: Record<string, unknown>): string | undefined {
+  for (const key of ['snippet', 'summary', 'description', 'highlight', 'text']) {
+    const val = item[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+function StructuredResult({ parsed }: { parsed: unknown }) {
+  const emails = extractEmailList(parsed);
+  if (emails) {
+    return (
+      <ul className="afk-chat-result-cards" aria-label="邮件结果列表">
+        {emails.map((mail, idx) => {
+          const subject = typeof mail.subject === 'string' && mail.subject.trim() ? mail.subject.trim() : '（无主题）';
+          const sender = cleanSenderName(mail.from);
+          const date = formatShortDate(mail.date);
+          const snippet = typeof mail.snippet === 'string' ? mail.snippet.trim() : '';
+          return (
+            <li key={String(mail.id ?? idx)} className="afk-chat-result-card">
+              <div className="afk-chat-result-card-top">
+                <strong className="afk-chat-result-card-title">{subject}</strong>
+                {date && <span className="afk-chat-result-card-meta">{date}</span>}
+              </div>
+              {sender && <div className="afk-chat-result-card-sub">{sender}</div>}
+              {snippet && <p className="afk-chat-result-card-snippet">{snippet}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  const items = extractGenericItems(parsed);
+  if (items) {
+    return (
+      <ul className="afk-chat-result-cards" aria-label="结果列表">
+        {items.map((item, idx) => {
+          const title = pickTitle(item) ?? `结果 ${idx + 1}`;
+          const summary = pickSummary(item);
+          const url = typeof item.url === 'string' && /^https?:\/\//i.test(item.url) ? item.url : undefined;
+          return (
+            <li key={String(item.id ?? idx)} className="afk-chat-result-card">
+              <div className="afk-chat-result-card-top">
+                {url ? (
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="afk-chat-result-card-link">
+                    {title}
+                  </a>
+                ) : (
+                  <strong className="afk-chat-result-card-title">{title}</strong>
+                )}
+              </div>
+              {summary && <p className="afk-chat-result-card-snippet">{summary}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  if (isRecord(parsed)) {
+    return <StructuredParameters data={parsed} />;
+  }
+
+  return null;
+}
+
+function TracePayloadBlock({
+  label,
+  value,
+  isError,
+  kind,
+}: {
+  label: string;
+  value: string;
+  isError?: boolean;
+  kind: 'input' | 'output' | 'message';
+}) {
   const [copied, setCopied] = useState(false);
-  const formatted = formatPayloadForDisplay(value);
+  const parsed = kind !== 'message' ? tryParseJson(value) : undefined;
+  const hasStructured = kind === 'input'
+    ? isRecord(parsed)
+    : kind === 'output'
+      ? Boolean(extractEmailList(parsed) || extractGenericItems(parsed) || isRecord(parsed))
+      : false;
+  const [viewMode, setViewMode] = useState<'formatted' | 'raw'>(hasStructured ? 'formatted' : 'raw');
+
+  useEffect(() => {
+    setViewMode(hasStructured ? 'formatted' : 'raw');
+  }, [value, hasStructured]);
+
+  const rawFormatted = parsed !== undefined ? JSON.stringify(parsed, null, 2) : value;
+
   async function handleCopy() {
     try {
-      await navigator.clipboard?.writeText(formatted);
+      await navigator.clipboard?.writeText(rawFormatted);
     } catch {
       // Clipboard may be unavailable in restricted contexts.
     }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1600);
   }
+
   return (
     <section className="afk-chat-inspector-section" data-error={isError || undefined}>
       <header className="afk-chat-inspector-sec-head">
         <span>{label}</span>
-        <button
-          type="button"
-          className="afk-chat-trace-io-copy"
-          aria-label={`复制${label}`}
-          title={copied ? '已复制' : `复制${label}`}
-          onClick={() => void handleCopy()}
-        >
-          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-          <span>{copied ? '已复制' : '复制'}</span>
-        </button>
+        <div className="afk-chat-inspector-sec-tools">
+          {hasStructured && (
+            <div className="afk-chat-view-switch" role="tablist" aria-label={`${label}显示方式`}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'formatted'}
+                data-active={viewMode === 'formatted' || undefined}
+                onClick={() => setViewMode('formatted')}
+              >
+                视图
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'raw'}
+                data-active={viewMode === 'raw' || undefined}
+                onClick={() => setViewMode('raw')}
+              >
+                JSON
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="afk-chat-trace-io-copy"
+            aria-label={`复制${label}`}
+            title={copied ? '已复制' : `复制${label}`}
+            onClick={() => void handleCopy()}
+          >
+            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+            <span>{copied ? '已复制' : '复制'}</span>
+          </button>
+        </div>
       </header>
-      <pre className="afk-chat-inspector-pre"><code>{formatted}</code></pre>
+      {viewMode === 'formatted' && hasStructured ? (
+        kind === 'input' && isRecord(parsed) ? (
+          <StructuredParameters data={parsed} />
+        ) : (
+          <StructuredResult parsed={parsed} />
+        )
+      ) : (
+        <pre className="afk-chat-inspector-pre"><code>{rawFormatted}</code></pre>
+      )}
     </section>
   );
 }
@@ -211,7 +483,6 @@ export function ConnectorTraces({
             {traces.map((trace, index) => {
               const duration = formatTraceDuration(trace.durationMs);
               const label = connectorTraceActionLabel(trace.displayName, trace.action);
-              const target = extractTraceTargetPreview(trace);
               const hasDetail = Boolean(
                 (trace.input !== undefined && trace.input !== '')
                 || (trace.output !== undefined && trace.output !== '')
@@ -222,10 +493,10 @@ export function ConnectorTraces({
               const rowContent = (
                 <>
                   <span className="afk-chat-trace-icon" aria-hidden="true">
-                    <TraceTypeIcon trace={trace} />
+                    <TraceBrandIcon trace={trace} size={14} />
                   </span>
                   <span className="afk-chat-trace-row-label">{label}</span>
-                  {target && <span className="afk-chat-trace-row-target" title={target}>{target}</span>}
+                  <span className="afk-chat-trace-row-spacer" />
                   {trace.status === 'error' && <span className="afk-chat-trace-badge" data-status="error">失败</span>}
                   {duration && <span className="afk-chat-trace-duration">{duration}</span>}
                   {hasDetail && <ChevronRight size={13} className="afk-chat-trace-row-arrow" aria-hidden="true" />}
@@ -301,15 +572,21 @@ export function TraceInspector({
       <aside className="afk-chat-inspector" aria-label="工具执行详情">
         <header className="afk-chat-inspector-head">
           <div className="afk-chat-inspector-title-wrap">
-            <span className="afk-chat-trace-icon" aria-hidden="true">
-              <TraceTypeIcon trace={trace} size={15} />
+            <span className="afk-chat-inspector-brand-badge" aria-hidden="true">
+              <TraceBrandIcon trace={trace} size={17} />
             </span>
             <div className="afk-chat-inspector-title-text">
               <strong title={label}>{label}</strong>
               <div className="afk-chat-inspector-meta">
-                <span className="afk-chat-inspector-status" data-status={trace.status}>{statusText}</span>
                 {trace.displayName && <span>{trace.displayName}</span>}
-                {duration && <span className="afk-chat-trace-duration">{duration}</span>}
+                <span className="afk-chat-inspector-dot" aria-hidden="true">·</span>
+                <span className="afk-chat-inspector-status" data-status={trace.status}>{statusText}</span>
+                {duration && (
+                  <>
+                    <span className="afk-chat-inspector-dot" aria-hidden="true">·</span>
+                    <span className="afk-chat-trace-duration">{duration}</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -351,16 +628,18 @@ export function TraceInspector({
           </div>
         </header>
         <div className="afk-chat-inspector-body">
-          {hasInput && <TracePayloadBlock label="输入 / 参数" value={trace.input!} />}
+          {hasInput && <TracePayloadBlock kind="input" label="参数" value={trace.input!} />}
           {hasOutput && (
             <TracePayloadBlock
-              label="输出结果"
+              kind="output"
+              label="结果"
               value={trace.output!}
               isError={trace.status === 'error'}
             />
           )}
           {!hasOutput && trace.message && (
             <TracePayloadBlock
+              kind="message"
               label={trace.status === 'error' ? '错误信息' : '摘要信息'}
               value={trace.message}
               isError={trace.status === 'error'}

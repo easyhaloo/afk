@@ -12,9 +12,15 @@ export interface ProviderAccountIdentity {
   connectorId?: string;
 }
 
+export const AFK_DATABASE_FILENAME = 'afk.sqlite';
+
+export function afkDatabasePath(root = join(homedir(), '.afk', 'storage')): string {
+  return join(resolve(root), AFK_DATABASE_FILENAME);
+}
+
 export function localStoragePaths(root = join(homedir(), '.afk', 'storage')) {
   const directory = resolve(root);
-  return { root: directory, config: join(directory, 'local-config.sqlite'), inventory: join(directory, 'inventory') };
+  return { root: directory, config: join(directory, AFK_DATABASE_FILENAME), inventory: join(directory, 'inventory') };
 }
 
 export function providerHost(host: string): string {

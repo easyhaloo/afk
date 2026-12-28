@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { InventoryItem, InventoryProject, InventoryRun } from '@afk/application';
 import { TaskRuntimeStore, type TaskRuntimeRecord } from '@afk/runtime/application/runtime/task-runtime';
 import { executionWorkspacePath, workspaceDataDirectory } from '@afk/runtime/infrastructure/workspace';
-import { localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
+import { listInventoryNamespaces, localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalProjectMeta, classifyProjectKind, clearInventoryCache, readInventory, resolveRun, taskDetails } from './inventory.js';
 
@@ -234,7 +234,7 @@ describe('local inventory adapter', () => {
     expect(await readInventory()).toMatchObject({ connectors: [expect.objectContaining({ id: namespace })], tasks: [{ id: `${namespace}:${selected.id}` }], runs: [] });
     vi.stubEnv('AFK_INVENTORY_NAMESPACE', '../local-config');
     expect(await readInventory()).toMatchObject({ tasks: [], warning: expect.stringContaining('64') });
-    expect((await readdir(localStoragePaths().inventory)).filter(name => name.endsWith('.sqlite'))).toHaveLength(2);
+    expect(listInventoryNamespaces(root)).toHaveLength(2);
   });
 
   it('classifies code repositories separately from issue/project spaces and derives canonical metadata', () => {

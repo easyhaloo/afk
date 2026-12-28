@@ -39,7 +39,8 @@ let socket: string | undefined;
 let runtime: TaskRuntimeRecord;
 
 function registerResource({ id = runId, kind = 'tmux', state = 'active', metadata = {} } = {}) {
-  const db = new DatabaseSync(join(temp, 'resources.sqlite'));
+  mkdirSync(join(temp, 'storage'), { recursive: true });
+  const db = new DatabaseSync(join(temp, 'storage', 'afk.sqlite'));
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS afk_resources (
       run_id TEXT, kind TEXT, origin TEXT, status TEXT, name TEXT, engine TEXT,
@@ -60,7 +61,7 @@ function logPath() {
 
 beforeEach(() => {
   temp = realpathSync(mkdtempSync(join(tmpdir(), 'afk-web-workspace-')));
-  fixture.root = join(temp, 'tasks');
+  fixture.root = join(temp, 'runtime', 'tasks');
   fixture.resolveRun.mockResolvedValue({ item: { id: taskId, issueNumber: 18, providerRef: taskId }, run: { id: runId, status: 'running' } });
   runtime = {
     runId, backlogId: '18', providerRef: taskId, status: 'running', phase: 'implementing',
@@ -139,7 +140,7 @@ it('shows a registered Docker container as a read-only workspace and ignores unr
 it('exposes the registered container as a read-only live workspace', async () => {
   runtime.sandboxProvider = 'podman';
   registerResource({ kind: 'container' });
-  const container = new DatabaseSync(join(temp, 'resources.sqlite'));
+  const container = new DatabaseSync(join(temp, 'storage', 'afk.sqlite'));
   try { container.prepare('UPDATE afk_resources SET engine = ? WHERE run_id = ? AND kind = ?').run('podman', runId, 'container'); } finally { container.close(); }
   const result = await readWorkspace(taskId, runId);
   expect(result).toMatchObject({

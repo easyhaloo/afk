@@ -78,10 +78,11 @@ export class AfkResourceRegistry {
   private readonly db: SqliteDatabase;
 
   constructor(options: AfkResourceRegistryOptions = {}) {
-    this.databasePath = resolve(options.databasePath ?? join(homedir(), '.afk', 'runtime', 'resources.sqlite'));
+    this.databasePath = resolve(options.databasePath ?? join(homedir(), '.afk', 'storage', 'afk.sqlite'));
     this.db = openSqlite({
       file: this.databasePath,
       durability: 'FULL',
+      schemaKey: 'resources',
       schema: `
         CREATE TABLE IF NOT EXISTS afk_schema_migrations (
           version INTEGER PRIMARY KEY,

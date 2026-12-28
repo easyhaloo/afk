@@ -81,6 +81,7 @@ function applyMigrations(
   from: number,
   to: number,
   migrations: readonly SqliteMigration[],
+  schemaKey?: string,
 ): void {
   let version = from;
   while (version < to) {
@@ -88,7 +89,14 @@ function applyMigrations(
     if (!migration) throw new Error(`No AFK storage schema migration from version ${version}`);
     migration.migrate(database);
     version = migration.to;
-    database.exec(`PRAGMA user_version = ${version}`);
+    if (schemaKey) {
+      database.prepare(
+        `INSERT INTO afk_module_versions (module, version) VALUES (?, ?)
+         ON CONFLICT(module) DO UPDATE SET version = excluded.version`,
+      ).run(schemaKey, version);
+    } else {
+      database.exec(`PRAGMA user_version = ${version}`);
+    }
   }
 }
 
@@ -98,6 +106,8 @@ export function openSqlite(options: {
   durability?: 'NORMAL' | 'FULL';
   /** The schema version this database is expected to hold. Defaults to 1. */
   version?: number;
+  /** Optional module identifier for sharing one SQLite file across multiple schemas. */
+  schemaKey?: string;
   /** The steps that bring an older database up to `version`. */
   migrations?: readonly SqliteMigration[];
   initialize?: (database: SqliteDatabase) => void;
@@ -110,12 +120,26 @@ export function openSqlite(options: {
     throw new Error('AFK SQLite storage requires a Node runtime with node:sqlite support (tested on Node 22.16+)');
   }
   const expectedVersion = options.version ?? 1;
+  const schemaKey = options.schemaKey;
   if (options.file !== ':memory:') mkdirSync(dirname(options.file), { recursive: true, mode: 0o700 });
   const database = new Sqlite(options.file);
+  const readVersion = (): number => {
+    if (!schemaKey) return Number(database.prepare('PRAGMA user_version').get()?.user_version);
+    const hasTable = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'afk_module_versions'").get();
+    if (hasTable) {
+      const row = database.prepare('SELECT version FROM afk_module_versions WHERE module = ?').get(schemaKey);
+      if (row?.version !== undefined) return Number(row.version);
+    }
+    const firstTable = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)/i.exec(options.schema)?.[1];
+    if (firstTable && database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(firstTable)) {
+      return Number(database.prepare('PRAGMA user_version').get()?.user_version);
+    }
+    return 0;
+  };
   try {
     if (options.file !== ':memory:' && process.platform !== 'win32') chmodSync(options.file, 0o600);
     database.exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;`);
-    const version = Number(database.prepare('PRAGMA user_version').get()?.user_version);
+    const version = readVersion();
     if (version > expectedVersion) throw new Error(`Unsupported AFK storage schema version: ${version}`);
     database.exec('PRAGMA busy_timeout = 0');
     const deadline = performance.now() + 3000;
@@ -137,13 +161,23 @@ export function openSqlite(options: {
     const pendingMigrations = (options.migrations ?? []).filter(migration => migration.from >= version);
     const needsForeignKeysOff = pendingMigrations.some(migration => migration.foreignKeys === 'off');
     const run = () => transaction(database, () => {
-      const lockedVersion = Number(database.prepare('PRAGMA user_version').get()?.user_version);
+      if (schemaKey) {
+        database.exec('CREATE TABLE IF NOT EXISTS afk_module_versions (module TEXT PRIMARY KEY, version INTEGER NOT NULL)');
+      }
+      const lockedVersion = readVersion();
       if (lockedVersion > expectedVersion) throw new Error(`Unsupported AFK storage schema version: ${lockedVersion}`);
       if (lockedVersion === 0) {
         database.exec(options.schema);
-        database.exec(`PRAGMA user_version = ${expectedVersion}`);
+        if (schemaKey) {
+          database.prepare(
+            `INSERT INTO afk_module_versions (module, version) VALUES (?, ?)
+             ON CONFLICT(module) DO UPDATE SET version = excluded.version`,
+          ).run(schemaKey, expectedVersion);
+        } else {
+          database.exec(`PRAGMA user_version = ${expectedVersion}`);
+        }
       } else {
-        applyMigrations(database, lockedVersion, expectedVersion, options.migrations ?? []);
+        applyMigrations(database, lockedVersion, expectedVersion, options.migrations ?? [], schemaKey);
       }
       options.initialize?.(database);
     });

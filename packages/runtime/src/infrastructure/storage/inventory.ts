@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type {
   InventoryDiagnostic,
@@ -15,9 +17,43 @@ import type {
   LocalInventoryStore,
   InventoryAttempt,
 } from '@afk/application';
-import { inventoryNamespace, localStoragePaths } from './paths.js';
-import { openSqlite, transaction, type SqliteDatabase } from './sqlite.js';
-import { INVENTORY_MIGRATIONS, INVENTORY_SCHEMA, INVENTORY_SCHEMA_VERSION } from './inventory-schema.js';
+import { afkDatabasePath, inventoryNamespace, localStoragePaths } from './paths.js';
+import { openSqlite, requireNodeSqlite, transaction, type SqliteDatabase } from './sqlite.js';
+import {
+  buildInventoryMigrations,
+  buildInventorySchema,
+  INVENTORY_SCHEMA_VERSION,
+  inventoryTablePrefix,
+  prefixInventorySql,
+} from './inventory-schema.js';
+
+export { inventoryTablePrefix, prefixInventorySql };
+
+export function listInventoryNamespaces(root?: string): string[] {
+  const dbPath = afkDatabasePath(root);
+  if (!existsSync(dbPath)) return [];
+  const { DatabaseSync } = requireNodeSqlite<{ DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => SqliteDatabase }>(createRequire(import.meta.url));
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const hasRegistry = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_namespaces'").get();
+    if (!hasRegistry) return [];
+    const rows = db.prepare('SELECT namespace_key FROM inventory_namespaces ORDER BY namespace_key ASC').all() as Array<{ namespace_key?: string }>;
+    return rows.map(row => String(row.namespace_key ?? '')).filter(key => /^[a-f\d]{64}$/.test(key));
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
+}
+
+function wrapPrefixedDatabase(database: SqliteDatabase, prefix: string): SqliteDatabase {
+  if (!prefix) return database;
+  return {
+    exec: (sql: string) => database.exec(prefixInventorySql(sql, prefix)),
+    prepare: (sql: string) => database.prepare(prefixInventorySql(sql, prefix)),
+    close: () => database.close(),
+  };
+}
 
 type Row = { [column: string]: unknown };
 type StoreOptions = { root?: string; namespaceKey?: string; databasePath?: string; database?: SqliteDatabase };
@@ -33,12 +69,28 @@ export class SqliteInventoryStore implements LocalInventoryStore {
     const namespaceKey = options.namespaceKey;
     if (!namespaceKey) throw new Error('Inventory namespace key is required');
     if (!/^[a-f\d]{64}$/.test(namespaceKey)) throw new Error('Inventory namespace key must be a SHA-256 hex string');
-    this.databasePath = options.databasePath ?? join(localStoragePaths(options.root).inventory, `${namespaceKey}.sqlite`);
-    this.database = options.database ?? openSqlite({ file: this.databasePath, schema: INVENTORY_SCHEMA, durability: 'NORMAL', version: INVENTORY_SCHEMA_VERSION, migrations: INVENTORY_MIGRATIONS, initialize: database => {
-      const current = database.prepare('SELECT namespace_key FROM inventory_meta WHERE singleton = 1').get();
-      if (current && current.namespace_key !== namespaceKey) throw new Error('Inventory namespace does not match the database');
-      if (!current) database.prepare('INSERT INTO inventory_meta(singleton,namespace_key,namespace_kind,created_at_ms) VALUES (1,?,\'authenticated\',?)').run(namespaceKey, Date.now());
-    }});
+    const useUnified = !options.databasePath && !options.database;
+    const prefix = useUnified ? inventoryTablePrefix(namespaceKey) : '';
+    this.databasePath = options.databasePath ?? (useUnified ? afkDatabasePath(options.root) : join(localStoragePaths(options.root).inventory, `${namespaceKey}.sqlite`));
+    const rawDatabase = options.database ?? openSqlite({
+      file: this.databasePath,
+      schema: buildInventorySchema(prefix),
+      ...(useUnified ? { schemaKey: `inventory:${namespaceKey}` } : {}),
+      durability: 'NORMAL',
+      version: INVENTORY_SCHEMA_VERSION,
+      migrations: buildInventoryMigrations(prefix),
+      initialize: database => {
+        if (useUnified) {
+          database.exec('CREATE TABLE IF NOT EXISTS inventory_namespaces (namespace_key TEXT PRIMARY KEY, table_prefix TEXT NOT NULL, created_at_ms INTEGER NOT NULL)');
+          database.prepare('INSERT OR IGNORE INTO inventory_namespaces (namespace_key, table_prefix, created_at_ms) VALUES (?, ?, ?)').run(namespaceKey, prefix, Date.now());
+        }
+        const metaTable = `${prefix}inventory_meta`;
+        const current = database.prepare(`SELECT namespace_key FROM ${metaTable} WHERE singleton = 1`).get();
+        if (current && current.namespace_key !== namespaceKey) throw new Error('Inventory namespace does not match the database');
+        if (!current) database.prepare(`INSERT INTO ${metaTable}(singleton,namespace_key,namespace_kind,created_at_ms) VALUES (1,?,\'authenticated\',?)`).run(namespaceKey, Date.now());
+      },
+    });
+    this.database = wrapPrefixedDatabase(rawDatabase, prefix);
   }
 
   close(): void { this.database.close(); }

@@ -5,7 +5,7 @@ import type { InventoryItem, InventoryPage, InventoryProject, InventoryRun } fro
 import { TaskRuntimeStore, type TaskRuntimeRecord } from '@afk/runtime/application/runtime/task-runtime';
 import { executionWorkspacePath, workspaceDataDirectory } from '@afk/runtime/infrastructure/workspace';
 import type { ProviderIdentity } from '@afk/runtime/domain/work-item/provider-types';
-import { localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
+import { afkDatabasePath, listInventoryNamespaces, localStoragePaths, SqliteInventoryStore } from '@afk/runtime/storage';
 import { listPluginInventory } from '@afk/runtime/plugin-sdk';
 import { redact } from './redact.js';
 import { mergeConnectors, readConfiguredConnectors } from './connectors.js';
@@ -48,12 +48,11 @@ async function fileFingerprint(filePath: string): Promise<string> {
 }
 
 async function sqliteFingerprint(databasePath: string): Promise<string> {
-  const [main, wal, shm] = await Promise.all([
+  const [main, wal] = await Promise.all([
     fileFingerprint(databasePath),
     fileFingerprint(`${databasePath}-wal`),
-    fileFingerprint(`${databasePath}-shm`),
   ]);
-  return `${main}|${wal}|${shm}`;
+  return `${main}|${wal}`;
 }
 
 async function directoryFilesFingerprint(directory: string): Promise<string> {
@@ -73,13 +72,16 @@ async function runtimeFingerprint(store: TaskRuntimeStore): Promise<string> {
 }
 
 async function inventoryFiles(): Promise<string[]> {
+  const root = localStoragePaths().root;
+  const unified = listInventoryNamespaces(root);
   const directory = localStoragePaths().inventory;
   const entries = await readdir(directory, { withFileTypes: true }).catch(error => {
     if (isMissing(error)) return [];
     throw error;
   });
-  return entries.filter(entry => entry.isFile() && entry.name.endsWith('.sqlite'))
-    .map(entry => entry.name.slice(0, -7)).filter(namespace => namespacePattern.test(namespace)).sort();
+  const legacy = entries.filter(entry => entry.isFile() && entry.name.endsWith('.sqlite'))
+    .map(entry => entry.name.slice(0, -7)).filter(namespace => namespacePattern.test(namespace));
+  return [...new Set([...unified, ...legacy])].sort();
 }
 
 /** Compatibility selector for the single-namespace CLI and conversation path. */
@@ -105,6 +107,16 @@ export async function inventoryNamespaces(): Promise<string[]> {
 }
 
 async function withInventory<T>(namespaceKey: string, read: (store: SqliteInventoryStore) => Promise<T>): Promise<T | undefined> {
+  const root = localStoragePaths().root;
+  const unified = listInventoryNamespaces(root).includes(namespaceKey);
+  if (unified) {
+    const store = new SqliteInventoryStore({ root, namespaceKey });
+    try {
+      return await read(store);
+    } finally {
+      store.close();
+    }
+  }
   const databasePath = join(localStoragePaths().inventory, `${namespaceKey}.sqlite`);
   const file = await lstat(databasePath).catch(error => {
     if (isMissing(error)) return undefined;
@@ -364,7 +376,10 @@ function runsForItem(item: InventoryItem, desktop: InventoryRun[], runtime: Task
 }
 
 async function readSlice(namespace: string): Promise<InventorySlice | undefined> {
-  const databasePath = join(localStoragePaths().inventory, `${namespace}.sqlite`);
+  const root = localStoragePaths().root;
+  const databasePath = listInventoryNamespaces(root).includes(namespace)
+    ? afkDatabasePath(root)
+    : join(localStoragePaths().inventory, `${namespace}.sqlite`);
   const load = () => withInventory(namespace, async store => {
     const { items, lastSuccessAt, partial } = await readPages(cursor => store.query({ cursor, limit: 200 }));
     const projects = await readPages(cursor => store.repositories({ cursor, limit: 200 }));
@@ -436,11 +451,13 @@ export async function readInventory(): Promise<Snapshot> {
 
   let snapshotFingerprint: string | undefined;
   if (!isCacheDisabled()) {
+    const root = localStoragePaths().root;
     const inventoryDir = localStoragePaths().inventory;
+    const unifiedSet = new Set(listInventoryNamespaces(root));
     const runtimeStore = new TaskRuntimeStore();
     const sortedDirs = [...directories].sort();
     const [sliceFps, runtimeFp, workspaceFps] = await Promise.all([
-      Promise.all(namespaces.map(async ns => `${ns}:${await sqliteFingerprint(join(inventoryDir, `${ns}.sqlite`))}`)),
+      Promise.all(namespaces.map(async ns => `${ns}:${await sqliteFingerprint(unifiedSet.has(ns) ? afkDatabasePath(root) : join(inventoryDir, `${ns}.sqlite`))}`)),
       runtimeFingerprint(runtimeStore),
       Promise.all(sortedDirs.map(async dir => `${dir}:${await fileFingerprint(join(dir, 'workspace.json'))}:${await fileFingerprint(join(dir, 'work-item-runs.json'))}`)),
     ]);
@@ -576,7 +593,14 @@ export async function readInventory(): Promise<Snapshot> {
   const lastSync = slices.map(slice => slice.lastSuccessAt ?? 0).filter(Boolean);
   const snapshot: Snapshot = { connectors, providers, projects, tasks, runs, ...(slices.some(slice => slice.partial) && { warning: '部分连接器尚未同步完整，任务、依赖和统计可能有缺失。' }), updatedAt: lastSync.length ? new Date(Math.max(...lastSync)).toISOString() : noSyncTime };
   if (snapshotFingerprint !== undefined) {
-    snapshotCache = { fingerprint: snapshotFingerprint, snapshot };
+    const postRoot = localStoragePaths().root;
+    const postInventoryDir = localStoragePaths().inventory;
+    const postUnified = new Set(listInventoryNamespaces(postRoot));
+    const postSliceFps = await Promise.all(namespaces.map(async ns => `${ns}:${await sqliteFingerprint(postUnified.has(ns) ? afkDatabasePath(postRoot) : join(postInventoryDir, `${ns}.sqlite`))}`));
+    snapshotCache = {
+      fingerprint: JSON.stringify({ ...JSON.parse(snapshotFingerprint), slices: postSliceFps }),
+      snapshot,
+    };
   }
   return snapshot;
 }

@@ -306,7 +306,7 @@ export class ExperienceStore {
     this.knowledge = options.knowledge;
     this.homeDir = options.homeDir;
     this.timestamp();
-    this.database = openSqlite({ file: parsed.file, schema, durability: 'FULL', version: 3,
+    this.database = openSqlite({ file: parsed.file, schema, schemaKey: 'experience', durability: 'FULL', version: 3,
       migrations: [{ from: 1, to: 2, migrate: database => {
         database.exec(verificationHistorySchema);
         for (const row of database.prepare('SELECT payload FROM experiences').all()) {

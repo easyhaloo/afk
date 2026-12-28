@@ -27,7 +27,7 @@ export class ExperienceFeedbackError extends Error {
 }
 
 export function experienceStorePath(homeDir = homedir()): string {
-  return join(homeDir, '.afk', 'learning', 'experience.sqlite');
+  return join(homeDir, '.afk', 'storage', 'afk.sqlite');
 }
 
 export function recordExecutionExperience(input: {

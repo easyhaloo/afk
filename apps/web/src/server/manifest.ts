@@ -10,7 +10,7 @@ import { canonicalProjectKey, parseCanonicalProject, parseWorkItemId } from '@af
 import { createGlobalWorkItemCatalogs, resolveProviderAccountIdentities } from '@afk/runtime/infrastructure/provider/tracker-provider-factory';
 import type { ProviderCatalog } from '@afk/runtime/domain/work-item/provider-types';
 import { listPluginInventory } from '@afk/runtime/plugin-sdk';
-import { localStoragePaths, providerHost, requireNodeSqlite, verifiedInventoryNamespace } from '@afk/runtime/storage';
+import { afkDatabasePath, inventoryTablePrefix, listInventoryNamespaces, localStoragePaths, providerHost, requireNodeSqlite, verifiedInventoryNamespace } from '@afk/runtime/storage';
 import type { PlanItem, Receipt } from '../chatTypes.js';
 import { redact } from './redact.js';
 
@@ -67,12 +67,15 @@ function prepare(items: PlanItem[], executionMode: 'hitl' | 'afk' = 'hitl'): { m
 }
 
 async function ownsInventory(namespace: string): Promise<boolean> {
-  const path = join(localStoragePaths().inventory, `${namespace}.sqlite`);
+  const root = localStoragePaths().root;
+  const unified = listInventoryNamespaces(root).includes(namespace);
+  const path = unified ? afkDatabasePath(root) : join(localStoragePaths().inventory, `${namespace}.sqlite`);
   if (!(await lstat(path)).isFile()) return false;
   const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const meta = db.prepare('SELECT namespace_key, namespace_kind FROM inventory_meta WHERE singleton = 1').get();
+    const metaTable = unified ? `${inventoryTablePrefix(namespace)}inventory_meta` : 'inventory_meta';
+    const meta = db.prepare(`SELECT namespace_key, namespace_kind FROM ${metaTable} WHERE singleton = 1`).get();
     return meta?.namespace_key === namespace && meta.namespace_kind === 'authenticated';
   } finally {
     db.close();

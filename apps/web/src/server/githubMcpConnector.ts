@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
 import { READONLY_MCP_METHODS, readMcpJson, requestMcpTool, sanitizeValue } from './connectorGateway.js';
-import { ConnectorKeychainStore } from './connectorKeychain.js';
+import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
 import { redact } from './redact.js';
 
@@ -119,7 +119,7 @@ interface GithubDeviceFlow {
   message: string;
 }
 
-const defaultStore = new ConnectorKeychainStore(KEYCHAIN_SERVICE, 'GitHub MCP');
+const defaultStore = createConnectorSecretStore(KEYCHAIN_SERVICE, 'GitHub MCP');
 const oauthFlows = new Map<string, GithubOAuthFlow>();
 const deviceFlows = new Map<string, GithubDeviceFlow>();
 

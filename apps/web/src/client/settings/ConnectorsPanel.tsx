@@ -5,24 +5,18 @@ import { connectorPluginId, isAddedConnector } from '../../model.js';
 import type { Connector } from '../../model.js';
 import {
   createConnector,
-  fetchGithubMcpDeviceStatus,
   fetchGithubMcpLoginStatus,
-  fetchGithubMcpStatus,
   fetchGitlabMcpLoginStatus,
-  fetchGitlabMcpStatus,
   fetchNotionLoginStatus,
   fetchOAuthLoginStatus,
   googleAccount,
-  logoutGithubMcp,
-  logoutGitlabMcp,
-  startGithubMcpDeviceFlow,
   startGithubMcpLogin,
   startGitlabMcpLogin,
   startNotionLogin,
   startOAuthLogin,
   updateConnector,
 } from '../api.js';
-import type { GoogleAccountStatus, NotionStatus, RemoteMcpAuthStatus } from '../api.js';
+import type { GoogleAccountStatus, NotionStatus } from '../api.js';
 import { ConnectorsMarket } from '../ConnectorsMarket.js';
 import type { CustomMcpMode } from '../CustomMcpModal.js';
 import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from '../manusConnectors.js';
@@ -50,6 +44,7 @@ import {
   CatalogEntryDetail,
   ConnectorEditorView,
   GoogleConnectorDetail,
+  RemoteMcpDetail,
   type ConnectorEditorState,
   type ConnectorTestResult,
 } from './ConnectorDetailPanels.js';
@@ -325,44 +320,51 @@ export function ConnectorsPanel({
       );
     }
 
-    return (
-      <>
-        {(isGithubMcp || isGitlabMcp) && (
-          <RemoteMcpAuthBar
-            kind={isGithubMcp ? 'github' : 'gitlab'}
-            connectorEditor={connectorEditor}
-            setConnectorEditor={setConnectorEditor}
-            setConnectorError={setConnectorError}
-            refreshRemoteConnectors={refreshRemoteConnectors}
-            existingConnector={existingOAuth(activePlugin.id)}
-          />
-        )}
-        <ConnectorEditorView
+    if (isGithubMcp || isGitlabMcp) {
+      return (
+        <RemoteMcpDetail
+          kind={isGithubMcp ? 'github' : 'gitlab'}
           activePlugin={activePlugin}
-          pagePlugins={pagePlugins}
-          pageOptions={pageOptions}
-          entityLabel={entityLabel}
-          isSourcePage={isSourcePage}
+          existingConnector={existingOAuth(activePlugin.id)}
           connectorEditor={connectorEditor}
           setConnectorEditor={setConnectorEditor}
           connectorSaving={connectorSaving}
           setConnectorSaving={setConnectorSaving}
           connectorError={connectorError}
           setConnectorError={setConnectorError}
-          connectorAuthMode={connectorAuthMode}
-          setConnectorAuthMode={setConnectorAuthMode}
-          connectorToken={connectorToken}
-          setConnectorToken={setConnectorToken}
-          showConnectorToken={showConnectorToken}
-          setShowConnectorToken={setShowConnectorToken}
-          connectorTesting={connectorTesting}
-          setConnectorTesting={setConnectorTesting}
-          connectorTestResult={connectorTestResult}
-          setConnectorTestResult={setConnectorTestResult}
-          saveConnectorToBackend={saveConnectorToBackend}
           refreshRemoteConnectors={refreshRemoteConnectors}
+          onTryConnector={onTryConnector}
+          close={close}
         />
-      </>
+      );
+    }
+
+    return (
+      <ConnectorEditorView
+        activePlugin={activePlugin}
+        pagePlugins={pagePlugins}
+        pageOptions={pageOptions}
+        entityLabel={entityLabel}
+        isSourcePage={isSourcePage}
+        connectorEditor={connectorEditor}
+        setConnectorEditor={setConnectorEditor}
+        connectorSaving={connectorSaving}
+        setConnectorSaving={setConnectorSaving}
+        connectorError={connectorError}
+        setConnectorError={setConnectorError}
+        connectorAuthMode={connectorAuthMode}
+        setConnectorAuthMode={setConnectorAuthMode}
+        connectorToken={connectorToken}
+        setConnectorToken={setConnectorToken}
+        showConnectorToken={showConnectorToken}
+        setShowConnectorToken={setShowConnectorToken}
+        connectorTesting={connectorTesting}
+        setConnectorTesting={setConnectorTesting}
+        connectorTestResult={connectorTestResult}
+        setConnectorTestResult={setConnectorTestResult}
+        saveConnectorToBackend={saveConnectorToBackend}
+        refreshRemoteConnectors={refreshRemoteConnectors}
+      />
     );
   }
 
@@ -659,187 +661,5 @@ export function ConnectorsPanel({
         </p>
       )}
     </>
-  );
-}
-
-function RemoteMcpAuthBar({
-  kind,
-  connectorEditor,
-  setConnectorEditor,
-  setConnectorError,
-  refreshRemoteConnectors,
-  existingConnector,
-}: {
-  kind: 'github' | 'gitlab';
-  connectorEditor: ConnectorEditorState;
-  setConnectorEditor: (fn: (prev: ConnectorEditorState | null) => ConnectorEditorState | null) => void;
-  setConnectorError: (error?: string) => void;
-  refreshRemoteConnectors: () => Promise<void>;
-  existingConnector?: Connector;
-}) {
-  const [status, setStatus] = useState<RemoteMcpAuthStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [deviceHint, setDeviceHint] = useState<{ userCode: string; verificationUri: string } | null>(null);
-  const pluginId = kind === 'github' ? 'connector.github' : 'connector.gitlab';
-  const label = kind === 'github' ? 'GitHub MCP' : 'GitLab MCP';
-  const connectorId = connectorEditor.backendId ?? existingConnector?.id ?? `${kind}-mcp`;
-  const rawValues = connectorEditor.instance.values;
-  const hostValue = typeof rawValues.host === 'string' && rawValues.host.trim() ? rawValues.host.trim() : undefined;
-  const urlValue = typeof rawValues.url === 'string' && rawValues.url.trim() ? rawValues.url.trim() : undefined;
-  const clientIdValue = typeof rawValues.clientId === 'string' && rawValues.clientId.trim() ? rawValues.clientId.trim() : undefined;
-
-  const refreshStatus = async () => {
-    try {
-      const next = kind === 'github' ? await fetchGithubMcpStatus() : await fetchGitlabMcpStatus(connectorId);
-      setStatus(next);
-    } catch {
-      setStatus(null);
-    }
-  };
-
-  useEffect(() => {
-    void refreshStatus();
-  }, [kind, connectorId]);
-
-  const ensureConnector = async () => {
-    if (existingConnector) return existingConnector;
-    const name = typeof rawValues.name === 'string' && rawValues.name.trim() ? rawValues.name.trim() : label;
-    const created = await createConnector({
-      pluginId,
-      name,
-      enabled: true,
-      accessLevel: connectorEditor.accessLevel ?? 'readonly',
-      authMode: 'sso',
-      ...(hostValue ? { host: hostValue } : {}),
-      ...(urlValue ? { url: urlValue } : {}),
-    });
-    setConnectorEditor(prev => (prev?.pluginId === pluginId ? { ...prev, backendId: created.id, isNew: false } : prev));
-    return created;
-  };
-
-  const handleOAuthLogin = async () => {
-    setConnectorError(undefined);
-    setDeviceHint(null);
-    const popup = window.open('about:blank', '_blank');
-    if (!popup) return setConnectorError(`请允许浏览器打开 ${label} 授权窗口。`);
-    popup.opener = null;
-    setBusy(true);
-    try {
-      const connector = await ensureConnector();
-      const flow = kind === 'github'
-        ? await startGithubMcpLogin({ connectorId: connector.id, clientId: clientIdValue })
-        : await startGitlabMcpLogin({ connectorId: connector.id, host: hostValue, mcpUrl: urlValue, clientId: clientIdValue });
-      popup.location.replace(flow.authorizationUrl);
-      const deadline = Date.now() + 5 * 60_000;
-      while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 900));
-        const res = kind === 'github'
-          ? await fetchGithubMcpLoginStatus(flow.flowId)
-          : await fetchGitlabMcpLoginStatus(connector.id, flow.flowId);
-        if (res.status === 'verified') return;
-        if (res.status === 'failed') throw new Error(res.message);
-        if (popup.closed) throw new Error(`${label} 授权窗口已关闭，请重试。`);
-      }
-      throw new Error(`${label} 授权已超时，请重试。`);
-    } catch (err) {
-      setConnectorError(err instanceof Error ? err.message : `${label} 授权失败，请重试。`);
-    } finally {
-      popup.close();
-      await refreshStatus();
-      await refreshRemoteConnectors();
-      setBusy(false);
-    }
-  };
-
-  const handleDeviceFlow = async () => {
-    setConnectorError(undefined);
-    setBusy(true);
-    try {
-      const connector = await ensureConnector();
-      const flow = await startGithubMcpDeviceFlow({ connectorId: connector.id, clientId: clientIdValue });
-      setDeviceHint({ userCode: flow.userCode, verificationUri: flow.verificationUri });
-      const deadline = Date.now() + Math.max(flow.expiresIn, 300) * 1000;
-      let waitMs = Math.max((flow.interval || 5) * 1000, 2000);
-      while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, waitMs));
-        const res = await fetchGithubMcpDeviceStatus(flow.flowId);
-        if (res.status === 'verified') {
-          setDeviceHint(null);
-          return;
-        }
-        if (res.status === 'failed') throw new Error(res.message);
-        if (res.interval) waitMs = Math.max(res.interval * 1000, waitMs);
-      }
-      throw new Error('GitHub Device Flow 授权超时，请重试。');
-    } catch (err) {
-      setConnectorError(err instanceof Error ? err.message : 'GitHub Device Flow 授权失败。');
-    } finally {
-      await refreshStatus();
-      await refreshRemoteConnectors();
-      setBusy(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    setConnectorError(undefined);
-    setBusy(true);
-    try {
-      if (kind === 'github') await logoutGithubMcp();
-      else await logoutGitlabMcp(connectorId);
-      setDeviceHint(null);
-    } catch (err) {
-      setConnectorError(err instanceof Error ? err.message : `断开 ${label} 授权失败。`);
-    } finally {
-      await refreshStatus();
-      await refreshRemoteConnectors();
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="afk-ms-card">
-      <div className="afk-ms-row">
-        <span className="afk-ms-row-text">
-          <strong>{label} 授权</strong>
-          <small>
-            {status?.connected
-              ? `已授权${status.authMode ? `（${status.authMode === 'pat' ? 'PAT' : 'OAuth'}）` : ''}`
-              : '未完成 OAuth 授权，可直接使用下方凭据引用（PAT）或填写 Client ID 后授权'}
-          </small>
-        </span>
-        <div className="afk-connector-editor-actions">
-          {status?.connected ? (
-            <button type="button" className="afk-button" disabled={busy} onClick={() => void handleLogout()}>
-              断开授权
-            </button>
-          ) : (
-            <>
-              <button type="button" className="afk-button" disabled={busy} onClick={() => void handleOAuthLogin()}>
-                OAuth 授权
-              </button>
-              {kind === 'github' && (
-                <button type="button" className="afk-button" disabled={busy} onClick={() => void handleDeviceFlow()}>
-                  Device Flow
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      {deviceHint && (
-        <div className="afk-ms-row">
-          <span className="afk-ms-row-text">
-            <strong>一次性授权码：{deviceHint.userCode}</strong>
-            <small>
-              请打开{' '}
-              <a href={deviceHint.verificationUri} target="_blank" rel="noopener noreferrer">
-                {deviceHint.verificationUri}
-              </a>{' '}
-              输入以上代码完成授权
-            </small>
-          </span>
-        </div>
-      )}
-    </div>
   );
 }

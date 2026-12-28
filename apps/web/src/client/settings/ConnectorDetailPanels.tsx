@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -11,9 +12,27 @@ import {
   Send,
 } from 'lucide-react';
 import type { OAuthConnectorId, oauthProviders } from '../../builtinOAuthSpecs.js';
-import type { ConnectorAccessLevel, ConnectorAuthStatus, ConnectorWritePayload } from '../../model.js';
-import { deleteConnector, googleAccount, logoutNotion, logoutOAuth, testConnector, updateConnector } from '../api.js';
-import type { GoogleAccountStatus, NotionStatus } from '../api.js';
+import type { Connector, ConnectorAccessLevel, ConnectorAuthStatus, ConnectorWritePayload } from '../../model.js';
+import {
+  createConnector,
+  deleteConnector,
+  fetchGithubMcpDeviceStatus,
+  fetchGithubMcpLoginStatus,
+  fetchGithubMcpStatus,
+  fetchGitlabMcpLoginStatus,
+  fetchGitlabMcpStatus,
+  googleAccount,
+  logoutGithubMcp,
+  logoutGitlabMcp,
+  logoutNotion,
+  logoutOAuth,
+  startGithubMcpDeviceFlow,
+  startGithubMcpLogin,
+  startGitlabMcpLogin,
+  testConnector,
+  updateConnector,
+} from '../api.js';
+import type { GoogleAccountStatus, NotionStatus, RemoteMcpAuthStatus } from '../api.js';
 import type { CustomMcpMode } from '../CustomMcpModal.js';
 import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from '../manusConnectors.js';
 import { initialFields } from '../pluginDeclarations.js';
@@ -838,6 +857,468 @@ export function ConnectorEditorView({
           {connectorTestResult.latencyMs !== undefined && <small>{connectorTestResult.latencyMs} ms</small>}
         </div>
       )}
+      {connectorError && <p role="alert">{connectorError}</p>}
+    </section>
+  );
+}
+
+const REMOTE_MCP_META = {
+  github: {
+    pluginId: 'connector.github' as const,
+    name: 'GitHub',
+    description: '直接访问、搜索并组织代码仓库，跟踪问题、审查拉取请求，并自动化工作流程。',
+    category: '开发',
+    typeLabel: '应用',
+    author: 'GitHub',
+    websiteUrl: 'https://github.com/',
+    docsUrl: 'https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-copilot-chat/about-github-mcp-server',
+    privacyUrl: 'https://docs.github.com/site-policy/privacy-policies/github-privacy-statement',
+    samplePrompts: [
+      '总结该项目中打开的 pull request 的主要改动和评审状态，并通过 GitHub 完成。',
+      '找出该仓库中长期未处理的问题，并建议标签、负责人和下一步行动，并通过 GitHub 完成。',
+      '生成最近提交的简要总结，以跟踪进展和更新，并通过 GitHub 完成。',
+      '为新贡献者创建清晰的入门说明，涵盖环境配置、项目结构和关键文件，并通过 GitHub 完成。',
+    ],
+  },
+  gitlab: {
+    pluginId: 'connector.gitlab' as const,
+    name: 'GitLab',
+    description: '查看 GitLab 项目、工作项、合并请求和流水线，支持 SaaS 与私有化部署实例。',
+    category: '开发',
+    typeLabel: 'MCP',
+    author: 'GitLab',
+    websiteUrl: 'https://gitlab.com/',
+    docsUrl: 'https://docs.gitlab.com/user/model_context_protocol/mcp_server/',
+    privacyUrl: 'https://about.gitlab.com/privacy/',
+    samplePrompts: [
+      '列出待我评审的合并请求，并汇总各 MR 的改动重点。',
+      '总结最近一次失败流水线的可能原因与排查建议。',
+      '整理当前里程碑尚未关闭的 Issue 与负责人。',
+      '对比两个分支的近期提交，生成变更摘要。',
+    ],
+  },
+} as const;
+
+export function RemoteMcpDetail({
+  kind,
+  activePlugin,
+  existingConnector,
+  connectorEditor,
+  setConnectorEditor,
+  connectorSaving,
+  setConnectorSaving,
+  connectorError,
+  setConnectorError,
+  refreshRemoteConnectors,
+  onTryConnector,
+  close,
+}: {
+  kind: 'github' | 'gitlab';
+  activePlugin: PluginDeclaration;
+  existingConnector?: Connector;
+  connectorEditor: ConnectorEditorState;
+  setConnectorEditor: React.Dispatch<React.SetStateAction<ConnectorEditorState | null>>;
+  connectorSaving: boolean;
+  setConnectorSaving: (saving: boolean) => void;
+  connectorError?: string;
+  setConnectorError: (error?: string) => void;
+  refreshRemoteConnectors: () => Promise<void>;
+  onTryConnector?: (connectorId: string, prompt?: string) => void;
+  close: () => void;
+}) {
+  const meta = REMOTE_MCP_META[kind];
+  const [status, setStatus] = useState<RemoteMcpAuthStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [deviceHint, setDeviceHint] = useState<{ userCode: string; verificationUri: string } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | undefined>();
+
+  const values = connectorEditor.instance.values;
+  const hostValue = typeof values.host === 'string' && values.host.trim() ? values.host.trim() : undefined;
+  const urlValue = typeof values.url === 'string' && values.url.trim() ? values.url.trim() : undefined;
+  const clientIdValue = typeof values.clientId === 'string' && values.clientId.trim() ? values.clientId.trim() : undefined;
+  const credentialValue = typeof values.credential === 'string' && values.credential.trim() ? values.credential.trim() : undefined;
+  const connectorId = connectorEditor.backendId ?? existingConnector?.id ?? `${kind}-mcp`;
+
+  const connected = Boolean(
+    status?.connected
+    || existingConnector?.authStatus === 'verified'
+    || connectorEditor.authStatus === 'verified',
+  );
+  const canTry = connected && connectorEditor.enabled !== false && Boolean(connectorEditor.backendId ?? existingConnector?.id);
+
+  const refreshStatus = async () => {
+    try {
+      const next = kind === 'github' ? await fetchGithubMcpStatus() : await fetchGitlabMcpStatus(connectorId);
+      setStatus(next);
+    } catch {
+      setStatus(null);
+    }
+  };
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [kind, connectorId]);
+
+  useEffect(() => {
+    if (connectorError) setAdvancedOpen(true);
+  }, [connectorError]);
+
+  const ensureConnector = async (): Promise<Connector> => {
+    if (existingConnector) return existingConnector;
+    const name = typeof values.name === 'string' && values.name.trim() ? values.name.trim() : meta.name;
+    const created = await createConnector({
+      pluginId: meta.pluginId,
+      name,
+      enabled: true,
+      accessLevel: connectorEditor.accessLevel ?? 'readonly',
+      authMode: credentialValue ? 'env' : 'sso',
+      ...(hostValue ? { host: hostValue } : {}),
+      ...(urlValue ? { url: urlValue } : {}),
+      ...(credentialValue ? { credentialRef: credentialValue } : {}),
+    });
+    setConnectorEditor(prev => (prev?.pluginId === meta.pluginId ? { ...prev, backendId: created.id, isNew: false } : prev));
+    return created;
+  };
+
+  const persistPatch = async (patchData: Partial<ConnectorWritePayload>) => {
+    const targetId = connectorEditor.backendId ?? existingConnector?.id;
+    if (!targetId) return;
+    setConnectorSaving(true);
+    setConnectorError(undefined);
+    setSavedNotice(undefined);
+    try {
+      const updated = await updateConnector(targetId, patchData);
+      setConnectorEditor(prev => (prev ? {
+        ...prev,
+        enabled: updated.enabled !== false,
+        accessLevel: updated.accessLevel === 'readwrite' ? 'readwrite' : 'readonly',
+        authStatus: updated.authStatus,
+      } : null));
+      await refreshRemoteConnectors();
+    } catch (err) {
+      setConnectorError(err instanceof Error ? err.message : `更新 ${meta.name} 设置失败。`);
+    } finally {
+      setConnectorSaving(false);
+    }
+  };
+
+  const handleSaveAdvanced = async () => {
+    setConnectorSaving(true);
+    setConnectorError(undefined);
+    setSavedNotice(undefined);
+    try {
+      const targetId = connectorEditor.backendId ?? existingConnector?.id;
+      const name = typeof values.name === 'string' && values.name.trim() ? values.name.trim() : meta.name;
+      const payload: ConnectorWritePayload = {
+        pluginId: meta.pluginId,
+        name,
+        enabled: connectorEditor.enabled !== false,
+        accessLevel: connectorEditor.accessLevel ?? 'readonly',
+        authMode: credentialValue ? 'env' : 'sso',
+        ...(hostValue ? { host: hostValue } : {}),
+        ...(urlValue ? { url: urlValue } : {}),
+        ...(credentialValue ? { credentialRef: credentialValue } : {}),
+      };
+      if (targetId) {
+        const updated = await updateConnector(targetId, payload);
+        setConnectorEditor(prev => (prev ? { ...prev, backendId: updated.id, isNew: false, authStatus: updated.authStatus } : null));
+      } else {
+        const created = await createConnector(payload);
+        setConnectorEditor(prev => (prev ? { ...prev, backendId: created.id, isNew: false, authStatus: created.authStatus } : null));
+      }
+      await refreshRemoteConnectors();
+      setSavedNotice('配置已保存');
+    } catch (err) {
+      setConnectorError(err instanceof Error ? err.message : `保存 ${meta.name} 配置失败。`);
+    } finally {
+      setConnectorSaving(false);
+    }
+  };
+
+  const handleOAuthLogin = async () => {
+    setConnectorError(undefined);
+    setDeviceHint(null);
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) return setConnectorError(`请允许浏览器打开 ${meta.name} 授权标签页。`);
+    tab.opener = null;
+    setBusy(true);
+    try {
+      const connector = await ensureConnector();
+      const flow = kind === 'github'
+        ? await startGithubMcpLogin({ connectorId: connector.id, clientId: clientIdValue })
+        : await startGitlabMcpLogin({ connectorId: connector.id, host: hostValue, mcpUrl: urlValue, clientId: clientIdValue });
+      tab.location.replace(flow.authorizationUrl);
+      const deadline = Date.now() + 5 * 60_000;
+      while (Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 900));
+        const res = kind === 'github'
+          ? await fetchGithubMcpLoginStatus(flow.flowId)
+          : await fetchGitlabMcpLoginStatus(connector.id, flow.flowId);
+        if (res.status === 'verified') return;
+        if (res.status === 'failed') throw new Error(res.message);
+        if (tab.closed) throw new Error(`${meta.name} 授权标签页已关闭，请重试。`);
+      }
+      throw new Error(`${meta.name} 授权已超时，请重试。`);
+    } catch (err) {
+      tab.close();
+      setConnectorError(err instanceof Error ? err.message : `${meta.name} 授权失败，请检查配置后重试。`);
+    } finally {
+      await refreshStatus();
+      await refreshRemoteConnectors();
+      setBusy(false);
+    }
+  };
+
+  const handleDeviceFlow = async () => {
+    setConnectorError(undefined);
+    setBusy(true);
+    setAdvancedOpen(true);
+    try {
+      const connector = await ensureConnector();
+      const flow = await startGithubMcpDeviceFlow({ connectorId: connector.id, clientId: clientIdValue });
+      setDeviceHint({ userCode: flow.userCode, verificationUri: flow.verificationUri });
+      const deadline = Date.now() + Math.max(flow.expiresIn, 300) * 1000;
+      let waitMs = Math.max((flow.interval || 5) * 1000, 2000);
+      while (Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+        const res = await fetchGithubMcpDeviceStatus(flow.flowId);
+        if (res.status === 'verified') {
+          setDeviceHint(null);
+          return;
+        }
+        if (res.status === 'failed') throw new Error(res.message);
+        if (res.interval) waitMs = Math.max(res.interval * 1000, waitMs);
+      }
+      throw new Error('GitHub Device Flow 授权超时，请重试。');
+    } catch (err) {
+      setConnectorError(err instanceof Error ? err.message : 'GitHub Device Flow 授权失败。');
+    } finally {
+      await refreshStatus();
+      await refreshRemoteConnectors();
+      setBusy(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setConnectorSaving(true);
+    setConnectorError(undefined);
+    try {
+      if (kind === 'github') await logoutGithubMcp();
+      else await logoutGitlabMcp(connectorId);
+      setDeviceHint(null);
+      await refreshStatus();
+      await refreshRemoteConnectors();
+    } catch (err) {
+      setConnectorError(err instanceof Error ? err.message : `断开 ${meta.name} 授权失败。`);
+    } finally {
+      setConnectorSaving(false);
+    }
+  };
+
+  const tryConnector = (prompt?: string) => {
+    const targetId = connectorEditor.backendId ?? existingConnector?.id;
+    if (!targetId || !canTry) return;
+    if (onTryConnector) onTryConnector(targetId, prompt);
+    else close();
+  };
+
+  const updateField = (key: string, value: FieldValue) => {
+    setSavedNotice(undefined);
+    setConnectorError(undefined);
+    setConnectorEditor(prev => (prev ? {
+      ...prev,
+      instance: { ...prev.instance, values: { ...prev.instance.values, [key]: value } },
+    } : null));
+  };
+
+  const statusLabel = busy
+    ? '等待授权'
+    : connected
+      ? (connectorEditor.enabled === false ? '已授权 · 已停用' : '已授权')
+      : '未授权';
+
+  return (
+    <section inert={connectorSaving} className="afk-gmail-detail" aria-label={`${meta.name} 连接器详情`}>
+      <div className="afk-gmail-hero">
+        <div className="afk-gmail-hero-icon" aria-hidden="true">
+          <ConsoleIcon name={kind} size={32} />
+        </div>
+        <h4>{meta.name}</h4>
+        <p>{meta.description}</p>
+        <div className="afk-gmail-hero-actions">
+          <button
+            type="button"
+            className="afk-gmail-try-btn"
+            disabled={connected ? !canTry : busy}
+            onClick={() => (connected ? tryConnector() : void handleOAuthLogin())}
+          >
+            {connected && <Send size={14} aria-hidden="true" />}
+            <span>{connected ? '试一下' : busy ? '等待授权…' : '连接'}</span>
+          </button>
+          <div className="afk-gmail-account-menu-wrap">
+            <button
+              type="button"
+              className="afk-connector-manage-btn"
+              aria-expanded={menuOpen}
+              disabled={busy}
+              onClick={() => setMenuOpen(open => !open)}
+            >
+              {busy && <Loader2 size={13} className="afk-spin" aria-hidden="true" />}
+              <span>管理</span>
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            {menuOpen && (
+              <div className="afk-gmail-account-menu afk-connector-manage-menu" role="menu">
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleOAuthLogin(); }}>
+                  {connected ? '重新授权' : 'OAuth 授权'}
+                </button>
+                {kind === 'github' && (
+                  <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void handleDeviceFlow(); }}>
+                    Device Flow 登录
+                  </button>
+                )}
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAdvancedOpen(open => !open); }}>
+                  {advancedOpen ? '收起高级配置' : '高级配置'}
+                </button>
+                {(connectorEditor.backendId ?? existingConnector?.id) && (
+                  <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void persistPatch({ enabled: connectorEditor.enabled === false }); }}>
+                    {connectorEditor.enabled !== false ? '停用连接器' : '启用连接器'}
+                  </button>
+                )}
+                {connected && (
+                  <button type="button" role="menuitem" data-danger="true" onClick={() => { setMenuOpen(false); void handleDisconnect(); }}>
+                    断开连接
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {deviceHint && (
+        <div className="afk-ms-card">
+          <div className="afk-ms-row">
+            <span className="afk-ms-row-text">
+              <strong>一次性授权码：{deviceHint.userCode}</strong>
+              <small>
+                请打开{' '}
+                <a href={deviceHint.verificationUri} target="_blank" rel="noopener noreferrer">
+                  {deviceHint.verificationUri}
+                </a>{' '}
+                输入以上代码完成授权
+              </small>
+            </span>
+          </div>
+        </div>
+      )}
+
+      <div className="afk-ms-section">
+        <p className="afk-ms-section-label">示例提示词</p>
+        <div className="afk-gmail-prompts-grid">
+          {meta.samplePrompts.map(prompt => (
+            <button key={prompt} type="button" className="afk-gmail-prompt-card" disabled={!canTry} onClick={() => tryConnector(prompt)}>
+              <MessageCircle size={15} aria-hidden="true" />
+              <span>{prompt}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="afk-ms-section">
+        <p className="afk-ms-section-label">详情</p>
+        <div className="afk-ms-card afk-connector-meta-card">
+          <div className="afk-connector-meta-grid">
+            <div className="afk-connector-meta-item">
+              <span className="afk-connector-meta-label">分类</span>
+              <span className="afk-connector-meta-value">{meta.category}</span>
+            </div>
+            <div className="afk-connector-meta-item">
+              <span className="afk-connector-meta-label">连接器类型</span>
+              <span className="afk-connector-meta-value">{meta.typeLabel}</span>
+            </div>
+            <div className="afk-connector-meta-item">
+              <span className="afk-connector-meta-label">作者</span>
+              <span className="afk-connector-meta-value">{meta.author}</span>
+            </div>
+            <div className="afk-connector-meta-item">
+              <span className="afk-connector-meta-label">访问权限</span>
+              <div className="afk-connector-auth-switch" role="group" aria-label="访问权限">
+                <button
+                  type="button"
+                  disabled={!(connectorEditor.backendId ?? existingConnector?.id)}
+                  aria-pressed={(connectorEditor.accessLevel ?? 'readonly') === 'readonly'}
+                  onClick={() => void persistPatch({ accessLevel: 'readonly' })}
+                >
+                  只读
+                </button>
+                <button
+                  type="button"
+                  disabled={!(connectorEditor.backendId ?? existingConnector?.id)}
+                  aria-pressed={connectorEditor.accessLevel === 'readwrite'}
+                  onClick={() => void persistPatch({ accessLevel: 'readwrite' })}
+                >
+                  读写
+                </button>
+              </div>
+            </div>
+            <div className="afk-connector-meta-item">
+              <span className="afk-connector-meta-label">更多信息</span>
+              <div className="afk-connector-meta-links">
+                <a href={meta.websiteUrl} target="_blank" rel="noreferrer">
+                  网站 <ExternalLink size={12} aria-hidden="true" />
+                </a>
+                <a href={meta.docsUrl} target="_blank" rel="noreferrer">
+                  文档 <ExternalLink size={12} aria-hidden="true" />
+                </a>
+                <a href={meta.privacyUrl} target="_blank" rel="noreferrer">
+                  隐私政策 <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+            <div className="afk-connector-meta-item">
+              <span className="afk-connector-meta-label">授权状态</span>
+              <span className="afk-connector-meta-value">{statusLabel}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {advancedOpen && (
+        <div className="afk-ms-section">
+          <p className="afk-ms-section-label">高级配置（私有化端点 / Client ID / PAT）</p>
+          <div className="afk-ms-card">
+            {activePlugin.fields.filter(f => f.key !== 'name').map(field => (
+              <div key={field.key} className="afk-ms-row">
+                <label className="afk-ms-row-text" htmlFor={`remote-mcp-${field.key}`}>
+                  <strong>{field.label}</strong>
+                </label>
+                <input
+                  id={`remote-mcp-${field.key}`}
+                  className="afk-input"
+                  type="text"
+                  value={typeof values[field.key] === 'string' ? values[field.key] as string : ''}
+                  placeholder={field.key === 'host' ? 'wisgit.qihoo.net' : field.key === 'credential' ? (kind === 'github' ? 'GITHUB_TOKEN' : 'GITLAB_TOKEN') : ''}
+                  onChange={e => updateField(field.key, e.target.value)}
+                />
+              </div>
+            ))}
+            <div className="afk-ms-row">
+              <span className="afk-ms-row-text">
+                {savedNotice && <small>{savedNotice}</small>}
+              </span>
+              <div className="afk-connector-editor-actions">
+                <button type="button" className="afk-button" disabled={connectorSaving} onClick={() => void handleSaveAdvanced()}>
+                  保存配置
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {connectorError && <p role="alert">{connectorError}</p>}
     </section>
   );

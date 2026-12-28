@@ -356,5 +356,7 @@ describe('connector config CRUD and security', () => {
     expect(created.providerPluginId).toBe('connector.github');
     expect(created.authMode).toBe('sso');
     expect(created.connectorKind).toBe('mcp');
+    expect(created.authStatus).toBe('unverified');
+    expect(created.status).toBe('partial');
   });
 });

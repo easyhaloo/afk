@@ -1317,7 +1317,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
     </>;
   }
 
-  const navItems = [['chat', 'AI 新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
+  const navItems = [['chat', '新建任务'], ['tasks', '任务列表'], ['review', '待评审'], ['runs', '运行记录'], ['projects', '仓库列表'], ['workflow', '工作流'], ['connectors', '连接器']] as const;
   const chatHome = page.kind === 'chat';
   const primaryNav = navItems.slice(0, 4);
   const managementNav = navItems.slice(4);

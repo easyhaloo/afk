@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, FileDown, ListChecks, Plus, RotateCw } from 'lucide-react';
 import type { Project, Task } from '../../model.js';
 import type { Command, Conversation, MessageSegment, PlanItem, StreamStage } from '../../chatTypes.js';
-import { groupMessageSegments } from '../../chatSegments.js';
+import { projectTurnBlocks } from '../../chatSegments.js';
 import { CardRenderer } from '../cards/CardRenderer.js';
 import { MarkdownContent } from '../MarkdownContent.js';
 import { SearchSelect, type SelectOption } from '../SearchSelect.js';
@@ -263,23 +263,38 @@ function AssistantSegments({
   streaming?: boolean;
   hasRunningConnector?: boolean;
 }) {
-  const groups = groupMessageSegments(segments);
+  const blocks = projectTurnBlocks(segments);
   return (
     <div className="afk-chat-segments">
-      {groups.map((group, idx) => {
-        const isLast = idx === groups.length - 1;
-        if (group.type === 'thinking') {
-          return <ThinkingBlock key={`thinking-${idx}`} text={group.text} defaultOpen={streaming ? undefined : false} running={streaming && isLast && !hasRunningConnector} />;
+      {blocks.map((block, idx) => {
+        const isLast = idx === blocks.length - 1;
+        if (block.type === 'prose') {
+          return (
+            <MarkdownContent
+              key={`prose-${idx}`}
+              source={block.text}
+              streaming={streaming && isLast}
+              className={streaming && isLast ? 'afk-chat-text afk-chat-stream-text' : 'afk-chat-text'}
+            />
+          );
         }
-        if (group.type === 'tools') {
-          return <ConnectorTraces key={`tools-${idx}`} traces={group.calls} defaultOpen={streaming ? undefined : false} />;
+        const toolCalls = block.steps
+          .filter((step): step is { type: 'tool'; call: ConnectorTrace } => step.type === 'tool')
+          .map(step => step.call);
+        if (toolCalls.length === 0) {
+          const thoughtText = block.steps
+            .filter((step): step is { type: 'thought'; text: string } => step.type === 'thought')
+            .map(step => step.text)
+            .join('\n\n');
+          if (!thoughtText) return null;
+          return <ThinkingBlock key={`thought-${idx}`} text={thoughtText} defaultOpen={streaming ? undefined : false} running={streaming && isLast && !hasRunningConnector} />;
         }
+        const isGroupRunning = streaming && toolCalls.some(call => call.status === 'running');
         return (
-          <MarkdownContent
-            key={`text-${idx}`}
-            source={group.text}
-            streaming={streaming && isLast}
-            className={streaming && isLast ? 'afk-chat-text afk-chat-stream-text' : 'afk-chat-text'}
+          <ConnectorTraces
+            key={`activity-${idx}`}
+            traces={toolCalls}
+            defaultOpen={isGroupRunning ? undefined : false}
           />
         );
       })}

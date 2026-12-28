@@ -167,6 +167,21 @@ function tryParseJson(value: string): unknown | undefined {
   }
 }
 
+function unwrapMcpEnvelope(parsed: unknown, depth = 0): unknown {
+  if (depth >= 3 || !isRecord(parsed)) return parsed;
+  if (Array.isArray(parsed.content)) {
+    const texts = parsed.content
+      .filter((item): item is { type: string; text: string } => isRecord(item) && item.type === 'text' && typeof item.text === 'string')
+      .map(item => item.text.trim())
+      .filter(Boolean);
+    if (texts.length === 1) {
+      const inner = tryParseJson(texts[0]);
+      if (inner !== undefined) return unwrapMcpEnvelope(inner, depth + 1);
+    }
+  }
+  return parsed;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
@@ -186,6 +201,23 @@ function cleanSenderName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const match = raw.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/);
   return (match?.[1] ?? raw).trim();
+}
+
+function cleanHighlightText(raw: string): string {
+  return raw
+    .replace(/\*\*/g, '')
+    .replace(/\s*---+\s*/g, ' · ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractSingleEmail(parsed: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(parsed)) return undefined;
+  const candidate = isRecord(parsed.message) ? parsed.message : parsed;
+  if (('subject' in candidate || 'from' in candidate) && ('body' in candidate || 'snippet' in candidate)) {
+    return candidate;
+  }
+  return undefined;
 }
 
 const PARAM_LABELS: Record<string, string> = {
@@ -275,6 +307,38 @@ function pickSummary(item: Record<string, unknown>): string | undefined {
 }
 
 function StructuredResult({ parsed }: { parsed: unknown }) {
+  const singleEmail = extractSingleEmail(parsed);
+  if (singleEmail) {
+    const subject = typeof singleEmail.subject === 'string' && singleEmail.subject.trim()
+      ? singleEmail.subject.trim()
+      : '（无主题）';
+    const sender = cleanSenderName(singleEmail.from);
+    const date = formatShortDate(singleEmail.date);
+    const labels = Array.isArray(singleEmail.labelIds)
+      ? singleEmail.labelIds.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 4)
+      : [];
+    const body = typeof singleEmail.body === 'string' && singleEmail.body.trim()
+      ? singleEmail.body.replace(/\r\n/g, '\n').trim()
+      : typeof singleEmail.snippet === 'string'
+        ? singleEmail.snippet.trim()
+        : '';
+    return (
+      <article className="afk-chat-result-card afk-chat-email-detail" aria-label="邮件详情">
+        <div className="afk-chat-result-card-top">
+          <strong className="afk-chat-result-card-title">{subject}</strong>
+          {date && <span className="afk-chat-result-card-meta">{date}</span>}
+        </div>
+        {sender && <div className="afk-chat-result-card-sub">{sender}</div>}
+        {labels.length > 0 && (
+          <div className="afk-chat-result-tags">
+            {labels.map(label => <span key={label} className="afk-chat-result-tag">{label}</span>)}
+          </div>
+        )}
+        {body && <div className="afk-chat-email-body">{body}</div>}
+      </article>
+    );
+  }
+
   const emails = extractEmailList(parsed);
   if (emails) {
     return (
@@ -305,8 +369,11 @@ function StructuredResult({ parsed }: { parsed: unknown }) {
       <ul className="afk-chat-result-cards" aria-label="结果列表">
         {items.map((item, idx) => {
           const title = pickTitle(item) ?? `结果 ${idx + 1}`;
-          const summary = pickSummary(item);
+          const rawSummary = pickSummary(item);
+          const summary = rawSummary ? cleanHighlightText(rawSummary) : undefined;
           const url = typeof item.url === 'string' && /^https?:\/\//i.test(item.url) ? item.url : undefined;
+          const path = typeof item.path === 'string' && item.path.trim() ? item.path.trim() : undefined;
+          const date = formatShortDate(item.timestamp ?? item.date ?? item.updatedAt);
           return (
             <li key={String(item.id ?? idx)} className="afk-chat-result-card">
               <div className="afk-chat-result-card-top">
@@ -317,7 +384,9 @@ function StructuredResult({ parsed }: { parsed: unknown }) {
                 ) : (
                   <strong className="afk-chat-result-card-title">{title}</strong>
                 )}
+                {date && <span className="afk-chat-result-card-meta">{date}</span>}
               </div>
+              {path && <div className="afk-chat-result-card-sub">{path}</div>}
               {summary && <p className="afk-chat-result-card-snippet">{summary}</p>}
             </li>
           );
@@ -345,11 +414,12 @@ function TracePayloadBlock({
   kind: 'input' | 'output' | 'message';
 }) {
   const [copied, setCopied] = useState(false);
-  const parsed = kind !== 'message' ? tryParseJson(value) : undefined;
+  const rawParsed = kind !== 'message' ? tryParseJson(value) : undefined;
+  const parsed = kind === 'output' && rawParsed !== undefined ? unwrapMcpEnvelope(rawParsed) : rawParsed;
   const hasStructured = kind === 'input'
     ? isRecord(parsed)
     : kind === 'output'
-      ? Boolean(extractEmailList(parsed) || extractGenericItems(parsed) || isRecord(parsed))
+      ? Boolean(extractSingleEmail(parsed) || extractEmailList(parsed) || extractGenericItems(parsed) || isRecord(parsed))
       : false;
   const [viewMode, setViewMode] = useState<'formatted' | 'raw'>(hasStructured ? 'formatted' : 'raw');
 
@@ -373,40 +443,28 @@ function TracePayloadBlock({
     <section className="afk-chat-inspector-section" data-error={isError || undefined}>
       <header className="afk-chat-inspector-sec-head">
         <span>{label}</span>
-        <div className="afk-chat-inspector-sec-tools">
-          {hasStructured && (
-            <div className="afk-chat-view-switch" role="tablist" aria-label={`${label}显示方式`}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'formatted'}
-                data-active={viewMode === 'formatted' || undefined}
-                onClick={() => setViewMode('formatted')}
-              >
-                视图
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'raw'}
-                data-active={viewMode === 'raw' || undefined}
-                onClick={() => setViewMode('raw')}
-              >
-                JSON
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            className="afk-chat-trace-io-copy"
-            aria-label={`复制${label}`}
-            title={copied ? '已复制' : `复制${label}`}
-            onClick={() => void handleCopy()}
-          >
-            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-            <span>{copied ? '已复制' : '复制'}</span>
-          </button>
-        </div>
+        {hasStructured && (
+          <div className="afk-chat-view-switch" role="tablist" aria-label={`${label}显示方式`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'formatted'}
+              data-active={viewMode === 'formatted' || undefined}
+              onClick={() => setViewMode('formatted')}
+            >
+              视图
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'raw'}
+              data-active={viewMode === 'raw' || undefined}
+              onClick={() => setViewMode('raw')}
+            >
+              JSON
+            </button>
+          </div>
+        )}
       </header>
       {viewMode === 'formatted' && hasStructured ? (
         kind === 'input' && isRecord(parsed) ? (
@@ -415,7 +473,20 @@ function TracePayloadBlock({
           <StructuredResult parsed={parsed} />
         )
       ) : (
-        <pre className="afk-chat-inspector-pre"><code>{rawFormatted}</code></pre>
+        <div className="afk-chat-inspector-code-wrap">
+          <button
+            type="button"
+            className="afk-chat-code-copy-btn"
+            aria-label={`复制${label}`}
+            title={copied ? '已复制' : `复制${label}`}
+            data-copied={copied || undefined}
+            onClick={() => void handleCopy()}
+          >
+            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+            <span>{copied ? '已复制' : '复制'}</span>
+          </button>
+          <pre className="afk-chat-inspector-pre"><code>{rawFormatted}</code></pre>
+        </div>
       )}
     </section>
   );

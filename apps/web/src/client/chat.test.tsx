@@ -620,6 +620,69 @@ describe('connector submenu and filtering', () => {
     expect(listHtml).not.toContain('is:unread');
   });
 
+  it('renders single email detail card and unwraps MCP text envelopes in TraceInspector', () => {
+    const singleMail = {
+      callId: 'm1',
+      connectorId: 'gmail',
+      displayName: 'Gmail',
+      action: 'gmail_get_message',
+      status: 'done' as const,
+      input: JSON.stringify({ id: 'abc123' }),
+      output: JSON.stringify({
+        message: {
+          id: 'abc123',
+          subject: 'Your security code',
+          from: 'Vercel <system@vercel.com>',
+          date: 'Wed, 23 Dec 2026 15:11:24 +0000',
+          labelIds: ['INBOX'],
+          body: 'Use code 123456',
+        },
+      }),
+    };
+    const mailHtml = renderToStaticMarkup(
+      <TraceInspector
+        selection={{ groupKey: 'g', traceKey: 'g::m1', trace: singleMail, groupTraces: [singleMail], index: 0 }}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(mailHtml).toContain('afk-chat-email-detail');
+    expect(mailHtml).toContain('Your security code');
+    expect(mailHtml).toContain('Use code 123456');
+    expect(mailHtml).not.toContain('afk-chat-code-copy-btn');
+
+    const notionSearch = {
+      callId: 'n1',
+      connectorId: 'notion',
+      displayName: 'Notion',
+      action: 'notion-search',
+      status: 'done' as const,
+      output: JSON.stringify({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              results: [
+                { id: 'p1', title: 'MCP 指南', url: 'https://app.notion.com/p/1', path: '设计文档', highlight: '标准**验证**流程' },
+              ],
+            }),
+          },
+        ],
+      }),
+    };
+    const notionHtml = renderToStaticMarkup(
+      <TraceInspector
+        selection={{ groupKey: 'g', traceKey: 'g::n1', trace: notionSearch, groupTraces: [notionSearch], index: 0 }}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(notionHtml).toContain('afk-chat-result-card');
+    expect(notionHtml).toContain('MCP 指南');
+    expect(notionHtml).toContain('设计文档');
+    expect(notionHtml).toContain('标准验证流程');
+  });
+
   it('renders an inline animated ThinkingBlock and distinguishes Vercel tool labels', () => {
     const html = renderToStaticMarkup(<ThinkingBlock text="先检查已挂载的连接器权限，再汇总报告。" defaultOpen />);
     expect(html).toContain('思考过程');

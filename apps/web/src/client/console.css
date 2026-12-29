@@ -447,15 +447,16 @@ body:has(.afk-console) { margin: 0; }
 .afk-picker-layer:popover-open { display: flex; flex-direction: column; }
 .afk-picker-layer[data-above='true'] { transform: translateY(-100%); }
 .afk-picker-search { flex: none; width: 100%; border-radius: var(--r-sm); border-color: var(--line); background: var(--low); }
-.afk-picker-list { display: grid; gap: 2px; min-height: 0; max-height: 242px; margin: 6px 0 0; padding: 0; list-style: none; overflow: auto; overscroll-behavior: contain; }
+.afk-picker-list { display: grid; gap: 1px; min-height: 0; max-height: 242px; margin: 6px 0 0; padding: 0; list-style: none; overflow: auto; overscroll-behavior: contain; }
 .afk-picker-layer[data-searchable='false'] .afk-picker-list { margin-top: 0; }
 .afk-picker-list:empty { display: none; }
-.afk-picker-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; padding: 8px 12px; border-radius: var(--r-sm); font-size: var(--fs-base); cursor: pointer; overflow-wrap: anywhere; transition: background-color .12s ease; }
+.afk-picker-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 6px 10px; border-radius: var(--r-sm); font-size: var(--fs-sm); line-height: 1.35; cursor: pointer; transition: background-color .12s ease; }
+.afk-picker-list li > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .afk-picker-list li:not([aria-disabled='true']):hover, .afk-picker-list li[data-active] { background: var(--hover); }
 .afk-picker-list li:focus-visible { outline: 2px solid var(--wire); outline-offset: -2px; }
 .afk-picker-list li[aria-selected='true'] { background: color-mix(in srgb, var(--hover) 85%, var(--panel)); color: var(--txt); font-weight: var(--fw-medium); }
 .afk-picker-list li[aria-disabled='true'] { color: var(--muted); opacity: .65; cursor: default; }
-.afk-picker-list small { display: block; font-size: var(--fs-xs); color: var(--sub); }
+.afk-picker-list small { flex: none; font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-regular); }
 .afk-picker-layer .afk-picker-empty { margin: 0; padding: 8px 6px 3px; color: var(--sub); }
 
 .afk-card, .afk-empty { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }

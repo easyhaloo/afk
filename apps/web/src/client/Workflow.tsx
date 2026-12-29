@@ -687,22 +687,21 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     setShowPluginHooks(hasPluginHookConfig);
   }, [selectedStepId, hasAdvancedConfig, hasPluginHookConfig]);
 
+  const toPluginOption = (p: BackendPluginCatalogEntry): SelectOption => {
+    const label = p.title || p.id;
+    return label !== p.id ? { value: p.id, label, detail: p.id } : { value: p.id, label };
+  };
+
   const sandboxOptions = useMemo<readonly SelectOption[]>(() => {
     const items = pluginCatalog.filter(p => p.id.startsWith('sandbox.') && p.enabled !== false);
     if (!items.length) return sandboxFallbackOptions;
-    return [
-      { value: '', label: '默认' },
-      ...items.map(p => ({ value: p.id, label: p.title || p.id, detail: p.id })),
-    ];
+    return [{ value: '', label: '默认' }, ...items.map(toPluginOption)];
   }, [pluginCatalog]);
 
   const hostOptions = useMemo<readonly SelectOption[]>(() => {
     const items = pluginCatalog.filter(p => p.id.startsWith('host.') && p.enabled !== false);
     if (!items.length) return hostFallbackOptions;
-    return [
-      { value: '', label: '本地默认' },
-      ...items.map(p => ({ value: p.id, label: p.title || p.id, detail: p.id })),
-    ];
+    return [{ value: '', label: '本地默认' }, ...items.map(toPluginOption)];
   }, [pluginCatalog]);
 
   const hookOptions = useMemo<readonly SelectOption[]>(() => {
@@ -716,13 +715,13 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
       ),
     );
     if (!items.length) return hookPluginFallbackOptions;
-    return items.map(p => ({ value: p.id, label: p.title || p.id, detail: p.id }));
+    return items.map(toPluginOption);
   }, [pluginCatalog]);
 
   const notificationOptions = useMemo<SelectOption[]>(() => {
     const items = pluginCatalog.filter(p => p.id.startsWith('notification.') && p.enabled !== false);
     if (!items.length) return hookPluginFallbackOptions.filter(o => o.value.startsWith('notification.'));
-    return items.map(p => ({ value: p.id, label: p.title || p.id, detail: p.id }));
+    return items.map(toPluginOption);
   }, [pluginCatalog]);
 
   const kindOptions: SelectOption[] = [
@@ -1022,99 +1021,101 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                 </header>
 
                 <div className="afk-wf-drawer-body">
-                  <div className="afk-wf-meta-row">
-                    <label>
-                      节点标识
-                      <input
-                        value={selectedStep.id}
-                        maxLength={64}
-                        onChange={event => renameStep(selectedIndex, event.target.value)}
-                      />
-                    </label>
-                    <div className="afk-wf-field">
-                      <span>类型</span>
-                      <SearchSelect
-                        label="类型"
-                        align="end"
-                        value={isSystemStep(selectedStep) ? 'system' : 'agent'}
-                        options={kindOptions}
-                        onChange={value => changeStepKind(selectedIndex, value as StepKind)}
-                      />
-                    </div>
-                  </div>
-
-                  {isSystemStep(selectedStep) ? (
-                    <div className="afk-wf-field">
-                      <span>系统动作</span>
-                      <SearchSelect
-                        label="系统动作"
-                        value={selectedStep.action ?? ''}
-                        options={systemActionOptions}
-                        onChange={value => updateStep(selectedIndex, { action: value })}
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      <div className="afk-wf-meta-row">
-                        <div className="afk-wf-field">
-                          <span>角色</span>
-                          <SearchSelect
-                            label="角色"
-                            value={selectedStep.role && rolePresets.some(preset => preset.value !== 'custom' && preset.value === selectedStep.role)
-                              ? selectedStep.role
-                              : 'custom'}
-                            options={roleSelectOptions.filter(option => option.value === 'custom' || rolePresets.some(preset => preset.value === option.value))}
-                            onChange={value => updateStep(selectedIndex, { role: value === 'custom' ? 'custom' : value })}
-                          />
-                        </div>
-                        <div className="afk-wf-field">
-                          <span>执行 Agent</span>
-                          <SearchSelect
-                            label="执行 Agent"
-                            align="end"
-                            value={selectedStep.provider ?? ''}
-                            options={providerOptions}
-                            onChange={value => updateStep(selectedIndex, { provider: value || undefined })}
-                          />
-                        </div>
-                      </div>
-
-                      {(!selectedStep.role || !rolePresets.some(preset => preset.value !== 'custom' && preset.value === selectedStep.role)) && (
-                        <label>
-                          自定义角色标识
-                          <input
-                            value={selectedStep.role === 'custom' ? '' : (selectedStep.role ?? '')}
-                            placeholder="例如：architect"
-                            onChange={event => updateStep(selectedIndex, { role: event.target.value || 'custom' })}
-                          />
-                        </label>
-                      )}
-
+                  <div className="afk-wf-section">
+                    <div className="afk-wf-meta-row">
                       <label>
-                        提示词
-                        {typeof selectedStep.prompt === 'object' && selectedStep.prompt !== null ? (
-                          <div className="afk-wf-file-prompt">
-                            <span>{promptLabel(selectedStep.prompt)}</span>
-                            <button
-                              type="button"
-                              className="afk-text-button"
-                              onClick={() => updateStep(selectedIndex, { prompt: '请填写内联提示词。' })}
-                            >
-                              转为内联
-                            </button>
-                          </div>
-                        ) : (
-                          <textarea
-                            rows={6}
-                            className="afk-wf-prompt-input"
-                            value={promptText(selectedStep.prompt)}
-                            placeholder="描述该节点要完成的目标与验收要求"
-                            onChange={event => updateStep(selectedIndex, { prompt: event.target.value })}
-                          />
-                        )}
+                        节点标识
+                        <input
+                          value={selectedStep.id}
+                          maxLength={64}
+                          onChange={event => renameStep(selectedIndex, event.target.value)}
+                        />
                       </label>
-                    </>
-                  )}
+                      <div className="afk-wf-field">
+                        <span>类型</span>
+                        <SearchSelect
+                          label="类型"
+                          align="end"
+                          value={isSystemStep(selectedStep) ? 'system' : 'agent'}
+                          options={kindOptions}
+                          onChange={value => changeStepKind(selectedIndex, value as StepKind)}
+                        />
+                      </div>
+                    </div>
+
+                    {isSystemStep(selectedStep) ? (
+                      <div className="afk-wf-field">
+                        <span>系统动作</span>
+                        <SearchSelect
+                          label="系统动作"
+                          value={selectedStep.action ?? ''}
+                          options={systemActionOptions}
+                          onChange={value => updateStep(selectedIndex, { action: value })}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="afk-wf-meta-row">
+                          <div className="afk-wf-field">
+                            <span>角色</span>
+                            <SearchSelect
+                              label="角色"
+                              value={selectedStep.role && rolePresets.some(preset => preset.value !== 'custom' && preset.value === selectedStep.role)
+                                ? selectedStep.role
+                                : 'custom'}
+                              options={roleSelectOptions.filter(option => option.value === 'custom' || rolePresets.some(preset => preset.value === option.value))}
+                              onChange={value => updateStep(selectedIndex, { role: value === 'custom' ? 'custom' : value })}
+                            />
+                          </div>
+                          <div className="afk-wf-field">
+                            <span>执行 Agent</span>
+                            <SearchSelect
+                              label="执行 Agent"
+                              align="end"
+                              value={selectedStep.provider ?? ''}
+                              options={providerOptions}
+                              onChange={value => updateStep(selectedIndex, { provider: value || undefined })}
+                            />
+                          </div>
+                        </div>
+
+                        {(!selectedStep.role || !rolePresets.some(preset => preset.value !== 'custom' && preset.value === selectedStep.role)) && (
+                          <label>
+                            自定义角色标识
+                            <input
+                              value={selectedStep.role === 'custom' ? '' : (selectedStep.role ?? '')}
+                              placeholder="例如：architect"
+                              onChange={event => updateStep(selectedIndex, { role: event.target.value || 'custom' })}
+                            />
+                          </label>
+                        )}
+
+                        <label>
+                          提示词
+                          {typeof selectedStep.prompt === 'object' && selectedStep.prompt !== null ? (
+                            <div className="afk-wf-file-prompt">
+                              <span>{promptLabel(selectedStep.prompt)}</span>
+                              <button
+                                type="button"
+                                className="afk-text-button"
+                                onClick={() => updateStep(selectedIndex, { prompt: '请填写内联提示词。' })}
+                              >
+                                转为内联
+                              </button>
+                            </div>
+                          ) : (
+                            <textarea
+                              rows={6}
+                              className="afk-wf-prompt-input"
+                              value={promptText(selectedStep.prompt)}
+                              placeholder="描述该节点要完成的目标与验收要求"
+                              onChange={event => updateStep(selectedIndex, { prompt: event.target.value })}
+                            />
+                          )}
+                        </label>
+                      </>
+                    )}
+                  </div>
 
                   <details
                     className="afk-wf-advanced"
@@ -1148,7 +1149,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                           />
                         </div>
                       </div>
-                      {isSystemStep(selectedStep) && (
+                      {isSystemStep(selectedStep) && (selectedStep.id.startsWith('deploy') || selectedStep.action === 'capability.invoke') && (
                         <div className="afk-wf-field">
                           <span>部署模式</span>
                           <SearchSelect

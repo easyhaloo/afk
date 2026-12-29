@@ -95,6 +95,7 @@ describe('workflow model', () => {
     expect(normalized).toEqual({
       name: 'my-flow',
       version: 1,
+      scope: 'task',
       steps: [{ id: 'run', kind: 'agent', role: 'implementer', prompt: 'do it' }],
     });
   });

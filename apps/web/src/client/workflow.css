@@ -333,3 +333,47 @@
   .afk-wf-grid { grid-template-columns: minmax(0, 1fr); }
   .afk-wf-bar-desc { display: none; }
 }
+
+.afk-wf-group-hint {
+  margin-inline-start: 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.afk-wf-stage-links {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.afk-wf-stage-links-title {
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+.afk-wf-stage-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--low);
+  color: var(--txt);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.afk-wf-stage-link:hover {
+  border-color: var(--edge);
+  background: var(--hover);
+}
+.afk-wf-stage-link small {
+  font-size: var(--fs-xs);
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

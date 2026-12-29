@@ -761,9 +761,11 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                           <span>角色</span>
                           <SearchSelect
                             label="角色"
-                            value={selectedStep.role ?? 'implementer'}
-                            options={roleSelectOptions}
-                            onChange={value => updateStep(selectedIndex, { role: value })}
+                            value={selectedStep.role && rolePresets.some(preset => preset.value !== 'custom' && preset.value === selectedStep.role)
+                              ? selectedStep.role
+                              : 'custom'}
+                            options={roleSelectOptions.filter(option => option.value === 'custom' || rolePresets.some(preset => preset.value === option.value))}
+                            onChange={value => updateStep(selectedIndex, { role: value === 'custom' ? 'custom' : value })}
                           />
                         </div>
                         <div className="afk-wf-field">
@@ -778,13 +780,13 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                         </div>
                       </div>
 
-                      {selectedStep.role === 'custom' && (
+                      {(!selectedStep.role || !rolePresets.some(preset => preset.value !== 'custom' && preset.value === selectedStep.role)) && (
                         <label>
                           自定义角色标识
                           <input
-                            value={selectedStep.role}
+                            value={selectedStep.role === 'custom' ? '' : (selectedStep.role ?? '')}
                             placeholder="例如：architect"
-                            onChange={event => updateStep(selectedIndex, { role: event.target.value })}
+                            onChange={event => updateStep(selectedIndex, { role: event.target.value || 'custom' })}
                           />
                         </label>
                       )}

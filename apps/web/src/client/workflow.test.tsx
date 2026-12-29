@@ -98,4 +98,29 @@ describe('workflow model', () => {
       steps: [{ id: 'run', kind: 'agent', role: 'implementer', prompt: 'do it' }],
     });
   });
+
+  it('preserves backend-only schema fields when normalizing for save', () => {
+    const normalized = normalizeTemplateForSave({
+      name: 'pre-merge-qa-verification',
+      version: 1,
+      purpose: 'execution',
+      defaultBranch: { type: 'named', branch: 'main' },
+      steps: [
+        {
+          id: 'verify-ac',
+          kind: 'agent',
+          role: 'verifier',
+          completion: 'goal_complete',
+          prompt: '/goal verify',
+          branch: { type: 'issue', iid: 12 },
+          input: { strict: true },
+        },
+      ],
+    });
+    expect(normalized.purpose).toBe('execution');
+    expect(normalized.defaultBranch).toEqual({ type: 'named', branch: 'main' });
+    expect(normalized.steps[0].completion).toBe('goal_complete');
+    expect(normalized.steps[0].branch).toEqual({ type: 'issue', iid: 12 });
+    expect(normalized.steps[0].input).toEqual({ strict: true });
+  });
 });

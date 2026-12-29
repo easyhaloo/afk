@@ -836,32 +836,21 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                 type="button"
                 className="afk-wf-title-btn"
                 onClick={() => setShowMetaModal(true)}
-                title="编辑工作流名称、描述与默认 Agent"
+                title={editor.template.description ? `${editor.template.description}\n点击编辑工作流设置` : '点击编辑工作流名称、描述、默认环境与通知'}
               >
                 <h1 ref={titleRef} tabIndex={-1} className="afk-wf-edit-title">{editor.template.name || '未命名工作流'}</h1>
                 <Settings2 size={14} aria-hidden="true" />
               </button>
             </div>
-            {editor.template.description && (
-              <span className="afk-wf-bar-desc" title={editor.template.description}>{editor.template.description}</span>
-            )}
             <div className="afk-wf-bar-actions">
-              <button
-                type="button"
-                className="afk-button"
-                onClick={() => setShowMetaModal(true)}
-                title="配置交付策略与工作流设置"
-              >
-                交付：{deliveryModeLabels[editor.template.delivery?.mode ?? 'none']}
-              </button>
               <div className="afk-wf-top-add">
                 <button
                   type="button"
-                  className="afk-button"
+                  className="afk-wf-ghost"
                   aria-expanded={showAddMenu}
                   onClick={() => setShowAddMenu(prev => !prev)}
                 >
-                  <Plus size={15} />添加节点
+                  <Plus size={14} />添加节点
                 </button>
                 {showAddMenu && (
                   <div className="afk-wf-top-add-menu" role="menu" aria-label="选择节点类型">
@@ -879,20 +868,21 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
               </div>
               <button
                 type="button"
-                className="afk-button"
+                className="afk-button afk-wf-secondary"
                 onClick={() => handleUse(editor.template)}
                 disabled={dirty}
                 title={dirty ? '请先保存修改' : undefined}
               >
-                用于新任务<ArrowRight size={15} />
+                用于新任务<ArrowRight size={14} />
               </button>
               <button
                 type="button"
-                className="afk-button afk-wf-primary"
+                className={`afk-button ${dirty || editor.isNew ? 'afk-wf-primary' : 'afk-wf-saved'}`}
                 onClick={() => void handleSave()}
                 disabled={saving || (!dirty && !editor.isNew)}
               >
-                <Save size={15} />{saving ? '保存中…' : '保存'}
+                {(dirty || editor.isNew) && <Save size={14} />}
+                {saving ? '保存中…' : (dirty || editor.isNew) ? '保存' : '已保存'}
               </button>
             </div>
           </header>

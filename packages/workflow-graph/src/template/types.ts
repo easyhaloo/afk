@@ -81,29 +81,31 @@ export const StepSchema = z.object({
 
 // ── Template ───────────────────────────────────────────────────────────────
 
+export const DeliveryModeSchema = z.enum(['none', 'push', 'qa_pr']);
+export type DeliveryMode = z.infer<typeof DeliveryModeSchema>;
+
+export const DeliveryPolicySchema = z.object({
+  mode: DeliveryModeSchema,
+  qa: z.object({
+    prompt: z.string().min(1).optional(),
+    conflictPrompt: z.string().min(1).optional(),
+  }).optional(),
+});
+export type DeliveryPolicy = z.infer<typeof DeliveryPolicySchema>;
+
 export const WorkflowTemplateSchema = z.object({
   name: z.string().min(1).regex(/^[a-z0-9-]+$/, 'template name must be kebab-case'),
   version: z.literal(1),
   description: z.string().optional(),
   purpose: z.enum(['execution', 'learning']).optional(),
-  /** 'task' workflows run end-to-end tasks; 'stage' templates define single-step runner prompt slots. */
-  scope: z.enum(['task', 'stage']).default('task'),
+  /** Post-workflow delivery policy applied after all steps succeed (replaces publish/queue-qa nodes). */
+  delivery: DeliveryPolicySchema.default({ mode: 'none' }),
   /** Default branch strategy for steps that don't specify their own. */
   defaultBranch: BranchStrategyConfigSchema.optional(),
   /** Default agent provider for steps. */
   defaultProvider: z.string().min(1).optional(),
   steps: z.array(StepSchema).min(1),
 }).superRefine((template, ctx) => {
-  if (template.scope === 'stage') {
-    const step = template.steps[0];
-    if (template.steps.length !== 1 || !step || step.kind === 'system' || typeof step.prompt !== 'string') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'stage template must contain exactly one inline agent step',
-        path: ['steps'],
-      });
-    }
-  }
   if (template.purpose !== 'learning') return;
   for (const field of ['defaultBranch', 'defaultProvider'] as const) {
     if (template[field] !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom,

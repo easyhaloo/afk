@@ -53,14 +53,33 @@ export type WorkflowStep = {
   timeoutMs?: number;
 };
 
-export type WorkflowScope = 'task' | 'stage';
+export type DeliveryMode = 'none' | 'push' | 'qa_pr';
+export type DeliveryPolicy = {
+  mode: DeliveryMode;
+  qa?: {
+    prompt?: string;
+    conflictPrompt?: string;
+  };
+};
+
+export const deliveryModeOptions = [
+  { value: 'none', label: '仅产出', detail: '不自动推送或创建 PR' },
+  { value: 'push', label: '仅推送分支', detail: '完成后推送代码到远端分支' },
+  { value: 'qa_pr', label: 'QA 并提 PR', detail: '合并基线、集成验证、解冲突后自动提 PR' },
+] as const;
+
+export const deliveryModeLabels: Record<DeliveryMode, string> = {
+  none: '仅产出',
+  push: '仅推送分支',
+  qa_pr: 'QA 并提 PR',
+};
 
 export type WorkflowTemplate = {
   name: string;
   version: 1;
   description?: string;
   purpose?: 'execution' | 'learning';
-  scope?: WorkflowScope;
+  delivery?: DeliveryPolicy;
   defaultBranch?: unknown;
   defaultProvider?: string;
   steps: WorkflowStep[];
@@ -246,12 +265,24 @@ export function removeStep(steps: WorkflowStep[], id: string): WorkflowStep[] {
 }
 
 export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTemplate {
+  const deliveryMode = template.delivery?.mode ?? 'none';
+  const qaPrompt = template.delivery?.qa?.prompt?.trim();
+  const conflictPrompt = template.delivery?.qa?.conflictPrompt?.trim();
+  const delivery: DeliveryPolicy = deliveryMode === 'qa_pr' && (qaPrompt || conflictPrompt)
+    ? {
+        mode: deliveryMode,
+        qa: {
+          ...(qaPrompt ? { prompt: qaPrompt } : {}),
+          ...(conflictPrompt ? { conflictPrompt } : {}),
+        },
+      }
+    : { mode: deliveryMode };
   return {
     name: template.name.trim(),
     version: 1,
     ...(template.description?.trim() ? { description: template.description.trim() } : {}),
     ...(template.purpose ? { purpose: template.purpose } : {}),
-    scope: template.scope ?? 'task',
+    delivery,
     ...(template.defaultBranch !== undefined ? { defaultBranch: template.defaultBranch } : {}),
     ...(template.defaultProvider?.trim() ? { defaultProvider: template.defaultProvider.trim() } : {}),
     steps: template.steps.map(step => {

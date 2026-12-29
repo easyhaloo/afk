@@ -468,9 +468,6 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
             }
             const found = await getWorkflow(rawTemplate);
             if (!found) return reply(400, { message: `未找到工作流「${rawTemplate}」。` });
-            if (found.template.scope === 'stage') {
-              return reply(400, { message: `「${rawTemplate}」属于系统阶段模板，不能直接作为任务工作流执行。` });
-            }
             selectedTemplate = found.name;
           }
         }

@@ -1512,14 +1512,48 @@ export class WorkflowRunner {
       return { success: false };
     }
 
+    // ── Delivery policy (replaces legacy publish-change / queue-qa nodes) ───
+    const deliveryMode = loadedTemplate.delivery?.mode ?? 'none';
+    if (!this.systemActionsRan && !autoWrapupOverridden && deliveryMode !== 'none') {
+      const executeDeliveryAction = async (action: 'publish-change' | 'queue-qa') => {
+        await this.recordObservation({ kind: 'step.started', stepId: action, stepKind: 'system' });
+        try {
+          await systemActions.execute(
+            action,
+            { iid, worktreePath: wt.path, branch: wt.branch, targetBranch },
+            { ...this.operationOptions, authorizedWorkspace: wt.path },
+          );
+          await this.recordObservation({ kind: 'step.completed', stepId: action, outcome: 'succeeded' });
+        } catch (error) {
+          await this.recordObservation({ kind: 'step.completed', stepId: action, outcome: 'failed' });
+          throw error;
+        }
+      };
+      try {
+        await executeDeliveryAction('publish-change');
+        if (deliveryMode === 'qa_pr') await executeDeliveryAction('queue-qa');
+      } catch (error) {
+        await this.classifyFailure(diagnoseStepFailure({
+          stepId: deliveryMode === 'qa_pr' ? 'delivery' : 'publish-change',
+          status: 'failed',
+          summary: (error as Error).message,
+        }));
+        return { success: false };
+      }
+    }
+
     // ── Lifecycle after_agent hooks (before cleanup) ────────────────────────
     await this.runLifecycleHooks(['after'], this.lifecycleCtx);
     logger.info({ iid, hook: 'after_agent', moduleCount: this.modules.length }, 'lifecycle after_agent hooks complete');
 
     // Keep the explicit autoWrapup seam usable for legacy embedders/tests that
-    // replace it; production typed templates use the system-action terminalizer.
+    // replace it; production typed templates use delivery policy / system actions.
     if (this.systemActionsRan && !autoWrapupOverridden) {
       await this.cleanupPrimary(iid, true);
+      return { success: true };
+    }
+    if (deliveryMode === 'none' && !autoWrapupOverridden) {
+      await this.cleanupPrimary(iid, false);
       return { success: true };
     }
     return this.autoWrapup(iid, wt.path, session, targetBranch);

@@ -13,6 +13,8 @@ import {
   type OAuthSecretStore,
 } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
+import { resolveBootstrapCredential } from './bootstrapCredentials.js';
+import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
 import { redact } from './redact.js';
 
@@ -73,8 +75,8 @@ function hasScope(scopes: readonly string[], target: string): boolean {
 function createProvider(deps: GmailConnectorDeps = {}, scopes: readonly string[] = GMAIL_CONNECTOR_SCOPES, returnUrl?: string) {
   return new GoogleOAuthCredentialProvider({
     scopes,
+    store: deps.store ?? createConnectorSecretStore('afk.connector.gmail', 'Gmail'),
     ...(returnUrl ? { returnUrl } : {}),
-    ...(deps.store ? { store: deps.store } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
     ...(deps.openBrowser ? { openBrowser: deps.openBrowser } : {}),
     ...(deps.homeDir ? { homeDir: deps.homeDir } : {}),
@@ -82,9 +84,9 @@ function createProvider(deps: GmailConnectorDeps = {}, scopes: readonly string[]
 }
 
 export function resolveGoogleClientFile(explicitPath?: string, env: NodeJS.ProcessEnv = process.env): string {
-  const candidate = (explicitPath ?? env.AFK_GOOGLE_CLIENT_FILE ?? '').trim();
+  const candidate = (explicitPath ?? resolveBootstrapCredential('AFK_GOOGLE_CLIENT_FILE', env) ?? '').trim();
   if (!candidate) {
-    throw new Error('未配置 Google OAuth 客户端 JSON 路径（可填写路径或设置环境变量 AFK_GOOGLE_CLIENT_FILE）。');
+    throw new Error('未配置 Google OAuth 客户端 JSON 路径（可填写路径、设置环境变量 AFK_GOOGLE_CLIENT_FILE，或写入 afk.sqlite bootstrap 命名空间）。');
   }
   return candidate;
 }

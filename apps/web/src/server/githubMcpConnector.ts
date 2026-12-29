@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
+import { resolveBootstrapCredential } from './bootstrapCredentials.js';
 import { READONLY_MCP_METHODS, readMcpJson, requestMcpTool, sanitizeValue } from './connectorGateway.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
@@ -158,9 +159,9 @@ function validateLoopbackRedirectUri(raw: string): string {
 }
 
 function resolveClientId(explicit: string | undefined, deps: GithubMcpDeps): string {
-  const clientId = explicit?.trim() || getEnv(deps).AFK_GITHUB_OAUTH_CLIENT_ID?.trim();
+  const clientId = explicit?.trim() || resolveBootstrapCredential('AFK_GITHUB_OAUTH_CLIENT_ID', getEnv(deps));
   if (!clientId) {
-    throw new Error('未配置 GitHub OAuth Client ID：请在环境变量中设置 AFK_GITHUB_OAUTH_CLIENT_ID，或改用 GitHub PAT 令牌方式连接。');
+    throw new Error('未配置 GitHub OAuth Client ID：请在环境变量中设置 AFK_GITHUB_OAUTH_CLIENT_ID（或写入 afk.sqlite bootstrap 命名空间），或改用 GitHub PAT 令牌方式连接。');
   }
   return clientId;
 }
@@ -244,7 +245,11 @@ export async function getGithubMcpStatus(deps: GithubMcpDeps = {}): Promise<Gith
       };
     }
     const env = getEnv(deps);
-    const hasEnvToken = Boolean(env.AFK_GITHUB_MCP_TOKEN?.trim() || env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim());
+    const hasEnvToken = Boolean(
+      resolveBootstrapCredential('AFK_GITHUB_MCP_TOKEN', env)
+      || resolveBootstrapCredential('GITHUB_TOKEN', env)
+      || resolveBootstrapCredential('GH_TOKEN', env),
+    );
     if (hasEnvToken) {
       return { connected: true, mode: 'env' };
     }
@@ -262,7 +267,8 @@ export async function startGithubOAuthLogin(
   pruneFlows(now);
   const redirectUri = validateLoopbackRedirectUri(options.redirectUri);
   const clientId = resolveClientId(options.clientId, deps);
-  const clientSecret = options.clientSecret?.trim() || getEnv(deps).AFK_GITHUB_OAUTH_CLIENT_SECRET?.trim() || undefined;
+  const clientSecret = options.clientSecret?.trim()
+    || resolveBootstrapCredential('AFK_GITHUB_OAUTH_CLIENT_SECRET', getEnv(deps));
   const scope = options.scope?.trim() || GITHUB_READONLY_SCOPES;
 
   // GitHub does not support dynamic client registration (/register); always use fixed clientId.

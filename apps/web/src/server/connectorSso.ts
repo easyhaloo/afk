@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { resolveBootstrapCredential } from './bootstrapCredentials.js';
 import { readResponseWithLimit } from './connectorGateway.js';
 import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
 import { validateMcpHttpUrl } from './connectorTest.js';
@@ -62,15 +63,18 @@ export function createConnectorSso(env = process.env, fetchImpl = fetch) {
       const connector = configured(id);
       if (!connector?.url) throw new InputError('请先保存并启用 SSO HTTP 连接器。');
       const resource = endpoint(connector.url);
-      const pinned = env.AFK_CONNECTOR_SSO_RESOURCE_URL;
-      const authUrl = env.AFK_CONNECTOR_SSO_AUTHORIZATION_URL;
-      const tokenUrl = env.AFK_CONNECTOR_SSO_TOKEN_URL;
-      const issuer = endpoint(env.AFK_CONNECTOR_SSO_ISSUER_URL || (tokenUrl ? endpoint(tokenUrl).origin : resource.origin));
+      const pinned = resolveBootstrapCredential('AFK_CONNECTOR_SSO_RESOURCE_URL', env);
+      const authUrl = resolveBootstrapCredential('AFK_CONNECTOR_SSO_AUTHORIZATION_URL', env);
+      const tokenUrl = resolveBootstrapCredential('AFK_CONNECTOR_SSO_TOKEN_URL', env);
+      const issuer = endpoint(
+        resolveBootstrapCredential('AFK_CONNECTOR_SSO_ISSUER_URL', env)
+        || (tokenUrl ? endpoint(tokenUrl).origin : resource.origin),
+      );
       // Cross-origin grants require an exact resource configured by the operator.
       if (pinned ? endpoint(pinned).href !== resource.href : issuer.origin !== resource.origin) {
         throw new InputError('此连接器地址未在服务端配置为 SSO 资源。');
       }
-      let clientId = env.AFK_CONNECTOR_SSO_CLIENT_ID?.trim();
+      let clientId = resolveBootstrapCredential('AFK_CONNECTOR_SSO_CLIENT_ID', env);
       let metadata: Record<string, unknown> = {};
       if (!authUrl || !tokenUrl || !clientId) {
         const path = issuer.pathname === '/' ? '' : issuer.pathname;

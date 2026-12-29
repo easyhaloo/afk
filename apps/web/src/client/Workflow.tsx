@@ -102,6 +102,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [diagnostics, setDiagnostics] = useState<Array<{ file: string; message: string }>>([]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'user' | 'builtin'>('all');
   const [editor, setEditor] = useState<EditorState>();
@@ -122,6 +123,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     try {
       const payload = await query<WorkflowListPayload>('workflows');
       setRecords(payload.workflows ?? []);
+      setDiagnostics(payload.diagnostics ?? []);
       if (payload.systemActions?.length) setSystemActions(payload.systemActions);
       if (payload.directory) setDirectory(payload.directory);
     } catch (failure) {
@@ -435,6 +437,49 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     });
   }, [records, filter, search]);
 
+  const needsDeliveryClosure = Boolean(
+    editor
+    && editor.template.scope !== 'stage'
+    && !editor.template.steps.some(step => isSystemStep(step) && (step.action === 'publish-change' || step.action === 'queue-qa')),
+  );
+
+  function appendDeliveryClosure() {
+    if (!editor) return;
+    setEditor(prev => {
+      if (!prev) return prev;
+      const existingIds = new Set(prev.template.steps.map(step => step.id));
+      const referenced = new Set<string>();
+      for (const step of prev.template.steps) {
+        for (const dep of step.dependsOn ?? []) referenced.add(dep);
+        if (step.when?.step) referenced.add(step.when.step);
+      }
+      const leaves = prev.template.steps.filter(step => !referenced.has(step.id)).map(step => step.id);
+      const publishId = slugifyStepId('publish', existingIds);
+      existingIds.add(publishId);
+      const qaId = slugifyStepId('queue-qa', existingIds);
+      const publishStep: WorkflowStep = {
+        id: publishId,
+        kind: 'system',
+        action: 'publish-change',
+        dependsOn: leaves.length ? leaves : undefined,
+        ...(leaves.length === 1 ? { when: { step: leaves[0], equals: 'completed' as const } } : {}),
+      };
+      const qaStep: WorkflowStep = {
+        id: qaId,
+        kind: 'system',
+        action: 'queue-qa',
+        dependsOn: [publishId],
+      };
+      const steps = [...prev.template.steps, publishStep, qaStep];
+      return {
+        ...prev,
+        template: { ...prev.template, steps },
+        positions: computeAutoLayout(steps),
+      };
+    });
+    setNotice('已追加「发布变更 → 加入 QA 队列」闭环节点，请确认后保存。');
+  }
+
   const userRecords = useMemo(
     () => filteredRecords.filter(record => record.source === 'user' && record.template.scope !== 'stage'),
     [filteredRecords],
@@ -603,6 +648,12 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
 
           {error && <p className="afk-wf-banner afk-wf-banner-error" role="alert">{error}</p>}
           {notice && <p className="afk-wf-banner" role="status">{notice}</p>}
+          {diagnostics.length > 0 && (
+            <div className="afk-wf-banner afk-wf-banner-error" role="alert">
+              有 {diagnostics.length} 个本地工作流文件解析失败：
+              {diagnostics.map(item => ` ${item.file}`).join('、')}
+            </div>
+          )}
 
           {loading ? (
             <ListSkeleton rows={4} label="正在读取工作流…" />
@@ -717,6 +768,14 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
 
           {error && <p className="afk-wf-banner afk-wf-banner-error" role="alert">{error}</p>}
           {notice && <p className="afk-wf-banner" role="status">{notice}</p>}
+          {needsDeliveryClosure && (
+            <div className="afk-wf-closure-banner" role="status">
+              <span>当前流程不含发布与 QA 节点，不会自动推送变更或入队 QA。</span>
+              <button type="button" className="afk-wf-use-btn" onClick={appendDeliveryClosure}>
+                补全发布与 QA
+              </button>
+            </div>
+          )}
 
           <div className="afk-wf-stage-wrap">
             <WorkflowCanvas

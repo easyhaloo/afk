@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,7 +40,9 @@ describe('server workflows', () => {
     expect(saved.filePath).toBe(join(homeDir, '.afk', 'workflows', 'custom-review.yml'));
 
     const raw = await readFile(saved.filePath!, 'utf8');
-    expect(raw).toContain('custom-review');
+    expect(raw).toContain('name: "custom-review"');
+    expect(raw).toContain('prompt: |-');
+    expect(raw.trimStart().startsWith('{')).toBe(false);
 
     const loader = new TemplateLoader({ homeDir, bypassCache: true });
     const loaded = await loader.loadWithSource('custom-review');
@@ -86,5 +88,15 @@ describe('server workflows', () => {
     await deleteWorkflow('simple-loop', homeDir);
     const restored = await getWorkflow('simple-loop', homeDir);
     expect(restored?.source).toBe('builtin');
+  });
+
+  it('reports malformed user workflow files in diagnostics instead of silently dropping them', async () => {
+    const dir = join(homeDir, '.afk', 'workflows');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'broken-flow.yml'), 'name: broken-flow\nsteps: [', 'utf8');
+
+    const payload = await listWorkflows(homeDir);
+    expect(payload.diagnostics).toHaveLength(1);
+    expect(payload.diagnostics[0].file).toBe('broken-flow.yml');
   });
 });

@@ -377,3 +377,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.afk-wf-closure-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--low);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}

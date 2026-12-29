@@ -53,11 +53,14 @@ export type WorkflowStep = {
   timeoutMs?: number;
 };
 
+export type WorkflowScope = 'task' | 'stage';
+
 export type WorkflowTemplate = {
   name: string;
   version: 1;
   description?: string;
   purpose?: 'execution' | 'learning';
+  scope?: WorkflowScope;
   defaultBranch?: unknown;
   defaultProvider?: string;
   steps: WorkflowStep[];
@@ -242,6 +245,7 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
     version: 1,
     ...(template.description?.trim() ? { description: template.description.trim() } : {}),
     ...(template.purpose ? { purpose: template.purpose } : {}),
+    scope: template.scope ?? 'task',
     ...(template.defaultBranch !== undefined ? { defaultBranch: template.defaultBranch } : {}),
     ...(template.defaultProvider?.trim() ? { defaultProvider: template.defaultProvider.trim() } : {}),
     steps: template.steps.map(step => {

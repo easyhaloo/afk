@@ -76,7 +76,7 @@ async function runReviewWorkflow(opts: ReviewWorkflowOptions, kind: 'process' | 
   const input = { scope: learningScopeSchema.parse(`${identity.platform}:${identity.projectKey}`), workItemId: identity.id, runId: learningIdentitySchema.parse(opts.sourceRunId),
     kind, checkerId: learningIdentitySchema.parse(opts.checkerId), ...(kind === 'lesson' ? { repair: true } : {}) };
   return runLearningTemplate(opts, getWorkflowConfig(), { name: kind === 'skill' || kind === 'tool' ? `${kind}-optimization-validation`
-    : kind === 'lesson' ? 'repair-review-preview' : 'success-review-preview', version: 1, purpose: 'learning',
+    : kind === 'lesson' ? 'repair-review-preview' : 'success-review-preview', version: 1, purpose: 'learning', scope: 'task',
     description: kind === 'skill' || kind === 'tool' ? `Review an execution and validate ${kind} optimization candidates.`
       : kind === 'lesson' ? 'Review a failure, implementation repair and independent QA to prepare a verified lesson.'
       : 'Review a successful execution and prepare verified business-process knowledge.',

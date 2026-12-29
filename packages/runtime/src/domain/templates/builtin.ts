@@ -34,6 +34,7 @@ function issueImplementation(): WorkflowTemplate {
   return {
     name: 'issue-implementation',
     version: 1,
+    scope: 'task',
     description: 'Implement a backlog item: code, verify AC, push the branch, and queue QA.',
     defaultProvider: 'claude-code',
     steps: [
@@ -69,6 +70,7 @@ function qaVerification(): WorkflowTemplate {
   return {
     name: 'pre-merge-qa-verification',
     version: 1,
+    scope: 'stage',
     description: 'Pre-merge integration QA verification. Sync the latest baseline and verify the acceptance criteria; the QA runner commits, pushes, and publishes the mergeable change after PASS.',
     steps: [{
       id: 'verify-ac', kind: 'agent', role: 'verifier', completion: 'goal_complete',
@@ -89,6 +91,7 @@ function mergeConflictResolution(): WorkflowTemplate {
   return {
     name: 'merge-conflict-resolution',
     version: 1,
+    scope: 'stage',
     description: 'Resolve the merge conflicts between the target branch and the change branch inside the QA worktree, before the change request is published.',
     steps: [{
       id: 'resolve-conflicts', kind: 'agent', role: 'implementer', completion: 'goal_complete',
@@ -120,6 +123,7 @@ function simpleLoop(): WorkflowTemplate {
   return {
     name: 'simple-loop',
     version: 1,
+    scope: 'task',
     description: 'One agent loop until completion (single-step).',
     steps: [
       {
@@ -141,6 +145,7 @@ function sequentialReview(): WorkflowTemplate {
   return {
     name: 'sequential-review',
     version: 1,
+    scope: 'task',
     description: 'Implement, then review; fix only if review failed.',
     steps: [
       {
@@ -177,6 +182,7 @@ function parallelPlanner(): WorkflowTemplate {
   return {
     name: 'parallel-planner',
     version: 1,
+    scope: 'task',
     description: 'Three planners work in parallel on the same issue.',
     steps: [
       {
@@ -215,6 +221,7 @@ function plannerWithReview(): WorkflowTemplate {
   return {
     name: 'planner-with-review',
     version: 1,
+    scope: 'task',
     description: 'Parallel planners, then a single review of all plans.',
     steps: [
       {

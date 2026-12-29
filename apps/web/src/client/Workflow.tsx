@@ -435,17 +435,33 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     });
   }, [records, filter, search]);
 
-  const userRecords = useMemo(() => filteredRecords.filter(record => record.source === 'user'), [filteredRecords]);
-  const builtinRecords = useMemo(() => filteredRecords.filter(record => record.source === 'builtin'), [filteredRecords]);
+  const userRecords = useMemo(
+    () => filteredRecords.filter(record => record.source === 'user' && record.template.scope !== 'stage'),
+    [filteredRecords],
+  );
+  const builtinRecords = useMemo(
+    () => filteredRecords.filter(record => record.source === 'builtin' && record.template.scope !== 'stage'),
+    [filteredRecords],
+  );
+  const stageRecords = useMemo(
+    () => filteredRecords.filter(record => record.template.scope === 'stage'),
+    [filteredRecords],
+  );
+  const stageByName = useMemo(
+    () => new Map(records.filter(record => record.template.scope === 'stage').map(record => [record.name, record])),
+    [records],
+  );
 
   function renderWorkflowCard(record: WorkflowRecord) {
     const isMenuOpen = openMenuName === record.name;
+    const isStage = record.template.scope === 'stage';
     const desc = record.template.description?.trim() || `${record.template.steps.length} 个步骤`;
     return (
       <article
         className="afk-wf-item"
         key={record.name}
         data-menu-open={isMenuOpen ? 'true' : undefined}
+        data-scope={isStage ? 'stage' : 'task'}
         title={stepChain(record.template.steps)}
       >
         <button
@@ -459,6 +475,9 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
           <div className="afk-wf-item-body">
             <div className="afk-wf-item-head">
               <h2>{record.name}</h2>
+              {isStage && (
+                <span className="afk-wf-tag" data-source="stage">阶段</span>
+              )}
               {record.overridesBuiltin && (
                 <span className="afk-wf-tag" data-source="override">已覆写</span>
               )}
@@ -467,15 +486,17 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
           </div>
         </button>
         <div className="afk-wf-item-actions">
-          <button
-            type="button"
-            className="afk-wf-use-btn"
-            onClick={() => handleUse(record.template)}
-            aria-label={`使用 ${record.name} 新建任务`}
-          >
-            <span>使用</span>
-            <ArrowRight size={12} aria-hidden="true" />
-          </button>
+          {!isStage && (
+            <button
+              type="button"
+              className="afk-wf-use-btn"
+              onClick={() => handleUse(record.template)}
+              aria-label={`使用 ${record.name} 新建任务`}
+            >
+              <span>使用</span>
+              <ArrowRight size={12} aria-hidden="true" />
+            </button>
+          )}
           <div className="afk-wf-more">
             <button
               type="button"
@@ -608,10 +629,20 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
               {builtinRecords.length > 0 && (
                 <section className="afk-wf-group" aria-label="内置工作流">
                   <div className="afk-wf-group-head">
-                    <h3 className="afk-wf-group-title">内置</h3>
+                    <h3 className="afk-wf-group-title">内置工作流</h3>
                     <span className="afk-wf-group-count">{builtinRecords.length}</span>
                   </div>
                   <div className="afk-wf-grid">{builtinRecords.map(renderWorkflowCard)}</div>
+                </section>
+              )}
+              {stageRecords.length > 0 && (
+                <section className="afk-wf-group" aria-label="系统阶段模板">
+                  <div className="afk-wf-group-head">
+                    <h3 className="afk-wf-group-title">系统阶段</h3>
+                    <span className="afk-wf-group-count">{stageRecords.length}</span>
+                    <span className="afk-wf-group-hint">由 QARunner 在 queue-qa 后自动调用</span>
+                  </div>
+                  <div className="afk-wf-grid">{stageRecords.map(renderWorkflowCard)}</div>
                 </section>
               )}
             </div>
@@ -662,15 +693,17 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                className="afk-button"
-                onClick={() => handleUse(editor.template)}
-                disabled={dirty}
-                title={dirty ? '请先保存修改' : undefined}
-              >
-                用于新任务<ArrowRight size={15} />
-              </button>
+              {editor.template.scope !== 'stage' && (
+                <button
+                  type="button"
+                  className="afk-button"
+                  onClick={() => handleUse(editor.template)}
+                  disabled={dirty}
+                  title={dirty ? '请先保存修改' : undefined}
+                >
+                  用于新任务<ArrowRight size={15} />
+                </button>
+              )}
               <button
                 type="button"
                 className="afk-button afk-wf-primary"
@@ -745,15 +778,40 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                   </div>
 
                   {isSystemStep(selectedStep) ? (
-                    <div className="afk-wf-field">
-                      <span>系统动作</span>
-                      <SearchSelect
-                        label="系统动作"
-                        value={selectedStep.action ?? ''}
-                        options={systemActionOptions}
-                        onChange={value => updateStep(selectedIndex, { action: value })}
-                      />
-                    </div>
+                    <>
+                      <div className="afk-wf-field">
+                        <span>系统动作</span>
+                        <SearchSelect
+                          label="系统动作"
+                          value={selectedStep.action ?? ''}
+                          options={systemActionOptions}
+                          onChange={value => updateStep(selectedIndex, { action: value })}
+                        />
+                      </div>
+                      {selectedStep.action === 'queue-qa' && (
+                        <div className="afk-wf-stage-links">
+                          <span className="afk-wf-stage-links-title">关联的系统阶段</span>
+                          {[
+                            { name: 'pre-merge-qa-verification', label: '合并前 QA 验证' },
+                            { name: 'merge-conflict-resolution', label: '合并冲突解决' },
+                          ].map(item => {
+                            const target = stageByName.get(item.name);
+                            if (!target) return null;
+                            return (
+                              <button
+                                key={item.name}
+                                type="button"
+                                className="afk-wf-stage-link"
+                                onClick={() => guardAction(() => handleEdit(target))}
+                              >
+                                <span>{item.label}</span>
+                                <small>{item.name}</small>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <>
                       <div className="afk-wf-meta-row">

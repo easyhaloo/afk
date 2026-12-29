@@ -607,9 +607,10 @@ export async function createConfiguredPlugins(options: ConfiguredPluginsOptions)
       if (!options.onTrigger) throw new Error(`plugin '${id}': onTrigger callback is required`);
       if (new Set(triggers.map(item => item.id)).size !== triggers.length) throw new Error(`plugin '${id}': trigger ids must be unique`);
     }
+    const { configSchema } = definitions[definitionId];
     const configured = {
       ...plugin,
-      manifest: { ...plugin.manifest, id, externalTools: configuredExternalTools(definitionId, configuration.config).declarations, ...(prepared.dependencies?.length && !plugin.manifest.provides.includes('credential.provider') ? { requires: [...new Set([...plugin.manifest.requires ?? [], 'credential.provider'])] } : {}) },
+      manifest: { ...plugin.manifest, id, ...(configSchema ? { configSchema } : {}), externalTools: configuredExternalTools(definitionId, configuration.config).declarations, ...(prepared.dependencies?.length && !plugin.manifest.provides.includes('credential.provider') ? { requires: [...new Set([...plugin.manifest.requires ?? [], 'credential.provider'])] } : {}) },
       async activate(context) {
         try {
           if (prepare) prepared = await prepare(context);

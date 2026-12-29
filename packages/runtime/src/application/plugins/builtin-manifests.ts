@@ -29,11 +29,11 @@ export const capabilitySelectionSchema = z.object({
 }).strict();
 
 // Each default selection owns its lazy factory and metadata IDs together.
-function defaultSelections(homeDir: string, workspaceRoot: string) {
+function defaultSelections(homeDir: string, workspaceRoot: string, manifests: readonly PluginManifest[]) {
   return [
     { ids: ['host.jumpserver'], create: () => [createJumpserverPlugin()] },
     { ids: ['host.ssh', 'host.aws-ssm', 'host.kubernetes-exec'], create: () => createHostPlugins() },
-    { ids: configuredPluginManifests().filter(manifest => manifest.provides.includes('agent.provider')).map(manifest => manifest.id), create: () => createBuiltinAgentPlugins() },
+    { ids: manifests.filter(manifest => manifest.provides.includes('agent.provider')).map(manifest => manifest.id), create: () => createBuiltinAgentPlugins() },
     { ids: ['sandbox.local', 'sandbox.docker', 'sandbox.podman'], create: () => createBuiltinSandboxPlugins({ worktreeManager: new WorktreeManager(workspaceRoot) }) },
     { ids: ['verification.test-runner', 'verification.static-scan', 'verification.browser-check'], create: () => createBuiltinVerificationPlugins() },
     { ids: ['learning.distiller'], create: () => [createLearningPlugin({ homeDir })] },
@@ -42,7 +42,7 @@ function defaultSelections(homeDir: string, workspaceRoot: string) {
         'policy.secret-scan', 'policy.license-policy', 'policy.compliance-policy'],
       create: () => createBuiltinCapabilityPlugins({
         notifications: [new DesktopNotificationProvider()],
-        contexts: [new ExperienceContextProvider(join(homeDir, '.afk', 'storage', 'afk.sqlite'), { homeDir }),
+        contexts: [new ExperienceContextProvider(undefined, { homeDir }),
           new CodeContextProvider({ root: workspaceRoot, useAuthorizedWorkspace: true }), new RetrievalProvider([]),
           new ProjectMemoryProvider({ file: join(homeDir, '.afk', 'memory.json') })],
         credentials: [new SystemKeychainProvider()],
@@ -57,17 +57,22 @@ function defaultSelections(homeDir: string, workspaceRoot: string) {
 }
 
 export function createDefaultBuiltinProviderPlugins(homeDir: string, workspaceRoot: string): Plugin[] {
-  return defaultSelections(homeDir, workspaceRoot).flatMap(selection => {
+  const manifests = configuredPluginManifests();
+  return defaultSelections(homeDir, workspaceRoot, manifests).flatMap(selection => {
     const plugins = selection.create();
     if (JSON.stringify(plugins.map(plugin => plugin.manifest.id)) !== JSON.stringify(selection.ids)) throw new Error('Builtin metadata and factory selection disagree');
-    return plugins.map(plugin => ({ ...plugin, manifest: withBuiltinExternalTools(plugin.manifest) }));
+    return plugins.map(plugin => {
+      const configSchema = manifests.find(entry => entry.id === plugin.manifest.id)?.configSchema;
+      return { ...plugin, manifest: withBuiltinExternalTools(configSchema ? { ...plugin.manifest, configSchema } : plugin.manifest) };
+    });
   });
 }
 
 export function builtinPluginManifests(homeDir: string, integrations?: unknown): readonly PluginManifest[] {
   if (integrations !== undefined && !capabilitySelectionSchema.safeParse(integrations).success) throw new Error('Invalid plugin integration configuration');
-  const catalog = new Map(configuredPluginManifests().map(manifest => [manifest.id, manifest]));
-  const manifests = defaultSelections(homeDir, process.cwd()).flatMap(selection => selection.ids.map(id => {
+  const definitions = configuredPluginManifests();
+  const catalog = new Map(definitions.map(manifest => [manifest.id, manifest]));
+  const manifests = defaultSelections(homeDir, process.cwd(), definitions).flatMap(selection => selection.ids.map(id => {
     const manifest = catalog.get(id);
     if (!manifest) throw new Error(`Builtin metadata is unavailable for '${id}'`);
     return manifest;

@@ -1537,6 +1537,10 @@ export class WorkflowRunner {
       return { success: false };
     }
 
+    // Required after-agent verification must finish before delivery can push.
+    await this.runLifecycleHooks(['after'], this.lifecycleCtx);
+    logger.info({ iid, hook: 'after_agent', moduleCount: this.modules.length }, 'lifecycle after_agent hooks complete');
+
     // ── Delivery policy (replaces legacy publish-change / queue-qa nodes) ───
     const deliveryMode = loadedTemplate.delivery?.mode ?? 'none';
     if (!this.systemActionsRan && !autoWrapupOverridden && deliveryMode !== 'none') {
@@ -1558,6 +1562,7 @@ export class WorkflowRunner {
         await executeDeliveryAction('publish-change');
         if (deliveryMode === 'qa_pr') await executeDeliveryAction('queue-qa');
       } catch (error) {
+        await withCancellation(() => undefined, this.operationOptions);
         await this.runHooks(loadedTemplate.notifications?.onFailure, {
           ...hookContext, phase: 'onFailure', stepId: deliveryMode === 'qa_pr' ? 'delivery' : 'publish-change',
           summary: (error as Error).message,
@@ -1571,10 +1576,7 @@ export class WorkflowRunner {
       }
     }
 
-    // ── Lifecycle after_agent hooks (before cleanup) ────────────────────────
-    await this.runLifecycleHooks(['after'], this.lifecycleCtx);
     await this.runHooks(loadedTemplate.notifications?.onSuccess, { ...hookContext, phase: 'onSuccess' });
-    logger.info({ iid, hook: 'after_agent', moduleCount: this.modules.length }, 'lifecycle after_agent hooks complete');
 
     // Keep the explicit autoWrapup seam usable for legacy embedders/tests that
     // replace it; production typed templates use delivery policy / system actions.

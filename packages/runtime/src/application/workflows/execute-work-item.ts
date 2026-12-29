@@ -494,9 +494,10 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           };
           let qaVerifiedSha: string | undefined;
           const management = asManagementProviders(providers);
-          const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) => {
+          const qa = await (dependencies.createQA ?? (async (bundle, workflowConfig, runRequest) => {
             const sandboxName = runRequest.sandboxProvider ?? 'local';
             // Implementation may remove the checkout in which the CLI was invoked.
+            await mkdir(runRequest.workspaceRoot, { recursive: true });
             const sandboxDependencies = { worktreeManager: new WorktreeManager(runRequest.workspaceRoot) };
             const sandboxProvider = dependencies.plugins
               ? dependencies.plugins.getSandboxProviderRegistry().create(sandboxName, sandboxDependencies)

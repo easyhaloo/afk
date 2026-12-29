@@ -826,12 +826,12 @@ describe('local experience ledger', () => {
     store.close();
     const database = openSqlite({ file, schema: '', version: 3 });
     databases.push(database);
-    database.exec('DROP TABLE experience_applicability; PRAGMA user_version = 2;');
+    database.exec('DROP TABLE experience_applicability; DROP TABLE afk_module_versions; PRAGMA user_version = 2;');
     const migrated = fixture(file).store;
     expect(migrated.get(record.id, record.scope)).toEqual(record);
     expect(migrated.export({ scope: record.scope })).toBe(exchange);
     expect(migrated.recall({ scope: record.scope, prompt: 'sqlite' })).toEqual([record]);
-    expect(database.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(database.prepare("SELECT version FROM afk_module_versions WHERE module = 'experience'").get()?.version).toBe(3);
   });
 
   it('does not infer applicability from a legacy action or promote invalid structured assertions', () => {
@@ -1021,12 +1021,12 @@ describe('local experience ledger', () => {
     store.close();
     const database = openSqlite({ file, schema: '', version: 3 });
     databases.push(database);
-    database.exec('DROP TABLE experience_verifications; DROP TABLE experience_applicability; PRAGMA user_version = 1;');
+    database.exec('DROP TABLE experience_verifications; DROP TABLE experience_applicability; DROP TABLE afk_module_versions; PRAGMA user_version = 1;');
     const migrated = fixture(file).store;
     expect(migrated.verify(candidate.id, proof)).toEqual(verified);
     migrated.recordFailure(failure({ source: { runId: 'after-migration', workItemId: '42' }, evidence: ['evidence://after-migration'] }));
     expect(() => migrated.verify(candidate.id, proof)).toThrow('fresh');
-    expect(database.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(database.prepare("SELECT version FROM afk_module_versions WHERE module = 'experience'").get()?.version).toBe(3);
     expect(database.prepare('SELECT COUNT(*) AS count FROM experience_verifications').get()?.count).toBe(1);
   });
 

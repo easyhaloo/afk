@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RunEvent } from '@afk/core';
+import { experienceStorePath } from '../../packages/runtime/src/application/learning/runtime.js';
 import type { ExperienceContextReceipt, ExperienceMetrics, ExperienceOutcomeReceipt, ExperienceRecord } from '../../packages/runtime/src/application/learning/experience-store.js';
 import { page, wikiScript } from '../../packages/runtime/src/application/learning/knowledge.fixture.spec.js';
 import { createLessonPublicationFixture } from '../../packages/runtime/src/application/learning/lesson-publication.fixture.spec.js';
@@ -114,7 +115,7 @@ it('publishes a validated lesson through the compiled CLI, binds Context and aud
     try { console.log(JSON.stringify({ record: store.get(id, scope), contexts: store.contextReceipts({ scope, source }),
       outcomes: store.outcomeReceipts({ scope, source }), metrics: store.metrics({ scope }) })); }
     finally { store.close(); }
-  `, { id: record.id, scope: current.scope, file: join(home, '.afk', 'learning', 'experience.sqlite'),
+  `, { id: record.id, scope: current.scope, file: experienceStorePath(home),
     source: { runId, workItemId: targetWorkItemId } })).stdout) as {
     record: ExperienceRecord; contexts: ExperienceContextReceipt[]; outcomes: ExperienceOutcomeReceipt[]; metrics: ExperienceMetrics;
   };

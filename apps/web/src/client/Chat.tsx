@@ -827,7 +827,6 @@ export function Chat({
             ) : (
               message && <p className="afk-subtle" role="status">{message.text}</p>
             )}
-            {template && composer && !editor && <p className="afk-subtle">已引入工作流「{template.name}」，可按当前任务继续编辑。</p>}
             {composedDraft.length > MAX_CHAT_MESSAGE_LENGTH && (
               <p className="afk-chat-error" role="alert">消息超过 16000 字符，请缩短后发送。</p>
             )}

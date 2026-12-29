@@ -81,7 +81,7 @@ async function fixture(settings: {
   });
   const plugins = new PluginRuntime();
   runtimes.push(plugins);
-  const template = { name: 'learning-lifecycle-test', version: 1,
+  const template = { name: 'learning-lifecycle-test', version: 1, delivery: { mode: 'none' },
     ...(settings.purpose === null ? {} : { purpose: settings.purpose ?? 'learning' }),
     steps: settings.steps ?? [{ id: 'learn', kind: 'system', action: 'learning.lifecycle-test', input }],
   } satisfies WorkflowTemplate & { purpose?: 'execution' | 'learning' };

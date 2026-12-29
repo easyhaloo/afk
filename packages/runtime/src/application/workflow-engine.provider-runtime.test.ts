@@ -3,7 +3,7 @@ import type { ProviderBundle } from '../infrastructure/provider/providers.js';
 import { WorkflowRunner, type RunnerDependencies } from './workflow-engine.js';
 import type { RunObserver } from '../observability/run-observer.js';
 import type { AgentRuntimeSelection } from '../domain/agents/types.js';
-import { DEFAULT_CODEX_CONFIG, type CodexConfig } from '../domain/agents/codex-runtime.js';
+import { DEFAULT_CODEX_CONFIG, resolveCodexRuntime, type CodexConfig } from '../domain/agents/codex-runtime.js';
 import { AgentProviderRegistry, type AgentProvider } from '../domain/agents/index.js';
 import type { Step, StepResult } from '../domain/templates/types.js';
 import type { ObservationContext } from '@afk/core';
@@ -61,7 +61,7 @@ describe('WorkflowRunner runtime binding', () => {
     const { workflow, prepareRuntime } = runnerWith({ agentProvider: 'claude-code', agentProviderRegistry: registry });
     const internals = workflow as unknown as {
       observationContext: ObservationContext;
-      runStep(step: Step, context: { iid: number; session: string; primaryWtPath: string; primaryBranch: string; executionMode: 'batch' }, results: { [stepId: string]: StepResult }): Promise<StepResult>;
+      runStep(step: Step, context: { iid: number; session: string; primaryWtPath: string; primaryBranch: string; executionMode: 'batch' }): Promise<StepResult>;
       runPhase(input: unknown): Promise<{ completed: boolean; output: string }>;
     };
     const runPhase = vi.spyOn(internals, 'runPhase').mockResolvedValue({ completed: true, output: '' });
@@ -72,7 +72,7 @@ describe('WorkflowRunner runtime binding', () => {
 
     await internals.runStep({ id: 'implement', prompt: 'Implement the task', provider: name }, {
       iid: 42, session: 'integration-42', primaryWtPath: process.cwd(), primaryBranch: 'feature', executionMode: 'batch',
-    }, {});
+    });
 
     expect(runPhase).toHaveBeenCalledWith(expect.objectContaining({
       agentProvider: provider,
@@ -81,6 +81,28 @@ describe('WorkflowRunner runtime binding', () => {
     }));
     expect(prepareRuntime).toHaveBeenCalledTimes(name === 'codex' ? 1 : 0);
     expect(recordSelection).not.toHaveBeenCalled();
+  });
+
+  it.each(['batch', 'interactive'] as const)('isolates the %s step sandbox override from the main sandbox', async executionMode => {
+    vi.spyOn(learningRuntime, 'prepareExperienceContext').mockResolvedValue({ path: 'context.md', recordSelection: vi.fn() });
+    const { workflow } = runnerWith({ agentProvider: 'claude-code' });
+    const subject = workflow as any;
+    const sandbox = { id: 'custom', close: vi.fn() };
+    const create = vi.fn(async () => sandbox);
+    subject.recordObservation = vi.fn();
+    subject.sandbox = { id: 'main' };
+    subject.sandboxProvider = { name: 'local', create: vi.fn() };
+    subject.sandboxProviderByName = vi.fn(() => ({ name: 'custom', create }));
+    subject.runPhase = vi.fn(async () => ({ completed: true }));
+    subject.resourceScope = { registerSandbox: vi.fn() };
+    const ctx = { iid: 42, session: 'demo', primaryWtPath: process.cwd(), primaryBranch: 'feature', executionMode };
+    await subject.runStep({ id: 'implement', prompt: 'Work', runtime: { sandbox: 'sandbox.custom' } }, ctx);
+    expect(subject.sandboxProviderByName).toHaveBeenCalledWith('custom');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ executionMode }));
+    expect(subject.runPhase).toHaveBeenCalledWith(expect.objectContaining({ sandbox, sandboxProviderName: 'custom' }));
+    expect(subject.resourceScope.registerSandbox).toHaveBeenCalledWith(sandbox);
+    expect(subject.sandboxProvider.name).toBe('local');
+    expect(subject.sandbox.id).toBe('main');
   });
 
   it('gives a Codex step the Codex runtime when the request level had none', async () => {
@@ -131,6 +153,17 @@ describe('WorkflowRunner runtime binding', () => {
     expect(await runtimeFor('codex', 'interactive')).toBe(requestRuntime);
     expect(await runtimeFor('codex', 'batch')).toBe(batch);
     expect(prepareRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reuse local Codex live handoff for a container step', async () => {
+    const codex = codexConfig();
+    const { workflow } = runnerWith({
+      agentProvider: 'codex', codex, agentRuntimeRequest: { mode: 'batch' },
+      agentRuntime: resolveCodexRuntime({ config: codex, cli: {}, preferLiveHandoff: true }),
+    });
+    const subject = workflow as any;
+    expect(await subject.runtimeForProvider('codex', 'batch', 'local')).toMatchObject({ transport: 'app-server' });
+    expect(await subject.runtimeForProvider('codex', 'batch', 'docker')).toMatchObject({ transport: 'exec' });
   });
 
   it('never hands a Codex runtime to a non-Codex provider', async () => {

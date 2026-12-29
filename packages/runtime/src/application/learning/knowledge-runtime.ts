@@ -12,6 +12,7 @@ import { prepareKnowledgePublication, publishLearningCandidate, readCurrentPubli
   type KnowledgePublicationResult, type PublicationOptions } from './publication.js';
 import { learningDigestSchema } from './requests.js';
 import { verifyLessonPublication } from './lesson-publication-guard.js';
+import { experienceStorePath } from '../../infrastructure/storage/paths.js';
 import type { ExperienceQueryContext } from './experience-store.js';
 import { sourceReadCheck, sourceReadPathSchema } from './source-read-grant.js';
 
@@ -139,7 +140,8 @@ async function projectConfiguredLessons(input: KnowledgeRuntimeOptions, keys: st
     }));
     if (!lessons.length) return [];
     const { ExperienceStore } = await import('./experience-store.js');
-    const experience = new ExperienceStore({ file: join(dirname(input.file), 'experience.sqlite'), knowledge: input });
+    const file = input.homeDir ? experienceStorePath(input.homeDir) : join(dirname(input.file), 'experience.sqlite');
+    const experience = new ExperienceStore({ file, knowledge: input });
     const blocked: string[] = [];
     try {
       for (const lesson of lessons) {

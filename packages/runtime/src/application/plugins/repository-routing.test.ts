@@ -71,7 +71,7 @@ async function fixture(kind: Kind, selected = 'alpha') {
     await plugins.activate({ id: 'fixture.' + id, version: '1.0.0', setup(context) { context.registerRepositoryProvider(id, provider); } });
     return provider;
   }));
-  await plugins.activate({ id: 'fixture.workflow', version: '1.0.0', setup(context) { context.registerWorkflowTemplate({ name: 'repository-routing', version: 1, steps: [{ id: 'work', kind: 'agent', role: 'developer', prompt: 'Complete the task.' }] }); } });
+  await plugins.activate({ id: 'fixture.workflow', version: '1.0.0', setup(context) { context.registerWorkflowTemplate({ name: 'repository-routing', version: 1, delivery: { mode: 'none' }, steps: [{ id: 'work', kind: 'agent', role: 'developer', prompt: 'Complete the task.' }] }); } });
   const repository: WorkflowRunRepository = { platform: 'github', projectKey: 'fixture/' + root.split('/').at(-1), name: 'api', checkoutPath: 'repositories/api', repoRoot: join(root, 'default'), baseBranch: 'main', workingBranch: 'feat/task', primary: true };
   const item = { id: '42', providerRef: '42', title: 'Repository routing', kind: 'task', state: kind === 'qa' ? 'verification' : 'ready', executionMode: 'afk', branchName: 'feat/task', dependsOn: [], tags: [] };
   const claimRelease = vi.fn(async () => { events.push('claim:release'); });

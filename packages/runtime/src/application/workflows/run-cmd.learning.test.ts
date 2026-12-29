@@ -297,7 +297,7 @@ describe('runWorkflowCli learning route', () => {
     const test = await fixture();
     const dispatch = vi.spyOn(test.plugins, 'dispatchSystemAction');
     const runner = new WorkflowRunner(undefined, { config: getWorkflowConfig(), plugins: test.plugins,
-      observer: createPluginRunObserver(test.plugins), template: { name: 'requires-execution', version: 1,
+      observer: createPluginRunObserver(test.plugins), template: { name: 'requires-execution', version: 1, delivery: { mode: 'none' },
         purpose: 'execution', steps: [{ id: 'settings', kind: 'system', action: 'learning.settings', input: {} }] } });
     await expect(runner.run({ backlogId: 'github:acme/api#42', session: 'missing-providers', targetBranch: 'main' }))
       .rejects.toThrow('execution workflows require managed providers');

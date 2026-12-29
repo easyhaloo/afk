@@ -307,7 +307,7 @@ describe('TaskDescription markdown rendering', () => {
     expect(html).toContain('<td>Web</td>');
     expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">文档</a>');
     expect(html).toContain('<code>pnpm test</code>');
-    expect(html).toContain('<pre><code class="language-ts">const ok = true;');
+    expect(html).toMatch(/afk-code-card[^]*?>ts<\/span>[^]*?<code>const ok = true;<\/code>/);
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('href="javascript:');
   });
@@ -344,14 +344,14 @@ describe('SearchSelect', () => {
   it('flips above a bottom-row trigger and stays inside a narrow visual viewport', () => {
     const viewport = { left: 24, right: 284, top: 30, bottom: 470 };
     const layout = pickerPlacement({ left: 188, right: 270, top: 422, bottom: 456 }, viewport, false);
-    expect(layout).toEqual({ left: 32, width: 244, top: 416, maxHeight: 300, opensAbove: true });
+    expect(layout).toEqual({ left: 56, width: 220, top: 416, maxHeight: 280, opensAbove: true });
     expect(layout.left + layout.width).toBe(viewport.right - 8);
   });
 
   it('uses right alignment and caps list space when the viewport is short', () => {
     const viewport = { left: 0, right: 700, top: 0, bottom: 230 };
     const layout = pickerPlacement({ left: 455, right: 555, top: 55, bottom: 89 }, viewport, true);
-    expect(layout).toEqual({ left: 255, width: 300, top: 95, maxHeight: 127, opensAbove: false });
+    expect(layout).toEqual({ left: 335, width: 220, top: 95, maxHeight: 127, opensAbove: false });
   });
 });
 
@@ -470,15 +470,16 @@ it('opens the independent market with popular cards, categories and configured m
   expect(nav).toContain('fill="none" stroke="currentColor"');
   expect(nav).toContain('M5 3v3m4-3v3');
   expect(html).toContain('我的连接器');
+  const directory = html.split('aria-label="连接器目录"')[1].split('</section>')[0];
   for (const name of ['Hugging Face', 'Airtable', 'GitLab', 'Railway', 'ClickUp', 'Sanity', 'Amplitude', 'Grafana']) {
-    const cards = html.split(`aria-label="添加 ${name} 连接器"`);
+    const cards = directory.split(`aria-label="添加 ${name} 连接器"`);
     expect(cards).toHaveLength(2);
     expect(cards[1].split('</svg>')[0]).toContain('<path');
   }
   const popular = html.split('aria-label="热门连接器"')[1].split('</section>')[0];
   expect(popular).toMatch(/管理 Gmail 连接器[^]*?lucide-check/);
   expect(popular).toMatch(/添加 Notion 连接器[^]*?lucide-plus/);
-  expect(popular.match(/class="afk-builtin-connector-card"/g)).toHaveLength(10);
+  expect(popular.match(/class="afk-builtin-connector-card"/g)).toHaveLength(12);
   for (const category of ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康']) expect(html).toContain(`>${category}</button>`);
   expect(html).toContain('显示更多连接器');
   expect(html).not.toContain('MCP 工具');

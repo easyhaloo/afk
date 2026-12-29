@@ -18,6 +18,10 @@ export function afkDatabasePath(root = join(homedir(), '.afk', 'storage')): stri
   return join(resolve(root), AFK_DATABASE_FILENAME);
 }
 
+export function experienceStorePath(homeDir = homedir()): string {
+  return afkDatabasePath(join(homeDir, '.afk', 'storage'));
+}
+
 export function localStoragePaths(root = join(homedir(), '.afk', 'storage')) {
   const directory = resolve(root);
   return { root: directory, config: join(directory, AFK_DATABASE_FILENAME), inventory: join(directory, 'inventory') };

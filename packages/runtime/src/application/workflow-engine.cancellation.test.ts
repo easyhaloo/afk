@@ -176,7 +176,7 @@ async function fixture(kind: Kind, phase: Phase, processHook: boolean | 'verific
     }));
     registerVerificationSystemActions(plugins, setup, [{ name: 'local.verify-action', provider: 'local.verify', request: () => ({ target: root, command: ['local'] }) }]);
     setup.registerSystemAction('local.select-action', async () => { currentPhase = 'action'; });
-    setup.registerWorkflowTemplate({ name: 'cancellation-local', version: 1, steps: [
+    setup.registerWorkflowTemplate({ name: 'cancellation-local', version: 1, delivery: { mode: 'qa_pr' }, steps: [
       { id: 'implement', kind: 'agent', role: 'developer', prompt: 'Complete local task.' },
       ...(phase === 'action' ? [
         { id: 'select', kind: 'system' as const, action: 'local.select-action', dependsOn: ['implement'] },

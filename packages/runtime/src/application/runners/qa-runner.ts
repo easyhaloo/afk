@@ -8,9 +8,9 @@ import { captureWorktreeDiagnostics } from '../../infrastructure/git/worktree-di
 import { createTmuxClient, type TmuxClient } from '../../infrastructure/tmux/index.js';
 import { logger, getLogContext, resolveQaTimeoutSnapshotDir, withLogContext } from '../../infrastructure/io/index.js';
 import { getWorkflowConfig, repositoryExecutionDefaults } from '../../infrastructure/config/manager.js';
-import { TemplateLoader } from '../../domain/templates/loader.js';
 import { blockBacklog } from '../../domain/backlog/commands.js';
-import { compileTemplate } from '../../domain/templates/compiler.js';
+import { DEFAULT_CONFLICT_RESOLUTION_PROMPT, DEFAULT_QA_PROMPT } from '../../domain/templates/builtin.js';
+import type { DeliveryPolicy } from '../../domain/templates/types.js';
 import { AgentProviderRegistry, defaultAgentProviderRegistry, ensureBuiltinAgentProviders } from '../../domain/agents/index.js';
 import { prepareAgentRuntime } from '../../domain/agents/codex-runtime.js';
 import { resolveRuntimeForProvider } from '../../domain/agents/runtime-binding.js';
@@ -87,6 +87,8 @@ export interface QARunnerDependencies {
   agentProvider?: AgentProvider;
   agentProviderRegistry?: AgentProviderRegistry;
   plugins?: PluginRuntime;
+  /** Optional delivery policy providing QA and merge-conflict prompt overrides. */
+  delivery?: DeliveryPolicy;
   experienceContext?: ExperienceQueryContext;
   onExperienceTarget?: (context: ExperienceQueryContext) => Promise<void>;
   agentRuntime?: AgentRuntimeSelection;
@@ -167,6 +169,7 @@ export class QARunner {
   private readonly onSession?: QARunnerDependencies['onSession'];
   private readonly agentProviderRegistry: AgentProviderRegistry;
   private readonly plugins?: PluginRuntime;
+  private readonly delivery?: DeliveryPolicy;
   private readonly observation?: LifecycleContext['observation'];
   private readonly onObservationSignal?: QARunnerDependencies['onObservationSignal'];
   private readonly experienceContext?: ExperienceQueryContext;
@@ -193,6 +196,7 @@ export class QARunner {
     this.onCommit = deps.onCommit;
     this.onSession = deps.onSession;
     this.plugins = deps.plugins;
+    this.delivery = deps.delivery;
     this.observation = deps.observation;
     this.onObservationSignal = deps.onObservationSignal;
     this.experienceContext = deps.experienceContext ? experienceQueryContextSchema.parse(deps.experienceContext) : undefined;
@@ -474,13 +478,7 @@ export class QARunner {
       await prepareReview();
       await this.logWorktreeDiagnostics(id, 'branches-merged', worktreePath);
 
-      const qaTemplate = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
-      controller.signal.throwIfAborted();
-      const qaSteps = compileTemplate(qaTemplate).groups.flatMap(group => group.steps);
-      const [qaStep] = qaSteps;
-      if (qaSteps.length !== 1 || !qaStep || qaStep.kind !== 'agent' || typeof qaStep.prompt !== 'string') {
-        throw new Error('pre-merge-qa-verification template must contain exactly one inline agent step');
-      }
+      const qaPrompt = this.delivery?.qa?.prompt ?? DEFAULT_QA_PROMPT;
 
       sandbox = await effect('qa.sandbox', async () => {
         sandbox = await this.sandboxProvider.create({
@@ -622,7 +620,7 @@ export class QARunner {
       }
       const segments = buildExecutionPromptSegments(
         buildGoalSegments({
-          taskStatement: qaStep.prompt.replaceAll('{iid}', id),
+          taskStatement: qaPrompt.replaceAll('{iid}', id),
           title: backlog.title,
           ...(contextPath === undefined ? {} : { contextPath }),
         }),
@@ -948,13 +946,7 @@ export class QARunner {
     saveCheckpoint: (docPath: string) => Promise<void>,
   ): Promise<{ resolved: boolean; summary: string; failureCode?: RunFailureReasonCode }> {
     logger.info({ backlogId, worktreePath, targetBranch, conflicts }, 'merge conflict detected; resolving it in the QA worktree');
-    const template = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
-    const steps = compileTemplate(template).groups.flatMap(group => group.steps);
-    const [step] = steps;
-    if (steps.length !== 1 || !step || step.kind !== 'agent' || typeof step.prompt !== 'string') {
-      throw new Error('merge-conflict-resolution template must contain exactly one inline agent step');
-    }
-    const goal = step.prompt
+    const goal = (this.delivery?.qa?.conflictPrompt ?? DEFAULT_CONFLICT_RESOLUTION_PROMPT)
       .replaceAll('{targetBranch}', targetBranch)
       .replaceAll('{conflicts}', conflicts.map(file => `- ${file}`).join('\n'));
     // A task completion, not a QA one: this agent resolves conflicts, it

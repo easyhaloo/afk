@@ -14,7 +14,7 @@ import {
   planFor,
   _resetTemplateRegistry,
 } from './registry.js';
-import { builtinTemplates } from './builtin.js';
+import { builtinTemplates, DEFAULT_CONFLICT_RESOLUTION_PROMPT, DEFAULT_QA_PROMPT } from './builtin.js';
 import type { WorkflowTemplate, StepResult, WhenClause } from './types.js';
 
 describe('Template schema — validation', () => {
@@ -263,24 +263,21 @@ describe('Builtin templates', () => {
   it('all builtin templates are registered', () => {
     expect(listTemplates().sort()).toEqual([
       'issue-implementation',
-      'merge-conflict-resolution',
       'parallel-planner',
       'planner-with-review',
-      'pre-merge-qa-verification',
       'sequential-review',
       'simple-loop',
     ]);
   });
 
-  it('issue-implementation has 4 steps in dependency order', () => {
+  it('issue-implementation has 2 agent steps and delivers via qa_pr policy', () => {
     const t = requireTemplate('issue-implementation');
     const plan = resolveExecutionPlan(t);
     expect(plan.groups.map(g => g.steps.map(s => s.id))).toEqual([
       ['implement'],
       ['verify-ac'],
-      ['publish'],
-      ['queue-qa'],
     ]);
+    expect(t.delivery.mode).toBe('qa_pr');
   });
 
   it('implementation delegates merge-request publication to QA', () => {
@@ -289,12 +286,12 @@ describe('Builtin templates', () => {
     expect(step?.prompt).toContain('不要创建或合并 MR');
   });
 
-  it('QA verification delegates change publication to the runner', () => {
-    const template = requireTemplate('pre-merge-qa-verification');
-    const step = template.steps.find(item => item.id === 'verify-ac');
-    expect(step?.prompt).toContain('全部 AC，按仓库规则运行本次变更涉及的测试');
-    expect(step?.prompt).toContain('.afk/artifacts.txt');
-    expect(step?.prompt).toContain('不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件');
+  it('default QA and conflict prompts delegate change publication to the runner', () => {
+    expect(DEFAULT_QA_PROMPT).toContain('全部 AC，按仓库规则运行本次变更涉及的测试');
+    expect(DEFAULT_QA_PROMPT).toContain('.afk/artifacts.txt');
+    expect(DEFAULT_QA_PROMPT).toContain('不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件');
+    expect(DEFAULT_CONFLICT_RESOLUTION_PROMPT).toContain('{targetBranch}');
+    expect(DEFAULT_CONFLICT_RESOLUTION_PROMPT).toContain('{conflicts}');
   });
 
   it('sequential-review fix step is gated on review=failed', () => {
@@ -433,8 +430,8 @@ steps:
     expect(t?.steps[0].id).toBe('replaced');
   });
 
-  it('builtinTemplates includes QA verification', () => {
-    expect(builtinTemplates().length).toBe(7);
-    expect(builtinTemplates().some(template => template.name === 'pre-merge-qa-verification')).toBe(true);
+  it('builtinTemplates contains only the 5 end-to-end task workflows', () => {
+    expect(builtinTemplates().length).toBe(5);
+    expect(builtinTemplates().some(template => template.name === 'issue-implementation' && template.delivery.mode === 'qa_pr')).toBe(true);
   });
 });

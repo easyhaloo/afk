@@ -300,7 +300,6 @@ it('validates canonical workItemId, eligibility, auth/CSRF and starts execution 
     expect((await execPost('github:acme/api#3')).status).toBe(409);
     expect((await execPost('github:acme/api#2', headers, { template: 'BAD NAME' })).status).toBe(400);
     expect((await execPost('github:acme/api#2', headers, { template: 'does-not-exist-wf' })).status).toBe(400);
-    expect((await execPost('github:acme/api#2', headers, { template: 'pre-merge-qa-verification' })).status).toBe(400);
 
     const accepted = await execPost('github:acme/api#2', headers, { template: 'issue-implementation' });
     expect(accepted.status).toBe(202);

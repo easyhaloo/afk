@@ -23,6 +23,8 @@ import { WorkflowCanvas, computeAutoLayout, type NodePosition } from './Workflow
 import {
   cloneWorkflow,
   createBlankWorkflow,
+  deliveryModeLabels,
+  deliveryModeOptions,
   executionModeOptions,
   inspectGraph,
   isSystemStep,
@@ -36,6 +38,7 @@ import {
   systemActionLabels,
   validateWorkflow,
   whenStatusOptions,
+  type DeliveryMode,
   type StepKind,
   type WhenStatus,
   type WorkflowListPayload,
@@ -437,76 +440,24 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     });
   }, [records, filter, search]);
 
-  const needsDeliveryClosure = Boolean(
-    editor
-    && editor.template.scope !== 'stage'
-    && !editor.template.steps.some(step => isSystemStep(step) && (step.action === 'publish-change' || step.action === 'queue-qa')),
-  );
-
-  function appendDeliveryClosure() {
-    if (!editor) return;
-    setEditor(prev => {
-      if (!prev) return prev;
-      const existingIds = new Set(prev.template.steps.map(step => step.id));
-      const referenced = new Set<string>();
-      for (const step of prev.template.steps) {
-        for (const dep of step.dependsOn ?? []) referenced.add(dep);
-        if (step.when?.step) referenced.add(step.when.step);
-      }
-      const leaves = prev.template.steps.filter(step => !referenced.has(step.id)).map(step => step.id);
-      const publishId = slugifyStepId('publish', existingIds);
-      existingIds.add(publishId);
-      const qaId = slugifyStepId('queue-qa', existingIds);
-      const publishStep: WorkflowStep = {
-        id: publishId,
-        kind: 'system',
-        action: 'publish-change',
-        dependsOn: leaves.length ? leaves : undefined,
-        ...(leaves.length === 1 ? { when: { step: leaves[0], equals: 'completed' as const } } : {}),
-      };
-      const qaStep: WorkflowStep = {
-        id: qaId,
-        kind: 'system',
-        action: 'queue-qa',
-        dependsOn: [publishId],
-      };
-      const steps = [...prev.template.steps, publishStep, qaStep];
-      return {
-        ...prev,
-        template: { ...prev.template, steps },
-        positions: computeAutoLayout(steps),
-      };
-    });
-    setNotice('已追加「发布变更 → 加入 QA 队列」闭环节点，请确认后保存。');
-  }
-
   const userRecords = useMemo(
-    () => filteredRecords.filter(record => record.source === 'user' && record.template.scope !== 'stage'),
+    () => filteredRecords.filter(record => record.source === 'user'),
     [filteredRecords],
   );
   const builtinRecords = useMemo(
-    () => filteredRecords.filter(record => record.source === 'builtin' && record.template.scope !== 'stage'),
+    () => filteredRecords.filter(record => record.source === 'builtin'),
     [filteredRecords],
-  );
-  const stageRecords = useMemo(
-    () => filteredRecords.filter(record => record.template.scope === 'stage'),
-    [filteredRecords],
-  );
-  const stageByName = useMemo(
-    () => new Map(records.filter(record => record.template.scope === 'stage').map(record => [record.name, record])),
-    [records],
   );
 
   function renderWorkflowCard(record: WorkflowRecord) {
     const isMenuOpen = openMenuName === record.name;
-    const isStage = record.template.scope === 'stage';
+    const deliveryLabel = deliveryModeLabels[record.template.delivery?.mode ?? 'none'];
     const desc = record.template.description?.trim() || `${record.template.steps.length} 个步骤`;
     return (
       <article
         className="afk-wf-item"
         key={record.name}
         data-menu-open={isMenuOpen ? 'true' : undefined}
-        data-scope={isStage ? 'stage' : 'task'}
         title={stepChain(record.template.steps)}
       >
         <button
@@ -520,9 +471,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
           <div className="afk-wf-item-body">
             <div className="afk-wf-item-head">
               <h2>{record.name}</h2>
-              {isStage && (
-                <span className="afk-wf-tag" data-source="stage">阶段</span>
-              )}
+              <span className="afk-wf-tag" data-source="delivery">{deliveryLabel}</span>
               {record.overridesBuiltin && (
                 <span className="afk-wf-tag" data-source="override">已覆写</span>
               )}
@@ -531,17 +480,15 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
           </div>
         </button>
         <div className="afk-wf-item-actions">
-          {!isStage && (
-            <button
-              type="button"
-              className="afk-wf-use-btn"
-              onClick={() => handleUse(record.template)}
-              aria-label={`使用 ${record.name} 新建任务`}
-            >
-              <span>使用</span>
-              <ArrowRight size={12} aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            className="afk-wf-use-btn"
+            onClick={() => handleUse(record.template)}
+            aria-label={`使用 ${record.name} 新建任务`}
+          >
+            <span>使用</span>
+            <ArrowRight size={12} aria-hidden="true" />
+          </button>
           <div className="afk-wf-more">
             <button
               type="button"
@@ -686,16 +633,6 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                   <div className="afk-wf-grid">{builtinRecords.map(renderWorkflowCard)}</div>
                 </section>
               )}
-              {stageRecords.length > 0 && (
-                <section className="afk-wf-group" aria-label="系统阶段模板">
-                  <div className="afk-wf-group-head">
-                    <h3 className="afk-wf-group-title">系统阶段</h3>
-                    <span className="afk-wf-group-count">{stageRecords.length}</span>
-                    <span className="afk-wf-group-hint">由 QARunner 在 queue-qa 后自动调用</span>
-                  </div>
-                  <div className="afk-wf-grid">{stageRecords.map(renderWorkflowCard)}</div>
-                </section>
-              )}
             </div>
           ) : (
             <div className="afk-wf-grid">{filteredRecords.map(renderWorkflowCard)}</div>
@@ -727,34 +664,30 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
               <span className="afk-wf-bar-desc" title={editor.template.description}>{editor.template.description}</span>
             )}
             <div className="afk-wf-bar-actions">
-              <div className="afk-wf-top-add">
-                <button type="button" className="afk-button" onClick={() => setShowAddMenu(prev => !prev)}>
-                  <Plus size={15} />添加节点
-                </button>
-                {showAddMenu && (
-                  <div className="afk-wf-top-menu" role="menu">
-                    <button type="button" role="menuitem" onClick={() => addNode('agent')}>
-                      <Bot size={14} /><span>Agent 步骤</span>
-                    </button>
-                    {systemActions.map(action => (
-                      <button key={action} type="button" role="menuitem" onClick={() => addNode('system', { action })}>
-                        <GitPullRequest size={14} /><span>{systemActionLabels[action] ?? action}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              {editor.template.scope !== 'stage' && (
-                <button
-                  type="button"
-                  className="afk-button"
-                  onClick={() => handleUse(editor.template)}
-                  disabled={dirty}
-                  title={dirty ? '请先保存修改' : undefined}
-                >
-                  用于新任务<ArrowRight size={15} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="afk-button"
+                onClick={() => setShowMetaModal(true)}
+                title="配置交付策略与工作流设置"
+              >
+                交付：{deliveryModeLabels[editor.template.delivery?.mode ?? 'none']}
+              </button>
+              <button
+                type="button"
+                className="afk-button"
+                onClick={() => addNode('agent')}
+              >
+                <Plus size={15} />添加节点
+              </button>
+              <button
+                type="button"
+                className="afk-button"
+                onClick={() => handleUse(editor.template)}
+                disabled={dirty}
+                title={dirty ? '请先保存修改' : undefined}
+              >
+                用于新任务<ArrowRight size={15} />
+              </button>
               <button
                 type="button"
                 className="afk-button afk-wf-primary"
@@ -768,14 +701,6 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
 
           {error && <p className="afk-wf-banner afk-wf-banner-error" role="alert">{error}</p>}
           {notice && <p className="afk-wf-banner" role="status">{notice}</p>}
-          {needsDeliveryClosure && (
-            <div className="afk-wf-closure-banner" role="status">
-              <span>当前流程不含发布与 QA 节点，不会自动推送变更或入队 QA。</span>
-              <button type="button" className="afk-wf-use-btn" onClick={appendDeliveryClosure}>
-                补全发布与 QA
-              </button>
-            </div>
-          )}
 
           <div className="afk-wf-stage-wrap">
             <WorkflowCanvas
@@ -837,40 +762,15 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                   </div>
 
                   {isSystemStep(selectedStep) ? (
-                    <>
-                      <div className="afk-wf-field">
-                        <span>系统动作</span>
-                        <SearchSelect
-                          label="系统动作"
-                          value={selectedStep.action ?? ''}
-                          options={systemActionOptions}
-                          onChange={value => updateStep(selectedIndex, { action: value })}
-                        />
-                      </div>
-                      {selectedStep.action === 'queue-qa' && (
-                        <div className="afk-wf-stage-links">
-                          <span className="afk-wf-stage-links-title">关联的系统阶段</span>
-                          {[
-                            { name: 'pre-merge-qa-verification', label: '合并前 QA 验证' },
-                            { name: 'merge-conflict-resolution', label: '合并冲突解决' },
-                          ].map(item => {
-                            const target = stageByName.get(item.name);
-                            if (!target) return null;
-                            return (
-                              <button
-                                key={item.name}
-                                type="button"
-                                className="afk-wf-stage-link"
-                                onClick={() => guardAction(() => handleEdit(target))}
-                              >
-                                <span>{item.label}</span>
-                                <small>{item.name}</small>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
+                    <div className="afk-wf-field">
+                      <span>系统动作</span>
+                      <SearchSelect
+                        label="系统动作"
+                        value={selectedStep.action ?? ''}
+                        options={systemActionOptions}
+                        onChange={value => updateStep(selectedIndex, { action: value })}
+                      />
+                    </div>
                   ) : (
                     <>
                       <div className="afk-wf-meta-row">
@@ -1081,6 +981,64 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                 }))}
               />
             </div>
+            <div className="afk-wf-field">
+              <span>交付策略</span>
+              <SearchSelect
+                label="交付策略"
+                value={editor.template.delivery?.mode ?? 'none'}
+                options={deliveryModeOptions}
+                onChange={value => updateTemplate(prev => ({
+                  ...prev,
+                  delivery: {
+                    mode: value as DeliveryMode,
+                    ...(value === 'qa_pr' && prev.delivery?.qa ? { qa: prev.delivery.qa } : {}),
+                  },
+                }))}
+              />
+            </div>
+            {(editor.template.delivery?.mode ?? 'none') === 'qa_pr' && (
+              <details className="afk-wf-advanced">
+                <summary>QA 与冲突解决指令（可选覆写）</summary>
+                <div className="afk-wf-advanced-body">
+                  <label>
+                    集成 QA 附加指令
+                    <textarea
+                      rows={4}
+                      value={editor.template.delivery?.qa?.prompt ?? ''}
+                      placeholder="留空则使用 AFK 默认 QA 指令"
+                      onChange={event => updateTemplate(prev => ({
+                        ...prev,
+                        delivery: {
+                          mode: 'qa_pr',
+                          qa: {
+                            ...prev.delivery?.qa,
+                            prompt: event.target.value || undefined,
+                          },
+                        },
+                      }))}
+                    />
+                  </label>
+                  <label>
+                    合并冲突解决指令
+                    <textarea
+                      rows={4}
+                      value={editor.template.delivery?.qa?.conflictPrompt ?? ''}
+                      placeholder="留空则使用 AFK 默认冲突解决指令"
+                      onChange={event => updateTemplate(prev => ({
+                        ...prev,
+                        delivery: {
+                          mode: 'qa_pr',
+                          qa: {
+                            ...prev.delivery?.qa,
+                            conflictPrompt: event.target.value || undefined,
+                          },
+                        },
+                      }))}
+                    />
+                  </label>
+                </div>
+              </details>
+            )}
           </div>
           <footer>
             <button type="button" className="afk-button afk-wf-primary" onClick={() => setShowMetaModal(false)}>完成</button>

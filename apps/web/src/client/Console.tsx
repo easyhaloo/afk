@@ -457,7 +457,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const sessionMenuRef = useRef<HTMLDivElement>(null);
   const [executeConfirmTaskId, setExecuteConfirmTaskId] = useState<string>();
   const [executeTemplate, setExecuteTemplate] = useState('');
-  const [workflowOptions, setWorkflowOptions] = useState<Array<{ name: string; source: string; template?: { scope?: 'task' | 'stage' } }>>([]);
+  const [workflowOptions, setWorkflowOptions] = useState<Array<{ name: string; source: string }>>([]);
   const [executingTaskId, setExecutingTaskId] = useState<string>();
   const [executeResult, setExecuteResult] = useState<ExecuteWorkItemResponse>();
   const [executeError, setExecuteError] = useState<string>();
@@ -1755,8 +1755,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                       onClick={() => {
                         setExecuteConfirmTaskId(task.id);
                         setExecuteTemplate('');
-                        void query<{ workflows: Array<{ name: string; source: string; template?: { scope?: 'task' | 'stage' } }> }>('workflows')
-                          .then(payload => setWorkflowOptions((payload.workflows ?? []).filter(item => item.template?.scope !== 'stage')))
+                        void query<{ workflows: Array<{ name: string; source: string }> }>('workflows')
+                          .then(payload => setWorkflowOptions(payload.workflows ?? []))
                           .catch(() => setWorkflowOptions([]));
                       }}
                     >

@@ -234,3 +234,12 @@
   font-size: var(--fs-xs);
   pointer-events: none;
 }
+
+.afk-wfc-node-wrap[data-delivery='true'] .afk-wfc-node {
+  border-style: dashed;
+  background: var(--low);
+}
+.afk-wfc-node-wrap[data-delivery='true']:hover .afk-wfc-node,
+.afk-wfc-node-wrap[data-delivery='true'][data-selected] .afk-wfc-node {
+  background: var(--panel);
+}

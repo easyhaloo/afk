@@ -68,6 +68,8 @@ export const deliveryModeOptions = [
   { value: 'qa_pr', label: 'QA 并提 PR', detail: '合并基线、集成验证、解冲突后自动提 PR' },
 ] as const;
 
+export const DELIVERY_NODE_ID = '__delivery__';
+
 export const deliveryModeLabels: Record<DeliveryMode, string> = {
   none: '仅产出',
   push: '仅推送分支',
@@ -131,6 +133,9 @@ export function stepDisplayName(step: WorkflowStep): string {
 const roleLabels: Record<string, string> = Object.fromEntries(rolePresets.map(preset => [preset.value, preset.label]));
 
 export function stepSummary(step: WorkflowStep): string {
+  if (step.id === DELIVERY_NODE_ID) {
+    return step.action === 'push' ? '仅推送分支' : 'QA 并提 PR';
+  }
   if (isSystemStep(step)) return '系统动作';
   const roleLabel = step.role ? (roleLabels[step.role] ?? step.role) : 'Agent';
   return step.provider ? `${roleLabel} · ${step.provider}` : roleLabel;

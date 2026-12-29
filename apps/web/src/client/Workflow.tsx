@@ -21,6 +21,7 @@ import { query } from './api.js';
 import { SearchSelect, type SelectOption } from './SearchSelect.js';
 import { WorkflowCanvas, computeAutoLayout, type NodePosition } from './WorkflowCanvas.js';
 import {
+  DELIVERY_NODE_ID,
   cloneWorkflow,
   createBlankWorkflow,
   deliveryModeLabels,
@@ -526,6 +527,41 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     );
   }
 
+  const isDeliverySelected = Boolean(editor && selectedStepId === DELIVERY_NODE_ID);
+  const deliveryMode: DeliveryMode = editor?.template.delivery?.mode ?? 'none';
+
+  const canvasSteps = useMemo<WorkflowStep[]>(() => {
+    if (!editor) return [];
+    const base = editor.template.steps;
+    if (deliveryMode === 'none') return base;
+    const referenced = new Set<string>();
+    for (const step of base) {
+      for (const dep of step.dependsOn ?? []) referenced.add(dep);
+      if (step.when?.step) referenced.add(step.when.step);
+    }
+    const leaves = base.filter(step => !referenced.has(step.id)).map(step => step.id);
+    return [
+      ...base,
+      {
+        id: DELIVERY_NODE_ID,
+        kind: 'system',
+        action: deliveryMode,
+        dependsOn: leaves,
+      },
+    ];
+  }, [editor, deliveryMode]);
+
+  const canvasPositions = useMemo<Record<string, NodePosition>>(() => {
+    if (!editor) return {};
+    if (deliveryMode === 'none') return editor.positions;
+    if (editor.positions[DELIVERY_NODE_ID]) return editor.positions;
+    const auto = computeAutoLayout(canvasSteps);
+    return {
+      ...editor.positions,
+      ...(auto[DELIVERY_NODE_ID] ? { [DELIVERY_NODE_ID]: auto[DELIVERY_NODE_ID] } : {}),
+    };
+  }, [editor, deliveryMode, canvasSteps]);
+
   const selectedIndex = editor ? editor.template.steps.findIndex(step => step.id === selectedStepId) : -1;
   const selectedStep = editor && selectedIndex >= 0 ? editor.template.steps[selectedIndex] : undefined;
   const otherSteps = editor && selectedStep ? editor.template.steps.filter((_, i) => i !== selectedIndex) : [];
@@ -704,19 +740,102 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
 
           <div className="afk-wf-stage-wrap">
             <WorkflowCanvas
-              steps={editor.template.steps}
-              positions={editor.positions}
+              steps={canvasSteps}
+              positions={canvasPositions}
               selectedId={selectedStepId}
               systemActions={systemActions}
               onSelect={id => setSelectedStepId(id)}
               onClear={() => setSelectedStepId('')}
               onPositionsChange={positions => setEditor(prev => (prev ? { ...prev, positions } : prev))}
-              onAutoLayout={() => setEditor(prev => (prev ? { ...prev, positions: computeAutoLayout(prev.template.steps) } : prev))}
+              onAutoLayout={() => setEditor(prev => (prev ? { ...prev, positions: computeAutoLayout(canvasSteps) } : prev))}
               onAddAfter={(sourceId, kind, action) => addNode(kind, { afterId: sourceId, action })}
-              onConnect={connectNodes}
-              onDisconnect={disconnectNodes}
-              drawerOpen={Boolean(selectedStep)}
+              onConnect={(fromId, toId) => {
+                if (fromId === DELIVERY_NODE_ID || toId === DELIVERY_NODE_ID) return;
+                connectNodes(fromId, toId);
+              }}
+              onDisconnect={(fromId, toId) => {
+                if (fromId === DELIVERY_NODE_ID || toId === DELIVERY_NODE_ID) return;
+                disconnectNodes(fromId, toId);
+              }}
+              drawerOpen={Boolean(selectedStep || isDeliverySelected)}
             />
+
+            {isDeliverySelected && (
+              <aside className="afk-wf-drawer" aria-label="交付节点属性">
+                <header>
+                  <div>
+                    <strong>{deliveryMode === 'push' ? 'push' : 'qa-and-pr'}</strong>
+                    <small>交付终点节点</small>
+                  </div>
+                  <button type="button" className="afk-icon" aria-label="关闭属性面板" onClick={() => setSelectedStepId('')}>
+                    <X size={16} />
+                  </button>
+                </header>
+                <div className="afk-wf-drawer-body">
+                  <div className="afk-wf-field">
+                    <span>交付策略</span>
+                    <SearchSelect
+                      label="交付策略"
+                      value={deliveryMode}
+                      options={deliveryModeOptions}
+                      onChange={value => {
+                        const nextMode = value as DeliveryMode;
+                        updateTemplate(prev => ({
+                          ...prev,
+                          delivery: {
+                            mode: nextMode,
+                            ...(nextMode === 'qa_pr' && prev.delivery?.qa ? { qa: prev.delivery.qa } : {}),
+                          },
+                        }));
+                        if (nextMode === 'none') setSelectedStepId('');
+                      }}
+                    />
+                  </div>
+                  {deliveryMode === 'qa_pr' && (
+                    <>
+                      <label>
+                        集成 QA 附加指令
+                        <textarea
+                          rows={6}
+                          className="afk-wf-prompt-input"
+                          value={editor.template.delivery?.qa?.prompt ?? ''}
+                          placeholder="留空则使用 AFK 默认 QA 验证指令（含工作树干净与 .afk/artifacts.txt 规则）"
+                          onChange={event => updateTemplate(prev => ({
+                            ...prev,
+                            delivery: {
+                              mode: 'qa_pr',
+                              qa: {
+                                ...prev.delivery?.qa,
+                                prompt: event.target.value || undefined,
+                              },
+                            },
+                          }))}
+                        />
+                      </label>
+                      <label>
+                        合并冲突解决指令
+                        <textarea
+                          rows={5}
+                          className="afk-wf-prompt-input"
+                          value={editor.template.delivery?.qa?.conflictPrompt ?? ''}
+                          placeholder="留空则使用 AFK 默认冲突解决指令"
+                          onChange={event => updateTemplate(prev => ({
+                            ...prev,
+                            delivery: {
+                              mode: 'qa_pr',
+                              qa: {
+                                ...prev.delivery?.qa,
+                                conflictPrompt: event.target.value || undefined,
+                              },
+                            },
+                          }))}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+              </aside>
+            )}
 
             {selectedStep && (
               <aside className="afk-wf-drawer" aria-label="节点属性">

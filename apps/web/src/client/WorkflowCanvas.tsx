@@ -13,7 +13,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { inspectGraph, isSystemStep, stepSummary, systemActionLabels, type StepKind, type WorkflowStep } from './workflowModel.js';
+import { DELIVERY_NODE_ID, inspectGraph, isSystemStep, stepSummary, systemActionLabels, type StepKind, type WorkflowStep } from './workflowModel.js';
 import './workflowCanvas.css';
 
 const NODE_W = 224;
@@ -351,7 +351,9 @@ export function WorkflowCanvas({
           const p = posOf(step.id);
           const Icon = stepIcon(step);
           const system = isSystemStep(step);
+          const isDelivery = step.id === DELIVERY_NODE_ID;
           const selected = selectedId === step.id;
+          const displayTitle = isDelivery ? (step.action === 'push' ? 'push' : 'qa-and-pr') : step.id;
           return (
             <div
               key={step.id}
@@ -359,13 +361,14 @@ export function WorkflowCanvas({
               className="afk-wfc-node-wrap"
               data-selected={selected || undefined}
               data-kind={system ? 'system' : 'agent'}
+              data-delivery={isDelivery ? 'true' : undefined}
               style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
               onPointerDown={event => startNodeDrag(event, step)}
             >
               <button
                 type="button"
                 className="afk-wfc-port afk-wfc-port-in"
-                aria-label={`${step.id} 输入端口`}
+                aria-label={`${displayTitle} 输入端口`}
                 tabIndex={-1}
               />
               <button
@@ -381,30 +384,38 @@ export function WorkflowCanvas({
                   <Icon size={16} aria-hidden="true" />
                 </span>
                 <span className="afk-wfc-node-copy">
-                  <strong>{step.id}</strong>
+                  <strong>{displayTitle}</strong>
                   <small>{stepSummary(step)}</small>
                 </span>
-                {step.when && <span className="afk-wfc-node-badge" title="含条件分支">条件</span>}
+                {isDelivery ? (
+                  <span className="afk-wfc-node-badge" title="交付终点节点（点击配置）">交付</span>
+                ) : step.when ? (
+                  <span className="afk-wfc-node-badge" title="含条件分支">条件</span>
+                ) : null}
               </button>
-              <button
-                type="button"
-                className="afk-wfc-port afk-wfc-port-out"
-                aria-label={`从 ${step.id} 拖出连线`}
-                title="拖动到其他节点建立依赖"
-                onPointerDown={event => startConnect(event, step.id)}
-              />
-              <button
-                type="button"
-                className="afk-wfc-add-btn"
-                aria-label={`在 ${step.id} 后添加节点`}
-                title="添加后续节点"
-                onClick={event => {
-                  event.stopPropagation();
-                  setAddMenuFor(prev => (prev === step.id ? null : step.id));
-                }}
-              >
-                <Plus size={12} />
-              </button>
+              {!isDelivery && (
+                <>
+                  <button
+                    type="button"
+                    className="afk-wfc-port afk-wfc-port-out"
+                    aria-label={`从 ${step.id} 拖出连线`}
+                    title="拖动到其他节点建立依赖"
+                    onPointerDown={event => startConnect(event, step.id)}
+                  />
+                  <button
+                    type="button"
+                    className="afk-wfc-add-btn"
+                    aria-label={`在 ${step.id} 后添加节点`}
+                    title="添加后续节点"
+                    onClick={event => {
+                      event.stopPropagation();
+                      setAddMenuFor(prev => (prev === step.id ? null : step.id));
+                    }}
+                  >
+                    <Plus size={12} />
+                  </button>
+                </>
+              )}
 
               {addMenuFor === step.id && (
                 <div className="afk-wfc-add-menu" role="menu" aria-label="添加后续节点">

@@ -302,7 +302,7 @@ export function openConversation(namespace: string, options: { gateway?: Connect
   }
 
   function listSessions(options: { taskId?: string; agentSessionId?: string; includeArchived?: boolean; q?: string } = {}): ChatSessionSummary[] {
-    const rows = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions WHERE namespace = ? ORDER BY updated_at DESC LIMIT 100').all(namespace) as Array<Record<string, unknown>>;
+    const rows = db.prepare('SELECT id, title, agent, agent_session_id, archived, linked_task_ids, message_count, created_at, updated_at FROM chat_sessions WHERE namespace = ? ORDER BY updated_at DESC, rowid DESC LIMIT 100').all(namespace) as Array<Record<string, unknown>>;
     const query = options.q?.trim().toLowerCase();
     return rows.map(readSessionRow).filter(item => {
       if (!options.includeArchived && item.archived) return false;

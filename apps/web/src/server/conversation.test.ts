@@ -400,7 +400,9 @@ it('resumes agent session on follow-up turns and forks on regenerate with transp
   expect(store.listSessions({ agentSessionId: 'sess-4444-dddd' }).map(s => s.agentSessionId)).toEqual(['sess-4444-dddd']);
 });
 
-it('persists chat sessions with search, rename, archive, delete, activate, and linked task filtering', async () => {
+it('persists chat sessions with search, rename, archive, delete, activate, and linked task filtering', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  onTestFinished(() => { vi.useRealTimers(); });
   vi.mocked(plan)
     .mockResolvedValueOnce({ text: '已整理需求' })
     .mockResolvedValueOnce({ text: '另一段对话' });
@@ -426,6 +428,7 @@ it('persists chat sessions with search, rename, archive, delete, activate, and l
 
   const restored = store.activateSession(s1Id);
   expect(restored.sessionId).toBe(s1Id);
+  expect(store.listSessions({ includeArchived: true })[0].id).toBe(s1Id);
   expect(restored.history[0].text).toBe('帮我规划登录功能');
   expect(restored.linkedTaskIds).toEqual(['github:owner/repo#42']);
 

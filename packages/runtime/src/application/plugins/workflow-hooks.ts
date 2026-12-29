@@ -5,6 +5,7 @@ import type { ProviderAbortSignal } from '../../plugin-sdk/capabilities.js';
 import type { PluginRuntime } from './runtime.js';
 import {
   contextFragmentsSchema,
+  hostExecResultSchema,
   invokeCapability,
   notificationReceiptSchema,
   policyDecisionSchema,
@@ -19,8 +20,6 @@ export interface WorkflowHookContext {
   readonly worktreePath: string;
   readonly phase: WorkflowHookPhase;
   readonly summary?: string;
-  readonly host?: string;
-  readonly deployMode?: string;
   readonly signal?: ProviderAbortSignal;
 }
 
@@ -92,7 +91,7 @@ export async function runWorkflowPluginHooks(
   hooks: readonly PluginHook[] | undefined,
   ctx: WorkflowHookContext,
 ): Promise<WorkflowHookReceipt[]> {
-  if (!hooks?.length || !runtime) return [];
+  if (!hooks?.length) return [];
   const receipts: WorkflowHookReceipt[] = [];
   const opOptions = {
     ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -107,6 +106,7 @@ export async function runWorkflowPluginHooks(
       && (ctx.phase === 'before' || ctx.phase === 'after');
 
     try {
+      if (!runtime) throw new Error('Plugin runtime unavailable');
       if (capability === 'policy.provider') {
         const decision = policyDecisionSchema.parse(await invokeCapability(runtime, {
           capability,
@@ -115,21 +115,17 @@ export async function runWorkflowPluginHooks(
           input: {
             action: typeof extra.action === 'string' ? extra.action : `${ctx.phase}-step`,
             context: {
+              ...(typeof extra.context === 'object' && extra.context ? extra.context : {}),
               worktreePath: ctx.worktreePath,
               template: ctx.templateName,
               ...(ctx.stepId ? { stepId: ctx.stepId } : {}),
-              ...(typeof extra.context === 'object' && extra.context ? extra.context as Record<string, unknown> : {}),
             },
           },
         }, opOptions));
         if (!decision.allowed) {
           throw new Error(`策略检查未通过（${hook.provider}）`);
         }
-        receipts.push({ provider: hook.provider, capability, phase: ctx.phase, outcome: 'succeeded' });
-        continue;
-      }
-
-      if (capability === 'verification.provider') {
+      } else if (capability === 'verification.provider') {
         const result = verificationResultSchema.parse(await invokeCapability(runtime, {
           capability,
           provider,
@@ -142,11 +138,7 @@ export async function runWorkflowPluginHooks(
         if (!result.passed) {
           throw new Error(`验证未通过（${hook.provider}）`);
         }
-        receipts.push({ provider: hook.provider, capability, phase: ctx.phase, outcome: 'succeeded' });
-        continue;
-      }
-
-      if (capability === 'context.provider') {
+      } else if (capability === 'context.provider') {
         const fragments = contextFragmentsSchema.parse(await invokeCapability(runtime, {
           capability,
           provider,
@@ -164,11 +156,7 @@ export async function runWorkflowPluginHooks(
           const body = fragments.map(f => `## ${f.origin}\n\n${f.content}`).join('\n\n---\n\n');
           await writeFile(join(dir, fileName), `${body.slice(0, 32_000)}\n`, 'utf8');
         }
-        receipts.push({ provider: hook.provider, capability, phase: ctx.phase, outcome: 'succeeded' });
-        continue;
-      }
-
-      if (capability === 'notification.provider') {
+      } else if (capability === 'notification.provider') {
         const fallback = defaultNotificationMessage(ctx);
         const receipt = notificationReceiptSchema.parse(await invokeCapability(runtime, {
           capability,
@@ -181,34 +169,18 @@ export async function runWorkflowPluginHooks(
             urgency: extra.urgency === 'low' || extra.urgency === 'normal' || extra.urgency === 'high' ? extra.urgency : fallback.urgency,
           },
         }, opOptions));
-        receipts.push({
-          provider: hook.provider,
-          capability,
-          phase: ctx.phase,
-          outcome: receipt.delivered ? 'succeeded' : 'failed',
-          ...(receipt.delivered ? {} : { message: '通知未送达' }),
-        });
-        continue;
+        if (!receipt.delivered) throw new Error('通知未送达');
+      } else if (capability === 'artifact.provider') {
+        await invokeCapability(runtime, { capability, provider, operation: 'put', input: extra }, opOptions);
+      } else if (capability === 'host.connection') {
+        const { command, ...input } = extra;
+        const result = hostExecResultSchema.parse(await invokeCapability(runtime, {
+          capability, provider, operation: 'exec', input: { ...input, argv: input.argv ?? command },
+        }, opOptions));
+        if (result.code !== 0) throw new Error(`Host command exited with code ${result.code}`);
+      } else {
+        throw new Error(`Unsupported hook capability: ${capability}`);
       }
-
-      if (capability === 'host.connection') {
-        const command = Array.isArray(extra.command) ? extra.command.map(String) : undefined;
-        const hostAlias = typeof extra.host === 'string' ? extra.host : ctx.host;
-        if (command && command.length > 0 && hostAlias) {
-          await invokeCapability(runtime, {
-            capability,
-            provider,
-            operation: 'exec',
-            input: {
-              host: hostAlias,
-              command,
-            },
-          }, opOptions);
-        }
-        receipts.push({ provider: hook.provider, capability, phase: ctx.phase, outcome: 'succeeded' });
-        continue;
-      }
-
       receipts.push({ provider: hook.provider, capability, phase: ctx.phase, outcome: 'succeeded' });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

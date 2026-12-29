@@ -77,6 +77,7 @@ const comment = z.object({
   createdAt: z.string().optional(), updatedAt: z.string().optional(),
 });
 const relation = z.object({ id: text, sourceIssueId: text, targetIssueId: text, type: relationType });
+export const hostExecResultSchema = z.object({ code: z.number().int(), stdout: z.string(), stderr: z.string() });
 const hostRecord = z.object({
   id: text, alias: text, provider: text, address: z.string().optional(), lastVerifiedAt: z.string().optional(),
 });
@@ -313,7 +314,7 @@ async function dispatchCapability(runtime: PluginRuntime, request: z.output<type
       switch (request.operation) {
         case 'listHosts': return output(z.array(hostRecord), await provider.listHosts());
         case 'resolve': return output(hostRecord, await provider.resolve(request.input.host));
-        case 'exec': return output(z.object({ code: z.number().int(), stdout: z.string(), stderr: z.string() }),
+        case 'exec': return output(hostExecResultSchema,
           await provider.exec(request.input.host, request.input.argv, { timeoutMs: request.input.timeoutMs, ...options }));
         case 'upload':
           if (!provider.upload) throw new Error('Host provider does not support upload');

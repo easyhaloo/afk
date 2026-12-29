@@ -462,7 +462,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template,
               agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: observer ?? createPluginRunObserver(dependencies.plugins),
               ...(input.runOptions?.agentRuntime === undefined && {
-                agentRuntimeRequest: { mode: runRequest.executionMode, overrides: input.runOptions?.agentRuntimeOverrides },
+                agentRuntimeRequest: { mode: runRequest.executionMode, sandboxProvider: runRequest.sandboxProvider, overrides: input.runOptions?.agentRuntimeOverrides },
               }),
             })))(providers, config, request);
           // With an open review, the previous attempt has already published the working refs.

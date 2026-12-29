@@ -137,10 +137,10 @@ describe('WorkflowRunner audit identity', () => {
     await workflow.run({ backlogId: '42', session: 'review', targetBranch: 'main',
       observationRunId: 'canonical-backlog', observationWorkItemId: 'github:foreign/private#88' });
     const internals = workflow as unknown as { activeBacklog: { id: string; workItemId?: string; title: string };
-      runStep(step: Step, context: unknown, results: object): Promise<unknown> };
+      runStep(step: Step, context: unknown): Promise<unknown> };
     internals.activeBacklog = { id: 'github:acme/api#42', workItemId, title: 'canonical backlog' };
     await expect(internals.runStep({ id: 'implement', prompt: 'sqlite retry' } as Step,
-      { iid: 42, session: 'review', primaryWtPath: root, primaryBranch: 'main', executionMode: 'batch' }, {}))
+      { iid: 42, session: 'review', primaryWtPath: root, primaryBranch: 'main', executionMode: 'batch' }))
       .rejects.toBeInstanceOf(learningRuntime.ExperienceFeedbackError);
     expect(recall).toHaveBeenCalledWith(expect.objectContaining({ workItemId: 'github:acme/api#42',
       source: { runId: 'canonical-backlog', workItemId: 'github:foreign/private#88' } }));
@@ -174,13 +174,13 @@ describe('WorkflowRunner audit identity', () => {
         await workflow.run({ backlogId: '42', session: 'review', targetBranch: 'main',
           observationRunId: observedSource.runId, observationWorkItemId: observedSource.workItemId });
         const internals = workflow as unknown as { activeBacklog: { id: string; workItemId: string; title: string };
-          runStep(step: Step, context: unknown, results: object): Promise<{ status: string }> };
+          runStep(step: Step, context: unknown): Promise<{ status: string }> };
         internals.activeBacklog = { id: '42', workItemId: source.workItemId, title: 'sqlite retry' };
         const outcome = internals.runStep({ id: 'implement', prompt: 'sqlite retry' }, {
           iid: 42, session: 'review', primaryWtPath: root, primaryBranch: 'main', executionMode: 'batch',
           budget: new BudgetManager(4), persistBudget: async () => {}, contextHighTokens: Infinity,
           hardTimeoutMs: 1000, completionTimeoutMs: 1000, idleTimeoutMs: 1000,
-        }, {});
+        });
         if (boundary === 'accepted') {
           expect(await outcome).toMatchObject({ status: 'completed' });
           expect(createExecution).toHaveBeenCalledOnce();

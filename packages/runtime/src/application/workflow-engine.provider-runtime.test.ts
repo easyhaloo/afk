@@ -61,7 +61,7 @@ describe('WorkflowRunner runtime binding', () => {
     const { workflow, prepareRuntime } = runnerWith({ agentProvider: 'claude-code', agentProviderRegistry: registry });
     const internals = workflow as unknown as {
       observationContext: ObservationContext;
-      runStep(step: Step, context: { iid: number; session: string; primaryWtPath: string; primaryBranch: string; executionMode: 'batch' }, results: { [stepId: string]: StepResult }): Promise<StepResult>;
+      runStep(step: Step, context: { iid: number; session: string; primaryWtPath: string; primaryBranch: string; executionMode: 'batch' }): Promise<StepResult>;
       runPhase(input: unknown): Promise<{ completed: boolean; output: string }>;
     };
     const runPhase = vi.spyOn(internals, 'runPhase').mockResolvedValue({ completed: true, output: '' });
@@ -72,7 +72,7 @@ describe('WorkflowRunner runtime binding', () => {
 
     await internals.runStep({ id: 'implement', prompt: 'Implement the task', provider: name }, {
       iid: 42, session: 'integration-42', primaryWtPath: process.cwd(), primaryBranch: 'feature', executionMode: 'batch',
-    }, {});
+    });
 
     expect(runPhase).toHaveBeenCalledWith(expect.objectContaining({
       agentProvider: provider,
@@ -81,6 +81,28 @@ describe('WorkflowRunner runtime binding', () => {
     }));
     expect(prepareRuntime).toHaveBeenCalledTimes(name === 'codex' ? 1 : 0);
     expect(recordSelection).not.toHaveBeenCalled();
+  });
+
+  it.each(['batch', 'interactive'] as const)('isolates the %s step sandbox override from the main sandbox', async executionMode => {
+    vi.spyOn(learningRuntime, 'prepareExperienceContext').mockResolvedValue({ path: 'context.md', recordSelection: vi.fn() });
+    const { workflow } = runnerWith({ agentProvider: 'claude-code' });
+    const subject = workflow as any;
+    const sandbox = { id: 'custom', close: vi.fn() };
+    const create = vi.fn(async () => sandbox);
+    subject.recordObservation = vi.fn();
+    subject.sandbox = { id: 'main' };
+    subject.sandboxProvider = { name: 'local', create: vi.fn() };
+    subject.sandboxProviderByName = vi.fn(() => ({ name: 'custom', create }));
+    subject.runPhase = vi.fn(async () => ({ completed: true }));
+    subject.resourceScope = { registerSandbox: vi.fn() };
+    const ctx = { iid: 42, session: 'demo', primaryWtPath: process.cwd(), primaryBranch: 'feature', executionMode };
+    await subject.runStep({ id: 'implement', prompt: 'Work', runtime: { sandbox: 'sandbox.custom' } }, ctx);
+    expect(subject.sandboxProviderByName).toHaveBeenCalledWith('custom');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ executionMode }));
+    expect(subject.runPhase).toHaveBeenCalledWith(expect.objectContaining({ sandbox, sandboxProviderName: 'custom' }));
+    expect(subject.resourceScope.registerSandbox).toHaveBeenCalledWith(sandbox);
+    expect(subject.sandboxProvider.name).toBe('local');
+    expect(subject.sandbox.id).toBe('main');
   });
 
   it('gives a Codex step the Codex runtime when the request level had none', async () => {
@@ -131,6 +153,16 @@ describe('WorkflowRunner runtime binding', () => {
     expect(await runtimeFor('codex', 'interactive')).toBe(requestRuntime);
     expect(await runtimeFor('codex', 'batch')).toBe(batch);
     expect(prepareRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reuse local Codex live handoff for a container step', async () => {
+    const { workflow } = runnerWith({
+      agentProvider: 'codex', codex: codexConfig(), agentRuntimeRequest: { mode: 'batch' },
+      agentRuntime: { kind: 'codex', transport: 'app-server', auth: 'unknown', startupTimeoutMs: 30_000 },
+    });
+    const subject = workflow as any;
+    expect(await subject.runtimeForProvider('codex', 'batch', 'local')).toMatchObject({ transport: 'app-server' });
+    expect(await subject.runtimeForProvider('codex', 'batch', 'docker')).toMatchObject({ transport: 'exec' });
   });
 
   it('never hands a Codex runtime to a non-Codex provider', async () => {

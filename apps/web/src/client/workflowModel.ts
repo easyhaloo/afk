@@ -95,9 +95,12 @@ export function stepDisplayName(step: WorkflowStep): string {
   return step.role ? `${step.id}` : step.id;
 }
 
+const roleLabels: Record<string, string> = Object.fromEntries(rolePresets.map(preset => [preset.value, preset.label]));
+
 export function stepSummary(step: WorkflowStep): string {
   if (isSystemStep(step)) return '系统动作';
-  return step.provider ? `${step.role ?? 'agent'} · ${step.provider}` : (step.role ?? 'agent');
+  const roleLabel = step.role ? (roleLabels[step.role] ?? step.role) : 'Agent';
+  return step.provider ? `${roleLabel} · ${step.provider}` : roleLabel;
 }
 
 export function slugifyStepId(base: string, existing: Set<string>): string {

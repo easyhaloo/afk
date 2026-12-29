@@ -109,6 +109,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
   const [showMetaModal, setShowMetaModal] = useState(false);
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [openMenuName, setOpenMenuName] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [pendingNav, setPendingNav] = useState<() => void>();
   const [deletingRecord, setDeletingRecord] = useState<WorkflowRecord>();
 
@@ -515,6 +516,18 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
   const selectedIndex = editor ? editor.template.steps.findIndex(step => step.id === selectedStepId) : -1;
   const selectedStep = editor && selectedIndex >= 0 ? editor.template.steps[selectedIndex] : undefined;
   const otherSteps = editor && selectedStep ? editor.template.steps.filter((_, i) => i !== selectedIndex) : [];
+  const hasAdvancedConfig = Boolean(
+    selectedStep && (
+      selectedStep.executionMode
+      || selectedStep.timeoutMs !== undefined
+      || selectedStep.parallel
+      || selectedStep.when
+    ),
+  );
+
+  useEffect(() => {
+    setShowAdvanced(hasAdvancedConfig);
+  }, [selectedStepId, hasAdvancedConfig]);
 
   const kindOptions: SelectOption[] = [
     { value: 'agent', label: 'Agent 步骤' },
@@ -609,22 +622,25 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
       ) : (
         <div className="afk-wf-editor-shell">
           <header className="afk-wf-bar afk-wf-editor-bar">
-            <button
-              type="button"
-              className="afk-wf-back"
-              onClick={() => guardAction(() => { setEditor(undefined); setSelectedStepId(''); setError(''); setNotice(''); })}
-            >
-              <ArrowLeft size={16} />返回
-            </button>
-            <button
-              type="button"
-              className="afk-wf-title-btn"
-              onClick={() => setShowMetaModal(true)}
-              title="编辑工作流名称、描述与默认 Agent"
-            >
-              <h1 ref={titleRef} tabIndex={-1} className="afk-wf-edit-title">{editor.template.name || '未命名工作流'}</h1>
-              <Settings2 size={14} aria-hidden="true" />
-            </button>
+            <div className="afk-wf-breadcrumb">
+              <button
+                type="button"
+                className="afk-wf-back"
+                onClick={() => guardAction(() => { setEditor(undefined); setSelectedStepId(''); setError(''); setNotice(''); })}
+              >
+                <ArrowLeft size={15} />工作流
+              </button>
+              <span className="afk-wf-crumb-sep" aria-hidden="true">/</span>
+              <button
+                type="button"
+                className="afk-wf-title-btn"
+                onClick={() => setShowMetaModal(true)}
+                title="编辑工作流名称、描述与默认 Agent"
+              >
+                <h1 ref={titleRef} tabIndex={-1} className="afk-wf-edit-title">{editor.template.name || '未命名工作流'}</h1>
+                <Settings2 size={14} aria-hidden="true" />
+              </button>
+            </div>
             {editor.template.description && (
               <span className="afk-wf-bar-desc" title={editor.template.description}>{editor.template.description}</span>
             )}
@@ -742,7 +758,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                     <>
                       <div className="afk-wf-meta-row">
                         <div className="afk-wf-field">
-                          <span>角色（role）</span>
+                          <span>角色</span>
                           <SearchSelect
                             label="角色"
                             value={selectedStep.role ?? 'implementer'}
@@ -788,13 +804,27 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                           </div>
                         ) : (
                           <textarea
-                            rows={4}
+                            rows={6}
+                            className="afk-wf-prompt-input"
                             value={promptText(selectedStep.prompt)}
                             placeholder="描述该节点要完成的目标与验收要求"
                             onChange={event => updateStep(selectedIndex, { prompt: event.target.value })}
                           />
                         )}
                       </label>
+                    </>
+                  )}
+
+                  {(!isSystemStep(selectedStep) || otherSteps.length > 0) && (
+                    <details
+                      className="afk-wf-advanced"
+                      open={showAdvanced}
+                      onToggle={event => setShowAdvanced((event.currentTarget as HTMLDetailsElement).open)}
+                    >
+                      <summary>高级选项</summary>
+                      <div className="afk-wf-advanced-body">
+                        {!isSystemStep(selectedStep) && (
+                          <>
 
                       <div className="afk-wf-meta-row">
                         <div className="afk-wf-field">
@@ -809,7 +839,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                           />
                         </div>
                         <label>
-                          超时（ms）
+                          超时毫秒
                           <input
                             type="number"
                             min={1}
@@ -823,20 +853,20 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                       </div>
 
                       <label>
-                        并行组（可选）
+                        并行组
                         <input
                           value={selectedStep.parallel ?? ''}
                           placeholder="同组节点并行执行"
                           onChange={event => updateStep(selectedIndex, { parallel: event.target.value || undefined })}
                         />
                       </label>
-                    </>
-                  )}
+                          </>
+                        )}
 
-                  {otherSteps.length > 0 && (
-                    <div className="afk-wf-when-stack">
-                      <div className="afk-wf-field">
-                        <span>条件触发（可选）</span>
+                        {otherSteps.length > 0 && (
+                          <div className="afk-wf-when-stack">
+                            <div className="afk-wf-field">
+                              <span>条件触发</span>
                         <SearchSelect
                           label="条件触发"
                           value={selectedStep.when?.step ?? ''}
@@ -884,6 +914,9 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                         </div>
                       )}
                     </div>
+                  )}
+                      </div>
+                    </details>
                   )}
                 </div>
               </aside>

@@ -1,5 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from "@playwright/test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { listInventoryNamespaces } from "@afk/runtime/storage";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,9 +66,7 @@ test("reads repositories and work items from SQLite after remote inventory is un
     await app.close();
     app = undefined;
 
-    const inventoryDirectory = path.join(home, ".afk", "storage", "inventory");
-    expect(existsSync(inventoryDirectory)).toBe(true);
-    expect(readdirSync(inventoryDirectory).some(file => file.endsWith(".sqlite"))).toBe(true);
+    expect(listInventoryNamespaces(path.join(home, ".afk", "storage")).length).toBeGreaterThan(0);
     expect(readFileSync(calls, "utf8").trim().split("\n").filter(Boolean)).toHaveLength(1);
 
     const offlineEnvironment = { ...environment, AFK_E2E_FAIL_INVENTORY: "1" };

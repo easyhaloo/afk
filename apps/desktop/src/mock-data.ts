@@ -40,7 +40,7 @@ export const DEMO_SNAPSHOT: Snapshot = {
     { id: "sequential-review", name: "顺序审查", description: "实现、审查，并在失败时修复。", source: "builtin", steps: [{ id: "implement", role: "implementer", kind: "agent", dependsOn: [] }, { id: "review", role: "reviewer", kind: "agent", dependsOn: ["implement"] }, { id: "fix", role: "implementer", kind: "agent", dependsOn: ["review"] }] },
   ] satisfies Array<Omit<WorkflowTemplateSummary, "definition">>).map(template => ({
     ...template,
-    definition: { name: template.id, version: 1, description: template.description, steps: template.steps.map(step => step.kind === "agent" ? { ...step, prompt: `Demo prompt for ${step.id}` } : step) },
+    definition: { name: template.id, version: 1, delivery: { mode: "none" }, description: template.description, steps: template.steps.map(step => step.kind === "agent" ? { ...step, prompt: `Demo prompt for ${step.id}` } : step) },
   })),
   workflowRuns: [
     { id: "build-20260822", status: "completed", startedAt: "2026-08-22T09:18:37+08:00", goal: "分析桌面端打包日志并生成 macOS 发布清单", provider: "codex", transport: "app-server", auth: "chatgpt", modelProvider: "openai", worktreePath: "/Users/demo/Projects/afk-release-ops/.worktrees/build-20260822", sessionId: "afk-release", branch: "afk/build-20260822" },

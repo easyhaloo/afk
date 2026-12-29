@@ -1,3 +1,8 @@
+import { resolveExecutionPlan } from '@afk/workflow-graph/template/resolver';
+import { TemplateError, type Step as WorkflowStep, type WhenClause } from '@afk/workflow-graph/template/types';
+
+export type { WorkflowStep };
+
 export const providerOptions = [
   { value: '', label: '默认' },
   { value: 'claude-code', label: 'Claude Code' },
@@ -32,10 +37,9 @@ export const systemActionLabels: Record<string, string> = {
   'capability.invoke': '插件动作 / 部署',
 };
 
-export type WhenStatus = 'completed' | 'failed' | 'aborted' | 'timed_out';
-export type WhenClause = { step: string; equals?: WhenStatus; notEquals?: WhenStatus };
-export type StepPrompt = string | { file: string };
-export type StepKind = 'agent' | 'system';
+export type WhenStatus = NonNullable<WhenClause['equals']>;
+export type StepPrompt = NonNullable<WorkflowStep['prompt']>;
+export type StepKind = NonNullable<WorkflowStep['kind']>;
 
 export type DeployMode = 'rolling' | 'blue-green' | 'recreate' | 'compose';
 export type PluginCapability =
@@ -115,25 +119,6 @@ export const hookPluginFallbackOptions = [
   { value: 'artifact.test-report-local', label: '本地测试报告', detail: '产物' },
   { value: 'artifact.evidence-bundle', label: '证据包', detail: '产物' },
 ] as const;
-
-export type WorkflowStep = {
-  id: string;
-  kind?: StepKind;
-  role?: string;
-  prompt?: StepPrompt;
-  action?: string;
-  input?: unknown;
-  completion?: 'goal_complete';
-  provider?: string;
-  executionMode?: 'interactive' | 'batch';
-  runtime?: StepRuntime;
-  hooks?: StepHooks;
-  branch?: unknown;
-  dependsOn?: string[];
-  when?: WhenClause;
-  parallel?: string;
-  timeoutMs?: number;
-};
 
 export type DeliveryMode = 'none' | 'push' | 'qa_pr';
 export type DeliveryPolicy = {
@@ -319,38 +304,40 @@ export function cloneWorkflow(template: WorkflowTemplate, existingNames: Set<str
   };
 }
 
-/** Kahn's algorithm assigns each step to its earliest valid graph column. */
+export function stepDependencies(step: WorkflowStep): Set<string> {
+  const ids = new Set(step.dependsOn);
+  if (step.when) ids.add(step.when.step);
+  return ids;
+}
+
+export function workflowEdges(steps: WorkflowStep[]) {
+  const ids = new Set(steps.map(step => step.id));
+  return steps.flatMap(step => [...stepDependencies(step)]
+    .filter(from => ids.has(from))
+    .map(from => ({ from, to: step.id })));
+}
+
 export function inspectGraph(steps: WorkflowStep[]): { columns: WorkflowStep[][]; error?: string } {
-  const byId = new Map(steps.map(step => [step.id, step]));
-  if (byId.size !== steps.length) return { columns: [], error: '步骤标识重复。' };
-  const successors = new Map(steps.map(step => [step.id, [] as WorkflowStep[]]));
-  const counts = new Map<string, number>();
-  const columns: WorkflowStep[][] = [];
-  for (const step of steps) {
-    const predecessors = new Set(step.dependsOn ?? []);
-    if (predecessors.has(step.id)) return { columns: [], error: `「${step.id}」不能依赖自身。` };
-    for (const id of predecessors) {
-      if (!byId.has(id)) return { columns: [], error: `「${step.id}」引用了不存在的前置步骤「${id}」。` };
-      successors.get(id)!.push(step);
+  if (!steps.length) return { columns: [] };
+  try {
+    const plan = resolveExecutionPlan({ name: 'preview', version: 1, delivery: { mode: 'none' }, steps });
+    return { columns: plan.groups.map(group => group.steps) };
+  } catch (error) {
+    if (!(error instanceof TemplateError)) throw error;
+    // Localize invalid drafts without depending on the resolver's English error text.
+    const ids = new Set<string>();
+    for (const { id } of steps) {
+      if (ids.has(id)) return { columns: [], error: `步骤标识「${id}」重复。` };
+      ids.add(id);
     }
-    counts.set(step.id, predecessors.size);
-  }
-  let ready = steps.filter(step => counts.get(step.id) === 0);
-  let placed = 0;
-  while (ready.length) {
-    columns.push(ready);
-    placed += ready.length;
-    const next: WorkflowStep[] = [];
-    for (const step of ready) {
-      for (const successor of successors.get(step.id)!) {
-        const remaining = counts.get(successor.id)! - 1;
-        counts.set(successor.id, remaining);
-        if (remaining === 0) next.push(successor);
+    for (const step of steps) {
+      for (const id of stepDependencies(step)) {
+        if (id === step.id) return { columns: [], error: `「${step.id}」不能依赖自身。` };
+        if (!ids.has(id)) return { columns: [], error: `「${step.id}」引用了不存在的前置步骤「${id}」。` };
       }
     }
-    ready = next;
+    return { columns: [], error: '步骤依赖形成了循环。' };
   }
-  return placed === steps.length ? { columns } : { columns: [], error: '步骤依赖形成了循环。' };
 }
 
 export function validateWorkflow(template: WorkflowTemplate, systemActions: readonly string[]): string | undefined {
@@ -358,17 +345,17 @@ export function validateWorkflow(template: WorkflowTemplate, systemActions: read
     return '工作流标识须为小写字母、数字和连字符（kebab-case）。';
   }
   if (!template.steps.length) return '至少需要保留一个步骤。';
-  const ids = new Set<string>();
   for (const step of template.steps) {
     if (!step.id.trim() || !WORKFLOW_NAME_PATTERN.test(step.id)) {
       return `步骤标识「${step.id || '空'}」须为 kebab-case。`;
     }
-    if (ids.has(step.id)) return `步骤标识「${step.id}」重复。`;
-    ids.add(step.id);
   }
   const graphError = inspectGraph(template.steps).error;
   if (graphError) return graphError;
   for (const step of template.steps) {
+    if (step.when && step.when.equals === undefined && step.when.notEquals === undefined) {
+      return `步骤「${step.id}」的条件须指定匹配状态。`;
+    }
     if (isSystemStep(step)) {
       if (!step.action || !systemActions.includes(step.action)) {
         return `步骤「${step.id}」的系统动作不可用。`;
@@ -378,12 +365,6 @@ export function validateWorkflow(template: WorkflowTemplate, systemActions: read
     if (!step.role?.trim()) return `请为步骤「${step.id}」填写角色（role）。`;
     if (!step.prompt || (typeof step.prompt === 'string' && !step.prompt.trim())) {
       return `请为步骤「${step.id}」填写提示词。`;
-    }
-    if (step.when) {
-      if (!ids.has(step.when.step)) return `步骤「${step.id}」的条件引用了不存在的步骤「${step.when.step}」。`;
-      if (step.when.equals === undefined && step.when.notEquals === undefined) {
-        return `步骤「${step.id}」的条件须指定匹配状态。`;
-      }
     }
     if (step.timeoutMs !== undefined && (!Number.isInteger(step.timeoutMs) || step.timeoutMs <= 0)) {
       return `步骤「${step.id}」的超时须为正整数（毫秒）。`;

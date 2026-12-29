@@ -41,6 +41,7 @@ import {
   rolePresets,
   sandboxFallbackOptions,
   slugifyStepId,
+  stepDependencies,
   systemActionLabels,
   validateWorkflow,
   whenStatusOptions,
@@ -488,7 +489,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     const target = editor.template.steps.find(step => step.id === toId);
     if (!target) return;
     const existing = target.dependsOn ?? [];
-    if (existing.includes(fromId)) return;
+    if (stepDependencies(target).has(fromId)) return;
     const nextSteps = editor.template.steps.map(step =>
       step.id === toId ? { ...step, dependsOn: [...existing, fromId] } : step,
     );
@@ -634,8 +635,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     if (deliveryMode === 'none') return base;
     const referenced = new Set<string>();
     for (const step of base) {
-      for (const dep of step.dependsOn ?? []) referenced.add(dep);
-      if (step.when?.step) referenced.add(step.when.step);
+      for (const dep of stepDependencies(step)) referenced.add(dep);
     }
     const leaves = base.filter(step => !referenced.has(step.id)).map(step => step.id);
     return [

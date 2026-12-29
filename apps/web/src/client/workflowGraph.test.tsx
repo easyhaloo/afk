@@ -24,6 +24,15 @@ describe('WorkflowGraph', () => {
     expect(html).not.toContain('未设置 Agent');
   });
 
+  it('draws when-only edges and merges overlapping dependencies', () => {
+    const layout = layoutWorkflow([
+      { id: 'a' },
+      { id: 'b', when: { step: 'a', equals: 'completed' } },
+      { id: 'c', dependsOn: ['b', 'b'], when: { step: 'b', notEquals: 'failed' } },
+    ]);
+    expect(layout.edges).toEqual([{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }]);
+  });
+
   it('surfaces cyclic dependency errors cleanly', () => {
     const html = renderToStaticMarkup(
       <WorkflowGraph

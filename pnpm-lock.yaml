@@ -247,6 +247,9 @@ importers:
       '@afk/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@afk/workflow-graph':
+        specifier: workspace:*
+        version: link:../../packages/workflow-graph
       lucide-react:
         specifier: ^0.468.0
         version: 0.468.0(react@19.2.8)

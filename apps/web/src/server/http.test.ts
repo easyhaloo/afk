@@ -289,8 +289,8 @@ it('validates canonical workItemId, eligibility, auth/CSRF and starts execution 
       method: 'POST', headers: { origin: execOrigin, authorization: execInvite },
     })).json();
     const headers = { origin: execOrigin, authorization: `Bearer ${session}`, 'x-afk-csrf': csrf, 'content-type': 'application/json' };
-    const execPost = (id: string, customHeaders: Record<string, string> = headers) =>
-      fetch(`${execOrigin}/api/work-items/${encodeURIComponent(id)}/execute`, { method: 'POST', headers: customHeaders, body: '{}' });
+    const execPost = (id: string, customHeaders: Record<string, string> = headers, body: unknown = {}) =>
+      fetch(`${execOrigin}/api/work-items/${encodeURIComponent(id)}/execute`, { method: 'POST', headers: customHeaders, body: JSON.stringify(body) });
 
     expect((await execPost('github:acme/api#2', { origin: execOrigin })).status).toBe(401);
     expect((await execPost('github:acme/api#2', { ...headers, 'x-afk-csrf': 'bad' })).status).toBe(403);
@@ -298,17 +298,20 @@ it('validates canonical workItemId, eligibility, auth/CSRF and starts execution 
     expect((await execPost('github:acme/api#999')).status).toBe(404);
     expect((await execPost('github:acme/api#1')).status).toBe(400);
     expect((await execPost('github:acme/api#3')).status).toBe(409);
+    expect((await execPost('github:acme/api#2', headers, { template: 'BAD NAME' })).status).toBe(400);
+    expect((await execPost('github:acme/api#2', headers, { template: 'does-not-exist-wf' })).status).toBe(400);
 
-    const accepted = await execPost('github:acme/api#2');
+    const accepted = await execPost('github:acme/api#2', headers, { template: 'issue-implementation' });
     expect(accepted.status).toBe(202);
-    const payload = await accepted.json() as { executionId: string; workItemId: string; status: string };
-    expect(payload).toMatchObject({ workItemId: 'github:acme/api#2', status: 'started' });
+    const payload = await accepted.json() as { executionId: string; workItemId: string; status: string; template?: string };
+    expect(payload).toMatchObject({ workItemId: 'github:acme/api#2', status: 'started', template: 'issue-implementation' });
     expect(payload.executionId).toMatch(/^web-/);
 
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(executeWorkItem).toHaveBeenCalledWith({
       workItemId: 'github:acme/api#2',
       executionId: payload.executionId,
+      template: 'issue-implementation',
     });
   } finally {
     execApp.server.close();

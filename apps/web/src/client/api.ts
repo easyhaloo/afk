@@ -452,10 +452,15 @@ export interface ExecuteWorkItemResponse {
   executionId: string;
   workItemId: string;
   status: 'started';
+  template?: string;
 }
 
-export async function executeWorkItemApi(workItemId: string, signal?: AbortSignal): Promise<ExecuteWorkItemResponse> {
-  return post<ExecuteWorkItemResponse>(`work-items/${encodeURIComponent(workItemId)}/execute`, {}, signal);
+export async function executeWorkItemApi(workItemId: string, template?: string, signal?: AbortSignal): Promise<ExecuteWorkItemResponse> {
+  return post<ExecuteWorkItemResponse>(
+    `work-items/${encodeURIComponent(workItemId)}/execute`,
+    template ? { template } : {},
+    signal,
+  );
 }
 
 export interface AppSettingsPayload {

@@ -42,9 +42,11 @@
   min-height: 44px; padding-bottom: 12px; margin-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
-.afk-wf-editor-bar { margin-bottom: 10px; padding-bottom: 10px; }
+.afk-wf-editor-bar { margin-bottom: 10px; padding-bottom: 10px; flex-wrap: nowrap; }
 .afk-wf-bar h1 { font-size: var(--fs-xl); font-weight: var(--fw-semibold); color: var(--txt); outline: none; margin-right: 4px; }
-.afk-wf-edit-title { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-lg) !important; margin: 0 !important; }
+.afk-wf-breadcrumb { display: inline-flex; align-items: center; gap: 4px; flex: none; min-width: 0; }
+.afk-wf-crumb-sep { color: var(--muted); font-size: var(--fs-md); user-select: none; }
+.afk-wf-edit-title { font-family: var(--font-sans); font-size: var(--fs-md) !important; font-weight: var(--fw-semibold); margin: 0 !important; }
 .afk-wf-title-btn {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
   border: 0; border-radius: var(--r-sm); background: transparent; color: var(--txt); cursor: pointer;
@@ -52,10 +54,10 @@
 .afk-wf-title-btn svg { color: var(--sub); }
 .afk-wf-title-btn:hover { background: var(--hover); }
 .afk-wf-bar-desc {
-  max-width: 280px; color: var(--sub); font-size: var(--fs-sm);
+  flex: 1 1 0; min-width: 0; color: var(--sub); font-size: var(--fs-sm);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.afk-wf-bar-actions { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.afk-wf-bar-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
 .afk-wf-top-add { position: relative; }
 .afk-wf-top-menu {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
@@ -89,6 +91,12 @@
 .afk-wf-bar > .afk-wf-primary { margin-inline-start: auto; }
 .afk-wf-primary.afk-button { border-color: var(--brand); background: var(--brand); color: var(--onbrand); }
 .afk-wf-primary.afk-button:hover:not(:disabled) { opacity: 0.9; }
+.afk-wf-primary.afk-button:disabled {
+  border-color: var(--line);
+  background: var(--low);
+  color: var(--sub);
+  opacity: 1;
+}
 .afk-wf-btn-sm.afk-button { padding: 4px 10px; font-size: var(--fs-sm); }
 
 .afk-wf-banner {
@@ -236,9 +244,9 @@
   z-index: 15;
   display: flex;
   flex-direction: column;
-  width: min(352px, calc(100% - 24px));
+  width: min(380px, calc(100% - 24px));
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   background: var(--panel);
   box-shadow: 0 10px 28px var(--shade);
   overflow: hidden;
@@ -256,8 +264,54 @@
 .afk-wf-drawer-body {
   flex: 1; overflow: auto; padding: 14px; display: grid; align-content: start; gap: 12px;
 }
+.afk-wf-drawer :where(input:not([type='checkbox']), select, textarea),
+.afk-wf-drawer .afk-wf-field > .afk-picker > .afk-picker-trigger {
+  border-color: var(--line);
+  background: var(--low);
+}
+.afk-wf-drawer :where(input:not([type='checkbox']), select, textarea):focus-visible,
+.afk-wf-drawer .afk-wf-field > .afk-picker > .afk-picker-trigger:focus-visible,
+.afk-wf-drawer .afk-wf-field > .afk-picker > .afk-picker-trigger[aria-expanded='true'] {
+  background: var(--panel);
+  border-color: var(--edge);
+}
+.afk-wf-prompt-input {
+  min-height: 128px;
+  resize: vertical;
+  line-height: 1.55;
+}
+.afk-wf-advanced {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.afk-wf-advanced > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--sub);
+  cursor: pointer;
+  user-select: none;
+}
+.afk-wf-advanced > summary::-webkit-details-marker { display: none; }
+.afk-wf-advanced > summary::before {
+  content: '›';
+  display: inline-block;
+  font-size: var(--fs-base);
+  line-height: 1;
+  transition: transform 140ms ease;
+}
+.afk-wf-advanced[open] > summary::before { transform: rotate(90deg); }
+.afk-wf-advanced > summary:hover { color: var(--txt); }
+.afk-wf-advanced-body {
+  display: grid;
+  gap: 12px;
+  padding-top: 10px;
+}
 .afk-wf-meta-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.afk-wf-when-stack { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.afk-wf-when-stack { display: grid; gap: 10px; }
 .afk-wf-file-prompt {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 10px; border-radius: var(--r-sm); background: var(--low); color: var(--sub); font-size: var(--fs-sm);

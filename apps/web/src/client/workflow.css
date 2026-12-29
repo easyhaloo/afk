@@ -391,3 +391,77 @@
   color: var(--sub);
   font-size: var(--fs-sm);
 }
+
+.afk-wf-top-add {
+  position: relative;
+}
+.afk-wf-top-add-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 24;
+  display: grid;
+  min-width: 164px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shade);
+}
+.afk-wf-top-add-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--txt);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.afk-wf-top-add-menu button:hover {
+  background: var(--hover);
+}
+.afk-wf-top-add-menu svg {
+  color: var(--sub);
+  flex: none;
+}
+
+.afk-wf-hooks-block {
+  display: grid;
+  gap: 10px;
+}
+.afk-wf-hook-group {
+  display: grid;
+  gap: 6px;
+}
+.afk-wf-hook-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+.afk-wf-hook-list {
+  display: grid;
+  gap: 6px;
+}
+.afk-wf-hook-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.afk-wf-hook-row > .afk-select {
+  width: 100%;
+  min-width: 0;
+}
+.afk-wf-hook-empty {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}

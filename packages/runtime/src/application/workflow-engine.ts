@@ -1,4 +1,5 @@
 import { prepareManagedRepositories } from './plugins/repository-lifecycle.js';
+import { runWorkflowPluginHooks, type WorkflowHookPhase } from './plugins/workflow-hooks.js';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import { randomUUID } from 'node:crypto';
@@ -1418,7 +1419,11 @@ export class WorkflowRunner {
     logger.info({ iid, hook: 'before_agent', moduleCount: this.modules.length }, 'lifecycle before_agent hooks complete');
 
     // ── Step 2: Create sandbox (local: tmux session + prompt wait) ─────────
-    this.sandbox = await this.sandboxProvider.create({
+    const templateSandbox = ctx.loadedTemplate?.defaults?.sandbox?.replace(/^sandbox\./, '');
+    const effectiveSandboxProvider = templateSandbox && this.sandboxProviderRegistry.has(templateSandbox)
+      ? this.sandboxProviderRegistry.create(templateSandbox, { worktreeManager: this.worktree })
+      : this.sandboxProvider;
+    this.sandbox = await effectiveSandboxProvider.create({
       worktreePath: wt.path,
       session,
       branch: targetBranch,
@@ -1471,13 +1476,46 @@ export class WorkflowRunner {
       },
       plugins: this.plugins,
     });
+    const runHooksForPhase = async (
+      hooks: Parameters<typeof runWorkflowPluginHooks>[1],
+      phase: WorkflowHookPhase,
+      extra: { stepId?: string; summary?: string; host?: string; deployMode?: string } = {},
+    ) => {
+      if (!hooks?.length || !this.plugins) return;
+      const receipts = await runWorkflowPluginHooks(this.plugins, hooks, {
+        templateName: loadedTemplate.name,
+        worktreePath: wt.path,
+        phase,
+        signal: this.operationOptions?.signal,
+        ...extra,
+      });
+      for (const receipt of receipts) {
+        logger.info({ iid, template: loadedTemplate.name, stepId: extra.stepId, hook: receipt }, 'workflow plugin hook finished');
+      }
+    };
     const executor = new PlanExecutor({
-      executeAgent: (step, results) => this.runStep(step, {
-        iid, session: `${session}-${step.id}`, baseSession: session,
-        primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
-        hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, contextHighTokens, budget, stepIndex: 0,
-        executionMode: step.executionMode ?? executionMode, persistBudget,
-      }, results),
+      executeAgent: async (step, results) => {
+        const host = step.runtime?.host ?? loadedTemplate.defaults?.host;
+        const deployMode = step.runtime?.deployMode ?? loadedTemplate.defaults?.deployMode;
+        await runHooksForPhase(step.hooks?.before, 'before', { stepId: step.id, host, deployMode });
+        try {
+          const stepResult = await this.runStep(step, {
+            iid, session: `${session}-${step.id}`, baseSession: session,
+            primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
+            hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, contextHighTokens, budget, stepIndex: 0,
+            executionMode: step.executionMode ?? executionMode, persistBudget,
+          }, results);
+          if (stepResult.status === 'completed') {
+            await runHooksForPhase(step.hooks?.after, 'after', { stepId: step.id, host, deployMode, summary: stepResult.summary });
+          } else {
+            await runHooksForPhase(step.hooks?.onFailure, 'onFailure', { stepId: step.id, host, deployMode, summary: stepResult.summary });
+          }
+          return stepResult;
+        } catch (error) {
+          await runHooksForPhase(step.hooks?.onFailure, 'onFailure', { stepId: step.id, host, deployMode, summary: (error as Error).message });
+          throw error;
+        }
+      },
       afterGroup: async (completed, results) => {
         const verification = completed.find(result => result.stepId === 'verify-ac' && result.status === 'failed');
         if (!verification) return;
@@ -1489,13 +1527,18 @@ export class WorkflowRunner {
       },
       executeSystem: async step => {
         const startedAt = new Date().toISOString();
+        const host = step.runtime?.host ?? loadedTemplate.defaults?.host;
+        const deployMode = step.runtime?.deployMode ?? loadedTemplate.defaults?.deployMode;
         await this.recordObservation({ kind: 'step.started', stepId: step.id, stepKind: 'system' });
         let result: Pick<StepResult, 'status' | 'output' | 'summary'>;
         try {
+          await runHooksForPhase(step.hooks?.before, 'before', { stepId: step.id, host, deployMode });
           const output = await systemActions.execute(step.action, { iid, worktreePath: wt.path, branch: wt.branch, targetBranch, step, input: step.input }, { ...this.operationOptions, authorizedWorkspace: wt.path });
           result = { status: 'completed', output };
+          await runHooksForPhase(step.hooks?.after, 'after', { stepId: step.id, host, deployMode });
         } catch (error) {
           result = { status: 'failed', summary: (error as Error).message };
+          await runHooksForPhase(step.hooks?.onFailure, 'onFailure', { stepId: step.id, host, deployMode, summary: result.summary });
         }
         await this.recordObservation({ kind: 'step.completed', stepId: step.id, outcome: result.status === 'completed' ? 'succeeded' : 'failed' });
         return { ...result, stepId: step.id, startedAt, completedAt: new Date().toISOString() };
@@ -1506,6 +1549,10 @@ export class WorkflowRunner {
     await withCancellation(() => undefined, this.operationOptions);
     const failedStep = Object.values(stepResults).find(result => result.status === 'failed' || result.status === 'timed_out' || result.status === 'aborted');
     if (failedStep) {
+      await runHooksForPhase(loadedTemplate.notifications?.onFailure, 'onFailure', {
+        stepId: failedStep.stepId,
+        summary: failedStep.summary,
+      });
       // A step that did not complete is the run's reason, not the run's
       // summary: without it the run ends with 'workflow execution failed'.
       await this.classifyFailure(diagnoseStepFailure(failedStep));
@@ -1533,6 +1580,10 @@ export class WorkflowRunner {
         await executeDeliveryAction('publish-change');
         if (deliveryMode === 'qa_pr') await executeDeliveryAction('queue-qa');
       } catch (error) {
+        await runHooksForPhase(loadedTemplate.notifications?.onFailure, 'onFailure', {
+          stepId: deliveryMode === 'qa_pr' ? 'delivery' : 'publish-change',
+          summary: (error as Error).message,
+        });
         await this.classifyFailure(diagnoseStepFailure({
           stepId: deliveryMode === 'qa_pr' ? 'delivery' : 'publish-change',
           status: 'failed',
@@ -1544,6 +1595,7 @@ export class WorkflowRunner {
 
     // ── Lifecycle after_agent hooks (before cleanup) ────────────────────────
     await this.runLifecycleHooks(['after'], this.lifecycleCtx);
+    await runHooksForPhase(loadedTemplate.notifications?.onSuccess, 'onSuccess');
     logger.info({ iid, hook: 'after_agent', moduleCount: this.modules.length }, 'lifecycle after_agent hooks complete');
 
     // Keep the explicit autoWrapup seam usable for legacy embedders/tests that

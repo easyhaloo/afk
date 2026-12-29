@@ -206,6 +206,7 @@ describe('trusted context production integration', () => {
     const publication = await prepareConfiguredKnowledge({ ...input, scope, candidateId: knowledge.candidate.id, expectedVersion: knowledge.candidate.version });
     await publishConfiguredKnowledge({ ...input, scope, key: publication.key });
     knowledge.store.close();
+    await fs.mkdir(join(fixture.root, '.afk/learning'), { recursive: true, mode: 0o700 });
     await fs.copyFile(input.file, join(fixture.root, '.afk/learning/candidates.sqlite'));
     await fs.cp(knowledge.recoveryDirectory, join(fixture.root, '.afk/learning/publications'), { recursive: true });
     await fixture.manager.configure('learning.distiller', { enabled: false, executionContexts: [trusted], knowledge: input.config,

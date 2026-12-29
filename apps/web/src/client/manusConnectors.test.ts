@@ -33,10 +33,9 @@ describe('MANUS_CONNECTOR_CATALOG', () => {
     expect(gmail?.implemented).toBe(true);
     expect(notion?.implemented).toBe(true);
     const implemented = MANUS_CONNECTOR_CATALOG.filter(item => item.implemented);
-    expect(implemented).toHaveLength(34);
     expect(MANUS_CONNECTOR_CATALOG.find(e => e.id === 'google-workspace')?.implemented).toBe(false);
     expect(implemented.map(entry => entry.id).sort()).toEqual([
-      'airtable', 'amplitude', 'atlassian', 'canva', 'clickup', 'cloudflare', 'context7', 'datadog', 'figma', 'fireflies', 'gitlab', 'gmail', 'google-calendar', 'google-drive', 'grafana', 'granola', 'hugging-face',
+      'airtable', 'amplitude', 'atlassian', 'canva', 'clickup', 'cloudflare', 'context7', 'datadog', 'figma', 'fireflies', 'github', 'gitlab', 'gmail', 'google-calendar', 'google-drive', 'grafana', 'granola', 'hugging-face',
       'intercom', 'linear', 'miro', 'neon', 'netlify', 'notion', 'paypal', 'postman', 'prisma', 'railway', 'sanity', 'sentry',
       'square', 'stripe', 'vercel', 'webflow', 'zapier',
     ]);

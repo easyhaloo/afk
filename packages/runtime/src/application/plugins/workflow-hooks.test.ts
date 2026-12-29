@@ -35,6 +35,42 @@ describe('workflow-hooks', () => {
     ).rejects.toThrow('策略检查未通过');
   });
 
+  it('reports actual host exits and artifact writes, not just configured hooks', async () => {
+    const runtime = new PluginRuntime();
+    const exec = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }))
+      .mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'failed' });
+    const put = vi.fn(async () => ({ name: 'report.txt', uri: 'file:///report.txt' }));
+    await runtime.activate({
+      manifest: { id: 'test.hooks', version: '1.0.0', apiVersion: 1, provides: ['host.connection', 'artifact.provider'], trusted: true },
+      activate(ctx) {
+        ctx.registerHostProvider('ssh', { listHosts: vi.fn(), resolve: vi.fn(), exec, upload: vi.fn() });
+        ctx.registerArtifactProvider('reports', { id: 'reports', capabilities: { write: true, read: false, list: false }, put });
+      },
+    });
+    const report = { name: 'report.txt', mediaType: 'text/plain', bytes: 'b2s=' };
+    const receipts = await runWorkflowPluginHooks(runtime, [
+      { provider: 'host.ssh', input: { host: 'stage', argv: ['check'], timeoutMs: 500 } },
+      { provider: 'host.ssh', input: { host: 'stage', command: ['status'] } },
+      { provider: 'host.ssh', input: { host: 'stage' } },
+      { provider: 'host.ssh', input: { argv: ['status'] } },
+      { provider: 'artifact.reports', input: report },
+      { provider: 'artifact.missing', input: report },
+      { provider: 'artifact.reports' },
+    ], { templateName: 'demo', worktreePath: process.cwd(), phase: 'after' });
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(exec).toHaveBeenNthCalledWith(1, 'stage', ['check'], expect.objectContaining({ timeoutMs: 500 }));
+    expect(exec).toHaveBeenNthCalledWith(2, 'stage', ['status'], expect.anything());
+    expect(put).toHaveBeenCalledWith({ ...report, bytes: Buffer.from('ok') }, expect.anything());
+    expect(receipts.map(r => r.outcome)).toEqual(['failed', 'succeeded', 'failed', 'failed', 'succeeded', 'failed', 'failed']);
+  });
+
+  it('fails closed for missing gates without masking the original failure', async () => {
+    const hooks = [{ provider: 'verification.test-runner' }];
+    const ctx = { templateName: 'demo', worktreePath: process.cwd() };
+    await expect(runWorkflowPluginHooks(undefined, hooks, { ...ctx, phase: 'before' })).rejects.toThrow(/runtime/i);
+    await expect(runWorkflowPluginHooks(undefined, hooks, { ...ctx, phase: 'onFailure' })).resolves.toMatchObject([{ outcome: 'failed' }]);
+  });
+
   it('dispatches notification hook and does not throw when delivery fails', async () => {
     const notify = vi.fn(async () => ({ delivered: false, channel: 'feishu' }));
     const runtime = new PluginRuntime();

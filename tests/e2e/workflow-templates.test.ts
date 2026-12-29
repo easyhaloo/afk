@@ -166,8 +166,8 @@ it.each(['repair', 'success'])('prepares the exact prevalidated %s candidate via
 });
 
 it.each([
-  ['issue-implementation', ['implement', 'verify-ac', 'publish', 'queue-qa']],
-  ['merge-conflict-resolution', ['resolve-conflicts']],
+  ['issue-implementation', ['implement', 'verify-ac']],
+  ['sequential-review', ['implement', 'review', 'fix']],
 ] as const)('loads the built-in %s graph through the CLI', async (template, steps) => {
   const cwd = await mkdtemp(join(tmpdir(), 'w07-graph-'));
   try {

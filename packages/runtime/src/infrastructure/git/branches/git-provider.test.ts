@@ -274,7 +274,8 @@ describe('GitBranchProvider', () => {
     await simpleGit(repoPath).raw(['worktree', 'add', '-b', backlog.branchName, manual, 'main']);
     await writeFile(join(manual, 'unfinished.txt'), 'local changes');
 
-    await expect(provider.createVerificationWorktree(backlog, 'main')).rejects.toThrow(/already checked out|already used/);
+    await expect(provider.createVerificationWorktree(backlog, 'main')).rejects.toThrow(manual);
+    expect((await simpleGit(manual).revparse(['--abbrev-ref', 'HEAD'])).trim()).toBe(backlog.branchName);
     await expect(readFile(join(manual, 'unfinished.txt'), 'utf8')).resolves.toBe('local changes');
   });
 

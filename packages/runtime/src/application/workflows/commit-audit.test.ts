@@ -62,7 +62,8 @@ describe('WorkflowRunner default template commit audit', () => {
 
     const loaded = await new TemplateLoader({ projectRoot: repoRoot }).loadWithSource('issue-implementation');
     expect(loaded.source).toBe('builtin');
-    expect(loaded.template.steps.map(step => step.id)).toEqual(['implement', 'verify-ac', 'publish', 'queue-qa']);
+    expect(loaded.template.steps.map(step => step.id)).toEqual(['implement', 'verify-ac']);
+    expect(loaded.template.delivery.mode).toBe('qa_pr');
     const nativeSessionId = 'codex-step-session';
     const rolloutPath = join(directory, '.codex', 'sessions', '2026', '10', '18', `rollout-test-${nativeSessionId}.jsonl`);
     const hostTranscriptPath = join(directory, 'host-transcript.jsonl');
@@ -92,13 +93,15 @@ describe('WorkflowRunner default template commit audit', () => {
     let eventsAtPush: RunEvent[] = [];
     let reviewedHead = '';
     const preparePush = vi.fn(async () => (await simpleGit(worktreePath).revparse(['HEAD'])).trim());
+    const onAfterAgent = vi.fn(async () => {});
     const onBeforePublish = vi.fn(async () => {
+      expect(onAfterAgent).toHaveBeenCalledOnce();
       expect(preparePush).toHaveBeenCalledWith(item.branchName, worktreePath);
       expect((await simpleGit(worktreePath).revparse(['HEAD'])).trim()).toBe(reviewedHead);
     });
     const plugins = new PluginRuntime();
     await plugins.activate({ id: 'publication-policy', version: '1.0.0', setup(context) {
-      context.registerLifecycle({ name: 'publication-policy', failureMode: 'required', onBeforePublish });
+      context.registerLifecycle({ name: 'publication-policy', failureMode: 'required', onAfterAgent, onBeforePublish });
     } });
     const providers = {
       backlog: {
@@ -212,7 +215,7 @@ describe('WorkflowRunner default template commit audit', () => {
     expect(providers.branches.createBranch).toHaveBeenCalledWith(item, 'main');
     expect(agent.createExecution).toHaveBeenCalledTimes(recoverAc ? 4 : 2);
     expect(vi.mocked(agent.createExecution).mock.calls.map(([options]) => options.sessionId))
-      .toEqual(['worker-42-implement', 'worker-42-verify-ac', ...(recoverAc ? ['worker-42', 'worker-42'] : [])]);
+      .toEqual(['worker-42-implement', 'worker-42-verify-ac', ...(recoverAc ? ['worker-42-implement', 'worker-42-verify-ac'] : [])]);
     expect(eventsAtPush.filter(event => event.type === 'step.completed').map(event => event.data))
       .toEqual([
         { kind: 'step.completed', stepId: 'implement', outcome: 'succeeded' },
@@ -229,13 +232,15 @@ describe('WorkflowRunner default template commit audit', () => {
     expect(onBeforePublish.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(providers.branches.push).mock.invocationCallOrder[0]);
     expect(providers.branches.push).toHaveBeenCalledTimes(1);
     expect(providers.branches.push).toHaveBeenCalledWith(item.branchName, worktreePath);
-    const publication = events.find(event => event.data.kind === 'step.completed' && event.data.stepId === 'publish');
+    const publication = events.find(event => event.data.kind === 'step.completed' && event.data.stepId === 'publish-change');
     expect(publication).toBeDefined();
     expect(eventsAtPush.at(-1)?.sequence).toBeLessThan(publication!.sequence);
-    expect(eventsAtPush).toContainEqual(expect.objectContaining({ data: { kind: 'step.started', stepId: 'publish', stepKind: 'system' } }));
-    expect(projectWorkflowInstance(runId, workItemId, events)?.steps.slice(-2)).toMatchObject([
-      { id: 'publish', status: failsPublication ? 'failed' : 'succeeded' },
-      { id: 'queue-qa', status: failsPublication ? 'pending' : 'succeeded' },
+    expect(eventsAtPush).toContainEqual(expect.objectContaining({ data: { kind: 'step.started', stepId: 'publish-change', stepKind: 'system' } }));
+    expect(publication!.data).toMatchObject({ outcome: failsPublication ? 'failed' : 'succeeded' });
+    expect(events.filter(event => event.data.kind === 'step.completed' && event.data.stepId === 'queue-qa').map(event => event.data))
+      .toEqual(failsPublication ? [] : [{ kind: 'step.completed', stepId: 'queue-qa', outcome: 'succeeded' }]);
+    expect(projectWorkflowInstance(runId, workItemId, events)?.steps).toMatchObject([
+      { id: 'implement', status: 'succeeded' }, { id: 'verify-ac', status: 'succeeded' },
     ]);
     expect(replay(events)).toMatchObject({ activeSystemSteps: [], terminal: !callerOwned });
     if (failsPublication) {

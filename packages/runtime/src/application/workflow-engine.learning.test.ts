@@ -37,7 +37,7 @@ describe('WorkflowRunner learning action input', () => {
     const inspectEnvelope = vi.fn(async () => ({ inspected: true }));
     await plugins.activate({ id: 'workflow.learning-test', version: '1.0.0', setup(context) {
       context.registerSystemAction('test.inspect-envelope', inspectEnvelope);
-      context.registerWorkflowTemplate({ name: 'learning-input-test', version: 1, steps: [
+      context.registerWorkflowTemplate({ name: 'learning-input-test', version: 1, delivery: { mode: 'none' }, steps: [
         { id: 'settings', kind: 'system', action: 'learning.settings', input: {} },
         { id: 'context', kind: 'system', action: 'learning.context', input: { scope }, dependsOn: ['settings'] },
         { id: 'jobs', kind: 'system', action: 'learning.jobs', input: { scope }, dependsOn: ['context'] },
@@ -125,7 +125,7 @@ async function incompleteReviewFixture(settings: {
   const watchdog = { arm: forbidden, disarm: vi.fn() };
   const runner = new WorkflowRunner(undefined, {
     plugins, observer: { record } as unknown as RunObserver,
-    template: { name: 'learning-incomplete-test', version: 1, purpose: 'learning', steps: [
+    template: { name: 'learning-incomplete-test', version: 1, delivery: { mode: 'none' }, purpose: 'learning', steps: [
       { id: 'review', kind: 'system', action: 'learning.retrospective',
         input: { scope: 'github:acme/api', runId: 'source-run', kind: 'tool' },
         ...(settings.timeoutMs === undefined ? {} : { timeoutMs: settings.timeoutMs }) },

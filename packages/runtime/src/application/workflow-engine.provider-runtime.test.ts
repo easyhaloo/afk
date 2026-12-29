@@ -3,7 +3,7 @@ import type { ProviderBundle } from '../infrastructure/provider/providers.js';
 import { WorkflowRunner, type RunnerDependencies } from './workflow-engine.js';
 import type { RunObserver } from '../observability/run-observer.js';
 import type { AgentRuntimeSelection } from '../domain/agents/types.js';
-import { DEFAULT_CODEX_CONFIG, type CodexConfig } from '../domain/agents/codex-runtime.js';
+import { DEFAULT_CODEX_CONFIG, resolveCodexRuntime, type CodexConfig } from '../domain/agents/codex-runtime.js';
 import { AgentProviderRegistry, type AgentProvider } from '../domain/agents/index.js';
 import type { Step, StepResult } from '../domain/templates/types.js';
 import type { ObservationContext } from '@afk/core';
@@ -156,9 +156,10 @@ describe('WorkflowRunner runtime binding', () => {
   });
 
   it('does not reuse local Codex live handoff for a container step', async () => {
+    const codex = codexConfig();
     const { workflow } = runnerWith({
-      agentProvider: 'codex', codex: codexConfig(), agentRuntimeRequest: { mode: 'batch' },
-      agentRuntime: { kind: 'codex', transport: 'app-server', auth: 'unknown', startupTimeoutMs: 30_000 },
+      agentProvider: 'codex', codex, agentRuntimeRequest: { mode: 'batch' },
+      agentRuntime: resolveCodexRuntime({ config: codex, cli: {}, preferLiveHandoff: true }),
     });
     const subject = workflow as any;
     expect(await subject.runtimeForProvider('codex', 'batch', 'local')).toMatchObject({ transport: 'app-server' });

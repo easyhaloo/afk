@@ -30,18 +30,19 @@ export function nextEnabledOption(options: readonly SelectOption[], from: number
 
 type Bounds = Pick<DOMRectReadOnly, 'left' | 'right' | 'top' | 'bottom'>;
 
-export function pickerPlacement(anchor: Bounds, viewport: Bounds, alignRight: boolean) {
+export function pickerPlacement(anchor: Bounds & { width?: number }, viewport: Bounds, alignRight: boolean) {
   const margin = 8;
   const gap = 6;
-  const width = Math.max(0, Math.min(300, viewport.right - viewport.left - 2 * margin));
+  const anchorWidth = anchor.width ?? (anchor.right - anchor.left);
+  const width = Math.max(0, Math.min(320, Math.max(220, anchorWidth), viewport.right - viewport.left - 2 * margin));
   const preferredLeft = alignRight ? anchor.right - width : anchor.left;
   const left = Math.max(viewport.left + margin, Math.min(preferredLeft, viewport.right - margin - width));
   const belowTop = Math.max(anchor.bottom + gap, viewport.top + margin);
   const aboveBottom = Math.min(anchor.top - gap, viewport.bottom - margin);
   const below = viewport.bottom - margin - belowTop;
   const above = aboveBottom - viewport.top - margin;
-  const opensAbove = below < 280 && above > below;
-  return { width, left, top: opensAbove ? aboveBottom : belowTop, opensAbove, maxHeight: Math.max(0, Math.min(300, opensAbove ? above : below)) };
+  const opensAbove = below < 220 && above > below;
+  return { width, left, top: opensAbove ? aboveBottom : belowTop, opensAbove, maxHeight: Math.max(0, Math.min(280, opensAbove ? above : below)) };
 }
 
 export function SearchSelect({ label, options, value, onChange, missingLabel = '所选选项不可用', align = 'start', disabled = false }: Props) {
@@ -102,7 +103,17 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
     }
 
     function outside(event: PointerEvent) {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) dismiss();
+      const target = event.target;
+      if (target instanceof Node && !root.current?.contains(target) && !panel?.contains(target)) {
+        dismiss();
+      }
+    }
+
+    function onFocusIn(event: FocusEvent) {
+      const target = event.target;
+      if (target instanceof Node && !root.current?.contains(target) && !panel?.contains(target)) {
+        dismiss();
+      }
     }
 
     position();
@@ -113,6 +124,8 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
     const observer = new ResizeObserver(position);
     observer.observe(button);
     document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    window.addEventListener('blur', dismiss);
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', position);
     viewport?.addEventListener('resize', position);
@@ -121,6 +134,8 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
     return () => {
       observer.disconnect();
       document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('blur', dismiss);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', position);
       viewport?.removeEventListener('resize', position);
@@ -174,7 +189,19 @@ export function SearchSelect({ label, options, value, onChange, missingLabel = '
 
 
   return <div ref={root} className="afk-picker" onBlur={event => {
-    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+    const related = event.relatedTarget;
+    if (related instanceof Node) {
+      if (!event.currentTarget.contains(related) && !popover.current?.contains(related)) {
+        setExpanded(false);
+      }
+      return;
+    }
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || (!root.current?.contains(active) && !popover.current?.contains(active))) {
+        setExpanded(false);
+      }
+    });
   }}>
     <button ref={trigger} type="button" disabled={disabled || fixedChoice} className="afk-picker-trigger" aria-label={`${label}：${chosen?.label ?? missingLabel}`}
       aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined}

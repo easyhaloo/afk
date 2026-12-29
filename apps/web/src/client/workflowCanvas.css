@@ -243,3 +243,33 @@
 .afk-wfc-node-wrap[data-delivery='true'][data-selected] .afk-wfc-node {
   background: var(--panel);
 }
+
+.afk-wfc-node-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.afk-wfc-meta-count {
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--low);
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.afk-wfc-node-wrap[data-state='running'] .afk-wfc-node {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 16%, transparent);
+}
+.afk-wfc-node-wrap[data-state='completed'] .afk-wfc-node {
+  border-color: var(--ok);
+}
+.afk-wfc-node-wrap[data-state='failed'] .afk-wfc-node {
+  border-color: var(--bad);
+}
+.afk-wfc-node-wrap[data-state='skipped'] .afk-wfc-node {
+  opacity: 0.55;
+}

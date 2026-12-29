@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  Bell,
   Bot,
   Code2,
   FlaskConical,
@@ -8,12 +9,14 @@ import {
   Maximize,
   Minus,
   Plus,
+  Rocket,
+  Server,
   ShieldCheck,
   Sparkles,
   Workflow,
   X,
 } from 'lucide-react';
-import { DELIVERY_NODE_ID, inspectGraph, isSystemStep, stepSummary, systemActionLabels, type StepKind, type WorkflowStep } from './workflowModel.js';
+import { DELIVERY_NODE_ID, inspectGraph, isSystemStep, stepPluginCounts, stepSummary, systemActionLabels, type StepKind, type WorkflowStep } from './workflowModel.js';
 import './workflowCanvas.css';
 
 const NODE_W = 224;
@@ -26,7 +29,10 @@ const PAD_Y = 72;
 export type NodePosition = { x: number; y: number };
 
 function stepIcon(step: WorkflowStep) {
-  if (isSystemStep(step)) return step.action === 'publish-change' ? GitPullRequest : FlaskConical;
+  if (isSystemStep(step)) {
+    if (step.runtime?.deployMode || step.id.startsWith('deploy')) return Rocket;
+    return step.action === 'publish-change' ? GitPullRequest : FlaskConical;
+  }
   const role = step.role ?? '';
   if (role.includes('verify') || role.includes('test')) return FlaskConical;
   if (role.includes('review')) return ShieldCheck;
@@ -64,6 +70,7 @@ export function WorkflowCanvas({
   positions,
   selectedId,
   systemActions,
+  stepStates,
   onSelect,
   onClear,
   onPositionsChange,
@@ -77,6 +84,7 @@ export function WorkflowCanvas({
   positions: Record<string, NodePosition>;
   selectedId: string;
   systemActions: string[];
+  stepStates?: Record<string, 'pending' | 'running' | 'completed' | 'failed' | 'skipped'>;
   onSelect: (id: string) => void;
   onClear: () => void;
   onPositionsChange: (next: Record<string, NodePosition>) => void;
@@ -354,6 +362,8 @@ export function WorkflowCanvas({
           const isDelivery = step.id === DELIVERY_NODE_ID;
           const selected = selectedId === step.id;
           const displayTitle = isDelivery ? (step.action === 'push' ? 'push' : 'qa-and-pr') : step.id;
+          const pluginCounts = isDelivery ? undefined : stepPluginCounts(step);
+          const runState = stepStates?.[step.id];
           return (
             <div
               key={step.id}
@@ -362,6 +372,7 @@ export function WorkflowCanvas({
               data-selected={selected || undefined}
               data-kind={system ? 'system' : 'agent'}
               data-delivery={isDelivery ? 'true' : undefined}
+              data-state={runState}
               style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
               onPointerDown={event => startNodeDrag(event, step)}
             >
@@ -386,6 +397,23 @@ export function WorkflowCanvas({
                 <span className="afk-wfc-node-copy">
                   <strong>{displayTitle}</strong>
                   <small>{stepSummary(step)}</small>
+                  {pluginCounts && (pluginCounts.runtime || pluginCounts.hooks > 0) && (
+                    <span className="afk-wfc-node-meta" aria-label="已绑定插件">
+                      {pluginCounts.runtime && (
+                        <span title="已覆盖运行环境"><Server size={10} aria-hidden="true" /></span>
+                      )}
+                      {pluginCounts.policies > 0 && (
+                        <span title={`${pluginCounts.policies} 个策略钩子`}><ShieldCheck size={10} aria-hidden="true" /></span>
+                      )}
+                      {pluginCounts.verifications > 0 && (
+                        <span title={`${pluginCounts.verifications} 个验证钩子`}><FlaskConical size={10} aria-hidden="true" /></span>
+                      )}
+                      {pluginCounts.notifications > 0 && (
+                        <span title={`${pluginCounts.notifications} 个通知钩子`}><Bell size={10} aria-hidden="true" /></span>
+                      )}
+                      {pluginCounts.hooks > 0 && <span className="afk-wfc-meta-count">{pluginCounts.hooks}</span>}
+                    </span>
+                  )}
                 </span>
                 {isDelivery ? (
                   <span className="afk-wfc-node-badge" title="交付终点节点（点击配置）">交付</span>

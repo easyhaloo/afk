@@ -29,12 +29,92 @@ export const whenStatusOptions = [
 export const systemActionLabels: Record<string, string> = {
   'publish-change': '发布变更（PR / MR）',
   'queue-qa': '加入 QA 队列',
+  'capability.invoke': '插件动作 / 部署',
 };
 
 export type WhenStatus = 'completed' | 'failed' | 'aborted' | 'timed_out';
 export type WhenClause = { step: string; equals?: WhenStatus; notEquals?: WhenStatus };
 export type StepPrompt = string | { file: string };
 export type StepKind = 'agent' | 'system';
+
+export type DeployMode = 'rolling' | 'blue-green' | 'recreate' | 'compose';
+export type PluginCapability =
+  | 'context.provider'
+  | 'policy.provider'
+  | 'verification.provider'
+  | 'artifact.provider'
+  | 'notification.provider'
+  | 'host.connection';
+
+export type PluginHook = {
+  provider: string;
+  capability?: PluginCapability;
+  input?: Record<string, unknown>;
+};
+
+export type StepRuntime = {
+  sandbox?: string;
+  host?: string;
+  deployMode?: DeployMode;
+};
+
+export type StepHooks = {
+  before?: PluginHook[];
+  after?: PluginHook[];
+  onFailure?: PluginHook[];
+};
+
+export type WorkflowDefaults = {
+  sandbox?: string;
+  host?: string;
+  deployMode?: DeployMode;
+};
+
+export type WorkflowNotifications = {
+  onSuccess?: PluginHook[];
+  onFailure?: PluginHook[];
+};
+
+export const deployModeOptions = [
+  { value: '', label: '默认' },
+  { value: 'rolling', label: '滚动更新', detail: 'rolling' },
+  { value: 'blue-green', label: '蓝绿部署', detail: 'blue-green' },
+  { value: 'recreate', label: '重建替换', detail: 'recreate' },
+  { value: 'compose', label: 'Compose', detail: 'compose' },
+] as const;
+
+export const sandboxFallbackOptions = [
+  { value: '', label: '默认' },
+  { value: 'sandbox.local', label: '本地沙箱', detail: 'local' },
+  { value: 'sandbox.docker', label: 'Docker 沙箱', detail: 'docker' },
+  { value: 'sandbox.podman', label: 'Podman 沙箱', detail: 'podman' },
+  { value: 'sandbox.remote-container', label: '远程容器沙箱', detail: 'remote-container' },
+] as const;
+
+export const hostFallbackOptions = [
+  { value: '', label: '本地默认' },
+  { value: 'host.ssh', label: 'SSH 主机', detail: 'ssh' },
+  { value: 'host.jumpserver', label: 'JumpServer 堡垒机', detail: 'jumpserver' },
+  { value: 'host.aws-ssm', label: 'AWS SSM', detail: 'aws-ssm' },
+  { value: 'host.kubernetes-exec', label: 'Kubernetes Exec', detail: 'kubernetes-exec' },
+] as const;
+
+export const hookPluginFallbackOptions = [
+  { value: 'policy.secret-scan', label: '敏感信息扫描', detail: '策略' },
+  { value: 'policy.license-policy', label: '开源协议策略', detail: '策略' },
+  { value: 'policy.compliance-policy', label: '合规策略', detail: '策略' },
+  { value: 'verification.test-runner', label: '测试执行器', detail: '验证' },
+  { value: 'verification.static-scan', label: '静态扫描', detail: '验证' },
+  { value: 'verification.browser-check', label: '浏览器检查', detail: '验证' },
+  { value: 'context.code', label: '代码上下文', detail: '上下文' },
+  { value: 'context.project-memory', label: '项目记忆', detail: '上下文' },
+  { value: 'notification.feishu', label: '飞书通知', detail: '通知' },
+  { value: 'notification.slack', label: 'Slack 通知', detail: '通知' },
+  { value: 'notification.gmail', label: 'Gmail 通知', detail: '通知' },
+  { value: 'notification.desktop', label: '桌面通知', detail: '通知' },
+  { value: 'artifact.test-report-local', label: '本地测试报告', detail: '产物' },
+  { value: 'artifact.evidence-bundle', label: '证据包', detail: '产物' },
+] as const;
 
 export type WorkflowStep = {
   id: string;
@@ -46,6 +126,8 @@ export type WorkflowStep = {
   completion?: 'goal_complete';
   provider?: string;
   executionMode?: 'interactive' | 'batch';
+  runtime?: StepRuntime;
+  hooks?: StepHooks;
   branch?: unknown;
   dependsOn?: string[];
   when?: WhenClause;
@@ -81,6 +163,8 @@ export type WorkflowTemplate = {
   version: 1;
   description?: string;
   purpose?: 'execution' | 'learning';
+  defaults?: WorkflowDefaults;
+  notifications?: WorkflowNotifications;
   delivery?: DeliveryPolicy;
   defaultBranch?: unknown;
   defaultProvider?: string;
@@ -130,13 +214,62 @@ export function stepDisplayName(step: WorkflowStep): string {
   return step.role ? `${step.id}` : step.id;
 }
 
+export function stepPluginCounts(step: WorkflowStep): { runtime: boolean; hooks: number; policies: number; verifications: number; notifications: number } {
+  const all = [
+    ...(step.hooks?.before ?? []),
+    ...(step.hooks?.after ?? []),
+    ...(step.hooks?.onFailure ?? []),
+  ];
+  let policies = 0;
+  let verifications = 0;
+  let notifications = 0;
+  for (const hook of all) {
+    const cap = hook.capability ?? (
+      hook.provider.startsWith('policy.') ? 'policy.provider'
+      : hook.provider.startsWith('verification.') ? 'verification.provider'
+      : hook.provider.startsWith('notification.') ? 'notification.provider'
+      : undefined
+    );
+    if (cap === 'policy.provider') policies += 1;
+    else if (cap === 'verification.provider') verifications += 1;
+    else if (cap === 'notification.provider') notifications += 1;
+  }
+  const runtime = Boolean(step.runtime?.sandbox || step.runtime?.host || step.runtime?.deployMode);
+  return { runtime, hooks: all.length, policies, verifications, notifications };
+}
+
+function cleanHooks(list?: PluginHook[]): PluginHook[] | undefined {
+  const cleaned = (list ?? [])
+    .filter(item => item.provider?.trim())
+    .map(item => ({
+      provider: item.provider.trim(),
+      ...(item.capability ? { capability: item.capability } : {}),
+      ...(item.input && Object.keys(item.input).length > 0 ? { input: item.input } : {}),
+    }));
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function cleanRuntime(runtime?: StepRuntime | WorkflowDefaults): WorkflowDefaults | undefined {
+  if (!runtime) return undefined;
+  const cleaned: WorkflowDefaults = {
+    ...(runtime.sandbox?.trim() ? { sandbox: runtime.sandbox.trim() } : {}),
+    ...(runtime.host?.trim() ? { host: runtime.host.trim() } : {}),
+    ...(runtime.deployMode ? { deployMode: runtime.deployMode } : {}),
+  };
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+}
+
 const roleLabels: Record<string, string> = Object.fromEntries(rolePresets.map(preset => [preset.value, preset.label]));
 
 export function stepSummary(step: WorkflowStep): string {
   if (step.id === DELIVERY_NODE_ID) {
     return step.action === 'push' ? '仅推送分支' : 'QA 并提 PR';
   }
-  if (isSystemStep(step)) return '系统动作';
+  if (isSystemStep(step)) {
+    if (step.runtime?.deployMode) return `部署 · ${step.runtime.deployMode}`;
+    if (step.action === 'capability.invoke') return '插件动作';
+    return '系统动作';
+  }
   const roleLabel = step.role ? (roleLabels[step.role] ?? step.role) : 'Agent';
   return step.provider ? `${roleLabel} · ${step.provider}` : roleLabel;
 }
@@ -282,16 +415,35 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
         },
       }
     : { mode: deliveryMode };
+  const defaults = cleanRuntime(template.defaults);
+  const onSuccess = cleanHooks(template.notifications?.onSuccess);
+  const onFailure = cleanHooks(template.notifications?.onFailure);
+  const notifications: WorkflowNotifications | undefined = onSuccess || onFailure
+    ? { ...(onSuccess ? { onSuccess } : {}), ...(onFailure ? { onFailure } : {}) }
+    : undefined;
   return {
     name: template.name.trim(),
     version: 1,
     ...(template.description?.trim() ? { description: template.description.trim() } : {}),
     ...(template.purpose ? { purpose: template.purpose } : {}),
+    ...(defaults ? { defaults } : {}),
+    ...(notifications ? { notifications } : {}),
     delivery,
     ...(template.defaultBranch !== undefined ? { defaultBranch: template.defaultBranch } : {}),
     ...(template.defaultProvider?.trim() ? { defaultProvider: template.defaultProvider.trim() } : {}),
     steps: template.steps.map(step => {
       const dependsOn = (step.dependsOn ?? []).filter(Boolean);
+      const runtime = cleanRuntime(step.runtime);
+      const before = cleanHooks(step.hooks?.before);
+      const after = cleanHooks(step.hooks?.after);
+      const stepOnFailure = cleanHooks(step.hooks?.onFailure);
+      const hooks: StepHooks | undefined = before || after || stepOnFailure
+        ? {
+            ...(before ? { before } : {}),
+            ...(after ? { after } : {}),
+            ...(stepOnFailure ? { onFailure: stepOnFailure } : {}),
+          }
+        : undefined;
       const common = {
         id: step.id.trim(),
         ...(dependsOn.length ? { dependsOn } : {}),
@@ -299,6 +451,8 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
         ...(step.parallel?.trim() ? { parallel: step.parallel.trim() } : {}),
         ...(step.timeoutMs !== undefined && Number.isInteger(step.timeoutMs) && step.timeoutMs > 0 ? { timeoutMs: step.timeoutMs } : {}),
         ...(step.branch !== undefined ? { branch: step.branch } : {}),
+        ...(runtime ? { runtime } : {}),
+        ...(hooks ? { hooks } : {}),
       };
       if (isSystemStep(step)) {
         return {

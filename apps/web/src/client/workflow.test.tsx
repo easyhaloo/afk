@@ -8,6 +8,7 @@ import {
   normalizeTemplateForSave,
   removeStep,
   slugifyStepId,
+  stepPluginCounts,
   validateWorkflow,
   type WorkflowTemplate,
 } from './workflowModel.js';
@@ -123,5 +124,51 @@ describe('workflow model', () => {
     expect(normalized.steps[0].completion).toBe('goal_complete');
     expect(normalized.steps[0].branch).toEqual({ type: 'issue', iid: 12 });
     expect(normalized.steps[0].input).toEqual({ strict: true });
+  });
+
+  it('preserves workflow defaults, notifications, step runtime, and plugin hooks', () => {
+    const normalized = normalizeTemplateForSave({
+      name: 'plugin-integrated',
+      version: 1,
+      defaults: { sandbox: 'sandbox.docker', host: 'host.ssh' },
+      notifications: {
+        onSuccess: [{ provider: 'notification.feishu' }],
+        onFailure: [{ provider: 'notification.slack' }],
+      },
+      steps: [
+        {
+          id: 'implement',
+          kind: 'agent',
+          role: 'implementer',
+          prompt: 'code it',
+          runtime: { sandbox: 'sandbox.local' },
+          hooks: {
+            before: [{ provider: 'policy.secret-scan' }],
+            after: [{ provider: 'verification.test-runner' }],
+            onFailure: [{ provider: 'notification.feishu' }],
+          },
+        },
+        {
+          id: 'deploy',
+          kind: 'system',
+          action: 'capability.invoke',
+          dependsOn: ['implement'],
+          runtime: { host: 'host.kubernetes-exec', deployMode: 'rolling' },
+        },
+      ],
+    });
+    expect(normalized.defaults).toEqual({ sandbox: 'sandbox.docker', host: 'host.ssh' });
+    expect(normalized.notifications?.onSuccess).toEqual([{ provider: 'notification.feishu' }]);
+    expect(normalized.notifications?.onFailure).toEqual([{ provider: 'notification.slack' }]);
+    expect(normalized.steps[0].runtime).toEqual({ sandbox: 'sandbox.local' });
+    expect(normalized.steps[0].hooks?.before).toEqual([{ provider: 'policy.secret-scan' }]);
+    expect(normalized.steps[1].runtime).toEqual({ host: 'host.kubernetes-exec', deployMode: 'rolling' });
+    expect(stepPluginCounts(normalized.steps[0])).toEqual({
+      runtime: true,
+      hooks: 3,
+      policies: 1,
+      verifications: 1,
+      notifications: 1,
+    });
   });
 });

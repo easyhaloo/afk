@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PluginRuntime } from './runtime.js';
+import { inferHookCapability, runWorkflowPluginHooks } from './workflow-hooks.js';
+
+describe('workflow-hooks', () => {
+  it('infers capability from explicit field or provider prefix/name', () => {
+    expect(inferHookCapability({ provider: 'secret-scan' })).toBe('policy.provider');
+    expect(inferHookCapability({ provider: 'policy.license-policy' })).toBe('policy.provider');
+    expect(inferHookCapability({ provider: 'verification.test-runner' })).toBe('verification.provider');
+    expect(inferHookCapability({ provider: 'notification.feishu' })).toBe('notification.provider');
+    expect(inferHookCapability({ provider: 'host.ssh' })).toBe('host.connection');
+    expect(inferHookCapability({ provider: 'context.code' })).toBe('context.provider');
+    expect(inferHookCapability({ provider: 'custom-check', capability: 'verification.provider' })).toBe('verification.provider');
+  });
+
+  it('blocks execution when a policy hook denies in before phase', async () => {
+    const runtime = new PluginRuntime();
+    await runtime.activate({
+      manifest: { id: 'policy.secret-scan', version: '1.0.0', apiVersion: 1, provides: ['policy.provider'], trusted: true },
+      activate(ctx) {
+        ctx.registerPolicyProvider('secret-scan', {
+          id: 'secret-scan',
+          capabilities: { actions: ['before-step'] },
+          async evaluate() { return { allowed: false, rule: 'no-secret', reason: 'secret detected' }; },
+        });
+      },
+    });
+    await expect(
+      runWorkflowPluginHooks(runtime, [{ provider: 'policy.secret-scan' }], {
+        templateName: 'demo',
+        stepId: 'implement',
+        worktreePath: process.cwd(),
+        phase: 'before',
+      }),
+    ).rejects.toThrow('策略检查未通过');
+  });
+
+  it('dispatches notification hook and does not throw when delivery fails', async () => {
+    const notify = vi.fn(async () => ({ delivered: false, channel: 'feishu' }));
+    const runtime = new PluginRuntime();
+    await runtime.activate({
+      manifest: { id: 'notification.feishu', version: '1.0.0', apiVersion: 1, provides: ['notification.provider'], trusted: true },
+      activate(ctx) {
+        ctx.registerNotificationProvider('notification.feishu', {
+          id: 'notification.feishu',
+          capabilities: { channels: ['feishu'] },
+          notify,
+        });
+      },
+    });
+    const receipts = await runWorkflowPluginHooks(
+      runtime,
+      [{ provider: 'notification.feishu' }],
+      { templateName: 'issue-implementation', worktreePath: process.cwd(), phase: 'onFailure', summary: 'test failed' },
+    );
+    expect(notify).toHaveBeenCalledOnce();
+    expect(receipts).toEqual([
+      {
+        provider: 'notification.feishu',
+        capability: 'notification.provider',
+        phase: 'onFailure',
+        outcome: 'failed',
+        message: '通知未送达',
+      },
+    ]);
+  });
+});

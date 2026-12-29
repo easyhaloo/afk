@@ -76,10 +76,16 @@ export type WorkflowRecord = {
   filePath?: string;
 };
 
+export type WorkflowDiagnostic = {
+  file: string;
+  message: string;
+};
+
 export type WorkflowListPayload = {
   workflows: WorkflowRecord[];
   systemActions: string[];
   directory: string;
+  diagnostics?: WorkflowDiagnostic[];
 };
 
 export const WORKFLOW_NAME_PATTERN = /^[a-z0-9-]+$/;

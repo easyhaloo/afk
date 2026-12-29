@@ -19,10 +19,16 @@ export interface WorkflowRecord {
   filePath?: string;
 }
 
+export interface WorkflowDiagnostic {
+  file: string;
+  message: string;
+}
+
 export interface WorkflowListPayload {
   workflows: WorkflowRecord[];
   systemActions: readonly string[];
   directory: string;
+  diagnostics: WorkflowDiagnostic[];
 }
 
 const NAME_PATTERN = /^[a-z0-9-]+$/;
@@ -38,12 +44,42 @@ function assertValidName(name: string): string {
   return name;
 }
 
-function formatYamlScalar(value: string | number | boolean): string {
+function formatYamlScalar(value: string | number | boolean, indent = 0): string {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (value.includes('\n')) {
-    return `|-\n${value.split('\n').map(line => `    ${line}`).join('\n')}`;
+    const pad = ' '.repeat(indent + 2);
+    return `|-\n${value.split('\n').map(line => (line ? `${pad}${line}` : '')).join('\n')}`;
   }
   return JSON.stringify(value);
+}
+
+function emitYamlValue(value: unknown, indent: number): string {
+  if (value === null) return 'null';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return formatYamlScalar(value, indent);
+  }
+  const pad = ' '.repeat(indent);
+  if (Array.isArray(value)) {
+    if (!value.length) return '[]';
+    return value.map(item => {
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+        const entries = Object.entries(item as Record<string, unknown>).filter(([, v]) => v !== undefined);
+        if (!entries.length) return `${pad}- {}`;
+        return entries.map(([k, v], idx) => {
+          const prefix = idx === 0 ? `${pad}- ` : `${pad}  `;
+          const isComplex = (typeof v === 'object' && v !== null) && !(Array.isArray(v) && v.length === 0);
+          return isComplex ? `${prefix}${k}:\n${emitYamlValue(v, indent + 4)}` : `${prefix}${k}: ${emitYamlValue(v, indent + 2)}`;
+        }).join('\n');
+      }
+      return `${pad}- ${emitYamlValue(item, indent + 2)}`;
+    }).join('\n');
+  }
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined);
+  if (!entries.length) return '{}';
+  return entries.map(([k, v]) => {
+    const isComplex = (typeof v === 'object' && v !== null) && !(Array.isArray(v) && v.length === 0);
+    return isComplex ? `${pad}${k}:\n${emitYamlValue(v, indent + 2)}` : `${pad}${k}: ${emitYamlValue(v, indent)}`;
+  }).join('\n');
 }
 
 /**
@@ -52,7 +88,7 @@ function formatYamlScalar(value: string | number | boolean): string {
  * so any valid string round-trips identically through js-yaml.
  */
 export function serializeWorkflowYaml(template: WorkflowTemplate): string {
-  return JSON.stringify(template, null, 2) + '\n';
+  return `${emitYamlValue(template, 0)}\n`;
 }
 
 function parseTemplateYaml(content: string, name: string): WorkflowTemplate {
@@ -85,6 +121,7 @@ export async function listWorkflows(homeDir = homedir()): Promise<WorkflowListPa
   const directory = userWorkflowsDir(homeDir);
   const builtins = new Map(builtinTemplates().map(template => [template.name, template]));
   const userMap = new Map<string, WorkflowRecord>();
+  const diagnostics: WorkflowDiagnostic[] = [];
 
   const entries = await readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return [];
@@ -108,8 +145,11 @@ export async function listWorkflows(homeDir = homedir()): Promise<WorkflowListPa
         template,
         filePath,
       });
-    } catch {
-      // Skip malformed user files so valid templates remain accessible.
+    } catch (error) {
+      diagnostics.push({
+        file: entry.name,
+        message: error instanceof Error ? error.message : '工作流文件解析失败',
+      });
       continue;
     }
   }
@@ -132,6 +172,7 @@ export async function listWorkflows(homeDir = homedir()): Promise<WorkflowListPa
     workflows,
     systemActions: [...BUILTIN_SYSTEM_ACTIONS],
     directory,
+    diagnostics,
   };
 }
 

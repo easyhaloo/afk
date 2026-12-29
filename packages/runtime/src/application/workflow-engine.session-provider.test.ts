@@ -53,7 +53,7 @@ describe('workflow step session provider provenance', () => {
     const internals = workflow as unknown as {
       sandbox: Sandbox;
       observationContext: ObservationContext;
-      runStep(step: Step, context: unknown, results: Record<string, StepResult>): Promise<StepResult>;
+      runStep(step: Step, context: unknown): Promise<StepResult>;
     };
     internals.sandbox = sandbox;
     internals.observationContext = {
@@ -66,7 +66,7 @@ describe('workflow step session provider provenance', () => {
       iid: 42, session: 'afk-logical-step', primaryWtPath: '/tmp/afk-step-session-fixture', primaryBranch: 'feature',
       hardTimeoutMs: 10000, completionTimeoutMs: 10000, idleTimeoutMs: 5000, contextHighTokens: 100,
       budget, persistBudget, executionMode: 'batch',
-    }, {});
+    });
     expect(result.status).toBe('completed');
     expect(saveFirst).toHaveBeenCalledOnce();
     expect(saveFirst).toHaveBeenCalledWith(expect.objectContaining({ runId: 'issue-42-gen-1', provider: name,

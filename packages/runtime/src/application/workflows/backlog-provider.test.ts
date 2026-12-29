@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { simpleGit } from 'simple-git';
 import { WorkflowRunner } from '../workflow-engine.js';
+import { PluginRuntime } from '../plugins/runtime.js';
 import { BudgetManager } from './budget.js';
 import { assemblePrompt } from './execution-protocol.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -297,9 +298,8 @@ describe('WorkflowRunner backlog provider mode', () => {
       {
         iid: 42, session: 'afk-42-verify-ac', primaryWtPath: process.cwd(), primaryBranch: 'afk/backlog-42',
         baseBranch: 'main', hardTimeoutMs: 1_000, completionTimeoutMs: 1_000, contextHighTokens: 1_000,
-        budget: {}, executionMode: 'interactive', stepIndex: 0,
+        budget: {}, executionMode: 'interactive',
       },
-      {},
     );
 
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
@@ -331,7 +331,7 @@ describe('WorkflowRunner backlog provider mode', () => {
       const step = await subject.runStep({ id: 'plan', prompt: 'Plan', branch: { type: 'named', branch: 'plan-step' } }, {
         iid: 42, session: 'plan', primaryWtPath: repoRoot, primaryBranch: item.branchName, baseBranch: 'main',
         hardTimeoutMs: 1_000, completionTimeoutMs: 1_000, contextHighTokens: 1_000, budget: {}, executionMode: 'batch',
-      }, {});
+      });
 
       expect(step).toMatchObject({ status: 'completed', branch: 'plan-step' });
       await expect(simpleGit(step.worktreePath).revparse(['--abbrev-ref', 'HEAD'])).resolves.toBe('plan-step');
@@ -342,6 +342,20 @@ describe('WorkflowRunner backlog provider mode', () => {
       await scope.finish({ status: 'failed' });
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  it('uses the template default for the whole run and rejects unknown sandboxes', async () => {
+    const subject = runner(providers(vi.fn(async () => claimed().claim))) as any;
+    subject.template = { name: 'demo', version: 1, defaults: { sandbox: 'sandbox.docker' },
+      steps: [{ id: 'implement', role: 'agent', prompt: 'Work' }] };
+    subject.runBody = vi.fn(async () => ({ success: true }));
+    const options = { backlogId: '42', session: 'worker', targetBranch: 'main', sandboxProvider: 'local' };
+    await subject.run(options);
+    expect(subject.sandboxProvider.name).toBe('docker');
+    expect(subject.sandboxProviderName).toBe('docker');
+    subject.template.defaults.sandbox = 'sandbox.unknown';
+    await expect(subject.run(options)).rejects.toThrow(/unknown sandbox provider/);
+    expect(subject.runBody).toHaveBeenCalledTimes(1);
   });
 
   it('retries a diagnosable AC failure in the same implementation branch', async () => {
@@ -359,18 +373,42 @@ describe('WorkflowRunner backlog provider mode', () => {
       .mockResolvedValueOnce({ stepId: 'implement', status: 'completed', startedAt: '', completedAt: '' })
       .mockResolvedValueOnce({ stepId: 'verify-ac', status: 'completed', startedAt: '', completedAt: '' });
     subject.heartbeatRuntime = vi.fn(async () => {});
+    const evaluate = vi.fn(async () => ({ allowed: true }));
+    const plugins = new PluginRuntime();
+    subject.plugins = plugins;
+    await plugins.activate({
+      manifest: { id: 'policy.retry', version: '1.0.0', apiVersion: 1, provides: ['policy.provider'], trusted: true },
+      activate(ctx) {
+        ctx.registerPolicyProvider('retry', { id: 'retry', capabilities: { 'pre-execution': true, 'post-execution': true, 'static-review': false }, evaluate });
+      },
+    });
+    const gate = [{ provider: 'policy.retry' }];
     const template = {
-      steps: [{ id: 'implement', prompt: '/goal implement' }, { id: 'verify-ac', prompt: '/goal verify' }],
+      name: 'demo', steps: [
+        { id: 'implement', prompt: '/goal implement', executionMode: 'interactive', hooks: { before: gate } },
+        { id: 'verify-ac', prompt: '/goal verify', hooks: { after: gate } },
+      ],
     };
 
-    await expect(subject.retryFailedAcVerification(template, {
-      iid: 42, session: 'worker', baseSession: 'worker', primaryWtPath: process.cwd(), primaryBranch: 'afk/backlog-42', baseBranch: 'main',
+    const ctx = {
+      iid: 42, session: 'worker', primaryWtPath: process.cwd(), primaryBranch: 'afk/backlog-42', baseBranch: 'main',
       hardTimeoutMs: 1_000, completionTimeoutMs: 1_000, contextHighTokens: 1_000, budget: {}, executionMode: 'batch',
-    }, initial, results)).resolves.toBe(true);
+    };
+    await expect(subject.retryFailedAcVerification(template, ctx, initial, results)).resolves.toBe(true);
 
-    expect(subject.runStep).toHaveBeenNthCalledWith(1, template.steps[0], expect.objectContaining({ primaryBranch: 'afk/backlog-42', stepIndex: 1 }), results);
-    expect(subject.runStep).toHaveBeenNthCalledWith(2, template.steps[1], expect.objectContaining({ primaryBranch: 'afk/backlog-42', stepIndex: 1 }), results);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(subject.runStep).toHaveBeenNthCalledWith(1, template.steps[0], expect.objectContaining({
+      primaryBranch: 'afk/backlog-42', executionMode: 'interactive', session: 'worker-implement',
+    }));
+    expect(subject.runStep).toHaveBeenNthCalledWith(2, template.steps[1], expect.objectContaining({
+      primaryBranch: 'afk/backlog-42', executionMode: 'batch', session: 'worker-verify-ac',
+    }));
     expect(results['verify-ac'].status).toBe('completed');
+    expect(subject.acFeedback).toBeUndefined();
+
+    evaluate.mockResolvedValueOnce({ allowed: false });
+    await expect(subject.retryFailedAcVerification(template, ctx, initial, results)).rejects.toThrow('策略检查未通过');
+    expect(subject.runStep).toHaveBeenCalledTimes(2);
     expect(subject.acFeedback).toBeUndefined();
   });
 
@@ -381,7 +419,7 @@ describe('WorkflowRunner backlog provider mode', () => {
     subject.runStep = vi.fn();
 
     await expect(subject.retryFailedAcVerification({ steps: [{ id: 'implement' }, { id: 'verify-ac' }] }, {
-      iid: 42, session: 'worker', baseSession: 'worker', primaryWtPath: process.cwd(), primaryBranch: 'afk/backlog-42', baseBranch: 'main',
+      iid: 42, session: 'worker', primaryWtPath: process.cwd(), primaryBranch: 'afk/backlog-42', baseBranch: 'main',
       hardTimeoutMs: 1_000, completionTimeoutMs: 1_000, contextHighTokens: 1_000, budget: {}, executionMode: 'batch',
     }, initial, {})).resolves.toBe(false);
     expect(subject.runStep).not.toHaveBeenCalled();

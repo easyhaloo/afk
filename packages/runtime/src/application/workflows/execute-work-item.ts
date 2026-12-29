@@ -462,7 +462,7 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
               config: workflowConfig, plugins: dependencies.plugins, template: dependencies.template,
               agentRuntime: runRequest.agentRuntime, agentProviderRegistry, observer: observer ?? createPluginRunObserver(dependencies.plugins),
               ...(input.runOptions?.agentRuntime === undefined && {
-                agentRuntimeRequest: { mode: runRequest.executionMode, overrides: input.runOptions?.agentRuntimeOverrides },
+                agentRuntimeRequest: { mode: runRequest.executionMode, sandboxProvider: runRequest.sandboxProvider, overrides: input.runOptions?.agentRuntimeOverrides },
               }),
             })))(providers, config, request);
           // With an open review, the previous attempt has already published the working refs.
@@ -494,9 +494,10 @@ async function executeWorkItemObserved(input: ExecuteWorkItemInput, dependencies
           };
           let qaVerifiedSha: string | undefined;
           const management = asManagementProviders(providers);
-          const qa = (dependencies.createQA ?? ((bundle, workflowConfig, runRequest) => {
+          const qa = await (dependencies.createQA ?? (async (bundle, workflowConfig, runRequest) => {
             const sandboxName = runRequest.sandboxProvider ?? 'local';
             // Implementation may remove the checkout in which the CLI was invoked.
+            await mkdir(runRequest.workspaceRoot, { recursive: true });
             const sandboxDependencies = { worktreeManager: new WorktreeManager(runRequest.workspaceRoot) };
             const sandboxProvider = dependencies.plugins
               ? dependencies.plugins.getSandboxProviderRegistry().create(sandboxName, sandboxDependencies)

@@ -16,7 +16,6 @@ import { PluginRuntime } from '../plugins/runtime.js';
 import { createDefaultPluginRuntime } from '../plugins/default-runtime.js';
 import { createLearningPlugin } from '../plugins/learning.js';
 import type { LifecycleContext, LifecycleModule } from '../workflows/lifecycle.js';
-import type { Step } from '../../domain/templates/types.js';
 import type { ContextQuery, EvidenceRecord, EvidenceStoreProvider, ProviderAbortSignal } from '../../plugin-sdk/capabilities.js';
 import type { AgentCapability, AgentExecution, AgentExecutionMetadata, AgentRuntimeSelection } from '../../domain/agents/types.js';
 import type { ChangeRequest } from '../../infrastructure/tracker/changes/provider.js';
@@ -274,85 +273,41 @@ describe.each(['standalone', 'managed'] as const)('QARunner bounded evidence can
   });
 });
 
-describe.each(['pre-merge-qa-verification', 'merge-conflict-resolution'])('QARunner specialized template %s', templateName => {
-  const reviewer: Step = { id: 'reviewer', kind: 'agent', role: 'reviewer', prompt: 'Review the change and report PASS.' };
-  const secondReviewer: Step = { id: 'second-reviewer', kind: 'agent', role: 'reviewer', prompt: 'Report FAIL for the required second review.', dependsOn: ['reviewer'] };
-  const systemStep: Step = { id: 'publish', kind: 'system', action: 'publish-change' };
-  const unsupported: Array<{ shape: string; steps: Step[] }> = [
-    { shape: 'two required reviewers', steps: [reviewer, secondReviewer] },
-    { shape: 'two parallel reviewers', steps: [{ ...reviewer, parallel: 'reviews' }, { ...secondReviewer, dependsOn: [], parallel: 'reviews' }] },
-    { shape: 'a system step', steps: [systemStep] },
-    { shape: 'an agent followed by a required system step', steps: [reviewer, { ...systemStep, dependsOn: ['reviewer'] }] },
-    { shape: 'a file prompt', steps: [{ ...reviewer, prompt: { file: join(tmpdir(), 'afk-specialized-review.md') } }] },
-  ];
-
-  it.each(unsupported)('rejects $shape before starting any agent or publishing', async ({ steps }) => {
-    const current = fixture();
-    const secondExecution = {
-      ...current.execution,
-      waitForResult: vi.fn(async () => ({
-        version: 1, runId: 'second-review', status: 'completed', provider: 'batch', commits: [],
-        structuredOutput: { type: 'goal_complete', kind: 'qa', result: 'FAIL', summary: 'required second review failed' },
-      })),
-    };
-    current.agentProvider.createExecution = vi.fn()
-      .mockResolvedValueOnce(current.execution)
-      .mockResolvedValueOnce(secondExecution);
-    if (templateName === 'merge-conflict-resolution') {
-      current.providers.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['shared.txt'] });
-    }
-    const plugins = new PluginRuntime();
-    await plugins.activate({
-      id: 'specialized-template', version: '1.0.0',
-      setup(context) { context.registerWorkflowTemplate({ name: templateName, version: 1, steps }); },
+describe('QARunner delivery policy', () => {
+  it.each([false, true])('uses the configured QA prompt after resolving conflicts (conflict=%s)', async conflict => {
+    const f = fixture();
+    if (conflict) f.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['shared.txt'] });
+    const runner = new QARunner(f.providers, config, {
+      sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, executionMode: 'batch',
+      delivery: { mode: 'qa_pr', qa: { prompt: 'Review ticket {iid}', conflictPrompt: 'Repair {targetBranch}: {conflicts}' } },
     });
-    try {
-      const runner = new QARunner(current.providers, config, {
-        plugins, sandboxProvider: current.sandboxProvider, agentProvider: current.agentProvider, executionMode: 'batch',
-      });
 
-      expect(await runner.process('60')).toMatchObject({
-        success: false,
-        failureCode: 'qa_execution_failed',
-        summary: expect.stringContaining(`${templateName} template must contain exactly one inline agent step`),
-      });
-      expect(current.agentProvider.createExecution).not.toHaveBeenCalled();
-      expect(current.sandbox.startAgent).not.toHaveBeenCalled();
-      expect(current.branches.commit).not.toHaveBeenCalled();
-      expect(current.branches.push).not.toHaveBeenCalled();
-      expect(current.changes.create).not.toHaveBeenCalled();
-      expect(current.changes.merge).not.toHaveBeenCalled();
-      expect(current.providers.backlog.transition).not.toHaveBeenCalledWith('60', 'merge_ready', expect.anything());
-      expect(current.providers.backlog.transition).toHaveBeenCalledWith('60', 'blocked', expect.anything());
-    } finally {
-      await plugins.dispose();
-    }
+    expect(await runner.process('60')).toMatchObject({ success: true });
+    expect(f.agentProvider.createExecution).toHaveBeenCalledTimes(conflict ? 2 : 1);
+    if (conflict) expect(f.agentProvider.createExecution).toHaveBeenNthCalledWith(1,
+      expect.objectContaining({ prompt: expect.stringContaining('Repair main: - shared.txt') }));
+    expect(f.agentProvider.createExecution).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: expect.stringContaining('Review ticket 60') }));
+    expect(f.branches.push).toHaveBeenCalledOnce();
+    expect(f.changes.create).toHaveBeenCalledOnce();
   });
 
-  it('runs a single inline plugin agent and publishes after QA passes', async () => {
-    const current = fixture();
-    const prompt = `Specialized ${templateName} agent`;
-    if (templateName === 'merge-conflict-resolution') {
-      current.providers.branches.mergeFeatureIntoBaseline.mockResolvedValue({ merged: false, conflicts: ['shared.txt'] });
-    }
-    const plugins = new PluginRuntime();
-    await plugins.activate({
-      id: 'specialized-template', version: '1.0.0',
-      setup(context) { context.registerWorkflowTemplate({ name: templateName, version: 1, steps: [{ ...reviewer, prompt }] }); },
+  it('does not publish when the configured review fails', async () => {
+    const f = fixture();
+    f.execution.waitForResult.mockResolvedValue({
+      version: 1, runId: 'execution-60', status: 'completed', provider: 'batch', commits: [],
+      structuredOutput: { type: 'goal_complete', kind: 'qa', result: 'FAIL', summary: 'review failed' },
     });
-    try {
-      const runner = new QARunner(current.providers, config, {
-        plugins, sandboxProvider: current.sandboxProvider, agentProvider: current.agentProvider, executionMode: 'batch',
-      });
+    const runner = new QARunner(f.providers, config, {
+      sandboxProvider: f.sandboxProvider, agentProvider: f.agentProvider, executionMode: 'batch',
+      delivery: { mode: 'qa_pr', qa: { prompt: 'Review ticket {iid}' } },
+    });
 
-      expect(await runner.process('60')).toMatchObject({ success: true });
-      expect(current.agentProvider.createExecution).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining(prompt) }));
-      expect(current.agentProvider.createExecution).toHaveBeenCalledTimes(templateName === 'merge-conflict-resolution' ? 2 : 1);
-      expect(current.branches.push).toHaveBeenCalledOnce();
-      expect(current.changes.create).toHaveBeenCalledOnce();
-    } finally {
-      await plugins.dispose();
-    }
+    expect(await runner.process('60')).toMatchObject({ success: false });
+    expect(f.branches.push).not.toHaveBeenCalled();
+    expect(f.changes.create).not.toHaveBeenCalled();
+    expect(f.changes.merge).not.toHaveBeenCalled();
+    expect(f.providers.backlog.transition).not.toHaveBeenCalledWith('60', 'merge_ready', expect.anything());
   });
 });
 

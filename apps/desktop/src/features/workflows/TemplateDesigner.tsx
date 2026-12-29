@@ -104,7 +104,7 @@ export function TemplateDesigner({ workspace, template, saving, onDirty, onSavin
   onSaved: (template: WorkflowTemplateSummary) => void;
   onCopy: (template: WorkflowTemplateSummary) => void;
 }) {
-  const [draft, setDraft] = useState<WorkflowTemplate>(() => template?.definition ?? { name: "", version: 1, steps: [{ id: "step-1", role: "agent", prompt: "" }] });
+  const [draft, setDraft] = useState<WorkflowTemplate>(() => template?.definition ?? { name: "", version: 1, delivery: { mode: "none" }, steps: [{ id: "step-1", role: "agent", prompt: "" }] });
   const [selectedId, setSelectedId] = useState<string | undefined>(draft.steps[0]?.id);
   const [showGraph, setShowGraph] = useState(false);
   const [error, setError] = useState("");

@@ -289,7 +289,7 @@ it.each([
   const input = { title: 'TCP issue', description: 'Created locally' };
   if (vendor === 'linear') replies.push({ json: { data: { issueCreate: { success: true, issue: raw } } } });
   else replies.push({ status: 201, json: { id: '10007', key: 'MATRIX-7' } }, readReply);
-  expect(await invoke('tracker.issue', vendor, 'createIssue', input)).toEqual(expected);
+  expect(await invoke('tracker.issue', id, 'createIssue', input)).toEqual(expected);
   if (vendor === 'linear') {
     const request = requests[0];
     expect(request).toMatchObject({ method: 'POST', path: '/linear/graphql' });
@@ -304,7 +304,7 @@ it.each([
   const issueInput = { issueId: 'MATRIX-7' };
   const count = requests.length;
   replies.push(readReply);
-  expect(await invoke('tracker.issue', vendor, 'getIssue', issueInput)).toEqual(expected);
+  expect(await invoke('tracker.issue', id, 'getIssue', issueInput)).toEqual(expected);
   if (vendor === 'linear') checkRequest(count, 'POST', '/linear/graphql', auth, {
     query: expect.stringContaining('query GetIssue'), variables: { id: 'MATRIX-7' },
   });
@@ -313,15 +313,15 @@ it.each([
     vendor === 'linear' ? { json: { errors: [{ message: 'rejected' }] } } : { json: { errorMessages: ['rejected'] } },
   ]) {
     replies.push(reply);
-    await failure(invocation('tracker.issue', vendor, 'getIssue', issueInput), /HTTP 401|expected schema|invalid.*JSON|error payload/);
+    await failure(invocation('tracker.issue', id, 'getIssue', issueInput), /HTTP 401|expected schema|invalid.*JSON|error payload/);
   }
   const before = requests.length;
-  await failure(invocation('tracker.issue', vendor, 'createIssue', { title: '' }), /Invalid or unsupported/);
+  await failure(invocation('tracker.issue', id, 'createIssue', { title: '' }), /Invalid or unsupported/);
   expect(requests).toHaveLength(before);
   await safeSettings(environment.MATRIX_TOKEN!);
-  await cycle(id, 'tracker.issue', vendor, 'getIssue', issueInput);
+  await cycle(id, 'tracker.issue', id, 'getIssue', issueInput);
   replies.push(readReply);
-  expect(await invoke('tracker.issue', vendor, 'getIssue', issueInput)).toEqual(expected);
+  expect(await invoke('tracker.issue', id, 'getIssue', issueInput)).toEqual(expected);
   expect(requests).toHaveLength(before + 1);
 }, 60_000);
 

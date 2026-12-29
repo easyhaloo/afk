@@ -1,10 +1,24 @@
 import { createDefaultPluginRuntime } from '@afk/runtime/plugin-sdk';
+import { listStoredBootstrapCredentialKeys, persistBootstrapEnvToStore } from './bootstrapCredentials.js';
 import { readInventory, taskDetails } from './inventory.js';
 import { readRepositoryAsset, readRepositoryDetails } from './repository.js';
 import { readWorkspace, readWorkspaceArtifact } from './workspace.js';
 import { readContent } from './content.js';
 import { openConversation } from './conversation.js';
 import { startConsole } from './http.js';
+
+try {
+  const persisted = persistBootstrapEnvToStore(process.env);
+  if (persisted.length > 0) {
+    console.log(`已将启动凭据加密写入 afk.sqlite：${persisted.join(', ')}`);
+  }
+  const storedKeys = listStoredBootstrapCredentialKeys();
+  if (storedKeys.length > 0) {
+    console.log(`已从 afk.sqlite 加载启动凭据键：${storedKeys.join(', ')}`);
+  }
+} catch {
+  console.warn('启动凭据初始化失败，将仅使用当前进程环境变量。');
+}
 
 // The Web console aggregates all local connectors. Conversation state is separate
 // from inventory mirrors, so adding another account does not change the session.

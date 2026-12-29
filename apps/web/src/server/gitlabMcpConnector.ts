@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
+import { resolveBootstrapCredential } from './bootstrapCredentials.js';
 import { READONLY_MCP_METHODS, readMcpJson, requestMcpTool, sanitizeValue } from './connectorGateway.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
@@ -494,8 +495,8 @@ export async function startGitlabOAuthLogin(
   const metadata = await discoverGitlabOAuth(mcpUrl, fetchImpl);
 
   const env = getEnv(deps);
-  const fixedClientId = options.clientId?.trim() || env.AFK_GITLAB_OAUTH_CLIENT_ID?.trim() || undefined;
-  const clientSecret = options.clientSecret?.trim() || env.AFK_GITLAB_OAUTH_CLIENT_SECRET?.trim() || undefined;
+  const fixedClientId = options.clientId?.trim() || resolveBootstrapCredential('AFK_GITLAB_OAUTH_CLIENT_ID', env);
+  const clientSecret = options.clientSecret?.trim() || resolveBootstrapCredential('AFK_GITLAB_OAUTH_CLIENT_SECRET', env);
 
   let clientId: string;
   let usedDcr = false;

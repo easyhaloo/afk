@@ -5,11 +5,14 @@ import {
   Bot,
   Copy,
   GitPullRequest,
+  MoreHorizontal,
+  Pencil,
   Plus,
   Save,
   Search,
   Settings2,
   Trash2,
+  Workflow as WorkflowIcon,
   X,
 } from 'lucide-react';
 import type { Snapshot } from '../model.js';
@@ -105,6 +108,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
   const [selectedStepId, setSelectedStepId] = useState('');
   const [showMetaModal, setShowMetaModal] = useState(false);
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [openMenuName, setOpenMenuName] = useState('');
   const [pendingNav, setPendingNav] = useState<() => void>();
   const [deletingRecord, setDeletingRecord] = useState<WorkflowRecord>();
 
@@ -139,6 +143,23 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     window.addEventListener('pointerdown', onDown);
     return () => window.removeEventListener('pointerdown', onDown);
   }, [showAddMenu]);
+
+  useEffect(() => {
+    if (!openMenuName) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('.afk-wf-more')) setOpenMenuName('');
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenMenuName('');
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenuName]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -413,6 +434,84 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     });
   }, [records, filter, search]);
 
+  const userRecords = useMemo(() => filteredRecords.filter(record => record.source === 'user'), [filteredRecords]);
+  const builtinRecords = useMemo(() => filteredRecords.filter(record => record.source === 'builtin'), [filteredRecords]);
+
+  function renderWorkflowCard(record: WorkflowRecord) {
+    const isMenuOpen = openMenuName === record.name;
+    const desc = record.template.description?.trim() || `${record.template.steps.length} 个步骤`;
+    return (
+      <article
+        className="afk-wf-item"
+        key={record.name}
+        data-menu-open={isMenuOpen ? 'true' : undefined}
+        title={stepChain(record.template.steps)}
+      >
+        <button
+          type="button"
+          className="afk-wf-item-main"
+          onClick={() => handleEdit(record)}
+        >
+          <span className="afk-wf-item-icon" aria-hidden="true">
+            <WorkflowIcon size={16} />
+          </span>
+          <div className="afk-wf-item-body">
+            <div className="afk-wf-item-head">
+              <h2>{record.name}</h2>
+              {record.overridesBuiltin && (
+                <span className="afk-wf-tag" data-source="override">已覆写</span>
+              )}
+            </div>
+            <p className="afk-wf-item-desc">{desc}</p>
+          </div>
+        </button>
+        <div className="afk-wf-item-actions">
+          <button
+            type="button"
+            className="afk-wf-use-btn"
+            onClick={() => handleUse(record.template)}
+            aria-label={`使用 ${record.name} 新建任务`}
+          >
+            <span>使用</span>
+            <ArrowRight size={12} aria-hidden="true" />
+          </button>
+          <div className="afk-wf-more">
+            <button
+              type="button"
+              className="afk-wf-more-btn"
+              aria-label={`${record.name} 更多操作`}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              onClick={() => setOpenMenuName(prev => (prev === record.name ? '' : record.name))}
+            >
+              <MoreHorizontal size={15} aria-hidden="true" />
+            </button>
+            {isMenuOpen && (
+              <div className="afk-wf-more-menu" role="menu">
+                <button type="button" role="menuitem" onClick={() => { setOpenMenuName(''); handleEdit(record); }}>
+                  <Pencil size={13} aria-hidden="true" /><span>编辑</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setOpenMenuName(''); handleClone(record); }}>
+                  <Copy size={13} aria-hidden="true" /><span>复制</span>
+                </button>
+                {record.source === 'user' && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="afk-wf-danger"
+                    onClick={() => { setOpenMenuName(''); setDeletingRecord(record); }}
+                  >
+                    <Trash2 size={13} aria-hidden="true" /><span>{record.overridesBuiltin ? '恢复内置' : '删除'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  }
+
   const selectedIndex = editor ? editor.template.steps.findIndex(step => step.id === selectedStepId) : -1;
   const selectedStep = editor && selectedIndex >= 0 ? editor.template.steps[selectedIndex] : undefined;
   const otherSteps = editor && selectedStep ? editor.template.steps.filter((_, i) => i !== selectedIndex) : [];
@@ -482,46 +581,29 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                 </button>
               )}
             </div>
-          ) : (
-            <div className="afk-wf-grid">
-              {filteredRecords.map(record => (
-                <article className="afk-wf-item" key={record.name}>
-                  <div className="afk-wf-item-head">
-                    <h2>{record.name}</h2>
-                    <span className="afk-wf-tag" data-source={record.source}>
-                      {record.source === 'builtin' ? '内置' : record.overridesBuiltin ? '已覆写内置' : '自定义'}
-                    </span>
+          ) : filter === 'all' ? (
+            <div className="afk-wf-groups">
+              {userRecords.length > 0 && (
+                <section className="afk-wf-group" aria-label="自定义工作流">
+                  <div className="afk-wf-group-head">
+                    <h3 className="afk-wf-group-title">自定义</h3>
+                    <span className="afk-wf-group-count">{userRecords.length}</span>
                   </div>
-                  {record.template.description && (
-                    <p className="afk-wf-item-desc">{record.template.description}</p>
-                  )}
-                  <p className="afk-wf-item-chain" title={stepChain(record.template.steps)}>
-                    {stepChain(record.template.steps)}
-                  </p>
-                  <footer className="afk-wf-item-actions">
-                    <button type="button" className="afk-button afk-wf-btn-sm" onClick={() => handleUse(record.template)}>
-                      用于新任务<ArrowRight size={14} />
-                    </button>
-                    <button type="button" className="afk-text-button" onClick={() => handleEdit(record)}>
-                      编辑
-                    </button>
-                    <button type="button" className="afk-text-button" onClick={() => handleClone(record)} aria-label={`复制 ${record.name}`}>
-                      <Copy size={14} />复制
-                    </button>
-                    {record.source === 'user' && (
-                      <button
-                        type="button"
-                        className="afk-text-button afk-wf-danger"
-                        onClick={() => setDeletingRecord(record)}
-                        aria-label={`删除 ${record.name}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </footer>
-                </article>
-              ))}
+                  <div className="afk-wf-grid">{userRecords.map(renderWorkflowCard)}</div>
+                </section>
+              )}
+              {builtinRecords.length > 0 && (
+                <section className="afk-wf-group" aria-label="内置工作流">
+                  <div className="afk-wf-group-head">
+                    <h3 className="afk-wf-group-title">内置</h3>
+                    <span className="afk-wf-group-count">{builtinRecords.length}</span>
+                  </div>
+                  <div className="afk-wf-grid">{builtinRecords.map(renderWorkflowCard)}</div>
+                </section>
+              )}
             </div>
+          ) : (
+            <div className="afk-wf-grid">{filteredRecords.map(renderWorkflowCard)}</div>
           )}
         </>
       ) : (

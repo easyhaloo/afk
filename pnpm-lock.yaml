@@ -247,6 +247,9 @@ importers:
       '@afk/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@afk/workflow-graph':
+        specifier: workspace:*
+        version: link:../../packages/workflow-graph
       js-yaml:
         specifier: ^5.4.2
         version: 5.4.2

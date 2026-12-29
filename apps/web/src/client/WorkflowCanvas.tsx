@@ -16,7 +16,10 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { DELIVERY_NODE_ID, inspectGraph, isSystemStep, pluginInvocation, stepPluginCounts, stepSummary, systemActionLabels, type StepKind, type WorkflowStep } from './workflowModel.js';
+import {
+  DELIVERY_NODE_ID, inspectGraph, isSystemStep, pluginInvocation, stepPluginCounts, stepSummary,
+  systemActionLabels, workflowEdges, type StepKind, type WorkflowStep,
+} from './workflowModel.js';
 import './workflowCanvas.css';
 
 const NODE_W = 224;
@@ -116,11 +119,7 @@ export function WorkflowCanvas({
   const fallbackLayout = computeAutoLayout(steps);
   const posOf = (id: string): NodePosition => positions[id] ?? fallbackLayout[id] ?? { x: PAD_X, y: PAD_Y };
 
-  const edges = steps.flatMap(step =>
-    (step.dependsOn ?? [])
-      .filter(fromId => steps.some(candidate => candidate.id === fromId))
-      .map(fromId => ({ from: fromId, to: step.id, key: `${fromId}->${step.id}` })),
-  );
+  const edges = workflowEdges(steps).map(({ from, to }) => ({ from, to, key: `${from}->${to}` }));
 
   function clientToWorld(clientX: number, clientY: number) {
     const rect = surfaceRef.current?.getBoundingClientRect();

@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Code2, FlaskConical, GitPullRequest, Layers, ShieldCheck, Sparkles, Workflow } from 'lucide-react';
 import { WorkflowViewport } from './WorkflowViewport.js';
-import { inspectGraph, isSystemStep, stepSummary, type WorkflowStep } from './workflowModel.js';
+import { inspectGraph, isSystemStep, stepSummary, workflowEdges, type WorkflowStep } from './workflowModel.js';
 import './workflowGraph.css';
 
 const nodeWidth = 196;
@@ -43,7 +43,7 @@ export function layoutWorkflow(steps: WorkflowStep[], direction?: boolean, w = 0
       y: vertical ? (index + 0.5) * yPitch : height / 2 + offset * yPitch,
     };
   }));
-  const edges = ordered.flatMap(step => (step.dependsOn ?? []).map(from => ({ from, to: step.id })));
+  const edges = workflowEdges(ordered);
   return { width, height, nodes, edges, error, vertical, ordered };
 }
 

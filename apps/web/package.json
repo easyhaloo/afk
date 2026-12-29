@@ -13,6 +13,7 @@
   "dependencies": {
     "@afk/application": "workspace:*",
     "@afk/runtime": "workspace:*",
+    "@afk/workflow-graph": "workspace:*",
     "js-yaml": "^5.4.2",
     "lucide-react": "^0.468.0",
     "mermaid": "^13.0.0",

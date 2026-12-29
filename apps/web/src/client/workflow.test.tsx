@@ -8,9 +8,11 @@ import {
   normalizeTemplateForSave,
   removeStep,
   slugifyStepId,
+  stepDependencies,
   stepPluginCounts,
   stepSummary,
   validateWorkflow,
+  workflowEdges,
   type WorkflowTemplate,
 } from './workflowModel.js';
 
@@ -73,6 +75,38 @@ describe('workflow model', () => {
       version: 1,
       steps: [{ id: 's', kind: 'system', action: 'shell-exec' }],
     }, systemActions)).toContain('不可用');
+  });
+
+  it('combines prerequisites without rewriting a draft or drawing dangling edges', () => {
+    const draft = { id: 'qa', dependsOn: ['build', 'missing', 'build'], when: { step: 'test', equals: 'completed' as const } };
+    expect([...stepDependencies(draft)]).toEqual(['build', 'missing', 'test']);
+    expect(workflowEdges([{ id: 'build' }, { id: 'test' }, draft])).toEqual([
+      { from: 'build', to: 'qa' }, { from: 'test', to: 'qa' },
+    ]);
+    expect(draft.dependsOn).toEqual(['build', 'missing', 'build']);
+  });
+
+  it('orders conditional steps like the execution plan, preserving declaration order within a level', () => {
+    const steps: WorkflowTemplate['steps'] = [
+      { id: 'report', when: { step: 'test', notEquals: 'completed' } },
+      { id: 'review', dependsOn: ['build'] },
+      { id: 'build' },
+      { id: 'test' },
+    ];
+    expect(inspectGraph(steps).columns).toEqual([[steps[2], steps[3]], [steps[0], steps[1]]]);
+    expect(inspectGraph([]).columns).toEqual([]);
+  });
+
+  it('rejects mixed cycles and invalid system-step conditions before saving', () => {
+    const publish = { id: 'publish', kind: 'system', action: 'publish-change' } as const;
+    const check = (steps: WorkflowTemplate['steps']) => validateWorkflow({ name: 'flow', version: 1, steps }, systemActions);
+    expect(check([
+      { id: 'build', dependsOn: ['publish'] },
+      { ...publish, when: { step: 'build', equals: 'completed' } },
+    ])).toContain('循环');
+    expect(check([{ ...publish, when: { step: 'publish', equals: 'failed' } }])).toContain('自身');
+    expect(check([{ ...publish, when: { step: 'missing', equals: 'failed' } }])).toContain('missing');
+    expect(check([publish, { ...publish, id: 'qa', when: { step: 'publish' } }])).toContain('匹配状态');
   });
 
   it('cleans up dependencies and when-clauses when removing a step', () => {

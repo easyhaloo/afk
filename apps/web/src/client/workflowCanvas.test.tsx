@@ -5,8 +5,8 @@ import type { WorkflowStep } from './workflowModel.js';
 
 const steps: WorkflowStep[] = [
   { id: 'implement', kind: 'agent', role: 'implementer', prompt: 'code' },
-  { id: 'test', kind: 'agent', role: 'verifier', prompt: 'test', dependsOn: ['implement'] },
-  { id: 'review', kind: 'agent', role: 'reviewer', prompt: 'review', dependsOn: ['implement'] },
+  { id: 'test', kind: 'agent', role: 'verifier', prompt: 'test', when: { step: 'implement', equals: 'completed' } },
+  { id: 'review', kind: 'agent', role: 'reviewer', prompt: 'review', dependsOn: ['implement'], when: { step: 'implement', notEquals: 'failed' } },
   { id: 'publish', kind: 'system', action: 'publish-change', dependsOn: ['test', 'review'] },
 ];
 
@@ -39,6 +39,7 @@ describe('WorkflowCanvas', () => {
     expect(html).toContain('data-node-id="publish"');
     expect(html).toContain('在 implement 后添加节点');
     expect(html).toContain('断开 implement 到 test 的连线');
+    expect(html.match(/断开 implement 到 review 的连线/g)).toHaveLength(1);
     expect(html).not.toContain('未设置 Agent');
   });
 });

@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } fr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { builtinTemplates } from "@afk/runtime/domain/templates/builtin";
 import { TemplateLoader } from "@afk/runtime/domain/templates/loader";
 import { IPC_CHANNELS, type DesktopApi } from "../../shared/ipc-contract.js";
 
@@ -21,7 +22,7 @@ vi.mock("electron", () => ({
 }));
 
 const definition = {
-  name: "project-flow", version: 1, purpose: "execution", defaultProvider: "codex",
+  name: "project-flow", version: 1, delivery: { mode: "none" }, purpose: "execution", defaultProvider: "codex",
   steps: [
     { id: "review", role: "reviewer", prompt: "Review", parallel: "checks", branch: { type: "named", branch: "review" }, executionMode: "batch", timeoutMs: 3000 },
     { id: "publish", kind: "system", action: "publish-change", when: { step: "review", notEquals: "failed" }, input: { note: "reviewed", nested: [true, 1] } },
@@ -109,7 +110,7 @@ describe("project workflow template IPC", () => {
     expect(copy.definition).toEqual({ ...builtin, name: "review-copy" });
   });
 
-  it.each(["simple-loop", "pre-merge-qa-verification", "merge-conflict-resolution"])("blocks the reserved template ID %s", async (id) => {
+  it.each(builtinTemplates().map(template => template.name))("blocks the reserved template ID %s", async (id) => {
     await expect(api.createTemplate({ workspace, definition: { ...draft(), name: id } })).rejects.toThrow(/保留名称/);
     await expect(api.duplicateTemplate({ workspace, templateId: "sequential-review", newTemplateId: id })).rejects.toThrow(/保留名称/);
     await expect(readFile(projectFile(id))).rejects.toMatchObject({ code: "ENOENT" });

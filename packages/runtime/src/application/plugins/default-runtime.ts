@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { capabilitySelectionSchema as selectionSchema, createDefaultBuiltinProviderPlugins } from './builtin-manifests.js';
 import { loadInstalledPlugins } from './loader.js';
 import { PluginRuntime, type Plugin } from './runtime.js';
-import { invokeCapability } from './operations.js';
+import { invokeCapability, withVerificationTarget } from './operations.js';
 import { createConfiguredPlugins, type ConfiguredPluginsOptions } from './configured.js';
 import { readPluginConfiguration, type InstalledPluginEntry, type PluginConfiguration } from './configuration.js';
 import { createCapabilityLifecycle } from './integrations.js';
@@ -265,12 +265,8 @@ async function configureDefaultPluginRuntime(runtime: PluginRuntime, options: De
         });
         context.registerSystemAction('capability.invoke', async (context, operation) => {
           const envelope = context && typeof context === 'object' ? context as { input?: unknown } : undefined;
-          let input = context && typeof context === 'object' && 'capability' in context ? context : envelope?.input ?? context;
-          if (input && typeof input === 'object' && 'capability' in input && input.capability === 'verification.provider' && operation?.authorizedWorkspace) {
-            const request = input as { capability: string; input?: { target?: string } };
-            input = { ...request, input: { target: operation.authorizedWorkspace, ...request.input } };
-          }
-          const result = await invokeCapability(runtime, input, operation);
+          const input = context && typeof context === 'object' && 'capability' in context ? context : envelope?.input ?? context;
+          const result = await invokeCapability(runtime, withVerificationTarget(input, operation?.authorizedWorkspace), operation);
           if (result && typeof result === 'object' && (
             ('passed' in result && result.passed === false) || ('allowed' in result && result.allowed === false)
             || ('delivered' in result && result.delivered === false) || ('code' in result && typeof result.code === 'number' && result.code !== 0)

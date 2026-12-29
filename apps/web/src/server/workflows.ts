@@ -2,9 +2,12 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { dump } from 'js-yaml';
+import { validateWorkflowInvocation, type PluginRuntime } from '@afk/runtime/plugin-sdk';
+import { PLUGIN_ACTION, workflowOperations, type WorkflowOperation } from '../workflowActions.js';
 import { builtinTemplates } from '@afk/runtime/domain/templates/builtin';
 import { TemplateLoader } from '@afk/runtime/domain/templates/loader';
-import { WorkflowTemplateSchema, TemplateError, type WorkflowTemplate } from '@afk/runtime/domain/templates/types';
+import { PluginCapabilitySchema, WorkflowTemplateSchema, TemplateError, type WorkflowTemplate } from '@afk/runtime/domain/templates/types';
 import { BUILTIN_SYSTEM_ACTIONS, compileTemplate } from '@afk/runtime/domain/templates/compiler';
 import { InputError } from './inputError.js';
 
@@ -27,6 +30,7 @@ export interface WorkflowDiagnostic {
 export interface WorkflowListPayload {
   workflows: WorkflowRecord[];
   systemActions: readonly string[];
+  operations: WorkflowOperation[];
   directory: string;
   diagnostics: WorkflowDiagnostic[];
 }
@@ -44,51 +48,15 @@ function assertValidName(name: string): string {
   return name;
 }
 
-function formatYamlScalar(value: string | number | boolean, indent = 0): string {
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (value.includes('\n')) {
-    const pad = ' '.repeat(indent + 2);
-    return `|-\n${value.split('\n').map(line => (line ? `${pad}${line}` : '')).join('\n')}`;
-  }
-  return JSON.stringify(value);
-}
+export type WorkflowPlugins = Pick<PluginRuntime, 'listSystemActions' | 'listProviders'>;
 
-function emitYamlValue(value: unknown, indent: number): string {
-  if (value === null) return 'null';
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return formatYamlScalar(value, indent);
-  }
-  const pad = ' '.repeat(indent);
-  if (Array.isArray(value)) {
-    if (!value.length) return '[]';
-    return value.map(item => {
-      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
-        const entries = Object.entries(item as Record<string, unknown>).filter(([, v]) => v !== undefined);
-        if (!entries.length) return `${pad}- {}`;
-        return entries.map(([k, v], idx) => {
-          const prefix = idx === 0 ? `${pad}- ` : `${pad}  `;
-          const isComplex = (typeof v === 'object' && v !== null) && !(Array.isArray(v) && v.length === 0);
-          return isComplex ? `${prefix}${k}:\n${emitYamlValue(v, indent + 4)}` : `${prefix}${k}: ${emitYamlValue(v, indent + 2)}`;
-        }).join('\n');
-      }
-      return `${pad}- ${emitYamlValue(item, indent + 2)}`;
-    }).join('\n');
-  }
-  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined);
-  if (!entries.length) return '{}';
-  return entries.map(([k, v]) => {
-    const isComplex = (typeof v === 'object' && v !== null) && !(Array.isArray(v) && v.length === 0);
-    return isComplex ? `${pad}${k}:\n${emitYamlValue(v, indent + 2)}` : `${pad}${k}: ${emitYamlValue(v, indent)}`;
-  }).join('\n');
-}
-
-/**
- * Deterministic YAML emitter tailored for WorkflowTemplate documents.
- * Uses JSON-quoted single-line strings and block scalars for multiline prompts
- * so any valid string round-trips identically through js-yaml.
- */
-export function serializeWorkflowYaml(template: WorkflowTemplate): string {
-  return `${emitYamlValue(template, 0)}\n`;
+function workflowActions(plugins?: WorkflowPlugins) {
+  const operations = plugins?.listSystemActions().includes(PLUGIN_ACTION)
+    ? PluginCapabilitySchema.options.flatMap(capability => plugins.listProviders(capability).map(provider => ({
+        capability, provider, operation: workflowOperations[capability].operation,
+      })))
+    : [];
+  return { operations, systemActions: operations.length ? [...BUILTIN_SYSTEM_ACTIONS, PLUGIN_ACTION] : BUILTIN_SYSTEM_ACTIONS };
 }
 
 function parseTemplateYaml(content: string, name: string): WorkflowTemplate {
@@ -96,7 +64,7 @@ function parseTemplateYaml(content: string, name: string): WorkflowTemplate {
   return loader.parseAndValidate(content, name);
 }
 
-function validateWorkflowTemplate(raw: unknown, expectedName: string): WorkflowTemplate {
+function validateWorkflowTemplate(raw: unknown, expectedName: string, plugins?: WorkflowPlugins): WorkflowTemplate {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new InputError('工作流配置格式不正确。');
   }
@@ -107,17 +75,29 @@ function validateWorkflowTemplate(raw: unknown, expectedName: string): WorkflowT
     const path = first?.path.length ? `${first.path.join('.')}: ` : '';
     throw new InputError(`工作流配置校验失败：${path}${first?.message ?? '字段无效'}`);
   }
-  // Remove undefined keys for clean serialization and verify DAG + actions.
   const template = parsed.data;
+  const { operations, systemActions } = workflowActions(plugins);
   try {
-    compileTemplate(template);
+    compileTemplate(template, { systemActions });
   } catch (error) {
     throw new InputError(error instanceof TemplateError ? error.message : '工作流依赖或系统动作校验失败。');
+  }
+  for (const step of template.steps) {
+    if (step.kind !== 'system' || step.action !== PLUGIN_ACTION) continue;
+    let request;
+    try {
+      request = validateWorkflowInvocation(step.input);
+    } catch {
+      throw new InputError(`步骤「${step.id}」的插件参数无效，请检查操作及必填字段。`);
+    }
+    if (!operations.some(op => op.capability === request.capability && op.provider === request.provider && op.operation === request.operation)) {
+      throw new InputError(`步骤「${step.id}」的插件或操作不可用。`);
+    }
   }
   return template;
 }
 
-export async function listWorkflows(homeDir = homedir()): Promise<WorkflowListPayload> {
+export async function listWorkflows(homeDir = homedir(), plugins?: WorkflowPlugins): Promise<WorkflowListPayload> {
   const directory = userWorkflowsDir(homeDir);
   const builtins = new Map(builtinTemplates().map(template => [template.name, template]));
   const userMap = new Map<string, WorkflowRecord>();
@@ -170,7 +150,7 @@ export async function listWorkflows(homeDir = homedir()): Promise<WorkflowListPa
 
   return {
     workflows,
-    systemActions: [...BUILTIN_SYSTEM_ACTIONS],
+    ...workflowActions(plugins),
     directory,
     diagnostics,
   };
@@ -182,14 +162,14 @@ export async function getWorkflow(name: string, homeDir = homedir()): Promise<Wo
   return list.workflows.find(item => item.name === validName);
 }
 
-export async function saveWorkflow(name: string, raw: unknown, homeDir = homedir()): Promise<WorkflowRecord> {
+export async function saveWorkflow(name: string, raw: unknown, homeDir = homedir(), plugins?: WorkflowPlugins): Promise<WorkflowRecord> {
   const validName = assertValidName(name);
-  const template = validateWorkflowTemplate(raw, validName);
+  const template = validateWorkflowTemplate(raw, validName, plugins);
   const directory = userWorkflowsDir(homeDir);
   await mkdir(directory, { recursive: true });
 
   const filePath = join(directory, `${validName}.yml`);
-  const content = serializeWorkflowYaml(template);
+  const content = dump(template, { lineWidth: -1, noRefs: true });
   // Ensure the written representation round-trips cleanly through the runtime loader.
   parseTemplateYaml(content, validName);
 
@@ -227,6 +207,3 @@ export async function deleteWorkflow(name: string, homeDir = homedir()): Promise
   }
   return deleted;
 }
-
-/** Used only by tests or callers needing readable YAML snippets. */
-export { formatYamlScalar };

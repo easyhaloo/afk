@@ -8,7 +8,6 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
-  Rocket,
   Save,
   Search,
   Settings2,
@@ -16,6 +15,7 @@ import {
   Workflow as WorkflowIcon,
   X,
 } from 'lucide-react';
+import { PLUGIN_ACTION, workflowOperations, type WorkflowOperation } from '../workflowActions.js';
 import type { Snapshot } from '../model.js';
 import { ListSkeleton } from './Skeleton.js';
 import { fetchPlugins, query, type BackendPluginCatalogEntry } from './api.js';
@@ -27,13 +27,12 @@ import {
   createBlankWorkflow,
   deliveryModeLabels,
   deliveryModeOptions,
-  deployModeOptions,
   executionModeOptions,
   hookPluginFallbackOptions,
-  hostFallbackOptions,
   inspectGraph,
   isSystemStep,
   normalizeTemplateForSave,
+  pluginInvocation,
   promptLabel,
   promptText,
   providerOptions,
@@ -45,7 +44,6 @@ import {
   validateWorkflow,
   whenStatusOptions,
   type DeliveryMode,
-  type DeployMode,
   type PluginHook,
   type StepKind,
   type WhenStatus,
@@ -163,10 +161,51 @@ type EditorState = {
   positions: Record<string, NodePosition>;
 };
 
+function PluginActionEditor({ step, operations, onChange }: {
+  step: WorkflowStep;
+  operations: WorkflowOperation[];
+  onChange: (input: unknown) => void;
+}) {
+  const request = pluginInvocation(step);
+  const selected = operations.findIndex(op => op.capability === request?.capability && op.provider === request.provider && op.operation === request.operation);
+  return (
+    <>
+      <span>插件操作</span>
+      <SearchSelect
+        label="插件操作"
+        value={String(selected)}
+        missingLabel={request ? '插件操作不可用' : '请选择插件操作'}
+        options={operations.map((op, index) => ({
+          value: String(index), label: `${op.provider} · ${op.operation}`,
+          detail: op.capability === 'host.connection' ? '主机执行 / 部署' : op.capability,
+        }))}
+        onChange={value => {
+          const op = operations[Number(value)];
+          const input = op.capability === request?.capability ? request.input : workflowOperations[op.capability].input;
+          onChange({ ...op, input });
+        }}
+      />
+      {request && (
+        <label className="afk-wf-field">
+          <span>插件参数（JSON）</span>
+          {request.capability === 'host.connection' && <small>host 填目标主机别名，argv 依次填写命令及参数。</small>}
+          <textarea
+            rows={6}
+            spellCheck={false}
+            value={typeof request.input === 'string' ? request.input : JSON.stringify(request.input ?? {}, null, 2)}
+            onChange={event => onChange({ ...request, input: event.target.value })}
+          />
+        </label>
+      )}
+    </>
+  );
+}
+
 export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTMLHeadingElement> }) {
   const root = useRef<HTMLDivElement>(null);
   const [records, setRecords] = useState<WorkflowRecord[]>([]);
-  const [systemActions, setSystemActions] = useState<string[]>(['publish-change', 'queue-qa']);
+  const [systemActions, setSystemActions] = useState<string[]>([]);
+  const [operations, setOperations] = useState<WorkflowOperation[]>([]);
   const [directory, setDirectory] = useState('~/.afk/workflows');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -196,7 +235,8 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
       const payload = await query<WorkflowListPayload>('workflows');
       setRecords(payload.workflows ?? []);
       setDiagnostics(payload.diagnostics ?? []);
-      if (payload.systemActions?.length) setSystemActions(payload.systemActions);
+      setSystemActions(payload.systemActions);
+      setOperations(payload.operations ?? []);
       if (payload.directory) setDirectory(payload.directory);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '读取工作流列表失败。');
@@ -300,7 +340,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     const detail: WorkflowTemplateSelection = {
       name: template.name,
       ...(template.description ? { description: template.description } : {}),
-      steps: structuredClone(template.steps),
+      steps: structuredClone(normalizeTemplateForSave(template).steps),
     };
     if (root.current?.dispatchEvent(new CustomEvent(workflowUseTemplateEvent, { bubbles: true, cancelable: true, detail }))) {
       setNotice('当前控制台尚未连接新建任务对话。');
@@ -406,7 +446,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
           return {
             id: step.id,
             kind: 'system' as const,
-            action: systemActions[0] ?? 'publish-change',
+            action: systemActions[0],
             ...(step.dependsOn?.length ? { dependsOn: step.dependsOn } : {}),
             ...(step.when ? { when: step.when } : {}),
           };
@@ -423,32 +463,10 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     }));
   }
 
-  function addNode(kind: StepKind, options?: { afterId?: string; action?: string; deployPreset?: boolean }) {
+  function addNode(kind: StepKind, options?: { afterId?: string; action?: string }) {
     if (!editor) return;
     const ids = new Set(editor.template.steps.map(step => step.id));
-    if (options?.deployPreset) {
-      const id = slugifyStepId('deploy', ids);
-      const nextStep: WorkflowStep = {
-        id,
-        kind: 'system',
-        action: 'capability.invoke',
-        runtime: {
-          host: editor.template.defaults?.host ?? 'host.ssh',
-          deployMode: editor.template.defaults?.deployMode ?? 'rolling',
-        },
-        ...(options.afterId ? { dependsOn: [options.afterId] } : {}),
-      };
-      const nextSteps = [...editor.template.steps, nextStep];
-      setEditor(prev => (prev ? {
-        ...prev,
-        template: { ...prev.template, steps: nextSteps },
-        positions: computeAutoLayout(nextSteps),
-      } : prev));
-      setSelectedStepId(id);
-      setShowAddMenu(false);
-      return;
-    }
-    const chosenAction = options?.action ?? systemActions[0] ?? 'publish-change';
+    const chosenAction = options?.action ?? systemActions[0];
     const id = slugifyStepId(kind === 'system' ? chosenAction : 'step', ids);
     const nextStep: WorkflowStep = kind === 'system'
       ? {
@@ -674,8 +692,6 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
   const hasPluginHookConfig = Boolean(
     selectedStep && (
       selectedStep.runtime?.sandbox
-      || selectedStep.runtime?.host
-      || selectedStep.runtime?.deployMode
       || (selectedStep.hooks?.before?.length ?? 0) > 0
       || (selectedStep.hooks?.after?.length ?? 0) > 0
       || (selectedStep.hooks?.onFailure?.length ?? 0) > 0
@@ -696,12 +712,6 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
     const items = pluginCatalog.filter(p => p.id.startsWith('sandbox.') && p.enabled !== false);
     if (!items.length) return sandboxFallbackOptions;
     return [{ value: '', label: '默认' }, ...items.map(toPluginOption)];
-  }, [pluginCatalog]);
-
-  const hostOptions = useMemo<readonly SelectOption[]>(() => {
-    const items = pluginCatalog.filter(p => p.id.startsWith('host.') && p.enabled !== false);
-    if (!items.length) return hostFallbackOptions;
-    return [{ value: '', label: '本地默认' }, ...items.map(toPluginOption)];
   }, [pluginCatalog]);
 
   const hookOptions = useMemo<readonly SelectOption[]>(() => {
@@ -726,7 +736,7 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
 
   const kindOptions: SelectOption[] = [
     { value: 'agent', label: 'Agent 步骤' },
-    { value: 'system', label: '系统动作' },
+    { value: 'system', label: '系统动作', disabled: !systemActions.length },
   ];
   const systemActionOptions: SelectOption[] = systemActions.map(action => ({
     value: action,
@@ -857,12 +867,11 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                     <button type="button" role="menuitem" onClick={() => addNode('agent')}>
                       <Bot size={14} /><span>Agent 步骤</span>
                     </button>
-                    <button type="button" role="menuitem" onClick={() => addNode('system', { deployPreset: true })}>
-                      <Rocket size={14} /><span>部署节点</span>
-                    </button>
-                    <button type="button" role="menuitem" onClick={() => addNode('system', { action: 'capability.invoke' })}>
-                      <Settings2 size={14} /><span>插件动作</span>
-                    </button>
+                    {systemActionOptions.map(({ value, label }) => (
+                      <button key={value} type="button" role="menuitem" onClick={() => addNode('system', { action: value })}>
+                        <Settings2 size={14} /><span>{label}</span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -1040,8 +1049,13 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                           label="系统动作"
                           value={selectedStep.action ?? ''}
                           options={systemActionOptions}
-                          onChange={value => updateStep(selectedIndex, { action: value })}
+                          onChange={action => {
+                            if (action !== selectedStep.action) updateStep(selectedIndex, { action, input: undefined });
+                          }}
                         />
+                        {selectedStep.action === PLUGIN_ACTION && (
+                          <PluginActionEditor step={selectedStep} operations={operations} onChange={input => updateStep(selectedIndex, { input })} />
+                        )}
                       </div>
                     ) : (
                       <>
@@ -1114,44 +1128,17 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                   >
                     <summary>运行环境与插件钩子</summary>
                     <div className="afk-wf-advanced-body">
-                      <div className="afk-wf-meta-row">
-                        <div className="afk-wf-field">
-                          <span>沙箱环境</span>
-                          <SearchSelect
-                            label="沙箱环境"
-                            value={selectedStep.runtime?.sandbox ?? ''}
-                            options={sandboxOptions}
-                            onChange={value => updateStep(selectedIndex, {
-                              runtime: { ...selectedStep.runtime, sandbox: value || undefined },
-                            })}
-                          />
-                        </div>
-                        <div className="afk-wf-field">
-                          <span>执行主机</span>
-                          <SearchSelect
-                            label="执行主机"
-                            align="end"
-                            value={selectedStep.runtime?.host ?? ''}
-                            options={hostOptions}
-                            onChange={value => updateStep(selectedIndex, {
-                              runtime: { ...selectedStep.runtime, host: value || undefined },
-                            })}
-                          />
-                        </div>
+                      <div className="afk-wf-field">
+                        <span>沙箱环境</span>
+                        <SearchSelect
+                          label="沙箱环境"
+                          value={selectedStep.runtime?.sandbox ?? ''}
+                          options={sandboxOptions}
+                          onChange={value => updateStep(selectedIndex, {
+                            runtime: { ...selectedStep.runtime, sandbox: value || undefined },
+                          })}
+                        />
                       </div>
-                      {isSystemStep(selectedStep) && (selectedStep.id.startsWith('deploy') || selectedStep.action === 'capability.invoke') && (
-                        <div className="afk-wf-field">
-                          <span>部署模式</span>
-                          <SearchSelect
-                            label="部署模式"
-                            value={selectedStep.runtime?.deployMode ?? ''}
-                            options={deployModeOptions}
-                            onChange={value => updateStep(selectedIndex, {
-                              runtime: { ...selectedStep.runtime, deployMode: (value || undefined) as DeployMode | undefined },
-                            })}
-                          />
-                        </div>
-                      )}
                       <div className="afk-wf-hooks-block">
                         <HookListEditor
                           label="执行前"
@@ -1328,32 +1315,17 @@ export function Workflow({ titleRef }: { snapshot?: Snapshot; titleRef?: Ref<HTM
                 }))}
               />
             </div>
-            <div className="afk-wf-meta-row">
-              <div className="afk-wf-field">
-                <span>默认沙箱</span>
-                <SearchSelect
-                  label="默认沙箱"
-                  value={editor.template.defaults?.sandbox ?? ''}
-                  options={sandboxOptions}
-                  onChange={value => updateTemplate(prev => ({
-                    ...prev,
-                    defaults: { ...prev.defaults, sandbox: value || undefined },
-                  }))}
-                />
-              </div>
-              <div className="afk-wf-field">
-                <span>默认执行主机</span>
-                <SearchSelect
-                  label="默认执行主机"
-                  align="end"
-                  value={editor.template.defaults?.host ?? ''}
-                  options={hostOptions}
-                  onChange={value => updateTemplate(prev => ({
-                    ...prev,
-                    defaults: { ...prev.defaults, host: value || undefined },
-                  }))}
-                />
-              </div>
+            <div className="afk-wf-field">
+              <span>默认沙箱</span>
+              <SearchSelect
+                label="默认沙箱"
+                value={editor.template.defaults?.sandbox ?? ''}
+                options={sandboxOptions}
+                onChange={value => updateTemplate(prev => ({
+                  ...prev,
+                  defaults: { ...prev.defaults, sandbox: value || undefined },
+                }))}
+              />
             </div>
             <div className="afk-wf-hooks-block">
               <HookListEditor

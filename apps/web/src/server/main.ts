@@ -19,6 +19,7 @@ const port = Number(process.env.AFK_WEB_PORT ?? 48731);
 const skipAuth = process.env.AFK_WEB_SKIP_AUTH !== '0';
 const { url, server } = await startConsole({
   namespace,
+  workflowPlugins: pluginRuntime,
   taskDetails: task => taskDetails(task),
   repositoryDetails: async id => {
     const snap = await readInventory();

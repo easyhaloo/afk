@@ -9,7 +9,7 @@ import type {
 } from '../../plugin-sdk/capabilities.js';
 import type { IssueTrackerPort } from '../../plugin-sdk/issue-tracker.js';
 import { GitHubClient } from '../../infrastructure/github/client.js';
-import { invokeCapability } from './operations.js';
+import { invokeCapability, validateWorkflowInvocation } from './operations.js';
 import { PluginRuntime } from './runtime.js';
 
 async function fixture() {
@@ -84,6 +84,19 @@ async function fixture() {
   });
   return { runtime, verification, notification, context, credential, artifact, repository, policy, trigger, tracker, hosts, issue, comment, link, host };
 }
+
+describe('validateWorkflowInvocation', () => {
+  it('validates without dispatch and leaves the verification workspace late-bound', () => {
+    const request = { capability: 'verification.provider', provider: 'checker', operation: 'verify', input: {} };
+    expect(validateWorkflowInvocation(request)).toEqual({ capability: 'verification.provider', provider: 'checker', operation: 'verify' });
+    expect(request.input).toEqual({});
+    for (const input of [undefined, null, [], false]) {
+      expect(() => validateWorkflowInvocation({ ...request, input })).toThrow(/Invalid/);
+    }
+    expect(() => validateWorkflowInvocation({ ...request, input: { command: [] } })).toThrow(/Invalid/);
+    expect(() => validateWorkflowInvocation({ ...request, capability: 'credential.provider' })).toThrow(/private/);
+  });
+});
 
 describe('invokeCapability', () => {
   it.each(['external', 'sibling-prefix', 'parent-traversal', 'symlink-escape', 'file', 'missing'] as const)(

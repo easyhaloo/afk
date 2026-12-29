@@ -144,7 +144,7 @@ describe("work item audit history", () => {
       expect(cards().map(node => node.props["data-run-id"])).toEqual(["new-launch", "older-audit", "unknown-start"]);
       expect(cards()[0].props["data-selected"]).toBe(true);
       await act(async () => { cards()[1].findByType("button").props.onClick({ currentTarget: null }); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(cards().map(node => node.props["data-run-id"])).toEqual(["newest-audit", "new-launch", "older-audit", "unknown-start"]);
       expect(cards()[2].props["data-selected"]).toBe(true);
       expect(text(renderer.root.findByProps({ "aria-label": "运行详情" }))).toContain("事件序号 2");

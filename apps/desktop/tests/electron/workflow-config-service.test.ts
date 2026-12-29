@@ -226,7 +226,9 @@ describe("workflow definition persistence", () => {
     await saveWorkflowConfig(directory, { ...saved, templateName: "issue-implementation", canvasNodes: [] });
     const reopened = await snapshot(directory);
     expect(reopened.workflow).toMatchObject({ templateName: "issue-implementation", canvasNodes: [] });
-    expect(reopened.workflowTemplates.find(template => template.id === "issue-implementation")?.steps).toHaveLength(4);
+    expect(reopened.workflowTemplates.find(template => template.id === "issue-implementation")).toMatchObject({
+      steps: [{ id: "implement" }, { id: "verify-ac" }], definition: { delivery: { mode: "qa_pr" } },
+    });
     expect(reopened.workflowTemplates.find(template => template.id === "afk-control-workflow")).toMatchObject({ canvasNodes: [node] });
     expect(await readFile(templatePath, "utf8")).toBe(templateBefore);
   });

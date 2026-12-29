@@ -1353,3 +1353,13 @@ body:has(.afk-console) { margin: 0; }
     animation: none;
   }
 }
+
+.afk-task-execute-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.afk-task-execute-template {
+  min-height: 34px; max-width: 220px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--low); color: var(--txt); font-size: var(--fs-sm);
+}
+.afk-task-execute-template:focus-visible {
+  background: var(--panel); border-color: var(--edge); outline: none;
+}

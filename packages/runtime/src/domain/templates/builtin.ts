@@ -72,7 +72,7 @@ function qaVerification(): WorkflowTemplate {
     description: 'Pre-merge integration QA verification. Sync the latest baseline and verify the acceptance criteria; the QA runner commits, pushes, and publishes the mergeable change after PASS.',
     steps: [{
       id: 'verify-ac', kind: 'agent', role: 'verifier', completion: 'goal_complete',
-      prompt: '/goal 在已合并最新基线的 QA 工作树中验证 issue #{iid} 的全部 AC，按仓库规则运行本次变更涉及的测试，并返回 PASS 或 FAIL。不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件；这些由 QA runner 在 PASS 后自动完成。',
+      prompt: '/goal 在已合并最新基线的 QA 工作树中验证 issue #{iid} 的全部 AC，按仓库规则运行本次变更涉及的测试，并返回 PASS 或 FAIL。验证阶段须保持 Git 工作树干净：报告、截图、辅助脚本等临时文件放在 mktemp 创建的工作树外目录，需要上传时只把绝对路径登记在 .afk/artifacts.txt；写入 AFK 指定的完成信号前检查 git status --porcelain --untracked-files=all，只移走本次自己生成的未跟踪产物，保留仓库代码和 AFK 上下文文件。不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件；这些由 QA runner 在 PASS 后自动完成。',
     }],
   };
 }

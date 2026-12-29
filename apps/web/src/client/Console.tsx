@@ -456,6 +456,8 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
   const [sessionMenu, setSessionMenu] = useState<{ session: ChatSessionSummary; top: number; left: number }>();
   const sessionMenuRef = useRef<HTMLDivElement>(null);
   const [executeConfirmTaskId, setExecuteConfirmTaskId] = useState<string>();
+  const [executeTemplate, setExecuteTemplate] = useState('');
+  const [workflowOptions, setWorkflowOptions] = useState<Array<{ name: string; source: string }>>([]);
   const [executingTaskId, setExecutingTaskId] = useState<string>();
   const [executeResult, setExecuteResult] = useState<ExecuteWorkItemResponse>();
   const [executeError, setExecuteError] = useState<string>();
@@ -1705,9 +1707,23 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                 <Status state={task.state} />
                 {!isParent(task) && !isDoneState(task.state) && taskDetails.details?.eligible !== false && (
                   executeResult && executeResult.workItemId === task.id ? (
-                    <span className="afk-subtle" role="status">已启动 ({executeResult.executionId})</span>
+                    <span className="afk-subtle" role="status">
+                      已启动{executeResult.template ? ` · ${executeResult.template}` : ''} ({executeResult.executionId})
+                    </span>
                   ) : executeConfirmTaskId === task.id ? (
                     <div className="afk-task-execute-confirm" role="group" aria-label={`确认执行 ${task.title}`}>
+                      <select
+                        aria-label="选择执行工作流"
+                        className="afk-task-execute-template"
+                        value={executeTemplate}
+                        disabled={executingTaskId === task.id}
+                        onChange={event => setExecuteTemplate(event.target.value)}
+                      >
+                        <option value="">默认工作流</option>
+                        {workflowOptions.map(option => (
+                          <option key={option.name} value={option.name}>{option.name}</option>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         className="afk-button afk-button-primary"
@@ -1715,7 +1731,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                         onClick={() => {
                           setExecutingTaskId(task.id);
                           setExecuteError(undefined);
-                          void executeWorkItemApi(task.id)
+                          void executeWorkItemApi(task.id, executeTemplate || undefined)
                             .then(res => { setExecuteResult(res); setExecuteConfirmTaskId(undefined); })
                             .catch(err => setExecuteError(err instanceof Error ? err.message : '启动后台执行失败。'))
                             .finally(() => setExecutingTaskId(undefined));
@@ -1736,7 +1752,13 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                     <button
                       type="button"
                       className="afk-button"
-                      onClick={() => setExecuteConfirmTaskId(task.id)}
+                      onClick={() => {
+                        setExecuteConfirmTaskId(task.id);
+                        setExecuteTemplate('');
+                        void query<{ workflows: Array<{ name: string; source: string }> }>('workflows')
+                          .then(payload => setWorkflowOptions(payload.workflows ?? []))
+                          .catch(() => setWorkflowOptions([]));
+                      }}
                     >
                       <Play size={14} aria-hidden="true" />
                       <span>执行</span>

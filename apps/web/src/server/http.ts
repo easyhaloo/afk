@@ -77,7 +77,7 @@ interface Queries {
   workspace(task: string, run: string): Promise<Workspace | undefined>;
   workspaceArtifact?(task: string, run: string, name: string): Promise<{ name: string; content: string; sizeBytes: number } | undefined>;
   content(task: string, run: string, tab: ContentTab, after: number): Promise<RunContent | undefined>;
-  executeWorkItem?(input: { workItemId: string; executionId: string }): Promise<unknown>;
+  executeWorkItem?(input: { workItemId: string; executionId: string; template?: string }): Promise<unknown>;
 }
 
 const token = () => randomBytes(32).toString('base64url');
@@ -446,9 +446,30 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         const contentType = req.headers['content-type'] ?? '';
         if (contentType && !/^application\/json(?:\s*;|$)/i.test(contentType)) return reply(415);
         let length = 0;
+        const chunks: Buffer[] = [];
         for await (const chunk of req) {
-          length += chunk.length;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          length += buf.length;
           if (length > 16 * 1024) return reply(413);
+          chunks.push(buf);
+        }
+        let selectedTemplate: string | undefined;
+        const rawBody = Buffer.concat(chunks).toString('utf8').trim();
+        if (rawBody) {
+          let parsedBody: unknown;
+          try { parsedBody = JSON.parse(rawBody); } catch { return reply(400, { message: '请求体须为合法 JSON。' }); }
+          if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+            return reply(400, { message: '请求体须为 JSON 对象。' });
+          }
+          const rawTemplate = (parsedBody as Record<string, unknown>).template;
+          if (rawTemplate !== undefined && rawTemplate !== null && rawTemplate !== '') {
+            if (typeof rawTemplate !== 'string' || !/^[a-z0-9-]+$/.test(rawTemplate) || rawTemplate.length > 80) {
+              return reply(400, { message: '工作流标识须为 kebab-case，最长 80 个字符。' });
+            }
+            const found = await getWorkflow(rawTemplate);
+            if (!found) return reply(400, { message: `未找到工作流「${rawTemplate}」。` });
+            selectedTemplate = found.name;
+          }
         }
         let workItemId = '';
         try { workItemId = decodeURIComponent(executeRoute[1]); } catch { return reply(400, { message: '无效的工作项 ID。' }); }
@@ -473,10 +494,19 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         }
         const executionId = `web-${randomUUID()}`;
         const runner = queries.executeWorkItem ?? executeWorkItem;
-        void Promise.resolve().then(() => runner({ workItemId: canonicalId, executionId })).catch(() => {
+        void Promise.resolve().then(() => runner({
+          workItemId: canonicalId,
+          executionId,
+          ...(selectedTemplate ? { template: selectedTemplate } : {}),
+        })).catch(() => {
           // Background execution failures are recorded by the runtime run store.
         });
-        return reply(202, { executionId, workItemId: canonicalId, status: 'started' });
+        return reply(202, {
+          executionId,
+          workItemId: canonicalId,
+          status: 'started',
+          ...(selectedTemplate ? { template: selectedTemplate } : {}),
+        });
       }
       if (url.pathname === '/api/connectors/sso/status') return reply(200, sso.status(url.searchParams.get('flowId') ?? ''));
       const artifactRoute = /^\/api\/artifacts(?:\/([^/]+))?$/.exec(url.pathname);

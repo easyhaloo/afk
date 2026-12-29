@@ -42,8 +42,11 @@ export type WorkflowStep = {
   role?: string;
   prompt?: StepPrompt;
   action?: string;
+  input?: unknown;
+  completion?: 'goal_complete';
   provider?: string;
   executionMode?: 'interactive' | 'batch';
+  branch?: unknown;
   dependsOn?: string[];
   when?: WhenClause;
   parallel?: string;
@@ -54,6 +57,8 @@ export type WorkflowTemplate = {
   name: string;
   version: 1;
   description?: string;
+  purpose?: 'execution' | 'learning';
+  defaultBranch?: unknown;
   defaultProvider?: string;
   steps: WorkflowStep[];
 };
@@ -236,6 +241,8 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
     name: template.name.trim(),
     version: 1,
     ...(template.description?.trim() ? { description: template.description.trim() } : {}),
+    ...(template.purpose ? { purpose: template.purpose } : {}),
+    ...(template.defaultBranch !== undefined ? { defaultBranch: template.defaultBranch } : {}),
     ...(template.defaultProvider?.trim() ? { defaultProvider: template.defaultProvider.trim() } : {}),
     steps: template.steps.map(step => {
       const dependsOn = (step.dependsOn ?? []).filter(Boolean);
@@ -245,12 +252,14 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
         ...(step.when ? { when: step.when } : {}),
         ...(step.parallel?.trim() ? { parallel: step.parallel.trim() } : {}),
         ...(step.timeoutMs !== undefined && Number.isInteger(step.timeoutMs) && step.timeoutMs > 0 ? { timeoutMs: step.timeoutMs } : {}),
+        ...(step.branch !== undefined ? { branch: step.branch } : {}),
       };
       if (isSystemStep(step)) {
         return {
           ...common,
           kind: 'system' as const,
           action: step.action?.trim() ?? '',
+          ...(step.input !== undefined ? { input: step.input } : {}),
         };
       }
       return {
@@ -258,6 +267,8 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
         kind: 'agent' as const,
         role: step.role?.trim() ?? '',
         prompt: typeof step.prompt === 'string' ? step.prompt : step.prompt!,
+        ...(step.input !== undefined ? { input: step.input } : {}),
+        ...(step.completion ? { completion: step.completion } : {}),
         ...(step.provider?.trim() ? { provider: step.provider.trim() } : {}),
         ...(step.executionMode ? { executionMode: step.executionMode } : {}),
       };

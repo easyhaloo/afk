@@ -40,7 +40,7 @@ describe('server workflows', () => {
     expect(saved.filePath).toBe(join(homeDir, '.afk', 'workflows', 'custom-review.yml'));
 
     const raw = await readFile(saved.filePath!, 'utf8');
-    expect(raw).toContain('name: "custom-review"');
+    expect(raw).toContain('name: custom-review');
     expect(raw).toContain('prompt: |-');
     expect(raw.trimStart().startsWith('{')).toBe(false);
 
@@ -72,6 +72,45 @@ describe('server workflows', () => {
         { id: 'a', kind: 'system', action: 'exec-shell' },
       ],
     }, homeDir)).rejects.toThrow(/unknown system action/);
+  });
+
+  it('offers only registered workflow operations and validates them before replacing a file', async () => {
+    const plugins = {
+      listSystemActions: () => ['system.prune-events', 'capability.invoke'],
+      listProviders: (capability: string) => capability === 'host.connection' ? ['custom-ssh'] : [],
+    };
+    const op = { capability: 'host.connection', provider: 'custom-ssh', operation: 'exec' };
+    const available = await listWorkflows(homeDir, plugins);
+    expect(available.systemActions).toEqual(['publish-change', 'queue-qa', 'capability.invoke']);
+    expect(available.operations).toEqual([op]);
+    expect((await listWorkflows(homeDir, { ...plugins, listProviders: () => [] })).systemActions).not.toContain('capability.invoke');
+    expect((await listWorkflows(homeDir, { ...plugins, listSystemActions: () => [] })).operations).toEqual([]);
+
+    const step = { id: 'release', kind: 'system', action: 'capability.invoke' };
+    const input = { host: 'staging', argv: ['deploy', 'line one\nline two\n'] };
+    const save = (invocation: unknown) => saveWorkflow('release', { steps: [{ ...step, input: invocation }] }, homeDir, plugins);
+    await save({ ...op, input });
+    for (const invalid of [undefined, { ...op, input: { host: 'staging', argv: [] } },
+      { ...op, input, provider: 'disabled' }, { ...op, operation: 'listHosts', input: {} },
+      { ...op, capability: 'credential.provider', input: {} }]) {
+      await expect(save(invalid)).rejects.toThrow(/release/);
+    }
+    await expect(saveWorkflow('admin', { steps: [{ ...step, action: 'system.prune-events' }] }, homeDir, plugins))
+      .rejects.toThrow(/unknown system action/);
+    expect((await getWorkflow('release', homeDir))?.template.steps[0].input).toEqual({ ...op, input });
+  });
+
+  it('round-trips empty nested plugin objects and quoted keys', async () => {
+    const plugins = {
+      listSystemActions: () => ['capability.invoke'],
+      listProviders: (capability: string) => capability === 'policy.provider' ? ['rules'] : [],
+    };
+    const steps = [{}, { 'a: b': true }].map((context, index) => ({
+      id: `check-${index}`, kind: 'system', action: 'capability.invoke',
+      input: { capability: 'policy.provider', provider: 'rules', operation: 'evaluate', input: { action: 'review', context } },
+    }));
+    await saveWorkflow('policy', { steps }, homeDir, plugins);
+    expect((await getWorkflow('policy', homeDir))?.template.steps).toEqual(steps);
   });
 
   it('marks user workflow overriding a built-in template and restores built-in on delete', async () => {

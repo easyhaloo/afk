@@ -38,7 +38,7 @@ import {
 } from './gitlabMcpConnector.js';
 import { getNotionConnectorStatus, getNotionLoginStatus, handleNotionCallback, invokeNotionAction, logoutNotionConnector, startNotionSso } from './notionConnector.js';
 import { defaultConnectorGateway, type ConnectorGateway, type GatewayInvokeRequest } from './connectorGateway.js';
-import { deleteWorkflow, getWorkflow, listWorkflows, saveWorkflow } from './workflows.js';
+import { deleteWorkflow, getWorkflow, listWorkflows, saveWorkflow, type WorkflowPlugins } from './workflows.js';
 import { listArtifacts, readArtifact } from './artifacts.js';
 import { getAfkStore, type AfkStore } from './afkStore.js';
 
@@ -59,6 +59,7 @@ function builtinAccess(body: Record<string, unknown>, plugin: string) {
 }
 
 interface Queries {
+  workflowPlugins?: WorkflowPlugins;
   namespace?: string;
   gateway?: ConnectorGateway;
   conversation?: {
@@ -582,7 +583,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
         const rawName = workflowRoute[1];
         if (!rawName) {
           if (req.method !== 'GET') return reply(405);
-          return reply(200, await listWorkflows());
+          return reply(200, await listWorkflows(undefined, queries.workflowPlugins));
         }
         let name = '';
         try { name = decodeURIComponent(rawName); } catch { return reply(400); }
@@ -607,7 +608,7 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
           let body: unknown;
           try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
           catch { return reply(400); }
-          const workflow = await saveWorkflow(name, body);
+          const workflow = await saveWorkflow(name, body, undefined, queries.workflowPlugins);
           return reply(200, { workflow });
         }
         return reply(405);

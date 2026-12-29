@@ -27,7 +27,7 @@ export { createLocalEncryptedEvidenceStore } from '../infrastructure/observabili
 export { importManagedIssue, syncManagedIssue, managedIssueStateMapSchema } from '../application/plugins/managed-issues.js';
 export { RepositoryLifecycleService } from '../application/plugins/repository-lifecycle.js';
 export type { RepositoryLifecycleResult } from '../application/plugins/repository-lifecycle.js';
-export { invokeCapability } from '../application/plugins/operations.js';
+export { invokeCapability, validateWorkflowInvocation } from '../application/plugins/operations.js';
 export type { CapabilityInvocation } from '../application/plugins/operations.js';
 export { createCapabilityLifecycle, registerVerificationSystemActions } from '../application/plugins/integrations.js';
 export type { CapabilityLifecycleSelection, VerificationSystemActionSelection } from '../application/plugins/integrations.js';

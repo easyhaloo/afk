@@ -16,7 +16,10 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { DELIVERY_NODE_ID, inspectGraph, isSystemStep, stepPluginCounts, stepSummary, systemActionLabels, workflowEdges, type StepKind, type WorkflowStep } from './workflowModel.js';
+import {
+  DELIVERY_NODE_ID, inspectGraph, isSystemStep, pluginInvocation, stepPluginCounts, stepSummary,
+  systemActionLabels, workflowEdges, type StepKind, type WorkflowStep,
+} from './workflowModel.js';
 import './workflowCanvas.css';
 
 const NODE_W = 224;
@@ -30,7 +33,7 @@ export type NodePosition = { x: number; y: number };
 
 function stepIcon(step: WorkflowStep) {
   if (isSystemStep(step)) {
-    if (step.runtime?.deployMode || step.id.startsWith('deploy')) return Rocket;
+    if (pluginInvocation(step)?.capability === 'host.connection') return Rocket;
     return step.action === 'publish-change' ? GitPullRequest : FlaskConical;
   }
   const role = step.role ?? '';

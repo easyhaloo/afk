@@ -10,6 +10,7 @@ import {
   slugifyStepId,
   stepDependencies,
   stepPluginCounts,
+  stepSummary,
   validateWorkflow,
   workflowEdges,
   type WorkflowTemplate,
@@ -158,6 +159,22 @@ describe('workflow model', () => {
     expect(normalized.steps[0].completion).toBe('goal_complete');
     expect(normalized.steps[0].branch).toEqual({ type: 'issue', iid: 12 });
     expect(normalized.steps[0].input).toEqual({ strict: true });
+  });
+
+  it('keeps invalid plugin drafts unsavable and identifies host execution by operation, not step id', () => {
+    const actions = [...systemActions, 'capability.invoke'];
+    const step = { id: 'release', kind: 'system' as const, action: 'capability.invoke' };
+    const template = { name: 'release', version: 1 as const, steps: [step] };
+    expect(validateWorkflow(template, actions)).toContain('插件');
+    const op = { capability: 'host.connection', provider: 'custom-ssh', operation: 'exec' };
+    const edit = (input: string) => normalizeTemplateForSave({ ...template, steps: [{ ...step, input: { ...op, input } }] });
+    expect(validateWorkflow(edit('{'), actions)).toContain('JSON');
+    const args = { host: 'staging', argv: ['deploy'] };
+    const valid = edit(JSON.stringify(args));
+    expect(validateWorkflow(valid, actions)).toBeUndefined();
+    expect(valid.steps[0].input).toEqual({ ...op, input: args });
+    expect(stepSummary(valid.steps[0])).toContain('custom-ssh');
+    expect(stepSummary({ ...step, id: 'deploy', action: 'queue-qa' })).toBe('系统动作');
   });
 
   it('preserves workflow defaults, notifications, step runtime, and plugin hooks', () => {

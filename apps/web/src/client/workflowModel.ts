@@ -1,7 +1,11 @@
 import { resolveExecutionPlan } from '@afk/workflow-graph/template/resolver';
-import { TemplateError, type Step as WorkflowStep, type WhenClause } from '@afk/workflow-graph/template/types';
+import {
+  TemplateError, type PluginHook, type Step as WorkflowStep, type StepHooks, type StepRuntime,
+  type WhenClause, type WorkflowDefaults, type WorkflowNotifications,
+} from '@afk/workflow-graph/template/types';
+import { PLUGIN_ACTION, type WorkflowOperation } from '../workflowActions.js';
 
-export type { WorkflowStep };
+export type { PluginHook, WorkflowStep };
 
 export const providerOptions = [
   { value: '', label: '默认' },
@@ -34,58 +38,12 @@ export const whenStatusOptions = [
 export const systemActionLabels: Record<string, string> = {
   'publish-change': '发布变更（PR / MR）',
   'queue-qa': '加入 QA 队列',
-  'capability.invoke': '插件动作 / 部署',
+  [PLUGIN_ACTION]: '插件动作',
 };
 
 export type WhenStatus = NonNullable<WhenClause['equals']>;
 export type StepPrompt = NonNullable<WorkflowStep['prompt']>;
 export type StepKind = NonNullable<WorkflowStep['kind']>;
-
-export type DeployMode = 'rolling' | 'blue-green' | 'recreate' | 'compose';
-export type PluginCapability =
-  | 'context.provider'
-  | 'policy.provider'
-  | 'verification.provider'
-  | 'artifact.provider'
-  | 'notification.provider'
-  | 'host.connection';
-
-export type PluginHook = {
-  provider: string;
-  capability?: PluginCapability;
-  input?: Record<string, unknown>;
-};
-
-export type StepRuntime = {
-  sandbox?: string;
-  host?: string;
-  deployMode?: DeployMode;
-};
-
-export type StepHooks = {
-  before?: PluginHook[];
-  after?: PluginHook[];
-  onFailure?: PluginHook[];
-};
-
-export type WorkflowDefaults = {
-  sandbox?: string;
-  host?: string;
-  deployMode?: DeployMode;
-};
-
-export type WorkflowNotifications = {
-  onSuccess?: PluginHook[];
-  onFailure?: PluginHook[];
-};
-
-export const deployModeOptions = [
-  { value: '', label: '默认' },
-  { value: 'rolling', label: '滚动更新', detail: 'rolling' },
-  { value: 'blue-green', label: '蓝绿部署', detail: 'blue-green' },
-  { value: 'recreate', label: '重建替换', detail: 'recreate' },
-  { value: 'compose', label: 'Compose', detail: 'compose' },
-] as const;
 
 export const sandboxFallbackOptions = [
   { value: '', label: '默认' },
@@ -93,14 +51,6 @@ export const sandboxFallbackOptions = [
   { value: 'sandbox.docker', label: 'Docker 沙箱', detail: 'docker' },
   { value: 'sandbox.podman', label: 'Podman 沙箱', detail: 'podman' },
   { value: 'sandbox.remote-container', label: '远程容器沙箱', detail: 'remote-container' },
-] as const;
-
-export const hostFallbackOptions = [
-  { value: '', label: '本地默认' },
-  { value: 'host.ssh', label: 'SSH 主机', detail: 'ssh' },
-  { value: 'host.jumpserver', label: 'JumpServer 堡垒机', detail: 'jumpserver' },
-  { value: 'host.aws-ssm', label: 'AWS SSM', detail: 'aws-ssm' },
-  { value: 'host.kubernetes-exec', label: 'Kubernetes Exec', detail: 'kubernetes-exec' },
 ] as const;
 
 export const hookPluginFallbackOptions = [
@@ -174,6 +124,7 @@ export type WorkflowDiagnostic = {
 export type WorkflowListPayload = {
   workflows: WorkflowRecord[];
   systemActions: string[];
+  operations: WorkflowOperation[];
   directory: string;
   diagnostics?: WorkflowDiagnostic[];
 };
@@ -196,7 +147,7 @@ export function promptLabel(prompt?: StepPrompt): string {
 
 export function stepDisplayName(step: WorkflowStep): string {
   if (isSystemStep(step)) return systemActionLabels[step.action ?? ''] ?? step.action ?? step.id;
-  return step.role ? `${step.id}` : step.id;
+  return step.id;
 }
 
 export function stepPluginCounts(step: WorkflowStep): { runtime: boolean; hooks: number; policies: number; verifications: number; notifications: number } {
@@ -246,13 +197,21 @@ function cleanRuntime(runtime?: StepRuntime | WorkflowDefaults): WorkflowDefault
 
 const roleLabels: Record<string, string> = Object.fromEntries(rolePresets.map(preset => [preset.value, preset.label]));
 
+export function pluginInvocation(step: WorkflowStep) {
+  if (!isSystemStep(step) || step.action !== PLUGIN_ACTION) return;
+  const request = step.input as Partial<WorkflowOperation> & { input?: unknown } | undefined;
+  if (typeof request?.capability !== 'string' || typeof request.provider !== 'string' || typeof request.operation !== 'string') return;
+  return request;
+}
+
 export function stepSummary(step: WorkflowStep): string {
   if (step.id === DELIVERY_NODE_ID) {
     return step.action === 'push' ? '仅推送分支' : 'QA 并提 PR';
   }
   if (isSystemStep(step)) {
-    if (step.runtime?.deployMode) return `部署 · ${step.runtime.deployMode}`;
-    if (step.action === 'capability.invoke') return '插件动作';
+    const request = pluginInvocation(step);
+    if (request) return `${request.provider} · ${request.operation}`;
+    if (step.action === PLUGIN_ACTION) return '待配置插件';
     return '系统动作';
   }
   const roleLabel = step.role ? (roleLabels[step.role] ?? step.role) : 'Agent';
@@ -360,6 +319,13 @@ export function validateWorkflow(template: WorkflowTemplate, systemActions: read
       if (!step.action || !systemActions.includes(step.action)) {
         return `步骤「${step.id}」的系统动作不可用。`;
       }
+      if (step.action === PLUGIN_ACTION) {
+        const request = pluginInvocation(step);
+        if (!request?.provider || !request.operation || !request.capability) return `请为步骤「${step.id}」选择插件操作。`;
+        if (!request.input || typeof request.input !== 'object' || Array.isArray(request.input)) {
+          return `步骤「${step.id}」的插件参数须为 JSON 对象。`;
+        }
+      }
       continue;
     }
     if (!step.role?.trim()) return `请为步骤「${step.id}」填写角色（role）。`;
@@ -436,11 +402,17 @@ export function normalizeTemplateForSave(template: WorkflowTemplate): WorkflowTe
         ...(hooks ? { hooks } : {}),
       };
       if (isSystemStep(step)) {
+        const request = pluginInvocation(step);
+        let input = step.input;
+        if (typeof request?.input === 'string') {
+          try { input = { ...request, input: JSON.parse(request.input) }; }
+          catch { /* Keep invalid drafts visible to validation and the unsaved-change guard. */ }
+        }
         return {
           ...common,
           kind: 'system' as const,
           action: step.action?.trim() ?? '',
-          ...(step.input !== undefined ? { input: step.input } : {}),
+          ...(input !== undefined ? { input } : {}),
         };
       }
       return {

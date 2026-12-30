@@ -136,13 +136,24 @@ function sumFinishedDuration(traces: readonly ConnectorTrace[]): number {
   return total;
 }
 
+function resolveGroupConnectorIcon(traces: readonly ConnectorTrace[]): ConsoleIconName | undefined {
+  let shared: ConsoleIconName | undefined;
+  for (const trace of traces) {
+    const icon = resolveConnectorIconName(trace);
+    if (!icon) return undefined;
+    if (!shared) shared = icon;
+    else if (shared !== icon) return undefined;
+  }
+  return shared;
+}
+
 function TraceBrandIcon({ trace, size = 14 }: { trace: ConnectorTrace; size?: number }) {
-  if (trace.status === 'running') return <span className="afk-chat-thinking-dot" aria-hidden="true" />;
   if (trace.status === 'error') return <AlertCircle size={size} className="afk-chat-trace-glyph" data-kind="error" aria-hidden="true" />;
   const connectorIcon = resolveConnectorIconName(trace);
   if (connectorIcon) {
     return <ConsoleIcon name={connectorIcon} size={size} />;
   }
+  if (trace.status === 'running') return <span className="afk-chat-thinking-dot" aria-hidden="true" />;
   const action = trace.action.toLowerCase();
   if (action === 'bash' || action === 'command' || action.includes('sandbox')) {
     return <Terminal size={size} className="afk-chat-trace-glyph" data-kind="terminal" aria-hidden="true" />;
@@ -491,6 +502,7 @@ export function ConnectorTraces({
     ? formatTraceDuration(finishedGroupMs + liveGroupMs)
     : groupDuration;
   const failed = traces.some(trace => trace.status === 'error');
+  const groupIcon = resolveGroupConnectorIcon(traces);
 
   return (
     <div
@@ -507,7 +519,9 @@ export function ConnectorTraces({
         aria-controls={listId}
         onClick={() => setExpanded(prev => !prev)}
       >
-        {hasRunning && <span className="afk-chat-thinking-dot" aria-hidden="true" />}
+        {groupIcon
+          ? <ConsoleIcon name={groupIcon} size={14} />
+          : hasRunning && <span className="afk-chat-thinking-dot" aria-hidden="true" />}
         <span className={`afk-chat-trace-summary-text${hasRunning ? ' afk-chat-shimmer' : ''}`}>{summary}</span>
         {groupDurationLabel && (
           <span className="afk-chat-trace-duration" data-live={hasRunning || undefined}>

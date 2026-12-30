@@ -1,8 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { z } from 'zod';
 import type { CredentialProvider, CredentialRef, CredentialValue, ProviderDiagnostic, ProviderHealth, ProviderOperationOptions } from '../../plugin-sdk/capabilities.js';
 import { openInBrowser } from '../../shared/browser.js';
@@ -77,6 +75,20 @@ export interface GoogleOAuthOptions {
   readonly homeDir?: string;
   readonly scopes?: readonly string[];
   readonly returnUrl?: string;
+  /** Server-side isolation key (for example `userId:connectorId` or `connectorId`). */
+  readonly lockKey?: string;
+}
+
+const GOOGLE_OAUTH_QUEUES_KEY = Symbol.for('afk.google-oauth.queues');
+
+function getGoogleOAuthQueues(): Map<string, Promise<unknown>> {
+  const g = globalThis as Record<symbol, unknown>;
+  let map = g[GOOGLE_OAUTH_QUEUES_KEY] as Map<string, Promise<unknown>> | undefined;
+  if (!map) {
+    map = new Map<string, Promise<unknown>>();
+    g[GOOGLE_OAUTH_QUEUES_KEY] = map;
+  }
+  return map;
 }
 
 function safeLoopbackReturnUrl(raw: string | undefined): string | undefined {
@@ -107,33 +119,30 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
   private readonly now: () => number;
   private readonly fetch: FetchTransport;
   private readonly requiredScopes: readonly string[];
-  // ponytail: one default account; partition locks when multiple accounts are supported.
-  private static tail: Promise<unknown> = Promise.resolve();
+  private readonly lockKey: string;
 
   constructor(private readonly options: GoogleOAuthOptions = {}) {
     this.store = options.store ?? new OAuthKeychainStore();
     this.now = options.now ?? Date.now;
     this.fetch = options.fetch ?? systemProxyFetch;
     this.requiredScopes = options.scopes?.length ? [...new Set(options.scopes)] : requestedScopes;
+    this.lockKey = options.lockKey?.trim() || 'default';
   }
 
   private locked<Result>(operation: () => Promise<Result>, options?: ProviderOperationOptions): Promise<Result> {
+    const queues = getGoogleOAuthQueues();
+    const key = this.lockKey;
+    const previous = queues.get(key) ?? Promise.resolve();
     const guarded = async () => {
       checkAbort(options);
-      const directory = join(this.options.homeDir ?? homedir(), '.afk', 'auth');
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const path = join(directory, 'google-oauth.lock');
-      let lock;
-      try { lock = await open(path, 'wx', 0o600); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Another Google authentication operation is running; retry after it finishes');
-        throw new Error('Google authentication lock is unavailable');
-      }
-      try { await lock.writeFile(`${process.pid}\n`); checkAbort(options); return await operation(); }
-      finally { try { await lock.close(); } finally { await unlink(path); } }
+      return await operation();
     };
-    const next = GoogleOAuthCredentialProvider.tail.then(guarded, guarded);
-    GoogleOAuthCredentialProvider.tail = next.catch(() => undefined);
+    const next = previous.then(guarded, guarded);
+    const settled = next.catch(() => undefined);
+    queues.set(key, settled);
+    void settled.finally(() => {
+      if (queues.get(key) === settled) queues.delete(key);
+    });
     return next;
   }
 
@@ -339,12 +348,20 @@ export class GoogleOAuthCredentialProvider implements CredentialProvider {
     return { secret: session.accessToken, expiresAt: new Date(session.expiresAt).toISOString(), subject: session.subject, email: session.email };
   }
 
-  private authorizedSession(scope?: string, options?: ProviderOperationOptions): Promise<GoogleSession> {
+  private async authorizedSession(scope?: string, options?: ProviderOperationOptions): Promise<GoogleSession> {
+    checkAbort(options);
+    const needed = scope ? scope.split(' ').filter(Boolean) : this.requiredScopes;
+    const cached = await this.session(options);
+    if (cached && cached.expiresAt > this.now() + 60_000) {
+      if (!hasScopes(cached.scopes, needed)) {
+        throw new Error('Google account does not grant the requested scope; sign in again');
+      }
+      return cached;
+    }
     return this.locked(async () => {
       checkAbort(options);
       let session = await this.session(options);
       if (!session) throw new Error('Google account is not connected; run plugin auth login google');
-      const needed = scope ? scope.split(' ').filter(Boolean) : this.requiredScopes;
       if (!hasScopes(session.scopes, needed)) {
         throw new Error('Google account does not grant the requested scope; sign in again');
       }

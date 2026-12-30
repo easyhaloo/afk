@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { runExclusiveConnectorAuth } from './connectorLock.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
@@ -278,67 +279,75 @@ export async function handleNotionCallback(
 }
 
 export async function logoutNotionConnector(connectorId?: string, deps: NotionConnectorDeps = {}): Promise<void> {
-  const store = deps.store ?? defaultStore;
-  const session = await readSession(deps);
-  if (session) {
-    const fetchImpl = deps.fetch ?? fetch;
-    try {
-      await fetchImpl(NOTION_TOKEN_ENDPOINT, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          token: session.refreshToken ?? session.accessToken,
-          client_id: session.clientId,
-        }).toString(),
-        signal: AbortSignal.timeout(8_000),
-      });
-    } catch {
-      // Best-effort revocation; always delete local keychain record.
+  return runExclusiveConnectorAuth(`notion:${connectorId ?? 'default'}`, async () => {
+    const store = deps.store ?? defaultStore;
+    const session = await readSession(deps);
+    if (session) {
+      const fetchImpl = deps.fetch ?? fetch;
+      try {
+        await fetchImpl(NOTION_TOKEN_ENDPOINT, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            token: session.refreshToken ?? session.accessToken,
+            client_id: session.clientId,
+          }).toString(),
+          signal: AbortSignal.timeout(8_000),
+        });
+      } catch {
+        // Best-effort revocation; always delete local store record.
+      }
     }
-  }
-  await store.remove();
-  if (connectorId) {
-    try { recordConnectorVerification(connectorId, false, deps.homeDir, deps.env); } catch { /* ignore */ }
-  }
+    await store.remove();
+    if (connectorId) {
+      try { recordConnectorVerification(connectorId, false, deps.homeDir, deps.env); } catch { /* ignore */ }
+    }
+  });
 }
 
 async function getValidAccessToken(deps: NotionConnectorDeps = {}): Promise<string> {
   const now = (deps.now ?? Date.now)();
-  const session = await readSession(deps);
-  if (!session) throw new Error('Notion 尚未授权，请在设置中使用 Notion SSO 登录。');
-  if (session.expiresAt > now + 60_000) return session.accessToken;
-  if (!session.refreshToken) throw new Error('Notion 授权已过期，请在设置中重新使用 Notion SSO 登录。');
+  const cached = await readSession(deps);
+  if (!cached) throw new Error('Notion 尚未授权，请在设置中使用 Notion SSO 登录。');
+  if (cached.expiresAt > now + 60_000) return cached.accessToken;
+  return runExclusiveConnectorAuth('notion:default', async () => {
+    const currentNow = (deps.now ?? Date.now)();
+    const session = await readSession(deps);
+    if (!session) throw new Error('Notion 尚未授权，请在设置中使用 Notion SSO 登录。');
+    if (session.expiresAt > currentNow + 60_000) return session.accessToken;
+    if (!session.refreshToken) throw new Error('Notion 授权已过期，请在设置中重新使用 Notion SSO 登录。');
 
-  const fetchImpl = deps.fetch ?? fetch;
-  const store = deps.store ?? defaultStore;
-  const response = await fetchImpl(NOTION_TOKEN_ENDPOINT, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: session.refreshToken,
-      client_id: session.clientId,
-    }).toString(),
-    signal: AbortSignal.timeout(10_000),
+    const fetchImpl = deps.fetch ?? fetch;
+    const store = deps.store ?? defaultStore;
+    const response = await fetchImpl(NOTION_TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: session.refreshToken,
+        client_id: session.clientId,
+      }).toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error('Notion 授权已过期，请在设置中重新使用 Notion SSO 登录。');
+    const body = await readResponseWithLimit(response, 64 * 1024);
+    if ('tooLarge' in body) throw new Error('Notion 刷新令牌响应过大。');
+    const payload = JSON.parse(body.text) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
+    if (typeof payload.access_token !== 'string' || !payload.access_token.trim()) {
+      throw new Error('Notion 授权已过期，请在设置中重新登录。');
+    }
+    const ttl = typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
+      ? Math.min(payload.expires_in, 86_400 * 30)
+      : 3600;
+    const next: NotionSession = {
+      ...session,
+      accessToken: payload.access_token,
+      ...(typeof payload.refresh_token === 'string' && payload.refresh_token ? { refreshToken: payload.refresh_token } : {}),
+      expiresAt: currentNow + ttl * 1000,
+    };
+    await store.write(JSON.stringify(next));
+    return next.accessToken;
   });
-  if (!response.ok) throw new Error('Notion 授权已过期，请在设置中重新使用 Notion SSO 登录。');
-  const body = await readResponseWithLimit(response, 64 * 1024);
-  if ('tooLarge' in body) throw new Error('Notion 刷新令牌响应过大。');
-  const payload = JSON.parse(body.text) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
-  if (typeof payload.access_token !== 'string' || !payload.access_token.trim()) {
-    throw new Error('Notion 授权已过期，请在设置中重新登录。');
-  }
-  const ttl = typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
-    ? Math.min(payload.expires_in, 86_400 * 30)
-    : 3600;
-  const next: NotionSession = {
-    ...session,
-    accessToken: payload.access_token,
-    ...(typeof payload.refresh_token === 'string' && payload.refresh_token ? { refreshToken: payload.refresh_token } : {}),
-    expiresAt: now + ttl * 1000,
-  };
-  await store.write(JSON.stringify(next));
-  return next.accessToken;
 }
 
 export async function invokeNotionAction(

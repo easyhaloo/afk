@@ -657,7 +657,8 @@ export async function startConsole(queries: Queries, port = 0, options: ConsoleO
             return reply(200, status);
           } catch (error) {
             if (google) return reply(400, { connected: false, message: 'Google 登录失败，请检查 AFK_GOOGLE_CLIENT_FILE、系统钥匙串和所需授权。' });
-            return reply(400, { connected: false, error: error instanceof Error ? error.message : 'Google SSO 登录失败。' });
+            const message = error instanceof Error && error.message.trim() ? error.message : 'Google SSO 登录失败。';
+            return reply(400, { connected: false, message, error: message });
           }
         }
         if (googleOperation === 'logout') {

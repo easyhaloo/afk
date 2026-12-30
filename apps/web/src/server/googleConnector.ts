@@ -4,7 +4,7 @@ import type { ConnectorAccessLevel } from '../model.js';
 import { readMcpJson, readResponseWithLimit, sanitizeValue } from './connectorGateway.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
-import { resolveGoogleClientFile, type GmailConnectorDeps } from './gmailConnector.js';
+import { withGoogleClientFile, type GmailConnectorDeps } from './gmailConnector.js';
 
 type GoogleApp = typeof googleApps[number];
 export type GoogleDeps = GmailConnectorDeps;
@@ -36,9 +36,12 @@ function configuredId(app: GoogleApp, id: string | undefined, deps: GoogleDeps) 
 }
 
 export async function googleLogin(app: GoogleApp, options: LoginOptions = {}, deps: GoogleDeps = {}) {
-  const file = resolveGoogleClientFile(options.clientFile, deps.env);
   const id = configuredId(app, options.connectorId, deps);
-  await provider(app, deps, options.accessLevel === 'readwrite', options.returnUrl).login(file, { signal: deps.signal });
+  await withGoogleClientFile(
+    options.clientFile,
+    deps.env,
+    file => provider(app, deps, options.accessLevel === 'readwrite', options.returnUrl).login(file, { signal: deps.signal }),
+  );
   const status = await googleStatus(app, deps);
   if (id) recordConnectorVerification(id, status.connected && status.hasReadonly, deps.homeDir, deps.env);
   return status;

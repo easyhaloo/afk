@@ -1,4 +1,4 @@
-import { Check, Plus } from 'lucide-react';
+import { Check, Loader2, Plus } from 'lucide-react';
 import { googleAppByPlugin, oauthByPlugin } from '../builtinOAuthSpecs.js';
 import { connectorPluginId, type Connector } from '../model.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
@@ -38,11 +38,12 @@ function marketIconName(entry: ManusConnectorEntry): Parameters<typeof ConsoleIc
   return 'notion';
 }
 
-export function ConnectorsMarket({ added, query, category, limit, onCategory, onMore, onOpen, onPreview, onConnect }: {
+export function ConnectorsMarket({ added, query, category, limit, busyPluginId, onCategory, onMore, onOpen, onPreview, onConnect }: {
   added: Connector[];
   query: string;
   category: string;
   limit: number;
+  busyPluginId?: string;
   onCategory: (category: string) => void;
   onMore: () => void;
   onOpen: (entry: ManusConnectorEntry) => void;
@@ -57,6 +58,7 @@ export function ConnectorsMarket({ added, query, category, limit, onCategory, on
   const handleConnect = onConnect ?? onOpen;
   function card(entry: ManusConnectorEntry) {
     const connected = entry.pluginId && configured.has(entry.pluginId);
+    const busy = Boolean(entry.pluginId && busyPluginId === entry.pluginId);
     return <div key={entry.id} className="afk-builtin-connector-card">
       <button
         type="button"
@@ -71,11 +73,17 @@ export function ConnectorsMarket({ added, query, category, limit, onCategory, on
       <button
         type="button"
         className="afk-builtin-connector-action"
-        aria-label={`${connected ? '管理' : entry.implemented ? '添加' : '查看'} ${entry.name} 连接器`}
-        title={connected ? `管理 ${entry.name}` : entry.implemented ? `授权连接 ${entry.name}` : `查看 ${entry.name} 详情`}
+        aria-label={busy ? `正在等待 ${entry.name} 授权` : `${connected ? '管理' : entry.implemented ? '添加' : '查看'} ${entry.name} 连接器`}
+        aria-busy={busy || undefined}
+        disabled={busy}
+        title={busy ? `正在等待 ${entry.name} 授权…` : connected ? `管理 ${entry.name}` : entry.implemented ? `授权连接 ${entry.name}` : `查看 ${entry.name} 详情`}
         onClick={() => handleConnect(entry)}
       >
-        {connected ? <Check size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
+        {busy
+          ? <Loader2 size={16} className="afk-connector-spin" aria-hidden="true" />
+          : connected
+            ? <Check size={17} aria-hidden="true" />
+            : <Plus size={17} aria-hidden="true" />}
       </button>
     </div>;
   }

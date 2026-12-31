@@ -5,12 +5,12 @@ import { z } from 'zod';
 import type { ProviderOperationOptions, VerificationProvider, VerificationResult } from '../../plugin-sdk/capabilities.js';
 import type { CandidateStore, LearningCandidate } from './candidate-store.js';
 import { candidateProposalSchema, DISTILLATION_LIMITS, learningScopeSchema } from './contracts.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
 import { verifyLessonQaEvidence, type LessonQaConfiguration, type LessonQaBlockedCode, type LessonQaEvidenceResult } from './lesson-validation.js';
-import { lessonQaConfigurationSchema, parseLearningValidationInput } from './validation-input.js';
+import { lessonQaConfigurationSchema, parseLearningValidationInput } from '@afk/learning/validation-input';
 import { frozenCheckerConfigurationSchema } from '../../infrastructure/verification/frozen-command.js';
 
-export { lessonQaConfigurationSchema } from './validation-input.js';
+export { lessonQaConfigurationSchema } from '@afk/learning/validation-input';
 
 const protocol = 'learning-validation-v1';
 const targetSchema = z.object({ scope: learningScopeSchema, ref: learningIdentitySchema,

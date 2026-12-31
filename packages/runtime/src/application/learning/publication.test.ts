@@ -10,7 +10,7 @@ import { prepareKnowledgePublication, publishLearningCandidate, readPublishedKno
 import * as knowledge from './knowledge.js';
 import { candidateProposalSchema } from './contracts.js';
 import { output } from './ledger-data.fixture.spec.js';
-import { acquirePublicationLock } from './publication-lock.js';
+import { acquirePublicationLock } from '@afk/learning/publication-lock';
 import { KnowledgeContextProvider, reconcileConfiguredKnowledge } from './knowledge-runtime.js';
 
 const fixtures: ReturnType<typeof knowledgeFixture>[] = [];

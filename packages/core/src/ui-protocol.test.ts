@@ -144,4 +144,24 @@ describe('ui-protocol', () => {
     });
     expect(valid).toEqual({});
   });
+
+  it('validates json fields for required presence and syntax', () => {
+    const form: SchemaFormDescriptor = {
+      schemaVersion: 1,
+      id: 'json_form',
+      title: 'JSON 配置',
+      fields: [
+        { key: 'payload', label: '参数 JSON', type: 'json', required: true },
+        { key: 'extra', label: '附加 JSON', type: 'json' },
+      ],
+    };
+
+    expect(validateSchemaFormValues(form, { payload: '   ', extra: '' })).toEqual({
+      payload: '请填写参数 JSON。',
+    });
+    expect(validateSchemaFormValues(form, { payload: '{invalid', extra: '[]' })).toEqual({
+      payload: '参数 JSON须为合法的 JSON。',
+    });
+    expect(validateSchemaFormValues(form, { payload: '{"ok":true}', extra: '' })).toEqual({});
+  });
 });

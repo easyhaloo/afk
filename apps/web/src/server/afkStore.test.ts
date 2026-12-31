@@ -58,18 +58,10 @@ describe('afkStore', () => {
     expect(store.getSecret('ns1', 'agent.claude.apiKey')).toBeUndefined();
   });
 
-  it('persists console sessions and connector configs in the same afk.sqlite database', () => {
+  it('persists console sessions in the same afk.sqlite database', () => {
     store.setSession('default', { session: 's1', csrf: 'c1', expiresAt: 123456 });
     expect(store.getSession('default')).toEqual({ session: 's1', csrf: 'c1', expiresAt: 123456 });
     store.deleteSession('default');
     expect(store.getSession('default')).toBeUndefined();
-
-    store.setConnectorConfig('ns1', 'gh-1', { host: 'github.com', accessLevel: 'readonly' });
-    expect(store.getConnectorConfig('ns1', 'gh-1')).toEqual({ host: 'github.com', accessLevel: 'readonly' });
-    expect(store.getAllConnectorConfigs('ns1')).toEqual({
-      'gh-1': { host: 'github.com', accessLevel: 'readonly' },
-    });
-    store.deleteConnectorConfig('ns1', 'gh-1');
-    expect(store.getAllConnectorConfigs('ns1')).toEqual({});
   });
 });

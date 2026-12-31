@@ -108,12 +108,26 @@ function configuredDefinitionId(id: string, definitions: Record<string, Definiti
   return candidate;
 }
 
+let cachedStaticDefinitions: Record<string, Definition> | undefined;
+let cachedStaticManifests: readonly PluginManifest[] | undefined;
+
+function getStaticConfiguredDefinitions(): Record<string, Definition> {
+  if (!cachedStaticDefinitions) {
+    cachedStaticDefinitions = configuredDefinitions({ configurations: [] }).definitions;
+  }
+  return cachedStaticDefinitions;
+}
+
 export function configuredPluginDefinitionId(id: string): string {
-  return configuredDefinitionId(id, configuredDefinitions({ configurations: [] }).definitions);
+  return configuredDefinitionId(id, getStaticConfiguredDefinitions());
 }
 
 export function configuredPluginManifests(): readonly PluginManifest[] {
-  return Object.entries(configuredDefinitions({ configurations: [] }).definitions).map(([id, definition]) => configuredManifest(id, definition.provides, definition.credentialDependencies, definition.configSchema));
+  if (!cachedStaticManifests) {
+    cachedStaticManifests = Object.entries(getStaticConfiguredDefinitions()).map(([id, definition]) =>
+      configuredManifest(id, definition.provides, definition.credentialDependencies, definition.configSchema));
+  }
+  return cachedStaticManifests;
 }
 
 function configuredManifest(id: string, provides: readonly string[], dependencies: readonly string[] = [], configSchema?: PluginConfigSchema): PluginManifest {
@@ -125,7 +139,7 @@ function configuredManifest(id: string, provides: readonly string[], dependencie
 }
 
 export function inspectConfiguredPlugins(options: Pick<ConfiguredPluginsOptions, 'configurations' | 'environment'>): readonly ConfiguredPluginMetadata[] {
-  const definitions = configuredDefinitions({ configurations: [] }).definitions;
+  const definitions = getStaticConfiguredDefinitions();
   const rows = new Map<string, ConfiguredPluginMetadata>();
   for (const { id, connectorId, config } of options.configurations) {
     if (rows.has(id)) throw new Error(`duplicate configured plugin '${id}'`);
@@ -564,17 +578,17 @@ function configuredDefinitions(options: ConfiguredPluginsOptions) {
     }),
   };
   const sandboxes = new SandboxProviderRegistry().registerBuiltins();
-  for (const name of ['local', 'docker', 'podman'] as const) {
+  for (const name of sandboxes.ids()) {
     definitions[`sandbox.${name}`] = define('sandbox.provider', z.object({ engine: z.literal(name).optional() }).strict(), () => {
       const deps = options.sandboxDeps ?? { worktreeManager: new WorktreeManager(options.workspaceRoot ?? process.cwd()) };
       const provider = sandboxes.create(name, deps);
       return direct(provider as ManagedProvider, 'sandbox.provider', context => context.registerSandboxProvider(name, provider));
     });
   }
-  for (const name of ['claude-code', 'codex', 'cursor', 'pi', 'opencode', 'copilot'] as const) {
+  const agents = new AgentProviderRegistry();
+  ensureBuiltinAgentProviders(agents);
+  for (const name of agents.listNames()) {
     definitions[`agent.${name}`] = define('agent.provider', z.object({}).strict(), () => {
-      const agents = new AgentProviderRegistry();
-      ensureBuiltinAgentProviders(agents);
       const provider = agents.require(name);
       return direct(provider, 'agent.provider', context => context.registerAgentProvider(name, provider));
     });

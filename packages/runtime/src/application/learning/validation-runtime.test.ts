@@ -20,7 +20,7 @@ import { buildEvidencePack } from './evidence.js';
 import { reconcileDistillationSources } from './intake.js';
 import { page, wikiScript } from './knowledge.fixture.spec.js';
 import { KnowledgeContextProvider, prepareConfiguredKnowledge, publishConfiguredKnowledge, reconcileConfiguredKnowledge } from './knowledge-runtime.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import type { FactCommandCheckerConfiguration } from './validation-configuration.js';
 import { validationConfigurationSchema, validateConfiguredLearningCandidate,
   type ValidationConfiguration, type ValidationProviderBinding, type ValidationRuntimeOptions } from './validation-runtime.js';

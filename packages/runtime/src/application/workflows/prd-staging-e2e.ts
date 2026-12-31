@@ -4,8 +4,6 @@ import type { BacklogItem, BacklogProvider } from '../../domain/backlog/index.js
 import { prdBaselineForParent } from '../../domain/backlog/prd-baseline.js';
 import {
   buildE2eReworkSliceDraft,
-  DEFAULT_MAX_ENV_RETRIES,
-  DEFAULT_MAX_E2E_REWORK_CYCLES,
   evaluateE2eReworkBudget,
   evaluatePrdConvergence,
   parsePrdLifecycleRecord,
@@ -14,6 +12,16 @@ import {
   type PrdLifecycleRecord,
   type PrdLifecycleState,
 } from '../../domain/backlog/prd-lifecycle.js';
+import {
+  buildLifecycleRecord,
+  canonicalProjectOf,
+  createProviderCache,
+  errorMessage,
+  loadPrdContext,
+  resolveApplyDescription,
+  type LoadedPrdContext,
+  type PrdApplyDescriptionPort,
+} from './prd-context.js';
 import {
   detectEnvironmentInterference,
   validateBuildArtifact,
@@ -25,7 +33,7 @@ import {
   type DeploymentStartInput,
   type EnvironmentVersionSnapshot,
   type StagingEnvironmentConfig,
-} from '../../domain/environment/deployment.js';
+} from '@afk/delivery';
 import {
   formatWorkItemId,
   parseCanonicalProject,
@@ -45,12 +53,11 @@ import {
 import {
   createDefaultBuildProviders,
   createDefaultDeploymentProviders,
-} from '../../infrastructure/environment/provider-factory.js';
+} from '@afk/delivery';
 import { assembleProviders } from '../../infrastructure/provider/assembly.js';
 import { collectGlobalWorkItemInventory } from '../../infrastructure/provider/inventory.js';
 import { createGlobalWorkItemCatalogs } from '../../infrastructure/provider/tracker-provider-factory.js';
 import { scheduledDescendants, type ScheduleInventory } from '../runners/scheduler.js';
-import type { PrdApplyDescriptionPort } from './prd-converge.js';
 import type { PrdLocalE2eCheckResult } from './prd-local-e2e.js';
 
 const DEFAULT_POLL_INTERVAL_MS = 100;
@@ -139,12 +146,6 @@ export interface PrdStagingE2eDependencies {
   pollTimeoutMs?: number;
 }
 
-interface LoadedPrdContext {
-  parsed: ParsedWorkItemId;
-  prd: GlobalWorkItem;
-  slices: GlobalWorkItem[];
-}
-
 interface DeployedRecipeRecord {
   recipe: DeploymentRecipe;
   preSnapshot: EnvironmentVersionSnapshot;
@@ -155,137 +156,12 @@ interface PollTimingOptions {
   pollTimeoutMs: number;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function normalizeWorkItemId(rawId: string, fallbackScope: WorkItemScope): WorkItemId {
-  try {
-    return parseWorkItemId(rawId).id;
-  } catch {
-    const issueNumber = Number(rawId);
-    if (Number.isSafeInteger(issueNumber) && issueNumber > 0) {
-      return formatWorkItemId({ ...fallbackScope, issueNumber });
-    }
-    throw new Error(`Invalid work item ID: ${rawId}`);
-  }
-}
-
-function backlogItemToGlobalWorkItem(item: BacklogItem, fallbackScope: WorkItemScope): GlobalWorkItem {
-  const id = normalizeWorkItemId(item.id, fallbackScope);
-  const parsed = parseWorkItemId(id);
-  return {
-    id,
-    issueNumber: item.issueNumber ?? parsed.issueNumber,
-    project: item.project ?? {
-      platform: parsed.platform,
-      projectKey: parsed.projectKey,
-      name: parsed.projectKey.split('/').at(-1) ?? parsed.projectKey,
-    },
-    title: item.title,
-    ...(item.description !== undefined ? { description: item.description } : {}),
-    managed: item.managed ?? true,
-    executionEligible: item.executionEligible ?? item.kind !== 'prd',
-    ...(item.state !== undefined ? { state: item.state } : {}),
-    ...(item.kind !== undefined ? { kind: item.kind } : {}),
-    executionMode: item.executionMode,
-    ...(item.parentId !== undefined ? { parentId: normalizeWorkItemId(item.parentId, fallbackScope) } : {}),
-    dependsOn: item.dependsOn.map(dep => normalizeWorkItemId(dep, fallbackScope)),
-    tags: [...item.tags],
-    branchName: item.branchName,
-    providerRef: item.providerRef,
-    ...(item.webUrl !== undefined ? { webUrl: item.webUrl } : {}),
-  };
-}
-
-async function readScheduleInventory(parsed: ParsedWorkItemId, deps: PrdStagingE2eDependencies): Promise<ScheduleInventory> {
-  if (deps.inventory) {
-    return deps.inventory();
-  }
-  if (deps.backlog?.list) {
-    const scope: WorkItemScope = { platform: parsed.platform, projectKey: parsed.projectKey };
-    const listed = await deps.backlog.list();
-    const items = listed.map(item => backlogItemToGlobalWorkItem(item, scope));
-    if (!items.some(item => item.id === parsed.id) && deps.backlog.get) {
-      try {
-        const prdItem = await deps.backlog.get(parsed.id);
-        items.push(backlogItemToGlobalWorkItem(prdItem, scope));
-      } catch {
-        // Leave absent so the standard missing-PRD diagnostic is raised below.
-      }
-    }
-    return { items, diagnostics: [] };
-  }
-  const result = await collectGlobalWorkItemInventory(createGlobalWorkItemCatalogs(parsed.platform));
-  return { items: result.items, diagnostics: result.diagnostics };
-}
-
-async function loadPrdContext(prdIdInput: string, deps: PrdStagingE2eDependencies): Promise<LoadedPrdContext> {
-  const parsed = parseWorkItemId(prdIdInput);
-  const canonicalId = parsed.id;
-  const inventory = await readScheduleInventory(parsed, deps);
-  const prd = inventory.items.find(item => item.id === canonicalId);
-  if (!prd) {
-    const relevantDiagnostics = inventory.diagnostics
-      .filter(diagnostic => diagnostic.projectKey === parsed.projectKey || diagnostic.code === 'project_list_failed')
-      .map(diagnostic => diagnostic.message);
-    const detail = relevantDiagnostics.length > 0 ? ` (${relevantDiagnostics.join('; ')})` : '';
-    throw new Error(`PRD work item is absent from inventory: ${canonicalId}${detail}`);
-  }
-  if (prd.kind !== 'prd') {
-    throw new Error(`Work item ${canonicalId} must have kind 'prd'`);
-  }
-
-  const descendants = scheduledDescendants(inventory.items, canonicalId);
-  const slices = descendants.filter(item => item.kind !== 'prd');
-  return { parsed, prd, slices };
-}
-
-function parseProjectPrefixIsPlatform(value: string): boolean {
-  const prefix = value.slice(0, value.indexOf(':'));
-  return prefix === 'github' || prefix === 'gitlab' || prefix === 'geelib';
-}
-
-function canonicalProjectOf(projectKey: string, fallbackPlatform: WorkItemPlatform) {
-  const hasPlatform = projectKey.includes(':') && parseProjectPrefixIsPlatform(projectKey);
-  return parseCanonicalProject(hasPlatform ? projectKey : `${fallbackPlatform}:${projectKey}`);
-}
-
 function tryCanonicalProjectOf(projectKey: string, fallbackPlatform: WorkItemPlatform) {
   try {
     return canonicalProjectOf(projectKey, fallbackPlatform);
   } catch {
     return undefined;
   }
-}
-
-function createProviderCache() {
-  const cache = new Map<string, Promise<BacklogProvider>>();
-  return (workItemId: string): Promise<BacklogProvider> => {
-    const parsed = parseWorkItemId(workItemId);
-    const key = `${parsed.platform}:${parsed.projectKey}`;
-    let pending = cache.get(key);
-    if (!pending) {
-      pending = assembleProviders({ workItemId }).then(({ providers }) => providers.backlog);
-      cache.set(key, pending);
-    }
-    return pending;
-  };
-}
-
-function resolveApplyDescription(
-  deps: PrdStagingE2eDependencies,
-  getProvider: (workItemId: string) => Promise<BacklogProvider>,
-): PrdApplyDescriptionPort {
-  if (deps.applyDescription) return deps.applyDescription;
-  if (deps.backlog?.applyDescription) {
-    const apply = deps.backlog.applyDescription.bind(deps.backlog);
-    return (id, description) => apply(id, description);
-  }
-  return async (id, description) => {
-    const provider = await getProvider(id);
-    await provider.applyDescription(id, description);
-  };
 }
 
 function hasCustomBacklogHooks(deps: PrdStagingE2eDependencies): boolean {
@@ -328,32 +204,6 @@ function resolveReworkSliceCreator(
     };
   }
   return undefined;
-}
-
-function buildLifecycleRecord(input: {
-  prdId: string;
-  state: PrdLifecycleState;
-  existing?: PrdLifecycleRecord;
-  e2eReworkCycle?: number;
-  envRetryCount?: number;
-  waitReason?: string;
-  lastError?: string;
-  updatedAt: string;
-}): PrdLifecycleRecord {
-  return {
-    version: 1,
-    prdId: input.prdId,
-    state: input.state,
-    e2eMode: 'staging',
-    e2eReworkCycle: input.e2eReworkCycle ?? input.existing?.e2eReworkCycle ?? 0,
-    maxE2eReworkCycles: input.existing?.maxE2eReworkCycles ?? DEFAULT_MAX_E2E_REWORK_CYCLES,
-    envRetryCount: input.envRetryCount ?? input.existing?.envRetryCount ?? 0,
-    maxEnvRetries: input.existing?.maxEnvRetries ?? DEFAULT_MAX_ENV_RETRIES,
-    ...(input.waitReason !== undefined ? { waitReason: input.waitReason } : {}),
-    ...(input.lastError !== undefined ? { lastError: input.lastError } : {}),
-    integrationRequests: input.existing?.integrationRequests ?? [],
-    updatedAt: input.updatedAt,
-  };
 }
 
 function buildProcessEnv(entries?: ReadonlyArray<{ key: string; value: string }>): NodeJS.ProcessEnv {
@@ -811,6 +661,7 @@ export async function runPrdStagingE2e(
     buildLifecycleRecord({
       prdId: canonicalId,
       state: 'awaiting_staging',
+      e2eMode: 'staging',
       updatedAt: now().toISOString(),
     });
 
@@ -824,6 +675,7 @@ export async function runPrdStagingE2e(
     const nextRecord = buildLifecycleRecord({
       prdId: canonicalId,
       state: patch.state,
+      e2eMode: 'staging',
       existing: currentRecord,
       e2eReworkCycle: patch.e2eReworkCycle,
       envRetryCount: patch.envRetryCount,

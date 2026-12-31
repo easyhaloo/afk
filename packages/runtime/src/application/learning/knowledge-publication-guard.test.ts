@@ -9,9 +9,9 @@ import { candidateProposalSchema } from './contracts.js';
 import { buildEvidencePack } from './evidence.js';
 import { assertCurrentKnowledgePublication, type KnowledgePublicationInput } from './knowledge-publication-guard.js';
 import type { KnowledgePolicy } from './knowledge.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { validationConfigurationSchema, type ValidationConfiguration } from './validation-configuration.js';
-import { readValidationPrivateFile } from './validation-files.js';
+import { readValidationPrivateFile } from '@afk/learning/validation-files';
 
 const bytesDigest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const digest = (value: unknown) => bytesDigest(canonicalLearningJson(value));

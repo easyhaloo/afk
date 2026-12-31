@@ -6,10 +6,10 @@ import { frozenExecutionArgv, verifyFrozenScratchRecoveryOutcome, type FrozenExe
 import { buildFrozenContext } from '../../infrastructure/sandbox/container/frozen-input.js';
 import type { FrozenScratchBaselineFailure } from '../../infrastructure/sandbox/container/types.js';
 import { DISTILLATION_LIMITS } from './contracts.js';
-import { canonicalLearningJson, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningIdentitySchema } from '@afk/learning/requests';
 import type { PreparedAssetProposal, ProposalCheck } from './proposals.js';
 import { observeSkillTrace, skillTraceArgv, skillTraceBindingSchema } from './skill-trace.js';
-import { checkProposalToolParameterPaths, compileProposalToolSchema, type ProposalToolSchema } from './proposal-tool-schema.js';
+import { checkProposalToolParameterPaths, compileProposalToolSchema, type ProposalToolSchema } from '@afk/learning/proposal-tool-schema';
 
 export function compareProposalActual(actual: unknown, expected: unknown): boolean {
   const encode = (value: unknown): string => {

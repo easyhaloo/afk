@@ -212,34 +212,7 @@
       "types": "./dist/infrastructure/jms/host-connection.d.ts",
       "import": "./dist/infrastructure/jms/host-connection.js"
     },
-    "./application/plugins/builtins": {
-      "types": "./dist/application/plugins/builtins.d.ts",
-      "import": "./dist/application/plugins/builtins.js"
-    },
-    "./application/plugins/builtins-host": {
-      "types": "./dist/application/plugins/builtins-host.d.ts",
-      "import": "./dist/application/plugins/builtins-host.js"
-    },
-    "./infrastructure/host": {
-      "types": "./dist/infrastructure/host/index.d.ts",
-      "import": "./dist/infrastructure/host/index.js"
-    },
-    "./application/plugins/builtin-providers": {
-      "types": "./dist/application/plugins/builtin-providers.d.ts",
-      "import": "./dist/application/plugins/builtin-providers.js"
-    },
-    "./application/plugins/builtin-capabilities": {
-      "types": "./dist/application/plugins/builtin-capabilities.d.ts",
-      "import": "./dist/application/plugins/builtin-capabilities.js"
-    },
-    "./infrastructure/verification": {
-      "types": "./dist/infrastructure/verification/index.d.ts",
-      "import": "./dist/infrastructure/verification/index.js"
-    },
-    "./infrastructure/sandbox/remote-container": {
-      "types": "./dist/infrastructure/sandbox/remote-container.d.ts",
-      "import": "./dist/infrastructure/sandbox/remote-container.js"
-    },
+
     "./plugin-sdk": {
       "types": "./dist/plugin-sdk/index.d.ts",
       "import": "./dist/plugin-sdk/index.js"
@@ -248,14 +221,7 @@
       "types": "./dist/plugin-sdk/issue-tracker.d.ts",
       "import": "./dist/plugin-sdk/issue-tracker.js"
     },
-    "./infrastructure/tracker/linear-provider": {
-      "types": "./dist/infrastructure/tracker/linear-provider.d.ts",
-      "import": "./dist/infrastructure/tracker/linear-provider.js"
-    },
-    "./infrastructure/tracker/jira-provider": {
-      "types": "./dist/infrastructure/tracker/jira-provider.d.ts",
-      "import": "./dist/infrastructure/tracker/jira-provider.js"
-    },
+
     "./infrastructure/providers": {
       "types": "./dist/infrastructure/providers/index.d.ts",
       "import": "./dist/infrastructure/providers/index.js"

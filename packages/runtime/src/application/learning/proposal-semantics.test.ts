@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { FrozenExecutionResult } from '../../infrastructure/sandbox/container/frozen-execution.js';
 import { buildFrozenContext, captureFrozenInput } from '../../infrastructure/sandbox/container/frozen-input.js';
 import type { ProposalCheck } from './proposals.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 
 const check: ProposalCheck = { id: 'normal-alpha', kind: 'normal', input: '{"key":"alpha"}', expected: 'Candidate claim is not the oracle' };
 const experiment = () => ({ protocol: 'proposal-semantic-v1', adapter: 'node-json-argv-v1', kind: check.kind, input: check.input,

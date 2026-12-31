@@ -15,12 +15,6 @@ export function formatStepDuration(durationMs?: number): string | undefined {
   return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
-export function shortRunId(id: string): string {
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return id.slice(0, 8);
-  if (id.length > 22) return `${id.slice(0, 9)}…${id.slice(-7)}`;
-  return id;
-}
-
 export function formatDuration(startedAt: string, completedAt?: string): string | undefined {
   if (!completedAt) return undefined;
   const start = Date.parse(startedAt);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { buildEvidencePack, type EvidencePack } from './evidence.js';
-import { buildAnalysisPrompt, parseAnalysisOutput, parseModelJson, retroModelOutputSchema } from './analysis.js';
+import { buildAnalysisPrompt, parseAnalysisOutput, parseModelJson, retroModelOutputSchema } from '@afk/learning/analysis';
 
 function requestFor(pack: EvidencePack) {
   return { version: 1 as const, scope: 'github:acme/api', sourceId: 'session-1', sourceRunId: 'source-run-1', workItemId: 'github:acme/api#1', evidenceDigest: pack.digest, analyzerVersion: '1', reason: 'import' as const };

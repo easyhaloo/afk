@@ -1,6 +1,3 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   getGmailMessage,
   GMAIL_READONLY_SCOPE,
@@ -9,17 +6,19 @@ import {
   listGmailLabels,
   listGmailMessages,
   sendGmailMessage,
-  type FetchTransport,
   type GmailLabel,
   type GmailMessageDetail,
   type GmailMessageSummary,
-  type OAuthSecretStore,
 } from '@afk/runtime/infrastructure/providers';
 import type { ConnectorAccessLevel } from '../model.js';
 import { resolveBootstrapCredential } from './bootstrapCredentials.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
+import { withGoogleClientFile, type GoogleDeps } from './googleConnector.js';
 import { redact } from './redact.js';
+
+export { withGoogleClientFile };
+export type GmailConnectorDeps = GoogleDeps;
 
 export const GMAIL_CONNECTOR_SCOPES = [
   'openid',
@@ -57,15 +56,6 @@ export interface GmailInvokeResult {
   error?: string;
 }
 
-export interface GmailConnectorDeps {
-  store?: OAuthSecretStore;
-  fetch?: FetchTransport;
-  signal?: AbortSignal;
-  openBrowser?: (url: string) => Promise<void>;
-  homeDir?: string;
-  env?: NodeJS.ProcessEnv;
-}
-
 function normalizeScope(scope: string): string {
   return scope === 'email' ? 'https://www.googleapis.com/auth/userinfo.email' : scope;
 }
@@ -93,47 +83,6 @@ export function resolveGoogleClientFile(explicitPath?: string, env: NodeJS.Proce
     throw new Error('未配置 Google OAuth 客户端 JSON 路径（可填写路径、设置环境变量 AFK_GOOGLE_CLIENT_FILE，或写入 afk.sqlite bootstrap 命名空间）。');
   }
   return candidate;
-}
-
-/**
- * Resolve a readable Google OAuth client JSON file path for login:
- *   1. Explicit path argument
- *   2. Existing file referenced by `AFK_GOOGLE_CLIENT_FILE`
- *   3. Materialize `AFK_GOOGLE_CLIENT_JSON` from env / `afk.sqlite` into a 0o600 temp file and remove it afterwards
- */
-export async function withGoogleClientFile<T>(
-  explicitPath: string | undefined,
-  env: NodeJS.ProcessEnv | undefined,
-  run: (clientFilePath: string) => Promise<T>,
-  options: { store?: Parameters<typeof resolveBootstrapCredential>[2] } = {},
-): Promise<T> {
-  const trimmedExplicit = explicitPath?.trim();
-  if (trimmedExplicit) {
-    return run(trimmedExplicit);
-  }
-
-  const effectiveEnv = env ?? process.env;
-  const configuredPath = resolveBootstrapCredential('AFK_GOOGLE_CLIENT_FILE', effectiveEnv, options.store);
-  if (configuredPath && existsSync(configuredPath)) {
-    return run(configuredPath);
-  }
-
-  const inlineJson = resolveBootstrapCredential('AFK_GOOGLE_CLIENT_JSON', effectiveEnv, options.store);
-  if (inlineJson) {
-    const dir = mkdtempSync(join(tmpdir(), 'afk-google-oauth-'));
-    const tempFile = join(dir, 'client.json');
-    try {
-      writeFileSync(tempFile, inlineJson, { encoding: 'utf8', mode: 0o600 });
-      return await run(tempFile);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-
-  if (configuredPath) {
-    return run(configuredPath);
-  }
-  throw new Error('未配置 Google OAuth 客户端 JSON（可填写路径、设置 AFK_GOOGLE_CLIENT_FILE，或写入 afk.sqlite 的 AFK_GOOGLE_CLIENT_JSON）。');
 }
 
 export async function getGmailConnectorStatus(deps: GmailConnectorDeps = {}): Promise<GmailStatus> {

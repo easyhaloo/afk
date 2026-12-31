@@ -27,6 +27,7 @@ import type { ChangeMergeState } from '../../domain/tracker/types.js';
 import { decideMergeVerdict } from '../../domain/branches/publish-boundary.js';
 import type { BaselineMergeResult } from '../../infrastructure/git/branches/provider.js';
 import { formatExecutionFailure, formatExecutionFailureReport } from '../workflow-engine.js';
+import { backlogIdentityRuntimeFields, TaskRuntimeReporter } from './task-runtime-reporter.js';
 import { diagnoseExecutionFailure, createFailureDiagnostic, type FailureDiagnostic, type FailureEvidence } from '../workflows/failure-diagnostic.js';
 import { assemblePrompt, buildExecutionPromptSegments, type PromptSegment } from '../workflows/execution-protocol.js';
 import { BACKLOG_CONTEXT_PATH, buildGoalSegments, prepareManagedBacklogContext, writeBacklogContext } from '../workflows/backlog-context.js';
@@ -1393,66 +1394,54 @@ export class QARunner {
 
   private async startRuntime(runId: string, backlog: BacklogItem, session: string): Promise<void> {
     const now = new Date().toISOString();
-    try {
-      await this.runtimeManager.start({
-        runId,
-        // The runtime record is keyed by the provider-local issue number, the
-        // same key the implementation phase writes, so Desktop can join both
-        // phases of one execution.
-        backlogId: String(backlog.issueNumber ?? backlog.id),
-        workspace: this.projectRoot,
-        providerRef: backlog.providerRef,
-        title: backlog.title,
-        phase: 'verifying',
-        status: 'running',
-        sandboxProvider: this.sandboxProvider.name,
-        executionMode: this.executionMode,
-        agentProvider: this.agentProvider.name,
-        ...runtimeFieldsFromSelection(this.agentProvider.name, this.agentRuntime),
-        session: this.executionMode === 'interactive' ? session : undefined,
-        branch: backlog.branchName,
-        startedAt: now,
-        heartbeatAt: now,
-        progress: 'QA starting',
-      });
-    } catch (error) {
-      logger.warn({ backlogId: backlog.id, error }, 'failed to publish QA runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').start({
+      runId,
+      // The runtime record is keyed by the provider-local issue number, the
+      // same key the implementation phase writes, so Desktop can join both
+      // phases of one execution.
+      backlogId: String(backlog.issueNumber ?? backlog.id),
+      workspace: this.projectRoot,
+      providerRef: backlog.providerRef,
+      ...backlogIdentityRuntimeFields(backlog),
+      title: backlog.title,
+      phase: 'verifying',
+      status: 'running',
+      sandboxProvider: this.sandboxProvider.name,
+      executionMode: this.executionMode,
+      agentProvider: this.agentProvider.name,
+      ...runtimeFieldsFromSelection(this.agentProvider.name, this.agentRuntime),
+      session: this.executionMode === 'interactive' ? session : undefined,
+      branch: backlog.branchName,
+      startedAt: now,
+      heartbeatAt: now,
+      progress: 'QA starting',
+    });
   }
 
   private async heartbeatRuntime(runId: string, changes: Parameters<TaskRuntimeManager['heartbeat']>[1]): Promise<void> {
-    try {
-      await this.runtimeManager.heartbeat(runId, changes);
-    } catch (error) {
-      logger.warn({ runId, error }, 'failed to update QA runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').heartbeat(runId, changes);
   }
 
   private async finishRuntime(runId: string, status: 'completed' | 'blocked', errorSummary?: string): Promise<void> {
-    try {
-      await this.runtimeManager.finish(runId, {
-        status,
-        progress: status === 'completed' ? 'QA completed' : 'QA stopped',
-        errorSummary,
-      });
-    } catch (error) {
-      logger.warn({ runId, error }, 'failed to archive QA runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').finish(
+      runId,
+      status,
+      status === 'completed' ? 'QA completed' : 'QA stopped',
+      errorSummary,
+    );
   }
 
   private async writeRuntimeDiagnostics(runId: string, result: ExecutionResult, execution: AgentExecution): Promise<void> {
-    try {
-      const output = await execution.captureOutput({ lines: 200, history: 2_000 });
-      await this.runtimeManager.writeDiagnostics(runId, { result, output });
-      const structured = result.structuredOutput as { result?: string; summary?: string } | undefined;
-      const failed = result.status !== 'completed' || structured?.result === 'FAIL';
-      await this.runtimeManager.appendActivity(runId, {
-        kind: failed ? 'error' : 'qa',
-        message: structured?.summary ?? (failed ? 'QA execution failed' : 'QA execution completed'),
-      });
-    } catch (error) {
-      logger.warn({ runId, error }, 'failed to persist QA runtime diagnostics');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').writeDiagnostics(
+      runId,
+      result,
+      execution,
+      {
+        successKind: 'qa',
+        successMessage: 'QA execution completed',
+        failureMessage: 'QA execution failed',
+      },
+    );
   }
 
   private async logWorktreeDiagnostics(backlogId: string, phase: string, worktreePath: string): Promise<void> {

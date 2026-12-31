@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { PluginManager, readPluginConfiguration, validateManifest, type InstalledPluginRecord, type PluginRuntime } from "@afk/runtime/plugin-sdk";
+import { probeProcessAlive } from "../lib/process-alive.js";
 import { withPluginRuntime } from "./runtime-service.js";
 import { parsePluginEnabled, parsePluginId, parsePluginInstall, type DesktopPluginDiagnostic, type DesktopPluginList, type PluginInstallInput } from "../../shared/plugin-contract.js";
 
@@ -125,8 +126,7 @@ export function createPluginService(options: PluginServiceOptions) {
       for (const record of records) {
         if (record.status !== "starting" && record.status !== "running") continue;
         if (!Number.isSafeInteger(record.pid) || record.pid <= 0) return true;
-        try { process.kill(record.pid, 0); return true; }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") return true; }
+        if (probeProcessAlive(record.pid) !== false) return true;
       }
     }
     return false;

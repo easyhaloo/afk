@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { requireNodeSqlite } from '../../infrastructure/storage/sqlite.js';
-import { AfkResourceRegistry, getAfkResourceRegistry, workspaceRootForWorktree } from './registry.js';
+import { AfkResourceRegistry, getAfkResourceRegistry, listActiveRunResources, workspaceRootForWorktree } from './registry.js';
 import { AfkResourceRegistry as InfrastructureRegistry, getAfkResourceRegistry as getInfrastructureRegistry } from '../../infrastructure/runtime/resource-registry.js';
 
 async function registryFixture() {
@@ -142,5 +142,78 @@ describe('AfkResourceRegistry', () => {
   it('derives the selected AFK workspace from its standard worktree directory', () => {
     expect(workspaceRootForWorktree('/Users/demo/project/.worktrees/issue-42')).toBe('/Users/demo/project');
     expect(workspaceRootForWorktree('/Users/demo/project')).toBe('/Users/demo/project');
+  });
+
+  it('lists only active local-sandbox tmux and container-sandbox container resources in read-only mode', async () => {
+    const registry = await registryFixture();
+    registry.register({
+      workspacePath: '/repo',
+      worktreePath: '/repo/.worktrees/issue-1',
+      runId: 'run-1',
+      kind: 'tmux',
+      origin: 'local-sandbox',
+      name: 'afk-1',
+      metadata: { tmuxPaneId: '%1' },
+    });
+    registry.register({
+      workspacePath: '/repo',
+      worktreePath: '/repo/.worktrees/issue-1',
+      runId: 'run-1',
+      kind: 'container',
+      origin: 'container-sandbox',
+      engine: 'docker',
+      name: 'afk-c1',
+      externalId: 'abcd1234abcd1234',
+    });
+    registry.register({
+      workspacePath: '/repo',
+      worktreePath: '/repo/.worktrees/issue-1',
+      runId: 'run-1',
+      kind: 'isolate-service',
+      origin: 'isolate',
+      name: 'db',
+    });
+    registry.register({
+      workspacePath: '/repo',
+      worktreePath: '/repo/.worktrees/issue-1',
+      runId: 'run-1',
+      kind: 'tmux',
+      origin: 'local-sandbox',
+      name: 'afk-closed',
+    });
+    registry.markClosed({
+      workspacePath: '/repo',
+      worktreePath: '/repo/.worktrees/issue-1',
+      kind: 'tmux',
+      origin: 'local-sandbox',
+      name: 'afk-closed',
+    });
+    registry.register({
+      workspacePath: '/repo',
+      worktreePath: '/repo/.worktrees/issue-2',
+      runId: 'run-2',
+      kind: 'tmux',
+      origin: 'local-sandbox',
+      name: 'afk-2',
+    });
+
+    const resources = listActiveRunResources(registry.databasePath, 'run-1');
+    expect(resources).toHaveLength(2);
+    expect(resources).toEqual(expect.arrayContaining([
+      {
+        kind: 'tmux',
+        name: 'afk-1',
+        worktreePath: '/repo/.worktrees/issue-1',
+        metadataJson: JSON.stringify({ tmuxPaneId: '%1' }),
+      },
+      {
+        kind: 'container',
+        name: 'afk-c1',
+        engine: 'docker',
+        externalId: 'abcd1234abcd1234',
+        worktreePath: '/repo/.worktrees/issue-1',
+        metadataJson: '{}',
+      },
+    ]));
   });
 });

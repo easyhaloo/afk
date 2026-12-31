@@ -9,7 +9,7 @@ import { clearChatMcpToolsCache } from './chatMcp.js';
 import { getGmailConnectorStatus, invokeGmailAction } from './gmailConnector.js';
 import { invokeNotionAction } from './notionConnector.js';
 import { openConversation } from './conversation.js';
-import { InputError, RetryablePlanningError } from './http.js';
+import { InputError, RetryablePlanningError } from './inputError.js';
 import { runAgentTurn as plan } from './agentRunner.js';
 import { syncManifest } from './manifest.js';
 import type { PlanItem } from '../chatTypes.js';

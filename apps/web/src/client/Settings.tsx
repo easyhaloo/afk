@@ -1,37 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
-import { oauthByPlugin, type OAuthConnectorId } from '../builtinOAuthSpecs.js';
-import { fetchOAuthStatus } from './api.js';
-import { CustomMcpModal, type CustomMcpMode } from './CustomMcpModal.js';
-import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from './manusConnectors.js';
-import { connectorPluginId, isAddedConnector } from '../model.js';
+import { CustomMcpModal } from './CustomMcpModal.js';
+import { CONNECTOR_CATALOG } from './connectorCatalog.js';
 import type { Connector, Snapshot } from '../model.js';
-import {
-  createConnector,
-  fetchConnectors,
-  fetchNotionStatus,
-  googleAccount,
-  loginConnectorSso,
-  updateConnector,
-} from './api.js';
-import type { GoogleAccountStatus, NotionStatus } from './api.js';
-import { initialFields, validateFields } from './pluginDeclarations.js';
+import { validateFields } from './pluginDeclarations.js';
 import type { PluginDeclaration } from './pluginDeclarations.js';
 import { parseSettings, saveSettings, updateInstance, useSettingsRaw } from './pluginSettings.js';
 import type { BrowserSettings, PluginInstance, Theme } from './pluginSettings.js';
-import {
-  buildConnectorWritePayload,
-  connectorCleanTitle,
-  MCP_PLUGINS,
-  PROVIDER_PLUGINS,
-  resolveProviderPlugin,
-  SOURCE_PLUGINS,
-  validateConnectorEditor,
-  type ConnectorFilterTab,
-} from './settings/connectorHelpers.js';
-import type { ConnectorEditorState, ConnectorTestResult } from './settings/ConnectorDetailPanels.js';
 import { ConnectorsPanel } from './settings/ConnectorsPanel.js';
+import { useConnectorsController } from './settings/useConnectorsController.js';
 import { AppearancePanel, ExecutionPanel, NotificationsPanel, ProfilePanel } from './settings/GeneralPanels.js';
 import { AgentsPanel, ServicePanel } from './settings/AgentsPanel.js';
 import { PluginCatalog, PluginDetails } from './settings/PluginPanel.js';
@@ -100,43 +78,29 @@ export function Settings({
   const [page, setPage] = useState<Page>(initialPage);
   const [editingAgentId, setEditingAgentId] = useState<string>();
   const [showApiKey, setShowApiKey] = useState(false);
-  const [localConnectors, setLocalConnectors] = useState(snapshot.connectors ?? []);
-  const allConnectors = onConnectors ? snapshot.connectors ?? [] : localConnectors;
-  const setConnectors = onConnectors ?? setLocalConnectors;
   const market = Boolean(onManageConnectors);
-  const [accounts, setAccounts] = useState<Record<string, GoogleAccountStatus>>({});
-  const saveAccount = (pluginId: string, status: GoogleAccountStatus) => setAccounts(prev => ({ ...prev, [pluginId]: status }));
-  const [googleSsoBusy, setGoogleSsoBusy] = useState(false);
-  const [googleAccountMenuOpen, setGoogleAccountMenuOpen] = useState(false);
-  const [notionStatus, setNotionStatus] = useState<NotionStatus | null>(null);
-  const [oauthBusy, setOAuthBusy] = useState<OAuthConnectorId | 'notion'>();
-  const [oauthConnected, setOAuthConnected] = useState<Partial<Record<OAuthConnectorId, boolean>>>({});
-  const [oauthMenuOpen, setOAuthMenuOpen] = useState(false);
-  const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const [customMcpModal, setCustomMcpModal] = useState<CustomMcpMode | null>(null);
-  const [selectedCatalogEntry, setSelectedCatalogEntry] = useState<ManusConnectorEntry | null>(null);
-  const [catalogCategory, setCatalogCategory] = useState('全部');
-  const [catalogLimit, setCatalogLimit] = useState<number>(40);
-  const [connectorSaving, setConnectorSaving] = useState(false);
-  const [connectorSearch, setConnectorSearch] = useState('');
-  const [connectorTab, setConnectorTab] = useState<ConnectorFilterTab>('all');
-  const [connectorEditor, setConnectorEditor] = useState<ConnectorEditorState | null>(null);
-  const [connectorError, setConnectorError] = useState<string>();
-  const [connectorAuthMode, setConnectorAuthMode] = useState<'token' | 'env' | 'sso'>('token');
-  const [connectorToken, setConnectorToken] = useState('');
-  const [showConnectorToken, setShowConnectorToken] = useState(false);
-  const [connectorTesting, setConnectorTesting] = useState(false);
-  const [connectorTestResult, setConnectorTestResult] = useState<ConnectorTestResult>();
   const [confirm, setConfirm] = useState<'close' | 'market' | false>(false);
   const [mobilePaired, setMobilePaired] = useState(true);
   const [timezone, setTimezone] = useState('Asia/Shanghai');
   const [error, setError] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
   const keepEditing = useRef<HTMLButtonElement>(null);
-  const loginWindow = useRef<Window | null>(null);
+
+  const connectors = useConnectorsController({
+    snapshot,
+    page,
+    initialPage,
+    initialConnector,
+    onConnectors,
+    onAfterSave: () => {
+      setEditing(undefined);
+      setDraftTheme(undefined);
+      setError(undefined);
+    },
+  });
 
   const draft = editing?.draft ?? parseSettings(raw);
-  const dirty = !!editing || draftTheme !== undefined || !!editor || !!connectorEditor;
+  const dirty = !!editing || draftTheme !== undefined || !!editor || !!connectors.connectorEditor;
   const conflict = editing !== undefined && editing.base !== raw;
   const base = editing ? editing.base : raw;
   const before = parseSettings(base);
@@ -165,8 +129,7 @@ export function Settings({
     setDraftTheme(undefined);
     setEditor(null);
     setPluginEditorError(undefined);
-    setConnectorEditor(null);
-    setConnectorError(undefined);
+    connectors.resetEditor();
     setConfirm(false);
     setError(undefined);
   }
@@ -177,23 +140,25 @@ export function Settings({
   }
 
   useEffect(() => {
+    setPage(initialPage);
+  }, [initialPage, initialConnector]);
+
+  useEffect(() => {
     const dialog = root.current?.closest('dialog');
     const cancel = (event: Event) => {
       event.preventDefault();
-      if (customMcpModal) setCustomMcpModal(null);
-      else if (googleAccountMenuOpen || oauthMenuOpen || createMenuOpen) {
-        setGoogleAccountMenuOpen(false);
-        setOAuthMenuOpen(false);
-        setCreateMenuOpen(false);
+      if (connectors.customMcpModal) connectors.setCustomMcpModal(null);
+      else if (connectors.googleAccountMenuOpen || connectors.oauthMenuOpen || connectors.createMenuOpen) {
+        connectors.closeMenus();
       } else if (confirm) setConfirm(false);
       else if (page === 'plugins' && editor) {
         setEditor(null);
         setPluginEditorError(undefined);
       } else if (page === 'plugins' && selectedPlugin) setSelectedPlugin(undefined);
-      else if ((page === 'sources' || page === 'connectors') && selectedCatalogEntry) setSelectedCatalogEntry(null);
-      else if ((page === 'sources' || page === 'connectors') && connectorEditor) {
-        setConnectorEditor(null);
-        setConnectorError(undefined);
+      else if ((page === 'sources' || page === 'connectors') && connectors.selectedCatalogEntry) {
+        connectors.setSelectedCatalogEntry(null);
+      } else if ((page === 'sources' || page === 'connectors') && connectors.connectorEditor) {
+        connectors.resetEditor();
       } else if (page === 'agents' && editingAgentId) {
         setEditingAgentId(undefined);
         setShowApiKey(false);
@@ -228,210 +193,9 @@ export function Settings({
     };
   });
 
-  const openEditBackendConnector = (connector: Connector) => {
-    const target = resolveProviderPlugin(connector) ?? (isAddedConnector(connector) ? MCP_PLUGINS : SOURCE_PLUGINS)[0];
-    if (!target) return;
-    setConnectorError(undefined);
-    setConnectorTestResult(undefined);
-    setConnectorToken('');
-    setShowConnectorToken(false);
-    setConnectorAuthMode(connector.authMode ?? 'env');
-    setConnectorEditor({
-      pluginId: target.id,
-      backendId: connector.id,
-      enabled: connector.enabled !== false,
-      accessLevel: connector.accessLevel === 'readwrite' ? 'readwrite' : 'readonly',
-      authStatus: connector.authStatus,
-      lastVerifiedAt: connector.lastVerifiedAt,
-      instance: {
-        id: connector.id,
-        values: {
-          ...initialFields(target),
-          name: connectorCleanTitle(connector),
-          ...(connector.host ? { host: connector.host } : {}),
-          ...(connector.transport ? { transport: connector.transport } : {}),
-          ...(connector.url ? { url: connector.url } : {}),
-          ...(connector.command ? { command: connector.command } : {}),
-          ...(connector.args?.length ? { args: connector.args.join(' ') } : {}),
-          ...(connector.credentialRef ? { credential: connector.credentialRef } : {}),
-        },
-      },
-      isNew: false,
-    });
-  };
-
-  useEffect(() => {
-    setPage(initialPage);
-    setConnectorSearch('');
-    setConnectorEditor(null);
-    setConnectorError(undefined);
-    setConnectorTab('all');
-    setGoogleAccountMenuOpen(false);
-    setOAuthMenuOpen(false);
-    setCreateMenuOpen(false);
-    setSelectedCatalogEntry(null);
-    if (initialConnector && initialPage === 'connectors') openEditBackendConnector(initialConnector);
-  }, [initialPage, initialConnector]);
-
-  useEffect(() => {
-    if (!googleAccountMenuOpen && !oauthMenuOpen && !createMenuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target?.closest('.afk-gmail-account-menu-wrap')) return;
-      setGoogleAccountMenuOpen(false);
-      setOAuthMenuOpen(false);
-      setCreateMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      setGoogleAccountMenuOpen(false);
-      setOAuthMenuOpen(false);
-      setCreateMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [googleAccountMenuOpen, oauthMenuOpen, createMenuOpen]);
-
-  const refreshRemoteConnectors = async () => {
-    try {
-      const list = await fetchConnectors();
-      setConnectors(list);
-    } catch {
-      // Gracefully fall back to snapshot.connectors when API is unavailable.
-    }
-  };
-
-  const refreshNotionStatus = async () => {
-    try {
-      const status = await fetchNotionStatus();
-      setNotionStatus(status);
-    } catch {
-      // Ignore status probe error when offline.
-    }
-  };
-
-  useEffect(() => {
-    if (page !== 'sources' && page !== 'connectors') return;
-    let alive = true;
-    fetchConnectors()
-      .then(list => {
-        if (!alive) return;
-        // A switch may have been saved while this initial request was in flight.
-        setConnectors(current => (current === allConnectors ? list : current));
-        if (page === 'connectors') {
-          for (const connector of list) {
-            const google = googleAccount(connectorPluginId(connector));
-            if (google && isAddedConnector(connector)) {
-              google
-                .status()
-                .then(status => {
-                  if (alive) {
-                    setAccounts(prev => (prev[google.pluginId] !== accounts[google.pluginId] ? prev : { ...prev, [google.pluginId]: status }));
-                  }
-                })
-                .catch(() => { /* Retain the persisted status when offline. */ });
-            }
-            const provider = oauthByPlugin(connector.providerPluginId);
-            if (provider && connector.authStatus === 'verified') {
-              fetchOAuthStatus(provider.id)
-                .then(({ connected }) => {
-                  if (alive) setOAuthConnected(prev => ({ ...prev, [provider.id]: connected }));
-                })
-                .catch(() => { /* Retain the persisted status when offline. */ });
-            }
-          }
-        }
-      })
-      .catch(() => { /* Keep fallback snapshot.connectors. */ });
-    if (page === 'connectors') {
-      fetchNotionStatus()
-        .then(status => {
-          if (alive) setNotionStatus(status);
-        })
-        .catch(() => { /* Ignore status probe error when offline. */ });
-    }
-    return () => { alive = false; };
-  }, [page]);
-
   useEffect(() => {
     if (confirm) keepEditing.current?.focus();
   }, [confirm]);
-
-  const editingConnector = Boolean(connectorEditor);
-  useEffect(() => () => {
-    loginWindow.current?.close();
-    loginWindow.current = null;
-  }, [editingConnector]);
-
-  async function saveConnectorToBackend(login = false) {
-    if (!connectorEditor) return;
-    const activePlugin = PROVIDER_PLUGINS.find(item => item.id === connectorEditor.pluginId) ?? PROVIDER_PLUGINS[0];
-    if (!activePlugin) return;
-    const values = connectorAuthMode === 'sso' ? { ...connectorEditor.instance.values, credential: '' } : connectorEditor.instance.values;
-    const problem = validateConnectorEditor(activePlugin, values);
-    if (problem) {
-      setConnectorError(problem);
-      return;
-    }
-    const payload = buildConnectorWritePayload(
-      activePlugin,
-      values,
-      connectorEditor.enabled ?? true,
-      connectorEditor.backendId,
-      connectorEditor.accessLevel ?? 'readonly',
-    );
-    const google = googleAccount(payload.pluginId);
-    if (google) {
-      payload.authMode = 'sso';
-      delete payload.credentialRef;
-    } else if (payload.transport) {
-      payload.authMode = connectorAuthMode === 'sso' ? 'sso' : 'env';
-      payload.credentialRef ??= '';
-    }
-    const isGenericSso = login && !google;
-    const popup = isGenericSso ? window.open('about:blank', '_blank') : null;
-    if (isGenericSso && !popup) {
-      setConnectorError('请允许打开 SSO 登录窗口。');
-      return;
-    }
-    if (popup) popup.opener = null;
-    loginWindow.current = popup;
-    setConnectorSaving(true);
-    setConnectorError(undefined);
-    try {
-      const saved = connectorEditor.backendId
-        ? await updateConnector(connectorEditor.backendId, payload)
-        : await createConnector(payload);
-      if (login && google) {
-        saveAccount(google.pluginId, await google.login({ connectorId: saved.id, accessLevel: payload.accessLevel ?? 'readonly' }));
-      } else if (popup) {
-        if (loginWindow.current !== popup) return;
-        setConnectorEditor({ ...connectorEditor, isNew: false, backendId: saved.id, authStatus: undefined });
-        await loginConnectorSso(saved.id, popup);
-        if (loginWindow.current !== popup) return;
-      }
-      await refreshRemoteConnectors();
-      setEditing(undefined);
-      setDraftTheme(undefined);
-      setError(undefined);
-      setConnectorEditor(null);
-      setConnectorToken('');
-      setConnectorTestResult(undefined);
-    } catch (err) {
-      if (popup) await refreshRemoteConnectors();
-      setConnectorError(err instanceof Error ? err.message : '保存连接器失败，请稍后重试。');
-    } finally {
-      popup?.close();
-      loginWindow.current = null;
-      setConnectorSaving(false);
-    }
-  }
 
   function save() {
     if (conflict) return;
@@ -455,8 +219,8 @@ export function Settings({
       setPluginEditorError(undefined);
       return;
     }
-    if ((page === 'sources' || page === 'connectors') && connectorEditor) {
-      void saveConnectorToBackend();
+    if ((page === 'sources' || page === 'connectors') && connectors.connectorEditor) {
+      void connectors.saveConnectorToBackend();
       return;
     }
     if (page === 'agents' && editingAgentId) {
@@ -524,8 +288,7 @@ export function Settings({
         return (
           <ConnectorsPanel
             isSourcePage={page === 'sources'}
-            allConnectors={allConnectors}
-            setConnectors={setConnectors}
+            controller={connectors}
             market={market}
             marketTitleRef={marketTitleRef}
             onBrowseMarket={onBrowseMarket}
@@ -534,53 +297,6 @@ export function Settings({
             dirty={dirty}
             setConfirm={setConfirm}
             close={close}
-            accounts={accounts}
-            setAccounts={setAccounts}
-            saveAccount={saveAccount}
-            googleSsoBusy={googleSsoBusy}
-            setGoogleSsoBusy={setGoogleSsoBusy}
-            googleAccountMenuOpen={googleAccountMenuOpen}
-            setGoogleAccountMenuOpen={setGoogleAccountMenuOpen}
-            notionStatus={notionStatus}
-            oauthBusy={oauthBusy}
-            setOAuthBusy={setOAuthBusy}
-            oauthConnected={oauthConnected}
-            setOAuthConnected={setOAuthConnected}
-            oauthMenuOpen={oauthMenuOpen}
-            setOAuthMenuOpen={setOAuthMenuOpen}
-            createMenuOpen={createMenuOpen}
-            setCreateMenuOpen={setCreateMenuOpen}
-            setCustomMcpModal={setCustomMcpModal}
-            selectedCatalogEntry={selectedCatalogEntry}
-            setSelectedCatalogEntry={setSelectedCatalogEntry}
-            catalogCategory={catalogCategory}
-            setCatalogCategory={setCatalogCategory}
-            catalogLimit={catalogLimit}
-            setCatalogLimit={setCatalogLimit}
-            connectorSaving={connectorSaving}
-            setConnectorSaving={setConnectorSaving}
-            connectorSearch={connectorSearch}
-            setConnectorSearch={setConnectorSearch}
-            connectorTab={connectorTab}
-            setConnectorTab={setConnectorTab}
-            connectorEditor={connectorEditor}
-            setConnectorEditor={setConnectorEditor}
-            connectorError={connectorError}
-            setConnectorError={setConnectorError}
-            connectorAuthMode={connectorAuthMode}
-            setConnectorAuthMode={setConnectorAuthMode}
-            connectorToken={connectorToken}
-            setConnectorToken={setConnectorToken}
-            showConnectorToken={showConnectorToken}
-            setShowConnectorToken={setShowConnectorToken}
-            connectorTesting={connectorTesting}
-            setConnectorTesting={setConnectorTesting}
-            connectorTestResult={connectorTestResult}
-            setConnectorTestResult={setConnectorTestResult}
-            openEditBackendConnector={openEditBackendConnector}
-            saveConnectorToBackend={saveConnectorToBackend}
-            refreshRemoteConnectors={refreshRemoteConnectors}
-            refreshNotionStatus={refreshNotionStatus}
           />
         );
       case 'service':
@@ -590,21 +306,24 @@ export function Settings({
     }
   }
 
-  const customModal = customMcpModal && (
-    <CustomMcpModal mode={customMcpModal} onClose={() => setCustomMcpModal(null)} onSaved={refreshRemoteConnectors} />
+  const customModal = connectors.customMcpModal && (
+    <CustomMcpModal
+      mode={connectors.customMcpModal}
+      onClose={() => connectors.setCustomMcpModal(null)}
+      onSaved={connectors.refreshRemoteConnectors}
+    />
   );
 
   if (market) {
     return (
       <div className="afk-settings afk-connectors-market" ref={root}>
-        {(connectorEditor || selectedCatalogEntry) && (
+        {(connectors.connectorEditor || connectors.selectedCatalogEntry) && (
           <button
             type="button"
             className="afk-settings-back"
             onClick={() => {
-              setConnectorEditor(null);
-              setSelectedCatalogEntry(null);
-              setConnectorError(undefined);
+              connectors.resetEditor();
+              connectors.setSelectedCatalogEntry(null);
             }}
           >
             <ArrowLeft size={16} /> 返回连接器市场
@@ -636,10 +355,7 @@ export function Settings({
                   aria-current={page === id ? 'page' : undefined}
                   onClick={() => {
                     setPage(id);
-                    setConnectorEditor(null);
-                    setConnectorError(undefined);
-                    setConnectorTab('all');
-                    setConnectorSearch('');
+                    connectors.resetNavigation();
                   }}
                 >
                   <Icon size={16} />
@@ -660,16 +376,15 @@ export function Settings({
           </select>
         </label>
         <section className="afk-settings-page afk-settings-stack" aria-labelledby="afk-settings-page-title">
-          {(page === 'sources' || page === 'connectors') && (connectorEditor || selectedCatalogEntry) ? (
+          {(page === 'sources' || page === 'connectors') && (connectors.connectorEditor || connectors.selectedCatalogEntry) ? (
             <div className="afk-settings-page-head afk-settings-subhead">
               <button
                 type="button"
                 className="afk-settings-head-back"
                 aria-label={page === 'sources' ? '返回数据源列表' : '返回连接器列表'}
                 onClick={() => {
-                  setConnectorEditor(null);
-                  setSelectedCatalogEntry(null);
-                  setConnectorError(undefined);
+                  connectors.resetEditor();
+                  connectors.setSelectedCatalogEntry(null);
                 }}
               >
                 <ArrowLeft size={15} aria-hidden="true" />
@@ -677,10 +392,10 @@ export function Settings({
               </button>
               <span className="afk-settings-subhead-sep" aria-hidden="true">/</span>
               <h3 id="afk-settings-page-title">
-                {selectedCatalogEntry
-                  ? selectedCatalogEntry.name
-                  : MANUS_CONNECTOR_CATALOG.find(entry => entry.pluginId && entry.pluginId === connectorEditor?.pluginId)?.name ??
-                    (connectorEditor?.isNew
+                {connectors.selectedCatalogEntry
+                  ? connectors.selectedCatalogEntry.name
+                  : CONNECTOR_CATALOG.find(entry => entry.pluginId && entry.pluginId === connectors.connectorEditor?.pluginId)?.name ??
+                    (connectors.connectorEditor?.isNew
                       ? page === 'sources' ? '新建数据源' : '新建连接器'
                       : page === 'sources' ? '编辑数据源' : '编辑连接器')}
               </h3>
@@ -722,7 +437,7 @@ export function Settings({
         </section>
       </div>
       {customModal}
-      {(page !== 'connectors' || confirm || (dirty && !connectorEditor?.pluginId.startsWith('connector.'))) && (
+      {(page !== 'connectors' || confirm || (dirty && !connectors.connectorEditor?.pluginId.startsWith('connector.'))) && (
         <footer className="afk-settings-footer">
           {confirm ? (
             <div className="afk-settings-confirm" role="group" aria-label="确认放弃设置更改">
@@ -754,9 +469,8 @@ export function Settings({
                 <button
                   type="button"
                   onClick={() => {
-                    if ((page === 'sources' || page === 'connectors') && connectorEditor) {
-                      setConnectorEditor(null);
-                      setConnectorError(undefined);
+                    if ((page === 'sources' || page === 'connectors') && connectors.connectorEditor) {
+                      connectors.resetEditor();
                     } else if (page === 'plugins' && editor) {
                       setEditor(null);
                       setPluginEditorError(undefined);
@@ -774,8 +488,8 @@ export function Settings({
                   type="button"
                   className="afk-settings-save"
                   disabled={
-                    (page === 'sources' || page === 'connectors') && connectorEditor
-                      ? conflict || connectorSaving || (connectorAuthMode === 'sso' && connectorEditor.authStatus !== 'verified')
+                    (page === 'sources' || page === 'connectors') && connectors.connectorEditor
+                      ? conflict || connectors.connectorSaving || (connectors.connectorAuthMode === 'sso' && connectors.connectorEditor.authStatus !== 'verified')
                       : page === 'plugins' && editor
                         ? conflict
                         : page === 'agents' && editingAgentId
@@ -784,8 +498,8 @@ export function Settings({
                   }
                   onClick={save}
                 >
-                  {(page === 'sources' || page === 'connectors') && connectorEditor
-                    ? (connectorSaving ? '保存中…' : connectorEditor.isNew ? '添加' : '保存')
+                  {(page === 'sources' || page === 'connectors') && connectors.connectorEditor
+                    ? (connectors.connectorSaving ? '保存中…' : connectors.connectorEditor.isNew ? '添加' : '保存')
                     : (page === 'plugins' && editor) || (page === 'agents' && editingAgentId)
                       ? '保存'
                       : '保存更改'}

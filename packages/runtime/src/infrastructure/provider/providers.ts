@@ -112,13 +112,6 @@ export function createProviderBundle(
   };
 }
 
-export function createManagementProviderBundle(
-  tracker: TrackerProvider,
-  repoRoot: string,
-): ManagementProviderBundle {
-  return asManagementProviders(createProviderBundle(tracker, repoRoot));
-}
-
 export function asManagementProviders(providers: ProviderBundle): ManagementProviderBundle {
   return { ...providers, backlog: new ManagementBacklogProvider(providers.backlog) };
 }

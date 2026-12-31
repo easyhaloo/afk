@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { buildFrozenContext } from '../../infrastructure/sandbox/container/frozen-input.js';
 import type { FrozenExecutionResult } from '../../infrastructure/sandbox/container/frozen-execution.js';
 import type { PreparedProposalExperiment, ProposalSemanticExecutionContext } from './proposal-semantics.js';
-import { learningDigestSchema } from './requests.js';
+import { learningDigestSchema } from '@afk/learning/requests';
 import { DISTILLATION_LIMITS } from './contracts.js';
 
 const read = z.object({ path: z.string().regex(/^\/business\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/), digest: learningDigestSchema }).strict();

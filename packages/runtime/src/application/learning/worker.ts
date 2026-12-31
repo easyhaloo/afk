@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { AgentProvider } from '../../domain/agents/types.js';
 import { DurableTriggerQueue, TriggerQueueFull } from '../plugins/trigger-queue.js';
-import { buildAnalysisPrompt, parseAnalysisOutput } from './analysis.js';
+import { buildAnalysisPrompt, parseAnalysisOutput } from '@afk/learning/analysis';
 import { executeAnalysis, type AnalysisExecutionResult } from './analysis-runner.js';
 import { CandidateStore, type AnalysisAttempt, type LearningCandidate, type ProcessingReceipt, type StoredDistillationRequest } from './candidate-store.js';
 import { DISTILLATION_LIMITS, distillationRequestSchema, learningReplayRevisionSchema, learningScopeSchema, type DistillationOutput, type DistillationRequest } from './contracts.js';
 import { loadEvidencePack, validateEvidencePack, type EvidencePack } from './evidence.js';
-import { canonicalLearningJson, learningDigestSchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema } from '@afk/learning/requests';
 import { proposalArtifactInputSchema, readProposalValidationArtifact, readProposalValidationReceipt } from './proposal-validation.js';
 
 export function learningDirectory(homeDir = homedir()): string {

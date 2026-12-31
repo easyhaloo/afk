@@ -14,7 +14,8 @@
  * or signal files — completion is detected purely via the stream-json output.
  */
 
-import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
+import { collectDescendantPids, readUserProcessTable } from '../../process/process-tree.js';
 import { randomUUID } from 'crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { AgentToolCallSummary } from '@afk/core';
@@ -749,48 +750,33 @@ export class StreamingAgentExecution implements AgentExecution {
   private findDescendantPids(rootPid: number | undefined): number[] {
     if (process.platform === 'win32') return [];
 
-    try {
-      const output = execFileSync('ps', ['eww', '-U', String(process.getuid!()), '-o', 'pid=,ppid=,lstart=,stat=,command='],
-        { encoding: 'utf8', timeout: 1000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } });
-      const children = new Map<number, number[]>();
-      const starts = new Map<number, string>();
-      const tagged = new Set<number>();
-      const owner = `AFK_EXECUTION_OWNER=${this.processOwner}`;
-      for (const line of output.split('\n')) {
-        const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(\S+)\s+(.*)$/);
-        if (!match) continue;
-        const pid = Number(match[1]);
-        const parent = Number(match[2]);
-        if (match[4]!.startsWith('Z')) continue;
-        starts.set(pid, match[3]!);
-        if (match[5]!.split(/\s+/).includes(owner)) tagged.add(pid);
-        const siblings = children.get(parent) ?? [];
-        siblings.push(pid);
-        children.set(parent, siblings);
-      }
-      if (!starts.has(process.pid)) throw new Error('Incomplete process ownership observation');
+    const table = readUserProcessTable({
+      ownerToken: `AFK_EXECUTION_OWNER=${this.processOwner}`,
+      includeCommand: true,
+      errorLabel: 'Agent',
+    });
 
-      const descendants: number[] = [];
-      const visit = (parent: number): void => {
-        for (const child of children.get(parent) ?? []) {
-          if (descendants.includes(child)) continue;
-          descendants.push(child);
-          visit(child);
-        }
-      };
-      if (rootPid !== undefined) visit(rootPid);
-      for (const [pid, start] of this.signalledDescendants) {
-        if (starts.get(pid) === start) tagged.add(pid);
-      }
-      for (const pid of tagged) {
-        if (pid === this.proc?.pid) continue;
-        if (!descendants.includes(pid)) descendants.push(pid);
-        visit(pid);
-      }
-      for (const pid of descendants) this.signalledDescendants.set(pid, starts.get(pid)!);
-      return descendants;
-    } catch {
-      throw new Error('Agent process ownership could not be inspected');
+    const tagged = new Set<number>(table.tagged);
+    for (const [pid, start] of this.signalledDescendants) {
+      if (table.starts.get(pid) === start) tagged.add(pid);
     }
+
+    const descendants: number[] = [];
+    const seen = new Set<number>();
+    const append = (pid: number): void => {
+      if (seen.has(pid)) return;
+      seen.add(pid);
+      descendants.push(pid);
+    };
+    if (rootPid !== undefined) {
+      for (const pid of collectDescendantPids(table, [rootPid])) append(pid);
+    }
+    for (const pid of tagged) {
+      if (pid === this.proc?.pid) continue;
+      append(pid);
+      for (const child of collectDescendantPids(table, [pid])) append(child);
+    }
+    for (const pid of descendants) this.signalledDescendants.set(pid, table.starts.get(pid)!);
+    return descendants;
   }
 }

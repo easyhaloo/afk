@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isProcessAlive } from "../lib/process-alive.js";
 import type { WorkItemInventoryResult, WorkItemRunRecord } from "../../shared/backlog-contract.js";
 import type { createExecutionWorkspaceService } from "../services/execution-workspace-service.js";
 import type { createWorkItemRunStore } from "./run-store.js";
@@ -112,17 +113,8 @@ function matchesProviderRef(providerRef: string, item: WorkItemInventoryResult["
     && providerRef === `gitlab:${project.providerProjectId}#${item.issueNumber}`;
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 export function createWorkItemRunHistoryService(deps: HistoryDeps) {
-  const isPidAlive = deps.isPidAlive ?? pidAlive;
+  const isPidAlive = deps.isPidAlive ?? isProcessAlive;
   const now = deps.now ?? (() => new Date());
   const runtimeArchiveDirectory = deps.runtimeArchiveDirectory ?? path.join(homedir(), ".afk", "runtime", "tasks", "archive");
 

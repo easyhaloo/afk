@@ -35,7 +35,7 @@ import {
 } from '../api.js';
 import type { GoogleAccountStatus, NotionStatus, RemoteMcpAuthStatus } from '../api.js';
 import type { CustomMcpMode } from '../CustomMcpModal.js';
-import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from '../manusConnectors.js';
+import { CONNECTOR_CATALOG, type ConnectorCatalogEntry } from '../connectorCatalog.js';
 import { initialFields } from '../pluginDeclarations.js';
 import type { FieldValue, PluginDeclaration } from '../pluginDeclarations.js';
 import type { PluginInstance } from '../pluginSettings.js';
@@ -356,7 +356,7 @@ export function GoogleConnectorDetail({
   onTryConnector?: (connectorId: string, prompt?: string) => void;
   close: () => void;
 }) {
-  const entry = MANUS_CONNECTOR_CATALOG.find(item => item.pluginId === google.pluginId)!;
+  const entry = CONNECTOR_CATALOG.find(item => item.pluginId === google.pluginId)!;
   const account = accounts[google.pluginId];
   const email = account?.email || '已连接账户';
   const initial = (account?.email?.trim()[0] || 'G').toUpperCase();
@@ -554,7 +554,7 @@ export function CatalogEntryDetail({
   onClear,
   onOpenCustomMcp,
 }: {
-  entry: ManusConnectorEntry;
+  entry: ConnectorCatalogEntry;
   onClear: () => void;
   onOpenCustomMcp: (mode: CustomMcpMode) => void;
 }) {

@@ -17,7 +17,7 @@ import {
   buildRetroPrompt,
   retroModelOutputSchema as modelOutputSchema,
   retroReportSchema as reportSchema,
-} from './analysis.js';
+} from '@afk/learning/analysis';
 import { executeAnalysis as defaultExecuteAnalysis } from './analysis-runner.js';
 import {
   buildEvidencePack,

@@ -9,7 +9,7 @@ import type {
   DeploymentRecipe,
   DeploymentTargetConfig,
   StagingEnvironmentConfig,
-} from '../environment/deployment.js';
+} from '@afk/delivery';
 import type { PrdLocalE2eConfig } from './prd-lifecycle.js';
 
 /**

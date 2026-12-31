@@ -4,12 +4,12 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { load } from 'js-yaml';
 import { z } from 'zod';
 import { candidateProposalSchema, DISTILLATION_LIMITS, type CandidateProposal } from './contracts.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
 import type { RepositoryWorkspace, VerificationProvider, VerificationResult, ProviderOperationOptions } from '../../plugin-sdk/capabilities.js';
 import type { Sandbox, IsolationLevel } from '../../infrastructure/sandbox/types.js';
 import { LocalSandbox } from '../../infrastructure/sandbox/providers/local.js';
 import { recallTerms } from '../../domain/context/terms.js';
-import { validateProposalToolCases } from './proposal-tool-schema.js';
+import { validateProposalToolCases } from '@afk/learning/proposal-tool-schema';
 
 export interface ProposalInventory {
   skills: { name: string; description: string; 'disable-model-invocation': boolean; 'user-invocable': boolean;

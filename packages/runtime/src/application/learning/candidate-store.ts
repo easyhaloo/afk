@@ -9,10 +9,10 @@ import { openSqlite, transaction, type SqliteDatabase } from '../../infrastructu
 import { assertCandidateTransition, candidateStateSchema, DISTILLATION_LIMITS, learningScopeSchema,
   learningReplayRevisionSchema, parseDistillationOutput, type CandidateProposal, type CandidateState } from './contracts.js';
 import { blockedReasonSchema, canonicalLearningJson, learningDigestSchema, learningIdentitySchema,
-  prepareDistillationRequest, type DistillationSubmission, type PreparedDistillationRequest } from './requests.js';
+  prepareDistillationRequest, type DistillationSubmission, type PreparedDistillationRequest } from '@afk/learning/requests';
 import { validateEvidencePack, type EvidencePack } from './evidence.js';
-import { proposalOwnershipRegistrationSchema, type ProposalOwnershipRegistration } from './proposal-ownership.js';
-import { factOwnershipRegistrationSchema, type FactOwnershipRegistration } from './execution-ownership.js';
+import { proposalOwnershipRegistrationSchema, type ProposalOwnershipRegistration } from '@afk/learning/proposal-ownership';
+import { factOwnershipRegistrationSchema, type FactOwnershipRegistration } from '@afk/learning/execution-ownership';
 
 const schema = `CREATE TABLE learning_ledger (
   kind TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL,

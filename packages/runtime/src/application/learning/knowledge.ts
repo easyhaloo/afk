@@ -10,10 +10,10 @@ import type { ProviderOperationOptions } from '../../plugin-sdk/capabilities.js'
 import type { CandidateStore, LearningCandidate } from './candidate-store.js';
 import { candidateProposalSchema, evidenceRefSchema, learningScopeSchema, type CandidateProposal } from './contracts.js';
 import { redactEvidenceText } from './evidence.js';
-import { canonicalLearningJson, learningDigestSchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema } from '@afk/learning/requests';
 import { assertCurrentLessonPublication, verifyLessonPublication } from './lesson-publication-guard.js';
 import { assertCurrentKnowledgePublication } from './knowledge-publication-guard.js';
-import type { CheckSourceRead } from './source-read-grant.js';
+import type { CheckSourceRead } from '@afk/learning/source-read-grant';
 
 const publicationDescriptors = new AsyncLocalStorage<{ vault: string; fd: number }>();
 

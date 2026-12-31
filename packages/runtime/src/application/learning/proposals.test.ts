@@ -11,7 +11,7 @@ import { prepareAssetProposal, verifyAssetProposal, type ProposalHarnessRequest,
 import { output } from './ledger-data.fixture.spec.js';
 import { StaticScanVerificationProvider, TestRunnerVerificationProvider } from '../../infrastructure/verification/index.js';
 import { LocalSandbox } from '../../infrastructure/sandbox/providers/local.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import type { ProviderOperationOptions } from '../../plugin-sdk/capabilities.js';
 
 const digest = (content: string) => createHash('sha256').update(content).digest('hex');

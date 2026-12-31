@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 
 const scope = 'github:acme/api';
 const digest = 'a'.repeat(64);

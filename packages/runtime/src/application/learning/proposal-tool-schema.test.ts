@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkProposalToolParameterPaths, compileProposalToolSchema } from './proposal-tool-schema.js';
-import type { ProposalToolSchema } from './proposal-tool-schema.js';
+import { checkProposalToolParameterPaths, compileProposalToolSchema } from '@afk/learning/proposal-tool-schema';
+import type { ProposalToolSchema } from '@afk/learning/proposal-tool-schema';
 
 describe('shared proposal tool schemas', () => {
   it('validates inputs without coercing or removing parameters', () => {

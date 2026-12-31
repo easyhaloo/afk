@@ -13,11 +13,11 @@ import { proposalArtifactInputSchema } from '../learning/proposal-validation.js'
 import { assertCurrentKnowledgePublication } from '../learning/knowledge-publication-guard.js';
 import { verifyLessonPublication } from '../learning/lesson-publication-guard.js';
 import { reconcileDistillationSources, submitLearningCorrection, type ReconcileDistillationOptions } from '../learning/intake.js';
-import { learningDigestSchema, learningIdentitySchema } from '../learning/requests.js';
+import { learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
 import { experienceQueryContextSchema } from '../learning/experience-store.js';
 import { validateConfiguredLearningCandidate } from '../learning/validation-runtime.js';
 import type { LearningValidationResult } from '../learning/validation.js';
-import { readValidationPrivateFile } from '../learning/validation-files.js';
+import { readValidationPrivateFile } from '@afk/learning/validation-files';
 import { selectKnowledgeValidationChecker, validationConfigurationSchema } from '../learning/validation-configuration.js';
 import type { RepositoryProvider, VerificationProvider } from '../../plugin-sdk/capabilities.js';
 import { KnowledgeContextProvider, knowledgeConfigurationSchema, prepareConfiguredKnowledge, publishConfiguredKnowledge,

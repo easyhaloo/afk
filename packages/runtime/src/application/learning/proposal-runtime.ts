@@ -8,12 +8,12 @@ import { assertFrozenScratchHelper, buildFrozenContext, captureFrozenInput, repl
   type CapturedFrozenScratchHelper } from '../../infrastructure/sandbox/container/frozen-input.js';
 import { FrozenCleanupError, frozenExecutionArgv, type FrozenExecutionOptions, type FrozenExecutionOwnership, type FrozenExecutionResult } from '../../infrastructure/sandbox/container/frozen-execution.js';
 import { RepositoryPreparationCleanupError } from '../../infrastructure/providers/repositories.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
 import { DISTILLATION_LIMITS } from './contracts.js';
 import { compareProposalActual, prepareAssetProposal, type PreparedAssetProposal, type ProposalInventory } from './proposals.js';
 import { observeProposalExperiment, prepareProposalExperiment, statelessInterruptionArgv, type PreparedProposalExperiment,
   type ProposalSemanticConfiguration, type ProposalSemanticObservation, type ProposalSemanticExecutionContext } from './proposal-semantics.js';
-import { proposalRuntimeBindingSchema as bindingSchema, proposalExecutionOwnershipSchema as ownershipSchema } from './proposal-ownership.js';
+import { proposalRuntimeBindingSchema as bindingSchema, proposalExecutionOwnershipSchema as ownershipSchema } from '@afk/learning/proposal-ownership';
 import { declaredSkillReads } from './skill-trace.js';
 
 const oracleResultSchema = z.discriminatedUnion('status', [

@@ -18,7 +18,7 @@ import type { CodexRuntimeOverrides } from '../../domain/agents/codex-runtime.js
 import { WorkflowRunner } from '../workflow-engine.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
 import type { StepResult, WorkflowTemplate } from '../../domain/templates/types.js';
-import { learningIdentitySchema } from '../learning/requests.js';
+import { learningIdentitySchema } from '@afk/learning/requests';
 import { learningScopeSchema } from '../learning/contracts.js';
 
 export interface RunWorkflowCliOpts {

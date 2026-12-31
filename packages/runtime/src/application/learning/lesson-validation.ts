@@ -7,9 +7,9 @@ import type { ProviderOperationOptions } from '../../plugin-sdk/capabilities.js'
 import { JsonlEventStore, verifyRunEventHistory } from '../../infrastructure/observability/jsonl-event-store.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import { buildEvidencePack, matchesEvidenceWorkItem, readEvidenceSource, validateEvidencePack } from './evidence.js';
-import { canonicalLearningJson, learningDigestSchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema } from '@afk/learning/requests';
 import { repairedRunEvidenceFromEvents, successfulRunEvidenceFromEvents } from './run-evidence.js';
-import { lessonQaConfigurationSchema, lessonRepairBindingSchema } from './validation-input.js';
+import { lessonQaConfigurationSchema, lessonRepairBindingSchema } from '@afk/learning/validation-input';
 
 const identity = z.string().min(1).max(512).refine(value => value.trim() === value && !/[\0\r\n\t]/.test(value));
 const revision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);

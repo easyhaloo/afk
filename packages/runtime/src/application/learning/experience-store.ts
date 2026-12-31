@@ -7,13 +7,13 @@ import { JsonlEventStore, verifyRunEventHistory } from '../../infrastructure/obs
 import { openSqlite, transaction, type SqliteDatabase } from '../../infrastructure/storage/sqlite.js';
 import type { ContextQuery } from '../../plugin-sdk/capabilities.js';
 import { recallTerms } from '../../domain/context/terms.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { readConfiguredPublishedLesson, type KnowledgeRuntimeOptions } from './knowledge-runtime.js';
 import { readExperienceKnowledgeConfiguration } from './experience-configuration.js';
 import { CandidateStore } from './candidate-store.js';
 import type { EvidenceSourceInput } from './evidence.js';
 import { selectKnowledgeValidationChecker, validationConfigurationSchema } from './validation-configuration.js';
-import { readValidationPrivateFile, readValidationSnapshotFile } from './validation-files.js';
+import { readValidationPrivateFile, readValidationSnapshotFile } from '@afk/learning/validation-files';
 
 const MAX_RECORDS = 1000;
 const MAX_BYTES = 8 * 1024 * 1024;

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CandidateStore, type LearningCandidate } from './candidate-store.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { completeFixtureRequest, evidence, output, request } from './ledger-data.fixture.spec.js';
 
 let root: string;

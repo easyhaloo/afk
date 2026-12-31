@@ -6,7 +6,7 @@ import type {
   PrdLifecycleState,
   PrdLocalE2eConfig,
 } from '../../domain/backlog/prd-lifecycle.js';
-import type { StagingEnvironmentConfig } from '../../domain/environment/deployment.js';
+import type { StagingEnvironmentConfig } from '@afk/delivery';
 import * as executionExports from '../../execution.js';
 import { logger } from '../../infrastructure/io/index.js';
 import { PluginRuntime } from '../plugins/runtime.js';

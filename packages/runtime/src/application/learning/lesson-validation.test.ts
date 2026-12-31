@@ -9,7 +9,7 @@ import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-
 import { CandidateStore } from './candidate-store.js';
 import { candidateProposalSchema } from './contracts.js';
 import * as evidenceModule from './evidence.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { verifyLessonQaEvidence, type LessonQaConfiguration, type LessonQaDependencies } from './lesson-validation.js';
 
 const scope = 'github:acme/api';

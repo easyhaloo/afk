@@ -9,10 +9,6 @@ function option(name, fallback) {
   return resolve(process.argv[index + 1]);
 }
 
-function hasOption(name) {
-  return process.argv.includes(name);
-}
-
 function flag(name) {
   return process.argv.includes(name);
 }

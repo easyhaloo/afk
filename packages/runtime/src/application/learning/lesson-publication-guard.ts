@@ -10,10 +10,10 @@ import type { CandidateStore, LearningCandidate } from './candidate-store.js';
 import { candidateProposalSchema, distillationRequestSchema, DISTILLATION_LIMITS, evidenceRefSchema, type EvidenceRef } from './contracts.js';
 import { auditEvidenceContent, managedTranscriptRoots, matchesEvidenceWorkItem, validateEvidencePack } from './evidence.js';
 import { assertKnowledgeDirectory, KNOWLEDGE_FILE_BYTES, knowledgeFile, readKnowledgeAuthorization, readKnowledgeGrant } from './knowledge.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
-import { lessonQaConfigurationSchema, lessonRepairBindingSchema } from './validation-input.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
+import { lessonQaConfigurationSchema, lessonRepairBindingSchema } from '@afk/learning/validation-input';
 import { repairedRunEvidenceFromEvents } from './run-evidence.js';
-import type { CheckSourceRead } from './source-read-grant.js';
+import type { CheckSourceRead } from '@afk/learning/source-read-grant';
 import { selectKnowledgeValidationChecker, validationConfigurationSchema } from './validation-configuration.js';
 
 const protocol = 'learning-validation-v1';

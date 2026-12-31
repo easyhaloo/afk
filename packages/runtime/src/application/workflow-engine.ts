@@ -21,6 +21,7 @@ import type { AgentCommandOptions, AgentProvider, AgentProviderName, AgentRuntim
 import { getTokenUsage, logger, resolveLogDir, resolveTimeoutSnapshotDir, withLogContext } from '../infrastructure/io/index.js';
 import { getWorkflowConfig } from '../infrastructure/config/manager.js';
 import { loadModules, parseModuleParams } from './runners/registry.js';
+import { backlogIdentityRuntimeFields, TaskRuntimeReporter } from './runners/task-runtime-reporter.js';
 import type { ModuleParams } from './runners/registry.js';
 import { LifecycleDispatcher, type LifecycleModule, type LifecycleContext } from './workflows/lifecycle.js';
 import { Watchdog, createWatchdog } from './workflows/watchdog.js';
@@ -33,7 +34,7 @@ import { defaultSessionStoreChain } from './sessions/chain.js';
 import { ExperienceFeedbackError, experienceScope, prepareExperienceContext, recordExecutionExperience } from './learning/runtime.js';
 import { experienceQueryContextSchema, type ExperienceQueryContext } from './learning/experience-store.js';
 import { LearningReviewIncompleteError, normalizeLearningActionInput } from './learning/contracts.js';
-import { learningIdentitySchema } from './learning/requests.js';
+import { learningIdentitySchema } from '@afk/learning/requests';
 import { TemplateLoader } from '../domain/templates/loader.js';
 import { compileTemplate } from '../domain/templates/compiler.js';
 import { PlanExecutor } from './workflows/plan-executor.js';
@@ -2076,70 +2077,52 @@ export class WorkflowRunner {
     if (this.runtimeRunId) return;
     const now = new Date().toISOString();
     this.runtimeRunId = this.observationContext?.runId ?? `${session}-${Date.now()}`;
-    const runId = this.runtimeRunId;
-    try {
-      await this.runtimeManager.start({
-        runId,
-        backlogId,
-        workspace: this.repoRoot,
-        providerRef: this.activeBacklog?.providerRef,
-        ...(this.activeBacklog?.project?.providerPluginId ? { providerPluginId: this.activeBacklog.project.providerPluginId } : {}),
-        ...(this.activeBacklog?.project?.connectorId ? { connectorId: this.activeBacklog.project.connectorId } : {}),
-        title: this.activeBacklog?.title,
-        phase: 'implementing',
-        status: 'running',
-        sandboxProvider: this.sandboxProviderName,
-        executionMode: this.executionMode,
-        agentProvider: this.agentProviderName,
-        ...runtimeFieldsFromSelection(this.agentProviderName, this.agentRuntime),
-        session,
-        branch: this.activeBacklog?.branchName,
-        startedAt: now,
-        heartbeatAt: now,
-        progress: 'claimed',
-      });
-    } catch (error) {
-      logger.warn({ backlogId, error }, 'failed to publish workflow runtime');
-      this.runtimeRunId = undefined;
-    }
+    const started = await new TaskRuntimeReporter(this.runtimeManager, 'workflow').start({
+      runId: this.runtimeRunId,
+      backlogId,
+      workspace: this.repoRoot,
+      providerRef: this.activeBacklog?.providerRef,
+      ...backlogIdentityRuntimeFields(this.activeBacklog),
+      title: this.activeBacklog?.title,
+      phase: 'implementing',
+      status: 'running',
+      sandboxProvider: this.sandboxProviderName,
+      executionMode: this.executionMode,
+      agentProvider: this.agentProviderName,
+      ...runtimeFieldsFromSelection(this.agentProviderName, this.agentRuntime),
+      session,
+      branch: this.activeBacklog?.branchName,
+      startedAt: now,
+      heartbeatAt: now,
+      progress: 'claimed',
+    });
+    if (!started) this.runtimeRunId = undefined;
   }
 
   private async heartbeatRuntime(changes: Parameters<TaskRuntimeManager['heartbeat']>[1]): Promise<void> {
-    if (!this.runtimeRunId) return;
-    try {
-      await this.runtimeManager.heartbeat(this.runtimeRunId, changes);
-    } catch (error) {
-      logger.warn({ runId: this.runtimeRunId, error }, 'failed to update workflow runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'workflow').heartbeat(this.runtimeRunId, changes);
   }
 
   private async finishRuntime(status: 'completed' | 'blocked', progress: string, errorSummary = this.runtimeErrorSummary): Promise<void> {
-    if (!this.runtimeRunId) return;
-    try {
-      await this.runtimeManager.finish(this.runtimeRunId, {
-        status,
-        progress,
-        errorSummary: status === 'blocked' ? errorSummary ?? 'workflow execution failed' : undefined,
-      });
-    } catch (error) {
-      logger.warn({ runId: this.runtimeRunId, error }, 'failed to archive workflow runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'workflow').finish(
+      this.runtimeRunId,
+      status,
+      progress,
+      status === 'blocked' ? errorSummary ?? 'workflow execution failed' : undefined,
+    );
   }
 
   private async writeRuntimeDiagnostics(result: ExecutionResult, execution: AgentExecution): Promise<void> {
-    if (!this.runtimeRunId) return;
-    try {
-      const output = await execution.captureOutput({ lines: 200, history: 2_000 });
-      await this.runtimeManager.writeDiagnostics(this.runtimeRunId, { result, output });
-      const structured = result.structuredOutput as { result?: string; summary?: string } | undefined;
-      const failed = result.status !== 'completed' || structured?.result === 'FAIL';
-      await this.runtimeManager.appendActivity(this.runtimeRunId, {
-        kind: failed ? 'error' : 'test',
-        message: structured?.summary ?? (failed ? 'acceptance verification failed' : 'acceptance verification completed'),
-      });
-    } catch (error) {
-      logger.warn({ runId: this.runtimeRunId, error }, 'failed to persist workflow runtime diagnostics');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'workflow').writeDiagnostics(
+      this.runtimeRunId,
+      result,
+      execution,
+      {
+        successKind: 'test',
+        successMessage: 'acceptance verification completed',
+        failureMessage: 'acceptance verification failed',
+      },
+    );
   }
 
 }

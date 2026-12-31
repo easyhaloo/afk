@@ -1,4 +1,6 @@
 import { CircleDot, GitBranch, GitFork, GitPullRequest, Scale, Star } from 'lucide-react';
+import { resolveMetadata, type MetadataItem } from '../toolView.js';
+import { projectMetadata } from '../toolViewPresets.js';
 import type { Project } from '../model.js';
 
 export function repoIconKind(platform: string): 'github' | 'gitlab' | 'other' {
@@ -53,53 +55,38 @@ export function formatRelativeTime(value: string | undefined, nowMs = Date.now()
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-export function RepoMetaBar({ project, issueCount, pullCount, combinedCount, pullsUrl, branchLabel, updated }: {
-  project: Pick<Project, 'language' | 'license' | 'stars' | 'forks'> & { platform?: string };
-  issueCount?: number;
-  pullCount?: number;
-  combinedCount?: number;
-  pullsUrl?: string;
-  branchLabel?: string;
-  updated?: string;
-}) {
-  const isGitLab = repoIconKind(project.platform ?? '') === 'gitlab';
-  const pullTitle = isGitLab ? 'Merge Requests' : 'Pull Requests';
+const icons = {
+  'circle-dot': CircleDot, 'git-branch': GitBranch, 'git-fork': GitFork,
+  'git-pull-request': GitPullRequest, scale: Scale, star: Star,
+} satisfies Record<NonNullable<MetadataItem['icon']>, typeof Star>;
+
+export function MetadataBar({ items }: { items: readonly MetadataItem[] }) {
+  if (!items.length) return null;
   return <div className="afk-repo-meta">
-    {project.language && <span className="afk-repo-meta-item">
-      <i className="afk-repo-lang-dot" style={{ backgroundColor: languageColor(project.language) }} aria-hidden="true" />
-      {project.language}
-    </span>}
-    {project.license && <span className="afk-repo-meta-item" title="开源协议">
-      <Scale size={13} aria-hidden="true" />
-      {project.license}
-    </span>}
-    {typeof project.forks === 'number' && <span className="afk-repo-meta-item" title="Forks" aria-label={`Forks ${project.forks}`}>
-      <GitFork size={13} aria-hidden="true" />
-      {project.forks}
-    </span>}
-    {typeof project.stars === 'number' && <span className="afk-repo-meta-item" title="Stars" aria-label={`Stars ${project.stars}`}>
-      <Star size={13} aria-hidden="true" />
-      {project.stars}
-    </span>}
-    {branchLabel && <span className="afk-repo-meta-item" title="分支">
-      <GitBranch size={13} aria-hidden="true" />
-      {branchLabel}
-    </span>}
-    {issueCount !== undefined && <span className="afk-repo-meta-item" data-empty={issueCount === 0 || undefined} title="Issues" aria-label={`Issues ${issueCount}`}>
-      <CircleDot size={13} aria-hidden="true" />
-      {issueCount}
-    </span>}
-    {combinedCount !== undefined && <span className="afk-repo-meta-item" title="未关闭的 Issue 和 PR 合计">
-      <CircleDot size={13} aria-hidden="true" />
-      {combinedCount}
-    </span>}
-    {pullCount !== undefined && <span className="afk-repo-meta-item" data-empty={pullCount === 0 || undefined} title={pullTitle} aria-label={`${pullTitle} ${pullCount}`}>
-      <GitPullRequest size={13} aria-hidden="true" />
-      {pullCount}
-    </span>}
-    {pullCount === undefined && pullsUrl && <a className="afk-repo-meta-item" href={pullsUrl} target="_blank" rel="noopener noreferrer" title="查看 Pull Requests">
-      <GitPullRequest size={13} aria-hidden="true" />PR
-    </a>}
-    {updated && <span className="afk-repo-meta-item afk-repo-updated">{updated === '刚刚更新' ? updated : `更新于 ${updated}`}</span>}
+    {items.map(({ type, icon, label, value, href, prefix }, index) => {
+      const Icon = icon && Object.hasOwn(icons, icon) ? icons[icon] : undefined;
+      const time = type === 'relativeTime' ? formatRelativeTime(String(value)) : undefined;
+      if (type === 'relativeTime' && !time) return null;
+      const content = <>
+        {Icon && <Icon size={13} aria-hidden="true" />}
+        {type === 'language' && <i className="afk-repo-lang-dot" style={{ backgroundColor: languageColor(String(value)) }} aria-hidden="true" />}
+        {time ? (time === '刚刚更新' ? time : (prefix ?? '') + time) : value}
+      </>;
+      if (href) return <a key={index} className="afk-repo-meta-item" href={href} target="_blank" rel="noopener noreferrer" title={label}>{content}</a>;
+      return <span key={index} className={time ? 'afk-repo-meta-item afk-repo-updated' : 'afk-repo-meta-item'}
+        title={label} aria-label={label ? `${label} ${value}` : undefined} data-empty={value === 0 || undefined}>{content}</span>;
+    })}
   </div>;
+}
+
+export function RepoMetaBar({ project, issueCount, pullCount, branchLabel }: {
+  project: Project;
+  issueCount: number;
+  pullCount: number;
+  branchLabel?: string;
+}) {
+  const gitlab = repoIconKind(project.platform) === 'gitlab';
+  return <MetadataBar items={resolveMetadata({
+    ...project, branchLabel, issueCount, pullCount: gitlab ? undefined : pullCount, mergeCount: gitlab ? pullCount : undefined,
+  }, projectMetadata)} />;
 }

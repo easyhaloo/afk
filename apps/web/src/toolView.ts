@@ -1,3 +1,29 @@
+import { defaultListViews } from './toolViewPresets.js';
+
+type FieldPath = string | readonly string[];
+type MetadataIcon = 'scale' | 'git-fork' | 'star' | 'git-branch' | 'circle-dot' | 'git-pull-request';
+
+export type MetadataField = {
+  /** Dot path, or ordered fallback paths. */
+  field: FieldPath;
+  icon?: MetadataIcon;
+  label?: string;
+} & (
+  | { type: 'text' | 'language' }
+  | { type: 'relativeTime'; prefix?: string }
+  | { type: 'number'; subtract?: string; combinedLabel?: string;
+      missingLink?: { path: string; text: string; title: string } }
+);
+
+export interface MetadataItem {
+  type: MetadataField['type'] | 'link';
+  value: string | number;
+  icon?: MetadataIcon;
+  label?: string;
+  prefix?: string;
+  href?: string;
+}
+
 export interface ToolViewFields {
   title?: string;
   subtitle?: string;
@@ -17,29 +43,21 @@ export interface ToolViewSchema {
   /** Optional dot-path to the payload root (e.g. "message", "results"). */
   root?: string;
   fields?: ToolViewFields;
+  listLabel?: string;
+  totalField?: string;
+  titleSeparator?: string;
+  badges?: readonly { field: FieldPath; labels: Record<string, string> }[];
+  metadata?: readonly MetadataField[];
   /** Optional inline row summary template (supports {{count}}, {{title}}, {{subtitle}}, {{date}}). */
   summaryTemplate?: string;
   /** Optional parameter label overrides for input key-value tables. */
   paramLabels?: Record<string, string>;
 }
 
-interface RepositoryMetadata {
-  visibility?: 'private' | 'public' | 'internal';
-  language?: string;
-  license?: string;
-  stars?: number;
-  forks?: number;
-  defaultBranch?: string;
-  updatedAt?: string;
-  issueCount?: number;
-  pullCount?: number;
-  combinedCount?: number;
-  archived: boolean;
-  fork: boolean;
-}
-
 export interface ToolViewCardItem {
-  repository?: RepositoryMetadata;
+  titlePrefix?: string;
+  badges?: string[];
+  metadata?: MetadataItem[];
   id?: string;
   title?: string;
   subtitle?: string;
@@ -59,13 +77,13 @@ export interface ToolViewKvEntry {
 }
 
 export type ToolViewModel =
-  | { kind: 'list'; items: ToolViewCardItem[]; totalCount?: number; truncated?: boolean; rawFormatted: string }
+  | { kind: 'list'; items: ToolViewCardItem[]; listLabel?: string; totalCount?: number; truncated?: boolean; rawFormatted: string }
   | { kind: 'detail'; item: ToolViewCardItem; rawFormatted: string }
   | { kind: 'kv'; entries: ToolViewKvEntry[]; rawFormatted: string }
   | { kind: 'raw'; text: string };
 
 type ToolViewProjection =
-  | { kind: 'list'; items: ToolViewCardItem[]; totalCount?: number; truncated?: boolean }
+  | { kind: 'list'; items: ToolViewCardItem[]; listLabel?: string; totalCount?: number; truncated?: boolean }
   | { kind: 'detail'; item: ToolViewCardItem }
   | { kind: 'kv'; entries: ToolViewKvEntry[] }
   | { kind: 'raw' };
@@ -156,7 +174,7 @@ function getByPath(root: unknown, path?: string): unknown {
   if (!path) return root;
   let current: unknown = root;
   for (const part of path.split('.')) {
-    if (!isRecord(current) || !(part in current)) return undefined;
+    if (!isRecord(current) || !Object.hasOwn(current, part)) return undefined;
     current = current[part];
   }
   return current;
@@ -230,42 +248,61 @@ export function looksLikeHtml(raw: string): boolean {
   return HTML_TAG_PATTERN.test(trimmed);
 }
 
-function githubRepository(record: Record<string, unknown>): RepositoryMetadata {
-  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  // GitHub's open_issues_count includes open pull requests.
-  const combined = count(record.open_issues_count);
-  const pulls = count(record.open_pull_requests_count);
-  const split = combined !== undefined && pulls !== undefined && pulls <= combined;
-  const visibility = record.visibility;
-  return {
-    visibility: visibility === 'internal' || visibility === 'private' || visibility === 'public'
-      ? visibility : record.private === true ? 'private' : record.private === false ? 'public' : undefined,
-    language: pickString(record, ['language']),
-    license: isRecord(record.license) ? pickString(record.license, ['name', 'spdx_id']) : pickString(record, ['license']),
-    stars: count(record.stargazers_count),
-    forks: count(record.forks_count),
-    defaultBranch: pickString(record, ['default_branch']),
-    updatedAt: pickString(record, ['updated_at']),
-    issueCount: split ? combined - pulls : undefined,
-    pullCount: pulls,
-    combinedCount: split ? undefined : combined,
-    archived: record.archived === true,
-    fork: record.fork === true,
-  };
+function fieldValue(record: unknown, field: FieldPath): unknown {
+  for (const path of typeof field === 'string' ? [field] : field) {
+    const value = getByPath(record, path);
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' || typeof value === 'boolean') return value;
+  }
 }
 
-function mapListItem(record: Record<string, unknown>, fields?: ToolViewFields): ToolViewCardItem {
-  const fullName = pickString(record, ['full_name']);
-  const hasStats = 'stargazers_count' in record || 'forks_count' in record || 'open_issues_count' in record;
-  if (!fullName || (fields ? fields.title !== 'full_name' : !hasStats)) return mapRecordToCard(record, fields);
-  return {
-    repository: githubRepository(record),
-    id: fullName,
-    title: fullName,
-    url: pickUrl(record, 'html_url'),
-    summary: pickString(record, ['description']),
-    tags: pickTags(record, 'topics'),
-  };
+function count(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+export function resolveMetadata(record: unknown, fields: readonly MetadataField[], url?: string): MetadataItem[] {
+  const items: MetadataItem[] = [];
+  for (const spec of fields) {
+    const { type, icon, label } = spec;
+    const raw = fieldValue(record, spec.field);
+    if (type === 'number') {
+      const value = count(raw);
+      if (value === undefined) {
+        const link = spec.missingLink;
+        if (link && url && /^https?:\/\//i.test(url) && /^\/[a-z0-9_/-]+$/i.test(link.path)) {
+          items.push({ type: 'link', icon, label: link.title, value: link.text, href: url.replace(/\/$/, '') + link.path });
+        }
+        continue;
+      }
+      const offset = spec.subtract ? count(getByPath(record, spec.subtract)) : 0;
+      if (offset !== undefined && offset <= value) items.push({ type, icon, label, value: value - offset });
+      else items.push({ type, icon, label: spec.combinedLabel ?? label, value });
+    } else if (typeof raw === 'string') {
+      items.push({ type, icon, label, value: raw, prefix: type === 'relativeTime' ? spec.prefix : undefined });
+    }
+  }
+  return items;
+}
+
+function mapListItem(record: Record<string, unknown>, schema?: ToolViewSchema): ToolViewCardItem {
+  const item = mapRecordToCard(record, schema?.fields);
+  if (schema?.titleSeparator && item.title) {
+    const split = item.title.lastIndexOf(schema.titleSeparator);
+    if (split >= 0) item.titlePrefix = item.title.slice(0, split + schema.titleSeparator.length);
+  }
+  if (schema?.badges) {
+    item.badges = schema.badges.flatMap(({ field, labels }) => {
+      const value = fieldValue(record, field);
+      if (value === undefined) return [];
+      const key = String(value);
+      return Object.hasOwn(labels, key) ? [labels[key]] : [];
+    });
+  }
+  if (schema?.metadata) {
+    item.metadata = resolveMetadata(record, schema.metadata, item.url);
+    if (!schema.fields?.date) delete item.date;
+  }
+  return item;
 }
 
 function mapRecordToCard(record: Record<string, unknown>, fields?: ToolViewFields): ToolViewCardItem {
@@ -351,15 +388,20 @@ function toKvEntries(record: Record<string, unknown>, customLabels?: Record<stri
 }
 
 function matchSchema(action: string, schemas?: readonly ToolViewSchema[]): ToolViewSchema | undefined {
-  if (!schemas?.length) return undefined;
   const normalized = action.trim().toLowerCase();
-  return schemas.find(schema =>
-    schema.match
-      .split('|')
-      .map(token => token.trim().toLowerCase())
-      .filter(Boolean)
-      .some(token => normalized.includes(token)),
-  );
+  let best: ToolViewSchema | undefined;
+  let length = 0;
+  // Specific actions win over broad aliases like "search". Configured views win ties.
+  for (const schema of [...(schemas ?? []), ...defaultListViews]) {
+    for (const part of schema.match.split('|')) {
+      const token = part.trim().toLowerCase();
+      if (token.length > length && normalized.includes(token)) {
+        best = schema;
+        length = token.length;
+      }
+    }
+  }
+  return best;
 }
 
 function formatSummaryTemplate(template: string, vars: Record<string, string | number | undefined>): string | undefined {
@@ -392,15 +434,16 @@ function projectParsed(
     return { kind: 'kv', entries: toKvEntries(target, schema.paramLabels) };
   }
 
-  const explicitList = schema?.view === 'list' && Array.isArray(target);
-  const records = explicitList ? target.filter(isRecord) : findPrimaryArray(parsed);
+  const listSchema = schema?.view === 'list' ? schema : undefined;
+  const records = findPrimaryArray(listSchema ? target : parsed);
   if (records?.length) {
     const meta = isRecord(parsed) ? parsed : undefined;
-    const items = records.map(rec => mapListItem(rec, explicitList ? schema.fields : undefined));
-    const totalCount = items[0].repository && typeof meta?.total_count === 'number' ? meta.total_count : meta?._totalCount;
+    const items = records.map(rec => mapListItem(rec, listSchema));
+    const totalCount = (schema?.totalField ? count(getByPath(meta, schema.totalField)) : undefined) ?? count(meta?._totalCount);
     return {
       kind: 'list',
       items,
+      ...(schema?.listLabel ? { listLabel: schema.listLabel } : {}),
       ...(typeof totalCount === 'number' ? { totalCount } : {}),
       ...(meta?._truncated === true ? { truncated: true } : {}),
     };

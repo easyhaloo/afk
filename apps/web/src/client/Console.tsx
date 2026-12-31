@@ -1045,7 +1045,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
           : item.activeBranchCount
             ? `${item.activeBranchCount} 活跃分支`
             : item.defaultBranch;
-        const updated = formatRelativeTime(item.updatedAt);
         return <li className="afk-record-row" key={item.id}>
           <button className="afk-record-link afk-repo-link" onClick={() => navigate([...trail, { kind: 'project', id: item.id }])}>
             <RepoGlyph kind={repoIconKind(item.platform)} size={16} />
@@ -1059,7 +1058,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                 {item.host && item.namespace && <span className="afk-repo-host-tag">{item.host}</span>}
               </div>
               {item.description && <p className="afk-repo-desc">{item.description}</p>}
-              <RepoMetaBar project={item} issueCount={issueCount} pullCount={pullCount} branchLabel={branchLabel} updated={updated} />
+              <RepoMetaBar project={item} issueCount={issueCount} pullCount={pullCount} branchLabel={branchLabel} />
             </div>
             <ChevronRight size={15} className="afk-repo-chevron" aria-hidden="true" />
           </button>
@@ -1486,7 +1485,6 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
               : enriched.activeBranchCount
                 ? `${enriched.activeBranchCount} 活跃分支`
                 : enriched.defaultBranch;
-            const updated = formatRelativeTime(enriched.updatedAt);
             return <div className="afk-repo-head-card">
               <RepoGlyph kind={repoIconKind(project.platform)} size={19} large />
               <div className="afk-repo-head-meta">
@@ -1499,7 +1497,7 @@ export function Console({ snapshot, initialPage = 'chat' }: { snapshot: Snapshot
                   <span>{repoDetailPath(project)}</span>
                   {project.webUrl && <a href={project.webUrl} target="_blank" rel="noreferrer" aria-label="在远端打开仓库"><ArrowUpRight size={13} aria-hidden="true" /></a>}
                 </p>
-                <RepoMetaBar project={enriched} issueCount={issueCount} pullCount={pullCount} branchLabel={branchLabel} updated={updated} />
+                <RepoMetaBar project={enriched} issueCount={issueCount} pullCount={pullCount} branchLabel={branchLabel} />
               </div>
               {d?.weeklyCommits?.length ? <div className="afk-repo-head-spark">
                 <CommitSparkline weeks={d.weeklyCommits} label={`${repoOwnerPrefix(project) ? `${repoOwnerPrefix(project)}/` : ''}${project.name} 过去一年提交活跃度`} />

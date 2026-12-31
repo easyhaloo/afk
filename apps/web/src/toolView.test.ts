@@ -82,25 +82,53 @@ describe('toolView', () => {
     const view = resolveToolView('list_repositories', JSON.stringify(items), 'output');
     expect(view.kind).toBe('list');
     if (view.kind !== 'list') return;
-    expect(view.items[0]).toMatchObject({ title: 'acme/web', tags: ['web'],
-      repository: { visibility: 'private', issueCount: 21, pullCount: 1, license: 'MIT License', archived: true } });
-    expect(view.items[1].repository?.stars).toBe(0);
-    expect(view.items[1].repository?.pullCount).toBeUndefined();
-    expect(view.items[1].repository?.language).toBeUndefined();
+    expect(view.items[0]).toMatchObject({ title: 'acme/web', tags: ['web'], badges: ['Private', '已归档'],
+      metadata: [{ value: 'MIT License' }, { label: 'Issues', value: 21 }, { label: 'Pull Requests', value: 1 }] });
+    expect(view.items[1].metadata).toEqual([expect.objectContaining({ label: 'Stars', value: 0 })]);
     expect(view.items[1].url).toBeUndefined();
     expect(JSON.parse(view.rawFormatted)).toEqual(items);
   });
 
   it('keeps the search total when the GitHub page and stored trace are both partial', () => {
-    const schemas: ToolViewSchema[] = [{ match: 'search_repositories|list_repositories', view: 'list',
-      root: 'items', fields: { title: 'full_name' } }];
+    const schemas: ToolViewSchema[] = [{ match: 'search', view: 'kv' }];
     const repo = { full_name: 'team/api', private: true, forks_count: 0 };
     const output = JSON.stringify({ total_count: 24, _totalCount: 10, _truncated: true, items: [repo] });
     const view = resolveToolView('search_repositories', output, 'output', schemas);
     expect(view).toMatchObject({ kind: 'list', totalCount: 24, truncated: true,
-      items: [{ title: 'team/api', repository: { visibility: 'private', forks: 0 } }] });
+      items: [{ title: 'team/api', badges: ['Private'], metadata: [{ label: 'Forks', value: 0 }] }] });
     expect(resolveToolView('list_repositories', JSON.stringify([repo]), 'output', schemas))
       .toMatchObject({ kind: 'list', items: [{ title: 'team/api' }] });
+  });
+
+  it('projects a custom list from JSON configuration without guessing the provider from field names', () => {
+    const data = { hits: [{ full_name: 'alpha', stargazers_count: 5, state: false, stats: { pending: 0 },
+      info: 'stable', link: 'javascript:alert(1)' }], found: 32 };
+    const schema: ToolViewSchema = {
+      match: 'search_builds', view: 'list', root: 'hits', listLabel: '构建', totalField: 'found',
+      fields: { title: 'full_name', url: 'link' },
+      badges: [{ field: 'state', labels: { false: '暂停' } }],
+      metadata: [
+        { field: 'stats.pending', type: 'number', label: '待处理', icon: 'circle-dot' },
+        { field: 'info', type: 'text' },
+        { field: 'missing', type: 'number', missingLink: { path: '/details', text: '详情', title: '查看详情' } },
+      ],
+    };
+    const json = JSON.stringify(data);
+    const view = resolveToolView('search_builds', json, 'output', JSON.parse(JSON.stringify([schema])));
+    expect(view).toMatchObject({ kind: 'list', listLabel: '构建', totalCount: 32, items: [
+      { title: 'alpha', badges: ['暂停'], metadata: [{ label: '待处理', value: 0 }, { value: 'stable' }] },
+    ] });
+    const unrelated = resolveToolView('list_contacts', JSON.stringify(data.hits), 'output');
+    expect(unrelated.kind === 'list' && unrelated.items[0].metadata).toBeUndefined();
+  });
+
+  it('uses GitLab project fields without interpreting open issues as a combined total', () => {
+    const output = JSON.stringify([{ name_with_namespace: 'org / repo', star_count: 0, open_issues_count: 3 }]);
+    expect(resolveToolView('search_projects', output, 'output')).toMatchObject({
+      kind: 'list', listLabel: '项目', items: [{ title: 'org / repo', metadata: [
+        { label: 'Stars', value: 0 }, { label: 'Issues', value: 3 },
+      ] }],
+    });
   });
 
   it('applies connector-provided schemas, summaryTemplate, and paramLabels', () => {

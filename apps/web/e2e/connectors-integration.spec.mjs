@@ -231,3 +231,53 @@ fetch('${upstream}/planner', { method: 'POST', body: input }).then(() => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('GitLab and GitHub inline settings keep the dialog, actions and details in place', async ({ page }) => {
+  const home = await mkdtemp(join(tmpdir(), 'afk-inline-settings-'));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  const conversation = openConversation('test');
+  const { server, url } = await startConsole({ conversation, snapshot: readInventory });
+  try {
+    await page.goto(url);
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '连接器' }).click();
+    const dialog = page.getByRole('dialog', { name: '连接器详情' });
+    const modal = dialog.locator('.afk-connector-detail-modal');
+    const manage = dialog.getByRole('button', { name: '管理', exact: true });
+    const details = dialog.getByText('详情', { exact: true });
+    const bounds = () => Promise.all([modal, manage, details].map(el => el.boundingBox()));
+    for (const provider of ['GitLab', 'GitHub']) {
+      await page.getByRole('searchbox', { name: '搜索连接器' }).fill(provider);
+      await page.getByRole('button', { name: `查看 ${provider} 详情` }).first().click();
+      await expect(dialog.locator('.afk-gmail-prompt-card')).toHaveCount(4);
+      const before = await bounds();
+      await manage.click();
+      await dialog.getByRole('menuitem', { name: '高级配置' }).click();
+      await expect(dialog.getByRole('button', { name: '保存配置' })).toBeVisible();
+      await expect(manage).toBeVisible();
+      await expect(details).toBeVisible();
+      await expect(dialog.locator('.afk-gmail-prompt-card')).toHaveCount(0);
+      expect(await bounds()).toEqual(before);
+      const client = dialog.getByLabel('OAuth Client ID');
+      await client.fill('test-client');
+      await dialog.getByRole('button', { name: '示例提示词' }).click();
+      await expect(dialog.locator('.afk-gmail-prompt-card')).toHaveCount(4);
+      expect(await bounds()).toEqual(before);
+      await dialog.getByRole('button', { name: '高级配置' }).click();
+      await expect(client).toHaveValue('test-client');
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 624, height: 768 });
+      const narrow = await bounds();
+      await dialog.getByRole('button', { name: '示例提示词' }).click();
+      expect(await bounds()).toEqual(narrow);
+      await page.setViewportSize(desktop);
+      await dialog.getByRole('button', { name: '关闭详情弹框' }).click();
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    conversation.close();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});

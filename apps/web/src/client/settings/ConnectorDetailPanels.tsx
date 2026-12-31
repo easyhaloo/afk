@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   CircleAlert,
@@ -41,7 +40,7 @@ import type { FieldValue, PluginDeclaration } from '../pluginDeclarations.js';
 import type { PluginInstance } from '../pluginSettings.js';
 import type { SelectOption } from '../SearchSelect.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
-import { ToggleSwitch } from '../ui/index.js';
+import { Button, ToggleSwitch } from '../ui/index.js';
 import { ConnectorEditorFields } from './ConnectorEditorFields.js';
 
 export interface ConnectorEditorState {
@@ -1166,58 +1165,8 @@ export function RemoteMcpDetail({
       ? (connectorEditor.enabled === false ? '已授权 · 已停用' : '已授权')
       : '未授权';
 
-  if (advancedOpen) {
-    return (
-      <section inert={connectorSaving} className="afk-gmail-detail" aria-label={`${meta.name} 高级配置`}>
-        <div className="afk-ms-section">
-          <button
-            type="button"
-            className="afk-settings-back"
-            onClick={() => {
-              setAdvancedOpen(false);
-              setSavedNotice(undefined);
-            }}
-          >
-            <ArrowLeft size={14} aria-hidden="true" />
-            <span>返回 {meta.name}</span>
-          </button>
-          <h4>{meta.name} 高级配置</h4>
-          <p className="afk-ms-section-label">私有化端点 / Client ID / PAT</p>
-          <div className="afk-ms-card">
-            {activePlugin.fields.filter(f => f.key !== 'name').map(field => (
-              <div key={field.key} className="afk-ms-row">
-                <label className="afk-ms-row-text" htmlFor={`remote-mcp-${field.key}`}>
-                  <strong>{field.label}</strong>
-                </label>
-                <input
-                  id={`remote-mcp-${field.key}`}
-                  className="afk-input"
-                  type="text"
-                  value={typeof values[field.key] === 'string' ? values[field.key] as string : ''}
-                  placeholder={field.key === 'host' ? 'wisgit.qihoo.net' : field.key === 'credential' ? (kind === 'github' ? 'GITHUB_TOKEN' : 'GITLAB_TOKEN') : ''}
-                  onChange={e => updateField(field.key, e.target.value)}
-                />
-              </div>
-            ))}
-            <div className="afk-ms-row">
-              <span className="afk-ms-row-text">
-                {savedNotice && <small>{savedNotice}</small>}
-              </span>
-              <div className="afk-connector-editor-actions">
-                <button type="button" className="afk-button" disabled={connectorSaving} onClick={() => void handleSaveAdvanced()}>
-                  保存配置
-                </button>
-              </div>
-            </div>
-          </div>
-          {connectorError && <p role="alert">{connectorError}</p>}
-        </div>
-      </section>
-    );
-  }
-
   return (
-    <section inert={connectorSaving} className="afk-gmail-detail" aria-label={`${meta.name} 连接器详情`}>
+    <section inert={connectorSaving} className="afk-gmail-detail afk-remote-detail" aria-label={`${meta.name} 连接器详情`}>
       <div className="afk-gmail-hero">
         <div className="afk-gmail-hero-icon" aria-hidden="true">
           <ConsoleIcon name={kind} size={32} />
@@ -1299,16 +1248,47 @@ export function RemoteMcpDetail({
         </div>
       )}
 
-      <div className="afk-ms-section">
-        <p className="afk-ms-section-label">示例提示词</p>
-        <div className="afk-gmail-prompts-grid">
-          {meta.samplePrompts.map(prompt => (
-            <button key={prompt} type="button" className="afk-gmail-prompt-card" disabled={!canTry} onClick={() => tryConnector(prompt)}>
-              <MessageCircle size={15} aria-hidden="true" />
-              <span>{prompt}</span>
-            </button>
-          ))}
+      <div className="afk-remote-content">
+        <div className="afk-remote-switch" role="group" aria-label="连接器内容">
+          <button type="button" aria-pressed={!advancedOpen} onClick={() => setAdvancedOpen(false)}>示例提示词</button>
+          <button type="button" aria-pressed={advancedOpen} onClick={() => setAdvancedOpen(true)}>高级配置</button>
         </div>
+        {advancedOpen ? (
+          <form
+            className="afk-remote-form"
+            aria-label={`${meta.name} 高级配置`}
+            onSubmit={event => { event.preventDefault(); void handleSaveAdvanced(); }}
+          >
+            {activePlugin.fields.filter(field => field.key !== 'name').map(field => (
+              <label key={field.key}>
+                <span>{field.label}</span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={typeof values[field.key] === 'string' ? values[field.key] as string : ''}
+                  placeholder={field.type === 'credentialRef' ? field.options[0] : field.placeholder}
+                  onChange={event => updateField(field.key, event.target.value)}
+                />
+              </label>
+            ))}
+            <div className="afk-remote-form-actions">
+              {connectorError ? <small role="alert">{connectorError}</small> : (
+                <small role="status">{savedNotice ?? '凭据引用填写环境变量名，请勿粘贴令牌。'}</small>
+              )}
+              <Button type="submit" variant="primary" disabled={connectorSaving}>{connectorSaving ? '保存中…' : '保存配置'}</Button>
+            </div>
+          </form>
+        ) : (
+          <div className="afk-gmail-prompts-grid">
+            {meta.samplePrompts.map(prompt => (
+              <button key={prompt} type="button" className="afk-gmail-prompt-card" disabled={!canTry} onClick={() => tryConnector(prompt)}>
+                <MessageCircle size={15} aria-hidden="true" />
+                <span>{prompt}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="afk-ms-section">
@@ -1369,8 +1349,6 @@ export function RemoteMcpDetail({
           </div>
         </div>
       </div>
-
-      {connectorError && <p role="alert">{connectorError}</p>}
     </section>
   );
 }

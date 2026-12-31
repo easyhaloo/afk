@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
@@ -39,12 +40,6 @@ const forbiddenPatterns = [
   { pattern: /Record\s*<\s*string\s*,\s*unknown\s*>/g, message: 'generic Record<string, unknown> used in source' },
   { pattern: /from\s+['"]\.\.?\/.*client-factory(?:\.js)?['"]/g, message: 'legacy client-factory import remains' },
 ];
-const nodeBuiltins = new Set([
-  'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants', 'crypto', 'dgram', 'diagnostics_channel',
-  'dns', 'domain', 'events', 'fs', 'http', 'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks', 'process',
-  'punycode', 'querystring', 'readline', 'repl', 'stream', 'string_decoder', 'sys', 'timers', 'tls', 'trace_events', 'tty',
-  'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
-]);
 const domGlobals = ['document', 'window', 'navigator', 'localStorage', 'sessionStorage', 'HTMLElement', 'Element'];
 const desktopRoot = option('--desktop-root', resolve(new URL('../apps/desktop/', import.meta.url).pathname));
 const cliRoot = option('--cli-root', resolve(new URL('../apps/cli/src/', import.meta.url).pathname));
@@ -354,11 +349,9 @@ function checkPackage(packageName, packageRoot) {
         continue;
       }
 
-      const builtinName = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
-      const builtinRoot = builtinName.split('/')[0];
       const isElectronImport = specifier === 'electron' || specifier.startsWith('electron/');
       const isReactImport = specifier === 'react' || specifier.startsWith('react/');
-      if (specifier.startsWith('node:') || nodeBuiltins.has(builtinRoot) || isElectronImport || isReactImport) {
+      if (isBuiltin(specifier) || isElectronImport || isReactImport) {
         packageDependencyViolation(packageName, specifier);
         continue;
       }
@@ -375,6 +368,17 @@ if (!existsSync(root)) {
 walk(root);
 for (const sourceFile of sourceFiles) checkFile(sourceFile);
 checkDuplicateModuleNames('packages/runtime/src', sourceFiles);
+// Include sibling workspace packages in duplicate-module-name checks so split
+// packages do not silently drift into parallel implementations. Their strict
+// dependency rules are tracked separately while existing Node/zod imports
+// (e.g. workflow-graph's node:crypto & zod, learning's node:fs/publication-lock,
+// delivery's CI HTTP adapters) remain to be migrated.
+for (const pkg of ['learning', 'delivery', 'workflow-graph']) {
+  const pkgSrc = resolve(new URL(`../packages/${pkg}/src/`, import.meta.url).pathname);
+  if (existsSync(pkgSrc) && statSync(pkgSrc).isDirectory()) {
+    checkDuplicateModuleNames(`packages/${pkg}/src`, collectSourceFiles(pkgSrc));
+  }
+}
 // The desktop client is a separate source tree that the layering rules above
 // do not govern, but it is exactly where a second copy of a shared mapping
 // table tends to appear, so it feeds the duplicate-mapping rule only.

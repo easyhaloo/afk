@@ -1,6 +1,6 @@
 import { getGoogleCalendarStatus, invokeGoogleCalendarAction, loginGoogleCalendarConnector, logoutGoogleCalendarConnector } from './googleCalendarConnector.js';
 import { getGoogleDriveStatus, invokeGoogleDriveAction, loginGoogleDriveConnector, logoutGoogleDriveConnector } from './googleDriveConnector.js';
-import { InputError } from './inputError.js';
+import { InputError, RetryablePlanningError } from './inputError.js';
 import { oauthProviders } from '../builtinOAuthSpecs.js';
 import * as oauth from './builtinOAuthMcp.js';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -48,8 +48,7 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script></head>
 <body><div id="app"></div></body></html>`;
 
-export { InputError };
-export class RetryablePlanningError extends InputError {}
+export { InputError, RetryablePlanningError };
 
 function builtinAccess(body: Record<string, unknown>, plugin: string) {
   if (body.accessLevel !== 'readwrite' || typeof body.connectorId !== 'string') return 'readonly';

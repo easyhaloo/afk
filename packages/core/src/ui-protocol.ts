@@ -407,6 +407,19 @@ export function validateSchemaFormValues(
       }
       continue;
     }
+    if (field.type === 'json') {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (!text) {
+        if (field.required) errors[field.key] = `请填写${field.label}。`;
+        continue;
+      }
+      try {
+        JSON.parse(text);
+      } catch {
+        errors[field.key] = `${field.label}须为合法的 JSON。`;
+      }
+      continue;
+    }
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (!text && field.required) {
       errors[field.key] = `请填写${field.label}。`;

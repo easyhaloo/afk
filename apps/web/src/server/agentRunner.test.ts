@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlannerInput } from '../chatTypes.js';
-import { InputError } from './http.js';
+import { InputError } from './inputError.js';
 import { emitClaudeProgress, extractJsonTextPrefix, runAgentTurn as plan } from './agentRunner.js';
 import { buildMcpGatewayConfig } from './chatMcp.js';
 

@@ -1,13 +1,12 @@
 import { execFile } from 'node:child_process';
-import { constants, lstatSync } from 'node:fs';
+import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { projectRuntimeHealth, type ExecutionTimeline } from '@afk/application';
 import { TaskRuntimeStore } from '@afk/runtime/application/runtime/task-runtime';
 import { JsonlEventStore, verifyRunEventHistory } from '@afk/runtime/infrastructure/observability/jsonl-event-store';
-import { requireNodeSqlite } from '@afk/runtime/storage';
+import { listActiveRunResources, type ActiveRunResource } from '@afk/runtime/storage';
 import type { Workspace, WorkspaceArtifact, WorkspaceOutputMeta, WorkspaceStep } from '../model.js';
 import { resolveRun } from './inventory.js';
 import { redact } from './redact.js';
@@ -22,13 +21,7 @@ const tmuxLiteralName = /^(?:[A-Za-z0-9_./-]|#(?=\d))+$/;
 const resourceId = /^[a-f0-9]{12,64}$/;
 const safeArtifactName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-type WorkspaceResource = {
-  kind: string;
-  name: string;
-  engine?: string;
-  external_id?: string;
-  worktree_path?: string;
-  metadata_json?: string;
+type WorkspaceResource = ActiveRunResource & {
   detail?: string;
 };
 
@@ -149,21 +142,7 @@ export function projectWorkspaceSteps(events: readonly Event[]): WorkspaceStep[]
 
 function readResources(root: string, runId: string): WorkspaceResource[] {
   // The runtime registry opener initializes the schema. The console opens only the existing DB.
-  const path = join(root, '..', '..', 'storage', 'afk.sqlite');
-  if (!lstatSync(path).isFile()) throw new Error('Resource registry is not a regular file');
-  const { DatabaseSync } = requireNodeSqlite<typeof import('node:sqlite')>(createRequire(import.meta.url));
-  const db = new DatabaseSync(path, { readOnly: true });
-  try {
-    return db.prepare(`
-      SELECT kind, name, engine, external_id, worktree_path, metadata_json FROM afk_resources
-      WHERE run_id = ? AND status = 'active' AND (
-        (kind = 'tmux' AND origin = 'local-sandbox') OR
-        (kind = 'container' AND origin = 'container-sandbox')
-      )
-    `).all(runId) as WorkspaceResource[];
-  } finally {
-    db.close();
-  }
+  return listActiveRunResources(join(root, '..', '..', 'storage', 'afk.sqlite'), runId);
 }
 
 async function resolveDiagnosticDir(store: TaskRuntimeStore, runId: string): Promise<string | undefined> {
@@ -272,7 +251,7 @@ function environmentLabel(runtime: { sandboxProvider: string; executionMode: str
 
 function metadata(resource: WorkspaceResource): Record<string, unknown> {
   try {
-    const value = JSON.parse(resource.metadata_json ?? '{}');
+    const value = JSON.parse(resource.metadataJson ?? '{}');
     return value && typeof value === 'object' ? value as Record<string, unknown> : {};
   } catch {
     return {};
@@ -377,12 +356,12 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
     if (runtime.sandboxProvider === 'docker' || runtime.sandboxProvider === 'podman') {
       const containers = resources.filter(row => row.kind === 'container' && row.engine === runtime.sandboxProvider);
       const container = containers.length === 1 ? containers[0] : undefined;
-      const id = container?.external_id;
+      const id = container?.externalId;
       if (!container || typeof id !== 'string' || !resourceId.test(id)) {
         return unavailable('无法核验已登记的容器与关联工作区。');
       }
-      if (typeof container.worktree_path !== 'string' ||
-        (runtime.worktree !== undefined && resolve(runtime.worktree) !== resolve(container.worktree_path))) {
+      if (typeof container.worktreePath !== 'string' ||
+        (runtime.worktree !== undefined && resolve(runtime.worktree) !== resolve(container.worktreePath))) {
         return unavailable('容器登记的工作目录与所选运行不匹配。', id);
       }
       const retained = await historicalOutput(store, runId);
@@ -390,7 +369,7 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
         ...details,
         available: true,
         target: safeText(`${runtime.sandboxProvider} · ${id}`),
-        directory: safeText(container.worktree_path),
+        directory: safeText(container.worktreePath),
         ...retained,
       };
     }
@@ -407,8 +386,8 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
         typeof paneId !== 'string' || !/^%\d+$/.test(paneId) ||
         typeof owner !== 'string' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(owner) ||
         (runtime.session !== undefined && runtime.session.replaceAll(':', '_') !== session) ||
-        typeof pane.worktree_path !== 'string' ||
-        (runtime.worktree !== undefined && resolve(runtime.worktree) !== resolve(pane.worktree_path))) {
+        typeof pane.worktreePath !== 'string' ||
+        (runtime.worktree !== undefined && resolve(runtime.worktree) !== resolve(pane.worktreePath))) {
         return unavailable('终端登记缺少精确目标或与所选运行不匹配。');
       }
 
@@ -424,7 +403,7 @@ export async function readWorkspace(taskId: string, runId: string): Promise<Work
       return {
         ...details,
         available: true,
-        directory: safeText(pane.worktree_path),
+        directory: safeText(pane.worktreePath),
         target,
         output,
         outputMeta: outputMetaForText(output, new Date().toISOString()),

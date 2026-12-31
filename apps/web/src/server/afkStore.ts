@@ -27,10 +27,6 @@ export interface AfkStore {
   getSession<T = unknown>(id: string): T | undefined;
   setSession(id: string, payload: unknown): void;
   deleteSession(id: string): void;
-  getConnectorConfig<T = unknown>(namespace: string, connectorId: string): T | undefined;
-  getAllConnectorConfigs(namespace: string): Record<string, unknown>;
-  setConnectorConfig(namespace: string, connectorId: string, config: unknown): void;
-  deleteConnectorConfig(namespace: string, connectorId: string): void;
   close(): void;
 }
 
@@ -111,13 +107,6 @@ export function openAfkStore(options: AfkStoreOptions = {}): AfkStore {
       id TEXT PRIMARY KEY,
       payload_json TEXT NOT NULL,
       updated_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS connector_configs (
-      namespace TEXT NOT NULL,
-      connector_id TEXT NOT NULL,
-      config_json TEXT NOT NULL,
-      updated_at INTEGER NOT NULL,
-      PRIMARY KEY (namespace, connector_id)
     );
   `);
 
@@ -257,48 +246,6 @@ export function openAfkStore(options: AfkStoreOptions = {}): AfkStore {
 
     deleteSession(id: string): void {
       db.prepare('DELETE FROM console_sessions WHERE id = ?').run(assertValidKey(id));
-    },
-
-    getConnectorConfig<T = unknown>(namespace: string, connectorId: string): T | undefined {
-      const row = db
-        .prepare('SELECT config_json FROM connector_configs WHERE namespace = ? AND connector_id = ?')
-        .get(normalizeNamespace(namespace), assertValidKey(connectorId)) as { config_json?: string } | undefined;
-      if (!row?.config_json) return undefined;
-      try {
-        return JSON.parse(row.config_json) as T;
-      } catch {
-        return undefined;
-      }
-    },
-
-    getAllConnectorConfigs(namespace: string): Record<string, unknown> {
-      const rows = db
-        .prepare('SELECT connector_id, config_json FROM connector_configs WHERE namespace = ? ORDER BY connector_id ASC')
-        .all(normalizeNamespace(namespace)) as Array<{ connector_id: string; config_json: string }>;
-      const out: Record<string, unknown> = {};
-      for (const row of rows) {
-        try {
-          out[row.connector_id] = JSON.parse(row.config_json);
-        } catch {
-          // Skip malformed entries.
-        }
-      }
-      return out;
-    },
-
-    setConnectorConfig(namespace: string, connectorId: string, config: unknown): void {
-      db.prepare(
-        `INSERT INTO connector_configs (namespace, connector_id, config_json, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(namespace, connector_id) DO UPDATE SET
-           config_json = excluded.config_json,
-           updated_at = excluded.updated_at`,
-      ).run(normalizeNamespace(namespace), assertValidKey(connectorId), JSON.stringify(config), Date.now());
-    },
-
-    deleteConnectorConfig(namespace: string, connectorId: string): void {
-      db.prepare('DELETE FROM connector_configs WHERE namespace = ? AND connector_id = ?')
-        .run(normalizeNamespace(namespace), assertValidKey(connectorId));
     },
 
     close(): void {

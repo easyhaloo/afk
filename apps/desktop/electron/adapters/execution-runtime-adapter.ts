@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { RuntimeHealthObservation } from "@afk/application";
+import { probeProcessAlive } from "../lib/process-alive.js";
 import type { WorkItemRunRecord } from "../../shared/backlog-contract.js";
 
 export function createExecutionRuntimeAdapter(options: {
@@ -11,10 +12,7 @@ export function createExecutionRuntimeAdapter(options: {
   isPidAlive?: (pid: number) => boolean | undefined;
 }) {
   const root = options.runtimeRoot ?? path.join(homedir(), ".afk", "runtime", "tasks");
-  const isPidAlive = options.isPidAlive ?? ((pid: number) => {
-    try { process.kill(pid, 0); return true; }
-    catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? false : undefined; }
-  });
+  const isPidAlive = options.isPidAlive ?? probeProcessAlive;
   return {
     async read(runId: string, workItemId: string): Promise<RuntimeHealthObservation | undefined> {
       const observedAt = new Date(options.now?.() ?? Date.now()).toISOString();

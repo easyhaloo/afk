@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { CanvasTemplateNode, CreateTemplateRequest, DeleteTemplateRequest, DuplicateTemplateRequest, UpdateTemplateRequest, WorkflowConfigSummary, WorkflowTemplateSummary } from "../../shared/ipc-contract.js";
 import { normalizeWorkflowSteps, summarizeWorkflowStep } from "../../shared/workflow-steps.js";
 import { createMutex } from "../lib/async-mutex.js";
+import { isProcessAlive } from "../lib/process-alive.js";
 import { writeJsonFileAtomic, writeYamlFileAtomic } from "../lib/secure-store.js";
 import { DEFAULT_MAX_HANDOFFS } from "@afk/runtime/infrastructure/config/manager";
 import { workspaceDataDirectory, workspaceStateDirectory } from "@afk/runtime/infrastructure/workspace";
@@ -532,7 +533,7 @@ async function readWorkflowRuns(root: string): Promise<WorkflowRunSummary[]> {
 }
 
 function processAlive(pid: number) {
-  try { process.kill(pid, 0); return true; } catch { return false; }
+  return isProcessAlive(pid);
 }
 
 export function parseLoopLastError(value: unknown): Record<string, string> {

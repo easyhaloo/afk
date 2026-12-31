@@ -3,6 +3,7 @@ import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructu
 import type { ConnectorAccessLevel } from '../model.js';
 import { resolveBootstrapCredential } from './bootstrapCredentials.js';
 import { READONLY_MCP_METHODS, readMcpJson, requestMcpTool, sanitizeValue } from './connectorGateway.js';
+import { runExclusiveConnectorAuth } from './connectorLock.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { recordConnectorVerification } from './connectors.js';
 import { redact } from './redact.js';
@@ -80,7 +81,6 @@ interface GitlabOAuthFlow {
 }
 
 const flows = new Map<string, GitlabOAuthFlow>();
-const pending = new Map<string, Promise<void>>();
 
 const nonce = () => randomBytes(32).toString('base64url');
 const currentTime = (deps: GitlabMcpDeps) => (deps.now ?? Date.now)();
@@ -95,19 +95,8 @@ function getStore(connectorId: string, deps: GitlabMcpDeps): OAuthSecretStore {
   return deps.store ?? createConnectorSecretStore(keychainServiceFor(connectorId), 'GitLab MCP');
 }
 
-async function exclusive<T>(connectorId: string, operation: () => Promise<T>): Promise<T> {
-  const previous = pending.get(connectorId);
-  let release!: () => void;
-  const promise = new Promise<void>(resolve => { release = resolve; });
-  pending.set(connectorId, promise);
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release();
-    if (pending.get(connectorId) === promise) pending.delete(connectorId);
-  }
-}
+const exclusive = <T>(connectorId: string, operation: () => Promise<T>): Promise<T> =>
+  runExclusiveConnectorAuth(`gitlab:${connectorId}`, operation);
 
 function pruneFlows(now: number): void {
   for (const [id, flow] of flows) {

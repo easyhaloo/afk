@@ -91,7 +91,7 @@ export function RepoMetaBar({ project, issueCount, pullCount, combinedCount, pul
     </span>}
     {combinedCount !== undefined && <span className="afk-repo-meta-item" title="未关闭的 Issue 和 PR 合计">
       <CircleDot size={13} aria-hidden="true" />
-      Issue + PR {combinedCount}
+      {combinedCount}
     </span>}
     {pullCount !== undefined && <span className="afk-repo-meta-item" data-empty={pullCount === 0 || undefined} title={pullTitle} aria-label={`${pullTitle} ${pullCount}`}>
       <GitPullRequest size={13} aria-hidden="true" />

@@ -645,7 +645,9 @@ describe('connector submenu and filtering', () => {
     expect(html).toContain('main');
     expect(html).toContain('Stars 4');
     expect(html).toContain('Forks 0');
-    expect(html).toContain('Issue + PR 22');
+    expect(html).toContain('未关闭的 Issue 和 PR 合计');
+    expect(html).toContain('>22</span>');
+    expect(html).not.toContain('Issue + PR');
     expect(html).toContain('href="https://github.com/acme/web/pulls"');
     expect(html).not.toContain('Pull Requests 0');
   });

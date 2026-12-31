@@ -919,6 +919,37 @@
   font-size: var(--fs-xs);
   line-height: 1.35;
 }
+.afk-chat-repo-results {
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.afk-chat-repo-results .afk-chat-result-cards { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.afk-chat-repo-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 10px 13px;
+  background: var(--low);
+  font-size: var(--fs-sm);
+}
+.afk-chat-repo-count span { color: var(--sub); font-size: var(--fs-xs); }
+.afk-chat-repo-results .afk-chat-result-card {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.afk-chat-repo-results .afk-chat-result-card-top { justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.afk-chat-repo-results .afk-chat-result-card-link { color: var(--txt); }
+.afk-chat-repo-results .afk-chat-result-card-snippet { color: var(--body); -webkit-line-clamp: 2; }
+.afk-chat-repo-results .afk-repo-meta { gap: 5px 12px; }
+.afk-chat-repo-results .afk-repo-meta-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.afk-chat-repo-results .afk-repo-meta a { color: var(--run); text-decoration: none; }
+.afk-chat-repo-results .afk-repo-meta a:hover { text-decoration: underline; }
+.afk-chat-repo-results .afk-chat-result-tag { overflow-wrap: anywhere; }
 .afk-chat-email-detail {
   gap: 6px;
   padding: 13px 14px;

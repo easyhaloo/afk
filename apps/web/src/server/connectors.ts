@@ -96,7 +96,9 @@ const GITHUB_TOOL_VIEWS: ToolViewSchema[] = [
   {
     match: 'search_repositories|list_repositories',
     view: 'list',
-    fields: { title: 'full_name', subtitle: 'language', date: 'updated_at', url: 'html_url', summary: 'description' },
+    root: 'items',
+    fields: { title: 'full_name', date: 'updated_at', url: 'html_url', summary: 'description' },
+    paramLabels: { perPage: '每页数量', sort: '排序字段' },
     summaryTemplate: '找到 {{count}} 个仓库',
   },
   {

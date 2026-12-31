@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   Archive, ArrowLeft, ArrowUpRight, Bot, Boxes, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Copy, Hand,
   CircleDot, Clock3, CornerDownRight, FileDiff, FileText, MessageSquareText, MoreHorizontal, Network,
-  FolderGit2, GitBranch, GitCommitHorizontal, GitFork, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Play, Scale, ScrollText, SquarePen, Search,
-  Settings, Star, Tag, Terminal, Trash2, X,
+  FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, History, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Play, ScrollText, SquarePen, Search,
+  Settings, Tag, Terminal, Trash2, X,
 } from 'lucide-react';
 import type { Connector, ContentTab, Project, RepoLanguage, RepoPull, RepositoryDetails, Run, RunContent, Snapshot, Task, TaskDetails } from '../model.js';
 import type { ChatSessionSummary } from '../chatTypes.js';
@@ -19,6 +19,7 @@ import { Graph } from './Graph.js';
 import { MarkdownContent } from './MarkdownContent.js';
 import { RunPanel } from './RunPanel.js';
 import { SearchSelect } from './SearchSelect.js';
+import { formatRelativeTime, languageColor, repoIconKind, RepoMetaBar, visibilityLabel } from './RepoMetaBar.js';
 import './console.css';
 
 type RunTab = ContentTab | 'workspace';
@@ -275,11 +276,6 @@ export function refreshErrorMessage(error: unknown): string {
   return '请稍后重试。';
 }
 
-function repoIconKind(platform: string): 'github' | 'gitlab' | 'other' {
-  const normalized = platform.toLowerCase();
-  return normalized.includes('gitlab') ? 'gitlab' : normalized.includes('github') ? 'github' : 'other';
-}
-
 function isRepositoryProject(project: Project): boolean {
   if (project.kind) return project.kind === 'repository';
   const kind = repoIconKind(project.platform);
@@ -288,53 +284,6 @@ function isRepositoryProject(project: Project): boolean {
 
 function repoSubtitle(project: Project): string {
   return [project.host, project.namespace || project.path || project.name].filter(Boolean).join(' · ');
-}
-
-const LANGUAGE_COLORS: Record<string, string> = {
-  typescript: '#3178c6',
-  javascript: '#f1e05a',
-  python: '#3572a5',
-  rust: '#dea584',
-  go: '#00add8',
-  java: '#b07219',
-  kotlin: '#a97bff',
-  swift: '#f05138',
-  vue: '#41b883',
-  html: '#e34c26',
-  css: '#563d7c',
-  shell: '#89e051',
-  c: '#555555',
-  'c++': '#f34b7d',
-  'c#': '#178600',
-  ruby: '#701516',
-  php: '#4f5d95',
-  yaml: '#cb171e',
-};
-
-function languageColor(language: string): string {
-  return LANGUAGE_COLORS[language.trim().toLowerCase()] ?? 'var(--muted)';
-}
-
-function visibilityLabel(visibility: NonNullable<Project['visibility']>): string {
-  return visibility === 'public' ? 'Public' : visibility === 'internal' ? 'Internal' : 'Private';
-}
-
-export function formatRelativeTime(value: string | undefined, nowMs = Date.now()): string | undefined {
-  if (!value) return undefined;
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) return undefined;
-  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-  if (diffSec < 60) return '刚刚更新';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} 小时前`;
-  const diffDay = Math.floor(diffHour / 24);
-  if (diffDay < 7) return `${diffDay} 天前`;
-  if (diffDay < 30) return `${Math.floor(diffDay / 7)} 周前`;
-  const date = new Date(parsed);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function CommitSparkline({ weeks, label }: { weeks: readonly number[]; label: string }) {
@@ -374,48 +323,6 @@ function repoOwnerPrefix(project: Project): string | undefined {
   if (project.namespace) return project.namespace;
   if (project.host) return project.host;
   return undefined;
-}
-
-function RepoMetaBar({ project, issueCount, pullCount, branchLabel, updated }: {
-  project: Project;
-  issueCount: number;
-  pullCount: number;
-  branchLabel?: string;
-  updated?: string;
-}) {
-  const isGitLab = repoIconKind(project.platform) === 'gitlab';
-  const pullTitle = isGitLab ? 'Merge Requests' : 'Pull Requests';
-  return <div className="afk-repo-meta">
-    {project.language && <span className="afk-repo-meta-item">
-      <i className="afk-repo-lang-dot" style={{ backgroundColor: languageColor(project.language) }} aria-hidden="true" />
-      {project.language}
-    </span>}
-    {project.license && <span className="afk-repo-meta-item" title="开源协议">
-      <Scale size={13} aria-hidden="true" />
-      {project.license}
-    </span>}
-    {typeof project.forks === 'number' && <span className="afk-repo-meta-item" title="Forks">
-      <GitFork size={13} aria-hidden="true" />
-      {project.forks}
-    </span>}
-    {typeof project.stars === 'number' && <span className="afk-repo-meta-item" title="Stars">
-      <Star size={13} aria-hidden="true" />
-      {project.stars}
-    </span>}
-    {branchLabel && <span className="afk-repo-meta-item" title="分支">
-      <GitBranch size={13} aria-hidden="true" />
-      {branchLabel}
-    </span>}
-    <span className="afk-repo-meta-item" data-empty={issueCount === 0 ? 'true' : undefined} title="Issues">
-      <CircleDot size={13} aria-hidden="true" />
-      {issueCount}
-    </span>
-    <span className="afk-repo-meta-item" data-empty={pullCount === 0 ? 'true' : undefined} title={pullTitle}>
-      <GitPullRequest size={13} aria-hidden="true" />
-      {pullCount}
-    </span>
-    {updated && <span className="afk-repo-meta-item afk-repo-updated">更新于 {updated}</span>}
-  </div>;
 }
 
 function repoDetailPath(project: Project): string {

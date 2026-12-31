@@ -623,6 +623,33 @@ describe('connector submenu and filtering', () => {
     expect(listHtml).not.toContain('is:unread');
   });
 
+  it('shows repository metadata and links to PRs without inventing a separate PR count', () => {
+    const trace = {
+      callId: 'repo', connectorId: 'gh', displayName: 'GitHub', action: 'search_repositories', status: 'done' as const,
+      output: JSON.stringify({ total_count: 24, _truncated: true, _totalCount: 24, items: [{
+        name: 'web', full_name: 'acme/web', private: false, html_url: 'https://github.com/acme/web',
+        language: 'TypeScript', default_branch: 'main', stargazers_count: 4, forks_count: 0,
+        open_issues_count: 22, updated_at: '2024-02-01T12:00:00Z',
+      }] }),
+    };
+    const html = renderToStaticMarkup(
+      <TraceInspector selection={{ groupKey: 'g', traceKey: 'g::repo', trace, groupTraces: [trace], index: 0 }}
+        onSelect={() => {}} onClose={() => {}} />,
+    );
+    expect(html).toContain('24 个仓库');
+    expect(html).toContain('已显示 1 个');
+    expect(html).toContain('acme/web');
+    expect(html).toContain('Public');
+    expect(html).toContain('TypeScript');
+    expect(html).toContain('#3178c6');
+    expect(html).toContain('main');
+    expect(html).toContain('Stars 4');
+    expect(html).toContain('Forks 0');
+    expect(html).toContain('Issue + PR 22');
+    expect(html).toContain('href="https://github.com/acme/web/pulls"');
+    expect(html).not.toContain('Pull Requests 0');
+  });
+
   it('renders single email detail card and unwraps MCP text envelopes in TraceInspector', () => {
     const singleMail = {
       callId: 'm1',

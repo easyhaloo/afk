@@ -23,7 +23,23 @@ export interface ToolViewSchema {
   paramLabels?: Record<string, string>;
 }
 
+interface RepositoryMetadata {
+  visibility?: 'private' | 'public' | 'internal';
+  language?: string;
+  license?: string;
+  stars?: number;
+  forks?: number;
+  defaultBranch?: string;
+  updatedAt?: string;
+  issueCount?: number;
+  pullCount?: number;
+  combinedCount?: number;
+  archived: boolean;
+  fork: boolean;
+}
+
 export interface ToolViewCardItem {
+  repository?: RepositoryMetadata;
   id?: string;
   title?: string;
   subtitle?: string;
@@ -214,6 +230,44 @@ export function looksLikeHtml(raw: string): boolean {
   return HTML_TAG_PATTERN.test(trimmed);
 }
 
+function githubRepository(record: Record<string, unknown>): RepositoryMetadata {
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  // GitHub's open_issues_count includes open pull requests.
+  const combined = count(record.open_issues_count);
+  const pulls = count(record.open_pull_requests_count);
+  const split = combined !== undefined && pulls !== undefined && pulls <= combined;
+  const visibility = record.visibility;
+  return {
+    visibility: visibility === 'internal' || visibility === 'private' || visibility === 'public'
+      ? visibility : record.private === true ? 'private' : record.private === false ? 'public' : undefined,
+    language: pickString(record, ['language']),
+    license: isRecord(record.license) ? pickString(record.license, ['name', 'spdx_id']) : pickString(record, ['license']),
+    stars: count(record.stargazers_count),
+    forks: count(record.forks_count),
+    defaultBranch: pickString(record, ['default_branch']),
+    updatedAt: pickString(record, ['updated_at']),
+    issueCount: split ? combined - pulls : undefined,
+    pullCount: pulls,
+    combinedCount: split ? undefined : combined,
+    archived: record.archived === true,
+    fork: record.fork === true,
+  };
+}
+
+function mapListItem(record: Record<string, unknown>, fields?: ToolViewFields): ToolViewCardItem {
+  const fullName = pickString(record, ['full_name']);
+  const hasStats = 'stargazers_count' in record || 'forks_count' in record || 'open_issues_count' in record;
+  if (!fullName || (fields ? fields.title !== 'full_name' : !hasStats)) return mapRecordToCard(record, fields);
+  return {
+    repository: githubRepository(record),
+    id: fullName,
+    title: fullName,
+    url: pickUrl(record, 'html_url'),
+    summary: pickString(record, ['description']),
+    tags: pickTags(record, 'topics'),
+  };
+}
+
 function mapRecordToCard(record: Record<string, unknown>, fields?: ToolViewFields): ToolViewCardItem {
   const title = fields?.title ? pickString(record, [fields.title]) : pickString(record, ['title', 'subject', 'name', 'summary']);
   const rawSubtitle = fields?.subtitle
@@ -255,22 +309,16 @@ function mapRecordToCard(record: Record<string, unknown>, fields?: ToolViewField
   };
 }
 
-function findPrimaryArray(parsed: unknown): { items: Record<string, unknown>[]; totalCount?: number; truncated?: boolean } | undefined {
-  if (Array.isArray(parsed)) {
-    const records = parsed.filter(isRecord);
-    return records.length ? { items: records } : undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
-  const totalCount = typeof parsed._totalCount === 'number' ? parsed._totalCount : undefined;
-  const truncated = parsed._truncated === true ? true : undefined;
+function findPrimaryArray(parsed: unknown): Record<string, unknown>[] | undefined {
+  if (Array.isArray(parsed)) return parsed.filter(isRecord);
+  if (!isRecord(parsed)) return;
   for (const key of ARRAY_CANDIDATE_KEYS) {
     const val = parsed[key];
     if (Array.isArray(val)) {
       const records = val.filter(isRecord);
-      if (records.length) return { items: records, totalCount, truncated };
+      if (records.length) return records;
     }
   }
-  return undefined;
 }
 
 function looksLikeDetailObject(record: Record<string, unknown>): boolean {
@@ -336,35 +384,25 @@ function projectParsed(
       : { kind: 'raw' };
   }
 
-  if (schema) {
-    const target = getByPath(parsed, schema.root) ?? parsed;
-    if (schema.view === 'detail' && isRecord(target)) {
-      return { kind: 'detail', item: mapRecordToCard(target, schema.fields) };
-    }
-    if (schema.view === 'list' && Array.isArray(target)) {
-      const items = target.filter(isRecord).map(rec => mapRecordToCard(rec, schema.fields));
-      if (items.length) {
-        const meta = isRecord(parsed) ? parsed : undefined;
-        return {
-          kind: 'list',
-          items,
-          ...(typeof meta?._totalCount === 'number' ? { totalCount: meta._totalCount } : {}),
-          ...(meta?._truncated === true ? { truncated: true } : {}),
-        };
-      }
-    }
-    if (schema.view === 'kv' && isRecord(target)) {
-      return { kind: 'kv', entries: toKvEntries(target, schema.paramLabels) };
-    }
+  const target = getByPath(parsed, schema?.root) ?? parsed;
+  if (schema?.view === 'detail' && isRecord(target)) {
+    return { kind: 'detail', item: mapRecordToCard(target, schema.fields) };
+  }
+  if (schema?.view === 'kv' && isRecord(target)) {
+    return { kind: 'kv', entries: toKvEntries(target, schema.paramLabels) };
   }
 
-  const listMatch = findPrimaryArray(parsed);
-  if (listMatch) {
+  const explicitList = schema?.view === 'list' && Array.isArray(target);
+  const records = explicitList ? target.filter(isRecord) : findPrimaryArray(parsed);
+  if (records?.length) {
+    const meta = isRecord(parsed) ? parsed : undefined;
+    const items = records.map(rec => mapListItem(rec, explicitList ? schema.fields : undefined));
+    const totalCount = items[0].repository && typeof meta?.total_count === 'number' ? meta.total_count : meta?._totalCount;
     return {
       kind: 'list',
-      items: listMatch.items.map(rec => mapRecordToCard(rec)),
-      ...(listMatch.totalCount !== undefined ? { totalCount: listMatch.totalCount } : {}),
-      ...(listMatch.truncated ? { truncated: true } : {}),
+      items,
+      ...(typeof totalCount === 'number' ? { totalCount } : {}),
+      ...(meta?._truncated === true ? { truncated: true } : {}),
     };
   }
 

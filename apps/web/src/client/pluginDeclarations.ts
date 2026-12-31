@@ -15,7 +15,7 @@ export function pluginScopeLabels(plugin: Pick<PluginDeclaration, 'slots'>) {
 }
 export type FieldValue = string | number | boolean;
 export type FieldValues = Record<string, FieldValue>;
-export type Field = { key: string; label: string; required?: boolean } & (
+export type Field = { key: string; label: string; required?: boolean; placeholder?: string } & (
   | { type: 'text' | 'textarea' | 'secret' | 'json'; initial?: string }
   | { type: 'number'; initial: number | ''; min?: number; max?: number }
   | { type: 'boolean'; initial: boolean }
@@ -131,16 +131,16 @@ export const PLUGINS: readonly PluginDeclaration[] = [
     id: 'connector.github', kind: 'provider', title: 'GitHub MCP', category: '连接器', testLabel: '检查登录状态',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
     fields: [name('连接器名称'),
-      { key: 'url', label: '企业/自定义 MCP 端点（留空默认官方远端 MCP）', type: 'text' },
-      { key: 'clientId', label: 'OAuth App Client ID（可选，直连授权无需 /register）', type: 'text' },
+      { key: 'url', label: 'MCP 端点', placeholder: '留空使用 GitHub 官方端点', type: 'text' },
+      { key: 'clientId', label: 'OAuth Client ID', placeholder: '可选，填写自建 OAuth 应用的 Client ID', type: 'text' },
       { key: 'credential', label: '凭据引用', type: 'credentialRef', options: ['GITHUB_TOKEN'] }],
   },
   {
     id: 'connector.gitlab', kind: 'provider', title: 'GitLab MCP', category: '连接器', testLabel: '检查登录状态',
     uiVersion: 1, view: 'collection', unit: '连接器', slots: ['task', 'step'],
     fields: [name('连接器名称'),
-      { key: 'host', label: '服务地址或 MCP 端点（如 wisgit.qihoo.net 或 https://gitlab.com/api/v4/mcp）', type: 'text' },
-      { key: 'clientId', label: 'OAuth App Client ID（可选，直连授权无需 /register）', type: 'text' },
+      { key: 'host', label: '服务地址', placeholder: 'gitlab.com 或自托管 MCP 端点', type: 'text' },
+      { key: 'clientId', label: 'OAuth Client ID', placeholder: '可选，填写自建 OAuth 应用的 Client ID', type: 'text' },
       { key: 'credential', label: '凭据引用', type: 'credentialRef', options: ['GITLAB_TOKEN'] }],
   },
   ...[...googleApps, ...oauthProviders]

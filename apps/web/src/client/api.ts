@@ -291,7 +291,7 @@ export async function streamConversation(
   }
   if (response.status === 400) {
     const error = await response.json().catch(() => null);
-    const message = error?.message || '无效请求';
+    const message = error?.message || error?.error || '无效请求';
     if (error?.retryable === true) throw new RetryablePlanningError(message);
     throw new RequestError(message);
   }
@@ -372,7 +372,7 @@ export async function query<T>(path: string, signal?: AbortSignal, body?: string
   }
   if (response.status === 400) {
     const error = await response.json().catch(() => null);
-    const message = error?.message || '无效请求';
+    const message = error?.message || error?.error || '无效请求';
     if (error?.retryable === true) throw new RetryablePlanningError(message);
     throw new RequestError(message);
   }

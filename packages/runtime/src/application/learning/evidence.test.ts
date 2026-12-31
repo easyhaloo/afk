@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JsonlEventStore } from '../../infrastructure/observability/jsonl-event-store.js';
 import { buildEvidencePack, loadEvidencePack, matchesEvidenceWorkItem, readEvidenceSource, redactEvidenceText, saveEvidencePack, validateEvidencePack, type EvidenceSourceInput } from './evidence.js';
-import { buildAnalysisPrompt } from './analysis.js';
+import { buildAnalysisPrompt } from '@afk/learning/analysis';
 
 const roots: string[] = [];
 it('bounds direct evidence reads and applies the same allowed-root guard as pack construction', async () => {

@@ -10,7 +10,7 @@ import { buildEvidencePack } from './evidence.js';
 import * as evidence from './evidence.js';
 import { output } from './ledger-data.fixture.spec.js';
 import { prepareAssetProposal, type ProposalInventory } from './proposals.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { PROPOSAL_VALIDATION_RUNTIME_REVISION } from './proposal-validation-runtime.js';
 import { validateConfiguredLearningCandidate } from './validation-runtime.js';
 import { learningDirectory } from './worker.js';

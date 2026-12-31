@@ -13,6 +13,7 @@ import {
   executeBacklogCommand,
   providersFor,
   resolveBacklogTarget,
+  type BacklogPluginRuntime,
   runLifecycleAction,
   runWithJsonErrors,
   withProviderJsonOptions,
@@ -107,7 +108,7 @@ export async function runBacklogRetry(
 }
 
 /** Register `retry` and `triage` subcommands on `backlog`. */
-export function registerLifecycleCommands(backlog: Command, argv: readonly string[]): void {
+export function registerLifecycleCommands(backlog: Command, argv: readonly string[], pluginRuntime?: BacklogPluginRuntime): void {
   const retry = withProviderJsonOptions(
     backlog.command('retry')
       .description('Return blocked/published work to rework, or stop active execution with --interrupt')
@@ -118,7 +119,7 @@ export function registerLifecycleCommands(backlog: Command, argv: readonly strin
   )
     .action(async options => {
       await executeBacklogCommand('backlog.retry', options, async () => {
-        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id));
+        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id), pluginRuntime);
         await runBacklogRetry(providers.backlog, options.id, options.reason, options);
       });
     });

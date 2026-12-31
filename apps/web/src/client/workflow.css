@@ -1,0 +1,531 @@
+.afk-desk .afk-body[data-page='workflow'] { display: flex; flex-direction: column; padding-block: 14px 16px; }
+.afk-wf { container: afk-wf / inline-size; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; color: var(--txt); }
+.afk-wf :where(h1, h2, h3, p) { margin: 0; }
+.afk-wf :where(input:not([type='checkbox']), select, textarea),
+.afk-wf-modal :where(input, select, textarea) {
+  width: 100%; min-width: 0; min-height: 34px; padding: 6px 10px;
+  border: 1px solid var(--edge); border-radius: var(--r-sm);
+  background: var(--panel); color: var(--txt); font: inherit; font-size: var(--fs-md);
+}
+.afk-wf textarea { resize: vertical; line-height: 1.5; }
+.afk-wf :where(input:not([type='checkbox']), select, textarea):focus-visible,
+.afk-wf-modal :where(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--edge);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--txt) 6%, transparent);
+}
+.afk-wf :where(input:disabled) { background: var(--low); color: var(--sub); }
+.afk-wf label, .afk-wf-modal label, .afk-wf-field { display: grid; gap: 5px; min-width: 0; color: var(--sub); font-size: var(--fs-sm); }
+.afk-wf-field > .afk-picker { width: 100%; min-width: 0; }
+.afk-wf-field > .afk-picker > .afk-picker-trigger {
+  width: 100%;
+  max-width: none;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--low);
+  color: var(--txt);
+  font-size: var(--fs-sm);
+  justify-content: space-between;
+}
+.afk-wf-field > .afk-picker > .afk-picker-trigger:hover { background: var(--hover); }
+.afk-wf-field > .afk-picker > .afk-picker-trigger:focus-visible,
+.afk-wf-field > .afk-picker > .afk-picker-trigger[aria-expanded='true'] {
+  outline: none;
+  border-color: var(--edge);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--txt) 6%, transparent);
+}
+
+/* Single-row Manus-aligned toolbar */
+.afk-wf-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  min-height: 44px; padding-bottom: 12px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.afk-wf-editor-bar { margin-bottom: 10px; padding-bottom: 10px; flex-wrap: nowrap; min-height: 44px; }
+.afk-wf-bar h1 { font-size: var(--fs-xl); font-weight: var(--fw-semibold); color: var(--txt); outline: none; margin-right: 4px; }
+.afk-wf-breadcrumb { display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 0; }
+.afk-wf-crumb-sep { color: var(--muted); font-size: var(--fs-sm); user-select: none; }
+.afk-wf-edit-title { font-family: var(--font-sans); font-size: var(--fs-md) !important; font-weight: var(--fw-semibold); margin: 0 !important; }
+.afk-wf-title-btn {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--txt); cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.afk-wf-title-btn svg { color: var(--muted); transition: color 140ms ease; }
+.afk-wf-title-btn:hover { background: var(--hover); }
+.afk-wf-title-btn:hover svg { color: var(--txt); }
+.afk-wf-bar-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-inline-start: auto; }
+.afk-wf-ghost {
+  display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px;
+  border: 0; border-radius: var(--r-sm); background: transparent;
+  color: var(--sub); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-medium);
+  cursor: pointer; transition: background-color 140ms ease, color 140ms ease;
+}
+.afk-wf-ghost:hover,
+.afk-wf-ghost[aria-expanded='true'] { background: var(--hover); color: var(--txt); }
+.afk-wf-secondary.afk-button {
+  height: 32px; padding: 0 12px; gap: 5px;
+  font-size: var(--fs-sm); border-color: var(--line); background: var(--panel); color: var(--txt);
+}
+.afk-wf-secondary.afk-button:hover:not(:disabled) { background: var(--hover); border-color: var(--edge); }
+.afk-wf-saved.afk-button:disabled {
+  height: 32px; padding: 0 8px;
+  border-color: transparent; background: transparent; color: var(--muted);
+  font-size: var(--fs-sm); opacity: 1; cursor: default;
+}
+.afk-wf-top-add { position: relative; }
+.afk-wf-top-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
+  display: grid; min-width: 184px; padding: 6px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); box-shadow: 0 8px 24px var(--shade);
+}
+.afk-wf-top-menu button {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--txt);
+  font: inherit; font-size: var(--fs-sm); text-align: start; white-space: nowrap; cursor: pointer;
+}
+.afk-wf-top-menu button:hover { background: var(--hover); }
+.afk-wf-top-menu svg { color: var(--sub); flex: none; }
+
+.afk-wf-back {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; margin-inline-start: -8px;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--sub); font: inherit; font-size: var(--fs-md); cursor: pointer;
+}
+.afk-wf-back:hover { background: var(--hover); color: var(--txt); }
+.afk-wf-search { position: relative; display: flex; align-items: center; flex: 0 1 240px; min-width: 160px; }
+.afk-wf-search svg { position: absolute; left: 10px; color: var(--sub); pointer-events: none; }
+.afk-wf-search input { padding-left: 32px !important; background: var(--low); border-color: transparent; }
+.afk-wf-search input:focus-visible { background: var(--panel); border-color: var(--edge); }
+.afk-wf-filter { display: inline-flex; align-items: center; padding: 2px; border-radius: var(--r-sm); background: var(--low); gap: 2px; }
+.afk-wf-filter button {
+  padding: 4px 10px; border: 0; border-radius: var(--r-xs); background: transparent;
+  color: var(--sub); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+}
+.afk-wf-filter button[aria-pressed='true'] { background: var(--panel); color: var(--txt); font-weight: var(--fw-medium); }
+.afk-wf-bar > .afk-wf-primary { margin-inline-start: auto; }
+.afk-wf-primary.afk-button { border-color: var(--brand); background: var(--brand); color: var(--onbrand); }
+.afk-wf-primary.afk-button:hover:not(:disabled) { opacity: 0.9; }
+.afk-wf-primary.afk-button:disabled {
+  border-color: var(--line);
+  background: var(--low);
+  color: var(--sub);
+  opacity: 1;
+}
+.afk-wf-btn-sm.afk-button { padding: 4px 10px; font-size: var(--fs-sm); }
+
+.afk-wf-banner {
+  margin: 0 0 10px; padding: 7px 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--line); background: var(--low); color: var(--sub); font-size: var(--fs-sm);
+}
+.afk-wf-banner-error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); background: var(--panel); }
+
+.afk-wf-empty { color: var(--sub); font-size: var(--fs-md); padding: 24px 0; }
+.afk-wf-empty-box {
+  display: grid; justify-items: center; gap: 12px; padding: 48px 24px;
+  border: 1px dashed var(--edge); border-radius: var(--r-lg); color: var(--sub); font-size: var(--fs-md);
+}
+
+/* Manus-aligned grouped 2-column compact card grid */
+.afk-wf-groups { display: grid; gap: 20px; }
+.afk-wf-group { display: grid; gap: 10px; }
+.afk-wf-group-head { display: flex; align-items: center; gap: 8px; }
+.afk-wf-group-title {
+  margin: 0; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--sub);
+}
+.afk-wf-group-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 18px; padding: 0 6px;
+  border-radius: var(--r-pill); background: var(--low); border: 1px solid var(--line);
+  color: var(--sub); font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+.afk-wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.afk-wf-item {
+  position: relative;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.afk-wf-item:is(:hover, :focus-within, [data-menu-open='true']) {
+  border-color: var(--edge);
+  background: var(--low);
+}
+.afk-wf-item[data-menu-open='true'] { z-index: 20; }
+.afk-wf-item:has(.afk-wf-item-main:focus-visible) {
+  outline: 2px solid var(--run);
+  outline-offset: 2px;
+}
+.afk-wf-item-main {
+  display: flex; align-items: center; gap: 12px;
+  flex: 1 1 auto; min-width: 0; padding: 0;
+  border: 0; border-radius: var(--r-sm); background: transparent;
+  color: inherit; text-align: start; cursor: pointer;
+}
+.afk-wf-item-main:focus-visible { outline: none; }
+.afk-wf-item-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-md);
+}
+.afk-wf-item-icon {
+  display: grid; place-items: center;
+  flex: 0 0 34px; width: 34px; height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--low); border: 1px solid var(--line); color: var(--body);
+}
+.afk-wf-item-body {
+  display: grid; gap: 3px; flex: 1 1 auto; min-width: 0;
+}
+.afk-wf-item-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.afk-wf-item-head h2 {
+  font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--txt);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.afk-wf-tag {
+  flex: none; padding: 1px 6px; border-radius: var(--r-pill); font-size: var(--fs-xs);
+  color: var(--sub); background: var(--hover);
+}
+.afk-wf-item-desc {
+  color: var(--sub); font-size: var(--fs-sm); line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.afk-wf-item-actions {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+}
+.afk-wf-use-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 28px; padding: 0 9px;
+  border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--panel); color: var(--body);
+  font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  cursor: pointer; white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.afk-wf-use-btn:hover {
+  border-color: var(--edge); background: var(--hover); color: var(--txt);
+}
+.afk-wf-more { position: relative; display: inline-flex; }
+.afk-wf-more-btn {
+  display: inline-grid; place-items: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--sub); cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.afk-wf-more-btn:hover,
+.afk-wf-more-btn[aria-expanded='true'] {
+  background: var(--hover); color: var(--txt);
+}
+.afk-wf-more-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 30;
+  display: grid; min-width: 128px; padding: 5px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); box-shadow: 0 8px 24px var(--shade);
+}
+.afk-wf-more-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 6px 9px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--txt);
+  font: inherit; font-size: var(--fs-sm); text-align: start;
+  white-space: nowrap; cursor: pointer;
+}
+.afk-wf-more-menu button:hover { background: var(--hover); }
+.afk-wf-more-menu svg { color: var(--sub); flex: none; }
+.afk-wf-more-menu button.afk-wf-danger:hover svg { color: var(--bad); }
+/* Manus-restrained destructive icon button: neutral at rest, subtle red on hover */
+.afk-wf-danger { color: var(--sub) !important; transition: color 120ms ease, background-color 120ms ease; }
+.afk-wf-danger:hover:not(:disabled) {
+  color: var(--bad) !important;
+  background: color-mix(in srgb, var(--bad) 10%, transparent) !important;
+}
+.afk-wf-danger:disabled { opacity: 0.35; }
+.afk-wf-danger-btn.afk-button { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.afk-wf-danger-btn.afk-button:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 8%, var(--panel)); }
+
+/* Graph-first full-canvas editor shell */
+.afk-wf-editor-shell { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.afk-wf-stage-wrap { position: relative; display: flex; flex: 1; min-height: 540px; }
+
+/* Floating right inspector drawer (Manus grouped-surface design) */
+.afk-wf-drawer {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  max-height: calc(100% - 76px);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  width: min(368px, calc(100% - 24px));
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: 0 12px 32px var(--shade);
+  overflow: hidden;
+}
+.afk-wf-drawer header {
+  display: flex; align-items: center; gap: 6px;
+  padding: 12px 12px 11px 16px; border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.afk-wf-drawer header > div { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.afk-wf-drawer header strong {
+  font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--txt);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.afk-wf-drawer header small { font-size: var(--fs-xs); color: var(--muted); }
+.afk-wf-drawer-body {
+  flex: 1; overflow: auto; padding: 12px; display: grid; align-content: start; gap: 10px;
+  background: var(--low);
+}
+.afk-wf-section {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+.afk-wf-section-title {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.afk-wf-drawer label,
+.afk-wf-drawer .afk-wf-field {
+  gap: 4px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--sub);
+}
+.afk-wf-drawer :where(input:not([type='checkbox']), select, textarea),
+.afk-wf-drawer .afk-picker > .afk-picker-trigger {
+  width: 100%;
+  max-width: none;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--low);
+  color: var(--txt);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+.afk-wf-drawer :where(input:not([type='checkbox']), select, textarea):hover,
+.afk-wf-drawer .afk-picker > .afk-picker-trigger:hover {
+  background: var(--hover);
+  border-color: var(--edge);
+}
+.afk-wf-drawer :where(input:not([type='checkbox']), select, textarea):focus-visible,
+.afk-wf-drawer .afk-picker > .afk-picker-trigger:focus-visible,
+.afk-wf-drawer .afk-picker > .afk-picker-trigger[aria-expanded='true'] {
+  background: var(--panel);
+  border-color: var(--edge);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--txt) 8%, transparent);
+}
+.afk-wf-prompt-input {
+  min-height: 112px;
+  resize: vertical;
+  line-height: 1.55;
+}
+.afk-wf-advanced {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  padding: 10px 12px;
+}
+.afk-wf-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--sub);
+  cursor: pointer;
+  user-select: none;
+}
+.afk-wf-advanced > summary::-webkit-details-marker { display: none; }
+.afk-wf-advanced > summary::before {
+  content: '›';
+  display: inline-block;
+  font-size: var(--fs-base);
+  line-height: 1;
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+.afk-wf-advanced[open] > summary::before { transform: rotate(90deg); }
+.afk-wf-advanced > summary:hover { color: var(--txt); }
+.afk-wf-advanced-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.afk-wf-meta-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.afk-wf-when-stack { display: grid; gap: 10px; }
+.afk-wf-file-prompt {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border-radius: var(--r-sm); background: var(--low); color: var(--sub); font-size: var(--fs-sm);
+}
+
+.afk-wf-modal {
+  width: min(420px, calc(100% - 24px)); padding: 16px;
+  border: 1px solid var(--edge); border-radius: var(--r-lg); background: var(--panel); color: var(--txt);
+  box-shadow: 0 12px 32px var(--shade);
+}
+.afk-wf-modal::backdrop { background: var(--veil); }
+.afk-wf-modal header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.afk-wf-modal h3 { font-size: var(--fs-lg); }
+.afk-wf-modal p { color: var(--body); font-size: var(--fs-md); line-height: 1.5; }
+.afk-wf-modal-fields { display: grid; gap: 12px; }
+.afk-wf-modal footer { display: flex; justify-content: end; gap: 8px; margin-top: 16px; }
+
+@container afk-wf (max-width: 820px) {
+  .afk-wf-grid { grid-template-columns: minmax(0, 1fr); }
+  .afk-wf-bar-desc { display: none; }
+}
+
+.afk-wf-group-hint {
+  margin-inline-start: 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.afk-wf-stage-links {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.afk-wf-stage-links-title {
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+.afk-wf-stage-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--low);
+  color: var(--txt);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.afk-wf-stage-link:hover {
+  border-color: var(--edge);
+  background: var(--hover);
+}
+.afk-wf-stage-link small {
+  font-size: var(--fs-xs);
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.afk-wf-closure-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--low);
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}
+
+.afk-wf-top-add {
+  position: relative;
+}
+.afk-wf-top-add-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 24;
+  display: grid;
+  min-width: 164px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shade);
+}
+.afk-wf-top-add-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--txt);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.afk-wf-top-add-menu button:hover {
+  background: var(--hover);
+}
+.afk-wf-top-add-menu svg {
+  color: var(--sub);
+  flex: none;
+}
+
+.afk-wf-hooks-block {
+  display: grid;
+  gap: 10px;
+}
+.afk-wf-hook-group {
+  display: grid;
+  gap: 6px;
+}
+.afk-wf-hook-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--sub);
+}
+.afk-wf-hook-list {
+  display: grid;
+  gap: 6px;
+}
+.afk-wf-hook-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.afk-wf-hook-row > .afk-picker {
+  width: 100%;
+  min-width: 0;
+}
+.afk-wf-hook-row > .afk-picker > .afk-picker-trigger {
+  width: 100%;
+  max-width: none;
+}
+.afk-wf-hook-empty {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}

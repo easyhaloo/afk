@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { withRepositoryFixture } from '../../../../tests/e2e/workflow-templates.fixture.js';
+import { planRepositoryCheckoutPaths } from '../../shared/work-item-run-validation.js';
 import { RENDERER_URL } from './_helpers/launch.js';
 
 const desktop = fileURLToPath(new URL('../../', import.meta.url));
@@ -59,8 +60,23 @@ exec "$HOME/bin/claude-success" "$@"
         cliOwner = run('cli-owner').then(() => ({ code: 0 }), error => ({ code: error.code }));
         await expect.poll(async () => (await launches().catch(() => [])).length).toBe(1);
       }
-      const start = await page.evaluate(input => window.afkDesktop.workItems.start(input), { workItemId, workflow: 'held-task',
-        repositories: [{ platform: 'gitlab' as const, projectKey: `${host}/acme/api`, name: 'api', checkoutPath: 'repositories/api', baseBranch: 'main' }] });
+      const inventory = await page.evaluate(() => window.afkDesktop.workItems.list());
+      const item = inventory.items.find(candidate => candidate.id === workItemId);
+      expect(item).toBeDefined();
+      const associated = item!.repositories ?? [item!.project];
+      const checkoutPaths = planRepositoryCheckoutPaths(associated);
+      const repositories = associated.map((repository, index) => ({
+        platform: repository.platform,
+        projectKey: repository.projectKey,
+        name: repository.name,
+        providerHost: repository.providerHost,
+        providerProjectId: repository.providerProjectId,
+        providerPluginId: repository.providerPluginId,
+        connectorId: repository.connectorId,
+        checkoutPath: checkoutPaths[index],
+        baseBranch: ('baseBranch' in repository ? repository.baseBranch : undefined) ?? repository.defaultBranch ?? 'main',
+      }));
+      const start = await page.evaluate(input => window.afkDesktop.workItems.start(input), { workItemId, workflow: 'held-task', repositories });
       const system = join(root, '.afk/workspaces', createHash('sha256').update(start.workspace.root).digest('hex'));
       const runs = async () => JSON.parse(await readFile(join(system, 'work-item-runs.json'), 'utf8'));
       const journal = async (id: string) => (await readFile(join(system, 'executions', `${id}.jsonl`), 'utf8')).trim().split('\n').map(line => JSON.parse(line));

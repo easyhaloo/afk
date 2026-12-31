@@ -124,7 +124,7 @@ export {
   type EnvironmentInterferenceResult,
   type EnvironmentVersionSnapshot,
   type StagingEnvironmentConfig,
-} from './domain/environment/deployment.js';
+} from '@afk/delivery';
 export {
   EnvironmentLeaseManager,
   type EnvironmentLeaseAcquireInput,
@@ -139,21 +139,21 @@ export {
   CiPipelineBuildProvider,
   CiPipelineDeploymentProvider,
   type CiPipelineAdapterOptions,
-} from './infrastructure/environment/ci-pipeline-adapter.js';
+} from '@afk/delivery';
 export {
   K8sDeploymentProvider,
   type K8sDeploymentAdapterOptions,
   type K8sExecResult,
-} from './infrastructure/environment/k8s-deployment-adapter.js';
+} from '@afk/delivery';
 export {
   RancherDeploymentProvider,
   type RancherDeploymentAdapterOptions,
-} from './infrastructure/environment/rancher-deployment-adapter.js';
+} from '@afk/delivery';
 export {
   createDefaultBuildProviders,
   createDefaultDeploymentProviders,
   type DefaultDeploymentProviderFactoryOptions,
-} from './infrastructure/environment/provider-factory.js';
+} from '@afk/delivery';
 export {
   PRD_LIFECYCLE_STATES,
   buildE2eReworkSliceDraft,
@@ -195,7 +195,7 @@ export { ExperienceStore, type ExperienceRecord, type ExperienceStatus, type Rec
 export { experienceStorePath, experienceScope, verifyExperienceRun, verifyApplicableExperience, verifyAdoptionRun,
   resolveExperienceQueryContext, recordSuccessfulExperience, recordExperienceOutcomes } from './application/learning/runtime.js';
 export { experienceQueryContextSchema, type ExperienceQueryContext } from './application/learning/experience-store.js';
-export { learningIdentitySchema } from './application/learning/requests.js';
+export { learningIdentitySchema } from '@afk/learning/requests';
 export { DISTILLATION_LIMITS, learningScopeSchema, learningReplayRevisionSchema, learningReviewIncompleteSchema, LearningReviewIncompleteError,
   evidenceRefSchema, distillationRequestSchema,
   candidateStateSchema, candidateProposalSchema, distillationOutputSchema, distillationKey,
@@ -205,8 +205,22 @@ export { DISTILLATION_LIMITS, learningScopeSchema, learningReplayRevisionSchema,
 export { buildEvidencePack, validateEvidencePack, saveEvidencePack, loadEvidencePack,
   type EvidencePack, type EvidenceSourceInput, type EvidenceSource, type EvidenceEntry } from './application/learning/evidence.js';
 export { buildAnalysisPrompt, parseAnalysisOutput, buildRetroPrompt, parseModelJson,
-  retroModelOutputSchema, retroReportSchema } from './application/learning/analysis.js';
+  retroModelOutputSchema, retroReportSchema } from '@afk/learning/analysis';
 export { executeAnalysis, type AnalysisExecutionInput, type AnalysisExecutionResult } from './application/learning/analysis-runner.js';
+export {
+  RETRO_REPORT_HTML_FILE,
+  createDefaultPrdRetroTrigger,
+  findStateRoot,
+  renderRetroHtml,
+  runRetroReport,
+  type DefaultPrdRetroTriggerOptions,
+  type PrdRetroTriggerContext,
+  type PrdRetroTriggerOutcome,
+  type RetroProvider,
+  type RetroReport,
+  type RunRetroReportDependencies,
+  type RunRetroReportOptions,
+} from './application/learning/retro-service.js';
 export { reconcileDistillationSources, submitLearningCorrection,
   type ReconcileDistillationOptions, type DistillationReconciliation } from './application/learning/intake.js';
 export { LearningWorker, learningDirectory, queryLearningState, queryProposalValidationReceipt, submitDistillation,
@@ -217,7 +231,7 @@ export { validateLearningCandidate, type LearningValidationResult, type Learning
   type LearningValidationDependencies, type LearningValidationCommitSnapshot } from './application/learning/validation.js';
 export { validateConfiguredLearningCandidate, validationConfigurationSchema, type ValidationConfiguration,
   type ValidationRuntimeOptions, type ValidationProviderBinding } from './application/learning/validation-runtime.js';
-export type { KnowledgeSourceReadGrant } from './application/learning/source-read-grant.js';
+export type { KnowledgeSourceReadGrant } from '@afk/learning/source-read-grant';
 export { KnowledgeContextProvider, knowledgeConfigurationSchema, prepareConfiguredKnowledge, publishConfiguredKnowledge,
   reconcileConfiguredKnowledge, type KnowledgeConfiguration, type KnowledgeRuntimeOptions } from './application/learning/knowledge-runtime.js';
 export { reclaimWorkspaces, type ReclaimWorkspacesOptions, type WorkspaceReclamationReport } from './application/workflows/workspace-gc.js';

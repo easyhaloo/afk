@@ -37,7 +37,7 @@ describe("desktop read-only event store", () => {
     const stream = [];
     for await (const event of events.read(runId)) stream.push(event);
     expect(stream).toHaveLength(1);
-    expect(readFile).toHaveBeenCalledTimes(1);
+    expect(readFile).toHaveBeenCalledTimes(0);
     readFile.mockRestore();
     expect((await createWorkItemExecutionQueryService(events).list()).executions[0]).toMatchObject({ runId, workItemId: draft.context.workItemId, status: "pending" });
 

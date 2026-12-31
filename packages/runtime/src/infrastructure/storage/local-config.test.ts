@@ -89,7 +89,7 @@ describe('local config SQLite store', () => {
     expect(imported).toMatchObject({ importedSources: ['hosts'], importedHosts: 1, revision: 1 });
     const skipped = await store.importConfiguration({ sources: [{ ...source, sha256: 'b'.repeat(64) }], hosts: [host], bastions: [] });
     expect(skipped).toMatchObject({ skippedSources: ['hosts'], importedHosts: 0 });
-    const database = openSqlite({ file: path, schema: localConfigSchema });
+    const database = openSqlite({ file: path, schema: localConfigSchema, schemaKey: 'local-config' });
     expect(database.prepare('SELECT source_key, source_sha256 FROM local_config_imports').all()).toEqual([{ source_key: 'hosts', source_sha256: source.sha256 }]);
     database.close();
   });
@@ -122,8 +122,8 @@ describe('local config SQLite store', () => {
       await expect(store.upsertHost({ ...host, [field]: 'x' })).rejects.toThrow(/secret|credential/i);
       await expect(store.importConfiguration({ sources: [{ sourceKey: 'x', sha256: 'a'.repeat(64) }], hosts: [{ ...host, [field]: 'x' }], bastions: [] })).rejects.toThrow(/secret|credential/i);
     }
-    const database = openSqlite({ file: path, schema: localConfigSchema });
-    expect(database.prepare("SELECT name, strict FROM pragma_table_list WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all()).toEqual([
+    const database = openSqlite({ file: path, schema: localConfigSchema, schemaKey: 'local-config' });
+    expect(database.prepare("SELECT name, strict FROM pragma_table_list WHERE name NOT LIKE 'sqlite_%' AND name != 'afk_module_versions' ORDER BY name").all()).toEqual([
       { name: 'local_config_imports', strict: 1 }, { name: 'local_config_meta', strict: 1 },
       { name: 'ssh_bastions', strict: 1 }, { name: 'ssh_managed_hosts', strict: 1 },
     ]);

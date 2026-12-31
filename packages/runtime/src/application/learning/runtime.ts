@@ -15,8 +15,10 @@ import type { FailureDiagnostic } from '../workflows/failure-diagnostic.js';
 import { serializeReferenceContext, writeReferenceContext } from '../workflows/context-file.js';
 import { ExperienceStore, experienceContextMatches, experienceQueryContextSchema, type ExperienceAdoptionContext, type ExperienceContextReceipt, type ExperienceOutcomeReceipt, type ExperienceQueryContext, type ExperienceRecord, type RecordFailureInput } from './experience-store.js';
 import { adoptionRunContextFromEvents, experienceScope, successfulRunEvidenceFromEvents } from './run-evidence.js';
+import { experienceStorePath } from '../../infrastructure/storage/paths.js';
 import { KnowledgeContextProvider, type KnowledgeRuntimeOptions } from './knowledge-runtime.js';
 
+export { experienceStorePath };
 export { experienceScope, successfulRunEvidenceFromEvents } from './run-evidence.js';
 
 export class ExperienceFeedbackError extends Error {
@@ -24,10 +26,6 @@ export class ExperienceFeedbackError extends Error {
     super(message, options);
     this.name = 'ExperienceFeedbackError';
   }
-}
-
-export function experienceStorePath(homeDir = homedir()): string {
-  return join(homeDir, '.afk', 'learning', 'experience.sqlite');
 }
 
 export function recordExecutionExperience(input: {

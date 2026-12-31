@@ -6,7 +6,7 @@ import type {
   PrdLifecycleState,
   PrdLocalE2eConfig,
 } from '../../domain/backlog/prd-lifecycle.js';
-import type { StagingEnvironmentConfig } from '../../domain/environment/deployment.js';
+import type { StagingEnvironmentConfig } from '@afk/delivery';
 import * as executionExports from '../../execution.js';
 import { logger } from '../../infrastructure/io/index.js';
 import { PluginRuntime } from '../plugins/runtime.js';
@@ -1109,5 +1109,64 @@ describe('runPrdLifecycle', () => {
       expect.stringContaining(PRD_ID),
     );
     infoSpy.mockRestore();
+  });
+
+  it('continues polling awaiting_merge beyond DEFAULT_MAX_ITERATIONS (20) when watch=true and maxIterations is omitted, then delivers on merge', async () => {
+    let closeCalls = 0;
+    const sleep = vi.fn(async () => {});
+    const integrationRequests: PrdIntegrationRequestRecord[] = [
+      {
+        projectKey: 'github:acme/api',
+        changeId: '99',
+        sourceBranch: 'prd/27',
+        targetBranch: 'main',
+        state: 'open',
+      },
+    ];
+
+    const result = await runPrdLifecycle(
+      {
+        prdId: PRD_ID,
+        watch: true,
+        pollIntervalMs: 10,
+        config: { e2eMode: 'local', local: LOCAL_CONFIG },
+      },
+      {
+        getStatus: async () =>
+          makeStatus('awaiting_merge', {
+            integrationRequests,
+          }),
+        close: async () => {
+          closeCalls += 1;
+          if (closeCalls <= 25) {
+            return {
+              prdId: PRD_ID,
+              state: 'awaiting_merge' as const,
+              delivered: false,
+              pendingProjects: ['github:acme/api'],
+              transitionedSliceIds: [],
+              retroTriggered: false,
+            };
+          }
+          return {
+            prdId: PRD_ID,
+            state: 'delivered' as const,
+            delivered: true,
+            pendingProjects: [],
+            transitionedSliceIds: ['github:acme/api#28'],
+            retroTriggered: false,
+          };
+        },
+        sleep,
+      },
+    );
+
+    expect(closeCalls).toBe(26);
+    expect(sleep).toHaveBeenCalledTimes(25);
+    expect(result.delivered).toBe(true);
+    expect(result.blocked).toBe(false);
+    expect(result.finalState).toBe('delivered');
+    expect(result.iterations).toBe(26);
+    expect(result.transitionedSliceIds).toEqual(['github:acme/api#28']);
   });
 });

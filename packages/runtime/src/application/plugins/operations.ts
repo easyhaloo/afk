@@ -77,6 +77,7 @@ const comment = z.object({
   createdAt: z.string().optional(), updatedAt: z.string().optional(),
 });
 const relation = z.object({ id: text, sourceIssueId: text, targetIssueId: text, type: relationType });
+export const hostExecResultSchema = z.object({ code: z.number().int(), stdout: z.string(), stderr: z.string() });
 const hostRecord = z.object({
   id: text, alias: text, provider: text, address: z.string().optional(), lastVerifiedAt: z.string().optional(),
 });
@@ -183,7 +184,22 @@ function output<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> 
   return parsed.data;
 }
 
-export async function invokeCapability(runtime: PluginRuntime, input: unknown, options?: PluginSystemActionOptions): Promise<unknown> {
+export function withVerificationTarget(input: unknown, workspace?: string): unknown {
+  if (!workspace || !input || typeof input !== 'object') return input;
+  const fields = Object.getOwnPropertyDescriptors(input);
+  if (fields.capability?.value !== 'verification.provider') return input;
+  const args: unknown = fields.input?.value;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return input;
+  return { ...input, input: { target: workspace, ...args } };
+}
+
+/** Validate a step before its checkout exists, without dispatching or materializing a target in the saved input. */
+export function validateWorkflowInvocation(input: unknown) {
+  const { capability, operation, provider } = parseCapabilityInvocation(withVerificationTarget(input, '<workspace>'));
+  return { capability, operation, provider };
+}
+
+function parseCapabilityInvocation(input: unknown): z.output<typeof invocationSchema> {
   const fields = input && typeof input === 'object' ? Object.getOwnPropertyDescriptors(input) : undefined;
   const ownEnvelope = fields && ['capability', 'provider', 'operation', 'input']
     .every(key => Object.hasOwn(fields, key) && Object.hasOwn(fields[key], 'value'));
@@ -192,7 +208,11 @@ export async function invokeCapability(runtime: PluginRuntime, input: unknown, o
     .some(key => key in query && !Object.hasOwn(Object.getOwnPropertyDescriptor(query, key) ?? {}, 'value'));
   const parsed = invocationSchema.safeParse(ownEnvelope && !unsafeContext ? input : undefined);
   if (!parsed.success) throw new Error('Invalid or unsupported capability invocation; credential operations are private');
-  const request = parsed.data;
+  return parsed.data;
+}
+
+export async function invokeCapability(runtime: PluginRuntime, input: unknown, options?: PluginSystemActionOptions): Promise<unknown> {
+  const request = parseCapabilityInvocation(input);
   if (request.capability === 'repository.provider') {
     await withCancellation(() => undefined, options);
     return dispatchCapability(runtime, request, options);
@@ -313,7 +333,7 @@ async function dispatchCapability(runtime: PluginRuntime, request: z.output<type
       switch (request.operation) {
         case 'listHosts': return output(z.array(hostRecord), await provider.listHosts());
         case 'resolve': return output(hostRecord, await provider.resolve(request.input.host));
-        case 'exec': return output(z.object({ code: z.number().int(), stdout: z.string(), stderr: z.string() }),
+        case 'exec': return output(hostExecResultSchema,
           await provider.exec(request.input.host, request.input.argv, { timeoutMs: request.input.timeoutMs, ...options }));
         case 'upload':
           if (!provider.upload) throw new Error('Host provider does not support upload');

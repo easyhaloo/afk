@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isProcessAlive } from "../lib/process-alive.js";
 import type { WorkItemInventoryResult, WorkItemRunRecord } from "../../shared/backlog-contract.js";
 import type { createExecutionWorkspaceService } from "../services/execution-workspace-service.js";
 import type { createWorkItemRunStore } from "./run-store.js";
@@ -112,17 +113,8 @@ function matchesProviderRef(providerRef: string, item: WorkItemInventoryResult["
     && providerRef === `gitlab:${project.providerProjectId}#${item.issueNumber}`;
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 export function createWorkItemRunHistoryService(deps: HistoryDeps) {
-  const isPidAlive = deps.isPidAlive ?? pidAlive;
+  const isPidAlive = deps.isPidAlive ?? isProcessAlive;
   const now = deps.now ?? (() => new Date());
   const runtimeArchiveDirectory = deps.runtimeArchiveDirectory ?? path.join(homedir(), ".afk", "runtime", "tasks", "archive");
 
@@ -130,7 +122,7 @@ export function createWorkItemRunHistoryService(deps: HistoryDeps) {
     async merge(inventory: WorkItemInventoryResult): Promise<WorkItemInventoryResult> {
       let archivePromise: Promise<RuntimeTerminal[]> | undefined;
       const items = await Promise.all(inventory.items.map(async item => {
-        const workspace = await deps.workspace.read(item.id);
+        const workspace = await deps.workspace.read(item.id, item.project);
         if (!workspace || workspace.cleanupStatus === "cleaned" || workspace.taskId !== item.id) return item;
         const checkedAt = now();
         let runs: WorkItemRunRecord[] = [];
@@ -166,7 +158,7 @@ export function createWorkItemRunHistoryService(deps: HistoryDeps) {
           return changed ? runs : undefined;
         });
         if (workspace.currentRunId && runs.some(run => run.id === workspace.currentRunId && (run.status === "failed" || run.status === "completed"))) {
-          await deps.workspace.updateRun(item.id, undefined, workspace.currentRunId);
+          await deps.workspace.updateRun(item.id, undefined, workspace.currentRunId, item.project);
         }
         const merged = new Map((item.runs ?? []).map(run => [run.id, run]));
         for (const run of runs) merged.set(run.id, run);

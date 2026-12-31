@@ -10,7 +10,7 @@ const BACKLOG_PLATFORM_VALUES: Record<BacklogPlatform, true> = {
   gitlab: true,
   geelib: true,
 };
-const SELECTION_KEYS = new Set(["platform", "projectKey", "providerHost", "providerProjectId", "name", "checkoutPath", "baseBranch", "role"]);
+const SELECTION_KEYS = new Set(["providerPluginId", "connectorId", "platform", "projectKey", "providerHost", "providerProjectId", "name", "checkoutPath", "baseBranch", "role"]);
 const WINDOWS_RESERVED_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 type RepositoryCheckoutPathSource = Pick<ProviderProjectRef, "name" | "projectKey"> & { checkoutPath?: string };
@@ -66,8 +66,9 @@ export function planRepositoryCheckoutPaths(repositories: readonly RepositoryChe
   });
 }
 
-export function repositorySelectionKey(selection: Pick<WorkItemRunRepositorySelection, "platform" | "projectKey">): string {
-  return `${selection.platform}:${selection.projectKey}`;
+export function repositorySelectionKey(selection: Pick<WorkItemRunRepositorySelection, "platform" | "projectKey" | "providerPluginId" | "connectorId">): string {
+  const identity = [selection.providerPluginId, selection.connectorId].filter(Boolean).join("/");
+  return identity ? `${selection.platform}:${identity}:${selection.projectKey}` : `${selection.platform}:${selection.projectKey}`;
 }
 
 export function defaultBaseBranch(repository: Pick<ProviderProjectRef, "defaultBranch">): string {
@@ -113,6 +114,8 @@ function parseSelection(value: unknown, index: number): WorkItemRunRepositorySel
     throw new Error(`${label}: projectKey is invalid`);
   }
   return {
+    ...(candidate.providerPluginId === undefined ? {} : { providerPluginId: validateText(candidate.providerPluginId, `${label}.providerPluginId`) }),
+    ...(candidate.connectorId === undefined ? {} : { connectorId: validateText(candidate.connectorId, `${label}.connectorId`) }),
     platform: candidate.platform,
     projectKey: candidate.projectKey,
     ...(candidate.providerHost === undefined ? {} : { providerHost: validateText(candidate.providerHost, `${label}.providerHost`) }),

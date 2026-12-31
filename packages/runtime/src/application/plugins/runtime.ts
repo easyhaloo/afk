@@ -6,6 +6,7 @@ import type { LifecycleModule } from '../workflows/lifecycle.js';
 import type { BacklogProvider } from '../../domain/backlog/index.js';
 import type { TrackerProvider } from '../../domain/tracker/types.js';
 import type { IssueTrackerPort } from '../../plugin-sdk/issue-tracker.js';
+import { bindProviderCatalogIdentity, type ProviderCatalog } from '../../domain/work-item/provider-types.js';
 import type { Capability, PluginManifest } from '../../plugin-sdk/profile.js';
 import type {
   ArtifactSink,
@@ -62,6 +63,7 @@ export interface PluginSetupContext {
   registerAgentProvider(name: string, provider: AgentProvider): void;
   registerSandboxProvider(name: string, provider: SandboxProvider): void;
   registerTrackerProvider(name: string, provider: TrackerProvider): void;
+  registerProviderCatalog(name: string, catalog: ProviderCatalog): void;
   registerIssueTrackerProvider(name: string, provider: IssueTrackerPort): void;
   registerBacklogProvider(name: string, provider: BacklogProvider): void;
   registerHostProvider(name: string, provider: HostConnectionPort): void;
@@ -86,6 +88,7 @@ export interface PluginSetupContext {
   agentProvider(name: string, provider: AgentProvider): void;
   sandboxProvider(name: string, provider: SandboxProvider): void;
   trackerProvider(name: string, provider: TrackerProvider): void;
+  providerCatalog(name: string, catalog: ProviderCatalog): void;
   issueTrackerProvider(name: string, provider: IssueTrackerPort): void;
   backlogProvider(name: string, provider: BacklogProvider): void;
   hostProvider(name: string, provider: HostConnectionPort): void;
@@ -113,6 +116,7 @@ type RegistrationKind =
   | 'agent'
   | 'sandbox'
   | 'tracker'
+  | 'catalog'
   | 'issue-tracker'
   | 'backlog'
   | 'host'
@@ -158,6 +162,7 @@ const CAPABILITY_BY_KIND: Readonly<Record<RegistrationKind, Capability>> = {
   agent: 'agent.provider',
   sandbox: 'sandbox.provider',
   tracker: 'tracker.provider',
+  catalog: 'tracker.catalog',
   'issue-tracker': 'tracker.issue',
   backlog: 'backlog.provider',
   host: 'host.connection',
@@ -175,6 +180,13 @@ const CAPABILITY_BY_KIND: Readonly<Record<RegistrationKind, Capability>> = {
   'tui-surface': 'surface.tui',
   'desktop-surface': 'surface.desktop',
 };
+
+function bindTrackerProviderIdentity(provider: TrackerProvider, providerPluginId: string, registrationName: string): TrackerProvider {
+  const descriptors: Record<string, PropertyDescriptor> = Object.getOwnPropertyDescriptors(provider);
+  descriptors.providerPluginId = { enumerable: true, configurable: true, value: provider.providerPluginId ?? providerPluginId };
+  descriptors.registrationName = { enumerable: true, configurable: true, value: provider.registrationName ?? registrationName };
+  return Object.create(Object.getPrototypeOf(provider), descriptors) as TrackerProvider;
+}
 
 export class PluginRuntime {
   private readonly plugins = new Map<string, PluginRecord>();
@@ -261,6 +273,8 @@ export class PluginRuntime {
   getAgentProvider(name: string): AgentProvider | undefined { return this.getProvider('agent.provider', name); }
   getSandboxProvider(name: string): SandboxProvider | undefined { return this.getProvider('sandbox.provider', name); }
   getTrackerProvider(name: string): TrackerProvider | undefined { return this.getProvider('tracker.provider', name); }
+  getProviderCatalog(name: string): ProviderCatalog | undefined { return this.getProvider('tracker.catalog', name); }
+  listProviderCatalogs(): ProviderCatalog[] { return this.listProviders('tracker.catalog').flatMap(name => { const catalog = this.getProviderCatalog(name); return catalog ? [catalog] : []; }); }
   getIssueTrackerProvider(name: string): IssueTrackerPort | undefined { return this.getProvider('tracker.issue', name); }
   getBacklogProvider(name: string): BacklogProvider | undefined { return this.getProvider('backlog.provider', name); }
   getHostProvider(name: string): HostConnectionPort | undefined { return this.getProvider('host.connection', name); }
@@ -432,7 +446,8 @@ export class PluginRuntime {
       registerSystemAction: registerAction,
       registerAgentProvider: (name, provider) => registerKind('agent', name, provider),
       registerSandboxProvider: (name, provider) => registerKind('sandbox', name, provider),
-      registerTrackerProvider: (name, provider) => registerKind('tracker', name, provider),
+      registerTrackerProvider: (name, provider) => registerKind('tracker', name, bindTrackerProviderIdentity(provider, pluginId, name)),
+      registerProviderCatalog: (name, catalog) => registerKind('catalog', name, bindProviderCatalogIdentity(catalog, { providerPluginId: catalog.providerPluginId ?? pluginId })),
       registerIssueTrackerProvider: (name, provider) => registerKind('issue-tracker', name, provider),
       registerBacklogProvider: (name, provider) => registerKind('backlog', name, provider),
       registerHostProvider: (name, provider) => registerKind('host', name, provider),
@@ -455,6 +470,7 @@ export class PluginRuntime {
       agentProvider: (name, provider) => registerKind('agent', name, provider),
       sandboxProvider: (name, provider) => registerKind('sandbox', name, provider),
       trackerProvider: (name, provider) => registerKind('tracker', name, provider),
+      providerCatalog: (name, catalog) => registerKind('catalog', name, bindProviderCatalogIdentity(catalog, { providerPluginId: catalog.providerPluginId ?? pluginId })),
       issueTrackerProvider: (name, provider) => registerKind('issue-tracker', name, provider),
       backlogProvider: (name, provider) => registerKind('backlog', name, provider),
       hostProvider: (name, provider) => registerKind('host', name, provider),

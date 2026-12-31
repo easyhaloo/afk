@@ -78,7 +78,7 @@ describe("work item run history service", () => {
     const first = await service.merge(inventory);
     expect(first.items[0].runs?.[0]).toMatchObject({ status: "failed", completedAt: "2026-09-23T01:00:00.000Z" });
     expect(update).toHaveBeenCalledOnce();
-    expect(updateRun).toHaveBeenCalledWith(item.id, undefined, "desktop-1");
+    expect(updateRun).toHaveBeenCalledWith(item.id, undefined, "desktop-1", item.project);
     await service.merge(inventory);
     expect(update).toHaveBeenCalledTimes(2);
   });
@@ -98,7 +98,7 @@ describe("work item run history service", () => {
     const result = await service.merge(inventory);
     expect(result.items[0].runs?.[0]).toMatchObject({ status: "completed", completedAt: "2026-09-23T00:02:00.000Z" });
     expect(runs[0].status).toBe("completed");
-    expect(updateRun).toHaveBeenCalledWith(item.id, undefined, "desktop-1");
+    expect(updateRun).toHaveBeenCalledWith(item.id, undefined, "desktop-1", item.project);
   });
 
   it("restores a completed GitLab CLI archive with a numeric project ID after desktop restart", async () => {
@@ -130,7 +130,7 @@ describe("work item run history service", () => {
       status: "completed", completedAt: "2026-09-23T00:02:00.000Z",
     });
     expect((await restartedStore.load(workspaceRoot))[0].status).toBe("completed");
-    expect(updateRun).toHaveBeenCalledWith(gitlabItem.id, undefined, "desktop-1");
+    expect(updateRun).toHaveBeenCalledWith(gitlabItem.id, undefined, "desktop-1", gitlabItem.project);
   });
 
   it.each([

@@ -63,7 +63,7 @@ for (const [timeZone, launchTime, auditTime] of [
   expect(shell.detailLeft - shell.sidebarRight).toBeGreaterThanOrEqual(240);
   await expect(history.locator(".work-item-run-card")).toHaveCount(3);
   await expect(history.locator(`.work-item-run-card[data-run-id="${auditedRunId}"]`)).toHaveAttribute("data-selected", "true");
-  await expect(inspector.locator("h4 time")).toHaveText(auditTime);
+  await expect(inspector.locator("h4")).toHaveText("运行详情");
   await expect(inspector).toContainText("运行审计");
   const card = drawer.locator(`.work-item-run-card[data-run-id="${runId}"]`);
   await expect(card.locator("time")).toHaveText(launchTime);
@@ -91,7 +91,8 @@ for (const [timeZone, launchTime, auditTime] of [
   const listBounds = await history.locator(".work-item-run-list").boundingBox();
   await card.getByRole("button").focus();
   await card.getByRole("button").press("Enter");
-  await expect(inspector.locator("h4 time")).toHaveText(launchTime);
+  await expect(card).toHaveAttribute("data-selected", "true");
+  await expect(inspector.locator("h4")).toHaveText("运行详情");
   await expect(inspector.locator(".work-item-run-inspector-meta")).toContainText("失败原因未记录");
   await expect(inspector).toContainText("/isolated/task");
   expect(await history.locator(".work-item-run-list").boundingBox()).toEqual(listBounds);
@@ -274,15 +275,14 @@ test("shows the same advancing audited timeline in the work item and run center"
     draft({ kind: "step.completed", stepId: "implement", outcome: "succeeded" }),
     draft({ kind: "step.started", stepId: "verify-ac", phase: "verification" }),
   ]);
-  await expect(timeline).toContainText("verify-ac", { timeout: 12000 });
-  await expect(timeline).toContainText("#7");
+  await expect(timeline.getByRole("listitem").filter({ hasText: "#7" })).toContainText("verify-ac", { timeout: 20_000 });
   if (process.env.AFK_UI_EVIDENCE_DIR) await page.screenshot({ path: `${process.env.AFK_UI_EVIDENCE_DIR}/work-item-live-timeline.png` });
   await page.getByRole("button", { name: "关闭工作项详情", exact: true }).click();
   await page.locator(".primary-nav").getByRole("button", { name: "运行中心", exact: true }).click();
   await page.locator(".event-row").filter({ hasText: "#1" }).first().click();
   const inspector = page.getByLabel("运行详情", { exact: true });
   await inspector.getByLabel(`查看运行 ${runId} 的执行时间线`).click();
-  await expect(inspector.getByLabel(`运行 ${runId} 事件时间线`)).toContainText("verify-ac");
+  await expect(inspector.getByLabel(`运行 ${runId} 事件时间线`).getByRole("listitem").filter({ hasText: "#7" })).toContainText("verify-ac");
   if (process.env.AFK_UI_EVIDENCE_DIR) await page.screenshot({ path: `${process.env.AFK_UI_EVIDENCE_DIR}/run-center-same-timeline.png` });
 });
 

@@ -73,7 +73,7 @@ test.describe("Workflow studio", () => {
 
   test("keeps a sequential workflow aligned without overlapping its track bands", async ({ page }) => {
     await page.getByRole("button", { name: "工作流" }).click();
-    await page.locator(".workflow-library-card").first().getByRole("button", { name: "预览" }).click();
+    await page.getByRole("article", { name: "Issue 实现", exact: true }).getByRole("button", { name: "预览" }).click();
     await page.getByRole("button", { name: "查看依赖图" }).click();
 
     // Measure the stage itself: toBeVisible() only inspects the element's own box
@@ -83,7 +83,7 @@ test.describe("Workflow studio", () => {
     await expectOccupiesSpace(page, ".workflow-editor-stage", 200);
 
     const tracks = page.locator(".workflow-canvas-track");
-    await expect(tracks).toHaveCount(4);
+    await expect(tracks).toHaveCount(2);
     await expect(tracks.first()).toContainText("执行层 1");
     expect(await page.locator(".workflow-editor-node:not(.origin-node)").evaluateAll(nodes => new Set(nodes.map(node => Math.round(node.getBoundingClientRect().top))).size)).toBe(1);
     expect(await tracks.evaluateAll(bands => bands.every((band, index) => bands.slice(index + 1).every(other => {

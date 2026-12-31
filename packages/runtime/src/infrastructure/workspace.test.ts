@@ -27,6 +27,13 @@ describe('AFK workspace resolution', () => {
     expect(executionWorkspacePath('WI-2026-018')).toBe(join(homedir(), '.loop-workspace', 'WI-2026-018'));
   });
 
+  it('isolates identical canonical work items by connector when selected', () => {
+    const root = executionWorkspacePath('github:acme/api#42', '/tmp/workspace', { providerPluginId: 'tracker.github', connectorId: 'github-work' });
+    const other = executionWorkspacePath('github:acme/api#42', '/tmp/workspace', { providerPluginId: 'tracker.github', connectorId: 'github-personal' });
+    expect(root).not.toBe(other);
+    expect(root).toContain('.connectors/tracker.github--github-work');
+  });
+
   it.each(['../escape', 'github:../api#42', 'github:acme/api#0', ' task', 'a\\b'])('rejects unsafe work item paths: %s', value => {
     expect(() => executionWorkspacePath(value)).toThrow();
   });

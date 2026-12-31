@@ -18,7 +18,7 @@ import type { CodexRuntimeOverrides } from '../../domain/agents/codex-runtime.js
 import { WorkflowRunner } from '../workflow-engine.js';
 import { createPluginRunObserver } from '../plugins/observability.js';
 import type { StepResult, WorkflowTemplate } from '../../domain/templates/types.js';
-import { learningIdentitySchema } from '../learning/requests.js';
+import { learningIdentitySchema } from '@afk/learning/requests';
 import { learningScopeSchema } from '../learning/contracts.js';
 
 export interface RunWorkflowCliOpts {
@@ -76,7 +76,7 @@ async function runReviewWorkflow(opts: ReviewWorkflowOptions, kind: 'process' | 
   const input = { scope: learningScopeSchema.parse(`${identity.platform}:${identity.projectKey}`), workItemId: identity.id, runId: learningIdentitySchema.parse(opts.sourceRunId),
     kind, checkerId: learningIdentitySchema.parse(opts.checkerId), ...(kind === 'lesson' ? { repair: true } : {}) };
   return runLearningTemplate(opts, getWorkflowConfig(), { name: kind === 'skill' || kind === 'tool' ? `${kind}-optimization-validation`
-    : kind === 'lesson' ? 'repair-review-preview' : 'success-review-preview', version: 1, purpose: 'learning',
+    : kind === 'lesson' ? 'repair-review-preview' : 'success-review-preview', version: 1, purpose: 'learning', delivery: { mode: 'none' },
     description: kind === 'skill' || kind === 'tool' ? `Review an execution and validate ${kind} optimization candidates.`
       : kind === 'lesson' ? 'Review a failure, implementation repair and independent QA to prepare a verified lesson.'
       : 'Review a successful execution and prepare verified business-process knowledge.',

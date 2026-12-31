@@ -28,6 +28,39 @@ Core 保留工作身份、状态转换、执行资格、仓库 lease、审计顺
 CLI / Desktop 负责命令参数、输出、IPC 与交互 UI。
 身份和数据权威以[架构概览](overview.zh.md)及[审计架构](observability.md)为准。
 
+## Provider 插件与 Connector
+
+Provider 是 Runtime 插件提供的能力。宿主不再维护一套独立的 GitHub、
+GitLab、Linear 或 Jira 注册表。插件声明自己实现的能力，校验配置，解析凭据，
+向共享的 `PluginRuntime` 注册 Provider 实例，并通过统一 Runtime 提供健康检查和诊断。
+
+Connector 是 Provider 插件的一份已配置数据源实例。同一个 Provider 插件可以拥有多个
+Connector，例如两个 GitHub 账号、一个 GitLab.com 账号和一个自建 GitLab 账号。
+Connector 负责自己的服务地址、凭据引用、账号或租户范围以及同步元数据。凭据只能在
+Provider Runtime 内部按引用解析，不能写入 manifest、浏览器快照、公开 ID 或命令行参数。
+
+数据模型保持这些身份独立。`providerPluginId` 表示实现，`connectorId` 表示已配置的
+数据源实例，canonical work-item ID 表示 AFK 管理的 backlog 记录。因此项目或任务可以
+同时展示 Provider 和 Connector，而不会改变核心 `BacklogItem` 身份契约。
+
+`tracker.provider` 与 `backlog.provider` 是受管 backlog 操作使用的 canonical 数据源接口。
+当前 GitHub 和 GitLab 实现这两个接口。`tracker.issue` 是外部 issue 接口，供 Linear、
+Jira 以及未来的 issue 系统使用。外部 issue 通过受管 action 导入 canonical backlog，
+之后可以继续同步，同时保留外部 issue 的 key 和 URL，不替换 AFK 的管理身份。
+
+当前 Web 控制台会读取所有可用的 inventory Connector，并把 Connector namespace 放入
+项目、任务和运行记录的公开 ID。每个已验证的 Connector/account scope 使用一个独立的
+SQLite mirror 文件，因此两个 Connector 即使报告相同的 `platform`、`projectKey` 或
+canonical `workItemId` 也不会互相覆盖。namespace 本质上是 inventory 的本地存储 scope，
+不等于 Connector ID。旧镜像没有显式 identity 时，Web 才回退到 namespace。一次 manifest
+写入当前要求所有条目属于同一个 Connector。未来支持跨 Connector 写入时，需要为每个
+Connector 生成独立 receipt，之后才能安全地提供一个用户可见的事务。
+
+CLI 和 Web 的写入路径都必须把已经激活的 `PluginRuntime` 传给 Provider assembly。
+Assembly 会先按 platform、project 和 host 选择已注册且匹配的 Provider，再构造管理 bundle。
+没有 Runtime scope 的旧命令仍可使用全局凭据回退。传入精确 Connector 注册名时，禁止回退到其他
+未绑定 scope 的凭据。
+
 ## 整体组合图
 
 ```mermaid

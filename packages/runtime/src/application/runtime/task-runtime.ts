@@ -28,6 +28,9 @@ export interface TaskRuntimeRecord {
   backlogId: string;
   workspace?: string;
   providerRef?: string;
+  /** Provider identity keeps runtime records isolated when mirrors share a canonical issue id. */
+  providerPluginId?: string;
+  connectorId?: string;
   title?: string;
   phase: TaskRuntimePhase;
   status: TaskRuntimeStatus;
@@ -349,6 +352,8 @@ function isTaskRuntimeRecord(value: unknown): value is TaskRuntimeRecord {
     && (record.agentThreadId === undefined || typeof record.agentThreadId === 'string')
     && (record.workspace === undefined || typeof record.workspace === 'string')
     && (record.providerRef === undefined || typeof record.providerRef === 'string')
+    && (record.providerPluginId === undefined || typeof record.providerPluginId === 'string')
+    && (record.connectorId === undefined || typeof record.connectorId === 'string')
     && typeof record.startedAt === 'string'
     && Number.isFinite(Date.parse(record.startedAt))
     && typeof record.heartbeatAt === 'string'

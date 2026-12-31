@@ -319,8 +319,7 @@ jobs:
           if ! command -v rg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
           fi
-          pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
-          pnpm rebuild esbuild --pending --reporter=append-only
+          pnpm install --frozen-lockfile --reporter=append-only
 
       - name: Build & static checks
         run: |
@@ -499,7 +498,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+        run: pnpm install --frozen-lockfile --reporter=append-only
 
       - name: Cache node-gyp headers
         uses: actions/cache@v4
@@ -508,9 +507,6 @@ jobs:
           key: node-gyp-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
             node-gyp-${{ runner.os }}-node22-
-
-      - name: Build PTY E2E native dependencies
-        run: pnpm rebuild esbuild node-pty --pending --reporter=append-only
 
       - name: Test (PTY E2E, advisory)
         continue-on-error: true
@@ -574,14 +570,10 @@ jobs:
 
       - name: Install dependencies
         working-directory: apps/desktop
-        run: pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+        run: pnpm install --frozen-lockfile --reporter=append-only
 
       - name: Architecture check
         run: pnpm architecture:check
-
-      - name: Build native dependencies
-        run: |
-          pnpm --dir apps/desktop rebuild electron node-pty esbuild --pending --reporter=append-only
 
       - name: Typecheck
         working-directory: apps/desktop

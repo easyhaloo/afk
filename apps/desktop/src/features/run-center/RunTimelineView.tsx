@@ -83,13 +83,9 @@ export function RunEventLog({ detail }: { detail: ExecutionRunDetail }) {
             <dl className="run-log-fields">
               <div><dt>事件类型</dt><dd><code>{entry.kind}</code></dd></div>
               <div><dt>记录时间</dt><dd>{formatTimestamp(entry.occurredAt)}</dd></div>
-              {entry.stepId ? <div><dt>步骤</dt><dd><code>{entry.stepId}</code></dd></div> : null}
               {entry.workspacePath ? <div><dt>任务目录</dt><dd><code>{entry.workspacePath}</code></dd></div> : null}
               {entry.workspaceBranch || entry.branch ? <div><dt>分支</dt><dd><code>{entry.workspaceBranch ?? entry.branch}</code></dd></div> : null}
-              {entry.changeId ? <div><dt>变更</dt><dd>{entry.changeId}</dd></div> : null}
               {entry.commitSha ? <div><dt>提交</dt><dd><code>{entry.commitSha}</code></dd></div> : null}
-              {entry.failureSummary ? <div><dt>失败原因</dt><dd>{entry.failureSummary}</dd></div> : null}
-              {entry.reason ? <div><dt>说明</dt><dd>{entry.reason}</dd></div> : null}
             </dl>
           </details>
         </li>;

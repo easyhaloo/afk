@@ -8,9 +8,9 @@ import { captureWorktreeDiagnostics } from '../../infrastructure/git/worktree-di
 import { createTmuxClient, type TmuxClient } from '../../infrastructure/tmux/index.js';
 import { logger, getLogContext, resolveQaTimeoutSnapshotDir, withLogContext } from '../../infrastructure/io/index.js';
 import { getWorkflowConfig, repositoryExecutionDefaults } from '../../infrastructure/config/manager.js';
-import { TemplateLoader } from '../../domain/templates/loader.js';
 import { blockBacklog } from '../../domain/backlog/commands.js';
-import { compileTemplate } from '../../domain/templates/compiler.js';
+import { DEFAULT_CONFLICT_RESOLUTION_PROMPT, DEFAULT_QA_PROMPT } from '../../domain/templates/builtin.js';
+import type { DeliveryPolicy } from '../../domain/templates/types.js';
 import { AgentProviderRegistry, defaultAgentProviderRegistry, ensureBuiltinAgentProviders } from '../../domain/agents/index.js';
 import { prepareAgentRuntime } from '../../domain/agents/codex-runtime.js';
 import { resolveRuntimeForProvider } from '../../domain/agents/runtime-binding.js';
@@ -27,6 +27,7 @@ import type { ChangeMergeState } from '../../domain/tracker/types.js';
 import { decideMergeVerdict } from '../../domain/branches/publish-boundary.js';
 import type { BaselineMergeResult } from '../../infrastructure/git/branches/provider.js';
 import { formatExecutionFailure, formatExecutionFailureReport } from '../workflow-engine.js';
+import { backlogIdentityRuntimeFields, TaskRuntimeReporter } from './task-runtime-reporter.js';
 import { diagnoseExecutionFailure, createFailureDiagnostic, type FailureDiagnostic, type FailureEvidence } from '../workflows/failure-diagnostic.js';
 import { assemblePrompt, buildExecutionPromptSegments, type PromptSegment } from '../workflows/execution-protocol.js';
 import { BACKLOG_CONTEXT_PATH, buildGoalSegments, prepareManagedBacklogContext, writeBacklogContext } from '../workflows/backlog-context.js';
@@ -87,6 +88,8 @@ export interface QARunnerDependencies {
   agentProvider?: AgentProvider;
   agentProviderRegistry?: AgentProviderRegistry;
   plugins?: PluginRuntime;
+  /** Optional delivery policy providing QA and merge-conflict prompt overrides. */
+  delivery?: DeliveryPolicy;
   experienceContext?: ExperienceQueryContext;
   onExperienceTarget?: (context: ExperienceQueryContext) => Promise<void>;
   agentRuntime?: AgentRuntimeSelection;
@@ -167,6 +170,7 @@ export class QARunner {
   private readonly onSession?: QARunnerDependencies['onSession'];
   private readonly agentProviderRegistry: AgentProviderRegistry;
   private readonly plugins?: PluginRuntime;
+  private readonly delivery?: DeliveryPolicy;
   private readonly observation?: LifecycleContext['observation'];
   private readonly onObservationSignal?: QARunnerDependencies['onObservationSignal'];
   private readonly experienceContext?: ExperienceQueryContext;
@@ -193,6 +197,7 @@ export class QARunner {
     this.onCommit = deps.onCommit;
     this.onSession = deps.onSession;
     this.plugins = deps.plugins;
+    this.delivery = deps.delivery;
     this.observation = deps.observation;
     this.onObservationSignal = deps.onObservationSignal;
     this.experienceContext = deps.experienceContext ? experienceQueryContextSchema.parse(deps.experienceContext) : undefined;
@@ -474,13 +479,7 @@ export class QARunner {
       await prepareReview();
       await this.logWorktreeDiagnostics(id, 'branches-merged', worktreePath);
 
-      const qaTemplate = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('pre-merge-qa-verification');
-      controller.signal.throwIfAborted();
-      const qaSteps = compileTemplate(qaTemplate).groups.flatMap(group => group.steps);
-      const [qaStep] = qaSteps;
-      if (qaSteps.length !== 1 || !qaStep || qaStep.kind !== 'agent' || typeof qaStep.prompt !== 'string') {
-        throw new Error('pre-merge-qa-verification template must contain exactly one inline agent step');
-      }
+      const qaPrompt = this.delivery?.qa?.prompt ?? DEFAULT_QA_PROMPT;
 
       sandbox = await effect('qa.sandbox', async () => {
         sandbox = await this.sandboxProvider.create({
@@ -622,7 +621,7 @@ export class QARunner {
       }
       const segments = buildExecutionPromptSegments(
         buildGoalSegments({
-          taskStatement: qaStep.prompt.replaceAll('{iid}', id),
+          taskStatement: qaPrompt.replaceAll('{iid}', id),
           title: backlog.title,
           ...(contextPath === undefined ? {} : { contextPath }),
         }),
@@ -948,13 +947,7 @@ export class QARunner {
     saveCheckpoint: (docPath: string) => Promise<void>,
   ): Promise<{ resolved: boolean; summary: string; failureCode?: RunFailureReasonCode }> {
     logger.info({ backlogId, worktreePath, targetBranch, conflicts }, 'merge conflict detected; resolving it in the QA worktree');
-    const template = await new TemplateLoader({ getPluginTemplate: name => this.plugins?.getTemplate(name) }).load('merge-conflict-resolution');
-    const steps = compileTemplate(template).groups.flatMap(group => group.steps);
-    const [step] = steps;
-    if (steps.length !== 1 || !step || step.kind !== 'agent' || typeof step.prompt !== 'string') {
-      throw new Error('merge-conflict-resolution template must contain exactly one inline agent step');
-    }
-    const goal = step.prompt
+    const goal = (this.delivery?.qa?.conflictPrompt ?? DEFAULT_CONFLICT_RESOLUTION_PROMPT)
       .replaceAll('{targetBranch}', targetBranch)
       .replaceAll('{conflicts}', conflicts.map(file => `- ${file}`).join('\n'));
     // A task completion, not a QA one: this agent resolves conflicts, it
@@ -1401,66 +1394,54 @@ export class QARunner {
 
   private async startRuntime(runId: string, backlog: BacklogItem, session: string): Promise<void> {
     const now = new Date().toISOString();
-    try {
-      await this.runtimeManager.start({
-        runId,
-        // The runtime record is keyed by the provider-local issue number, the
-        // same key the implementation phase writes, so Desktop can join both
-        // phases of one execution.
-        backlogId: String(backlog.issueNumber ?? backlog.id),
-        workspace: this.projectRoot,
-        providerRef: backlog.providerRef,
-        title: backlog.title,
-        phase: 'verifying',
-        status: 'running',
-        sandboxProvider: this.sandboxProvider.name,
-        executionMode: this.executionMode,
-        agentProvider: this.agentProvider.name,
-        ...runtimeFieldsFromSelection(this.agentProvider.name, this.agentRuntime),
-        session: this.executionMode === 'interactive' ? session : undefined,
-        branch: backlog.branchName,
-        startedAt: now,
-        heartbeatAt: now,
-        progress: 'QA starting',
-      });
-    } catch (error) {
-      logger.warn({ backlogId: backlog.id, error }, 'failed to publish QA runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').start({
+      runId,
+      // The runtime record is keyed by the provider-local issue number, the
+      // same key the implementation phase writes, so Desktop can join both
+      // phases of one execution.
+      backlogId: String(backlog.issueNumber ?? backlog.id),
+      workspace: this.projectRoot,
+      providerRef: backlog.providerRef,
+      ...backlogIdentityRuntimeFields(backlog),
+      title: backlog.title,
+      phase: 'verifying',
+      status: 'running',
+      sandboxProvider: this.sandboxProvider.name,
+      executionMode: this.executionMode,
+      agentProvider: this.agentProvider.name,
+      ...runtimeFieldsFromSelection(this.agentProvider.name, this.agentRuntime),
+      session: this.executionMode === 'interactive' ? session : undefined,
+      branch: backlog.branchName,
+      startedAt: now,
+      heartbeatAt: now,
+      progress: 'QA starting',
+    });
   }
 
   private async heartbeatRuntime(runId: string, changes: Parameters<TaskRuntimeManager['heartbeat']>[1]): Promise<void> {
-    try {
-      await this.runtimeManager.heartbeat(runId, changes);
-    } catch (error) {
-      logger.warn({ runId, error }, 'failed to update QA runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').heartbeat(runId, changes);
   }
 
   private async finishRuntime(runId: string, status: 'completed' | 'blocked', errorSummary?: string): Promise<void> {
-    try {
-      await this.runtimeManager.finish(runId, {
-        status,
-        progress: status === 'completed' ? 'QA completed' : 'QA stopped',
-        errorSummary,
-      });
-    } catch (error) {
-      logger.warn({ runId, error }, 'failed to archive QA runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').finish(
+      runId,
+      status,
+      status === 'completed' ? 'QA completed' : 'QA stopped',
+      errorSummary,
+    );
   }
 
   private async writeRuntimeDiagnostics(runId: string, result: ExecutionResult, execution: AgentExecution): Promise<void> {
-    try {
-      const output = await execution.captureOutput({ lines: 200, history: 2_000 });
-      await this.runtimeManager.writeDiagnostics(runId, { result, output });
-      const structured = result.structuredOutput as { result?: string; summary?: string } | undefined;
-      const failed = result.status !== 'completed' || structured?.result === 'FAIL';
-      await this.runtimeManager.appendActivity(runId, {
-        kind: failed ? 'error' : 'qa',
-        message: structured?.summary ?? (failed ? 'QA execution failed' : 'QA execution completed'),
-      });
-    } catch (error) {
-      logger.warn({ runId, error }, 'failed to persist QA runtime diagnostics');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'QA').writeDiagnostics(
+      runId,
+      result,
+      execution,
+      {
+        successKind: 'qa',
+        successMessage: 'QA execution completed',
+        failureMessage: 'QA execution failed',
+      },
+    );
   }
 
   private async logWorktreeDiagnostics(backlogId: string, phase: string, worktreePath: string): Promise<void> {

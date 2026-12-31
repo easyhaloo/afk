@@ -1,4 +1,5 @@
 import type { BacklogRuntimeSummary } from "../../shared/backlog-contract.js";
+import { isProcessAlive } from "../lib/process-alive.js";
 
 type Deps = {
   summary: (workspace: string, id: string) => Promise<BacklogRuntimeSummary>;
@@ -12,10 +13,7 @@ type Deps = {
 };
 
 export function createBacklogControlService(deps: Deps) {
-  const isPidAlive = deps.isPidAlive ?? ((pid: number) => {
-    try { process.kill(pid, 0); return true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; throw error; }
-  });
+  const isPidAlive = deps.isPidAlive ?? isProcessAlive;
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
   const sleep = deps.sleep ?? ((ms) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const locks = new Map<string, Promise<unknown>>();

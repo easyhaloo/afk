@@ -13,11 +13,27 @@
 
 import type { WorkflowTemplate } from './types.js';
 
+export const DEFAULT_QA_PROMPT =
+  '/goal 在已合并最新基线的 QA 工作树中验证 issue #{iid} 的全部 AC，按仓库规则运行本次变更涉及的测试，并返回 PASS 或 FAIL。验证阶段须保持 Git 工作树干净：报告、截图、辅助脚本等临时文件放在 mktemp 创建的工作树外目录，需要上传时只把绝对路径登记在 .afk/artifacts.txt；写入 AFK 指定的完成信号前检查 git status --porcelain --untracked-files=all，只移走本次自己生成的未跟踪产物，保留仓库代码和 AFK 上下文文件。不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件；这些由 QA runner 在 PASS 后自动完成。';
+
+export const DEFAULT_CONFLICT_RESOLUTION_PROMPT = [
+  '/goal 解决 QA 工作树中未完成的合并冲突。',
+  '',
+  '这个工作树正处在一次合并的中间状态：目标分支 {targetBranch} 已经被合入，冲突文件如下：',
+  '',
+  '{conflicts}',
+  '',
+  '逐个处理这些冲突文件：',
+  '- 与本次变更无关的文件（文档、生成产物、图标等）：采用目标分支的版本，用 `git checkout --ours -- <file>` 然后 `git add <file>`。合并时 ours 是目标分支，theirs 是变更分支。',
+  '- 与本次变更相关的文件：合并两侧的改动，保留双方都需要的内容，不要丢掉任何一侧的行为。',
+  '- 二进制文件无法按文本合并：如果它与本次变更无关，采用目标分支的版本；如果它与本次变更有关，不要猜测，把冲突留着并在结果中说明原因。',
+  '',
+  '每个文件处理完后用 `git add <file>` 标记为已解决。不要提交、不要推送、不要创建或合并变更请求，这些由 QA runner 负责。',
+].join('\n');
+
 export function builtinTemplates(): WorkflowTemplate[] {
   return [
     issueImplementation(),
-    qaVerification(),
-    mergeConflictResolution(),
     simpleLoop(),
     sequentialReview(),
     parallelPlanner(),
@@ -28,13 +44,14 @@ export function builtinTemplates(): WorkflowTemplate[] {
 // ── issue-implementation ───────────────────────────────────────────────────
 
 /**
- * Default template: implement → verify-ac → publish branch → queue QA.
+ * Default template: implement → verify-ac, delivered via qa_pr policy.
  */
 function issueImplementation(): WorkflowTemplate {
   return {
     name: 'issue-implementation',
     version: 1,
-    description: 'Implement a backlog item: code, verify AC, push the branch, and queue QA.',
+    delivery: { mode: 'qa_pr' },
+    description: 'Implement a backlog item, verify AC, and deliver via integrated QA + PR.',
     defaultProvider: 'claude-code',
     steps: [
       {
@@ -48,65 +65,7 @@ function issueImplementation(): WorkflowTemplate {
         prompt: '/goal 验证 issue #{iid} 的 AC 全部通过。',
         dependsOn: ['implement'],
       },
-      {
-        id: 'publish',
-        kind: 'system',
-        action: 'publish-change',
-        dependsOn: ['verify-ac'],
-        when: { step: 'verify-ac', equals: 'completed' },
-      },
-      {
-        id: 'queue-qa',
-        kind: 'system',
-        action: 'queue-qa',
-        dependsOn: ['publish'],
-      },
     ],
-  };
-}
-
-function qaVerification(): WorkflowTemplate {
-  return {
-    name: 'pre-merge-qa-verification',
-    version: 1,
-    description: 'Pre-merge integration QA verification. Sync the latest baseline and verify the acceptance criteria; the QA runner commits, pushes, and publishes the mergeable change after PASS.',
-    steps: [{
-      id: 'verify-ac', kind: 'agent', role: 'verifier', completion: 'goal_complete',
-      prompt: '/goal 在已合并最新基线的 QA 工作树中验证 issue #{iid} 的全部 AC，按仓库规则运行本次变更涉及的测试，并返回 PASS 或 FAIL。不要把 commit、push 或创建 MR 作为本次 Agent 的失败条件；这些由 QA runner 在 PASS 后自动完成。',
-    }],
-  };
-}
-
-// ── merge-conflict-resolution ──────────────────────────────────────────────
-
-/**
- * Resolve the conflicts between the target branch and the change branch.
- *
- * The worktree is the change request's own branch, so a resolution made here
- * lands exactly where the change request is published from.
- */
-function mergeConflictResolution(): WorkflowTemplate {
-  return {
-    name: 'merge-conflict-resolution',
-    version: 1,
-    description: 'Resolve the merge conflicts between the target branch and the change branch inside the QA worktree, before the change request is published.',
-    steps: [{
-      id: 'resolve-conflicts', kind: 'agent', role: 'implementer', completion: 'goal_complete',
-      prompt: [
-        '/goal 解决 QA 工作树中未完成的合并冲突。',
-        '',
-        '这个工作树正处在一次合并的中间状态：目标分支 {targetBranch} 已经被合入，冲突文件如下：',
-        '',
-        '{conflicts}',
-        '',
-        '逐个处理这些冲突文件：',
-        '- 与本次变更无关的文件（文档、生成产物、图标等）：采用目标分支的版本，用 `git checkout --ours -- <file>` 然后 `git add <file>`。合并时 ours 是目标分支，theirs 是变更分支。',
-        '- 与本次变更相关的文件：合并两侧的改动，保留双方都需要的内容，不要丢掉任何一侧的行为。',
-        '- 二进制文件无法按文本合并：如果它与本次变更无关，采用目标分支的版本；如果它与本次变更有关，不要猜测，把冲突留着并在结果中说明原因。',
-        '',
-        '每个文件处理完后用 `git add <file>` 标记为已解决。不要提交、不要推送、不要创建或合并变更请求，这些由 QA runner 负责。',
-      ].join('\n'),
-    }],
   };
 }
 
@@ -120,6 +79,7 @@ function simpleLoop(): WorkflowTemplate {
   return {
     name: 'simple-loop',
     version: 1,
+    delivery: { mode: 'none' },
     description: 'One agent loop until completion (single-step).',
     steps: [
       {
@@ -141,6 +101,7 @@ function sequentialReview(): WorkflowTemplate {
   return {
     name: 'sequential-review',
     version: 1,
+    delivery: { mode: 'qa_pr' },
     description: 'Implement, then review; fix only if review failed.',
     steps: [
       {
@@ -177,6 +138,7 @@ function parallelPlanner(): WorkflowTemplate {
   return {
     name: 'parallel-planner',
     version: 1,
+    delivery: { mode: 'none' },
     description: 'Three planners work in parallel on the same issue.',
     steps: [
       {
@@ -215,6 +177,7 @@ function plannerWithReview(): WorkflowTemplate {
   return {
     name: 'planner-with-review',
     version: 1,
+    delivery: { mode: 'none' },
     description: 'Parallel planners, then a single review of all plans.',
     steps: [
       {

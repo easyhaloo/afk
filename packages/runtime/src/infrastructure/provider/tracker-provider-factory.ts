@@ -100,36 +100,41 @@ export interface GlobalWorkItemCatalogDependencies {
   createGitLabCatalog(host: string, url: string, token: string): ProviderCatalog;
   /** Optional so hand-built dependency sets from before geelib keep compiling. */
   createGeelibCatalog?(auth: { userMail: string; token: string; baseUrl: string }): ProviderCatalog;
+  /** Catalogs supplied by installed provider plugins. */
+  listProviderCatalogs?: () => readonly ProviderCatalog[];
 }
 
 export function createGlobalWorkItemCatalogs(
   platform: GlobalTrackerPlatform = 'all',
   dependencies: GlobalWorkItemCatalogDependencies = defaultCatalogDependencies(),
+  pluginCatalogs: readonly ProviderCatalog[] = dependencies.listProviderCatalogs?.() ?? [],
 ): ProviderCatalog[] {
   const catalogs: ProviderCatalog[] = [];
+  let missingPlatformError: string | undefined;
   if (platform === 'all' || platform === 'github') {
     const token = dependencies.env.GITHUB_TOKEN ?? dependencies.env.GH_TOKEN ?? dependencies.readGhToken();
     if (token) catalogs.push(dependencies.createGitHubCatalog(token));
-    else if (platform === 'github') throw new Error('GitHub authentication is required. Set GITHUB_TOKEN/GH_TOKEN or authenticate with gh auth login.');
+    else if (platform === 'github') missingPlatformError = 'GitHub authentication is required. Set GITHUB_TOKEN/GH_TOKEN or authenticate with gh auth login.';
   }
   if (platform === 'all' || platform === 'gitlab') {
     const configured = configuredGitLabTokens(dependencies.env, dependencies.listGlabTokens());
     catalogs.push(...configured.map(entry => dependencies.createGitLabCatalog(entry.host, entry.url, entry.token)));
     if (configured.length === 0 && platform === 'gitlab') {
-      throw new Error('GitLab authentication is required. Set GITLAB_TOKEN or authenticate with glab auth login.');
+      missingPlatformError = 'GitLab authentication is required. Set GITLAB_TOKEN or authenticate with glab auth login.';
     }
   }
   if (platform === 'all' || platform === 'geelib') {
     const auth = resolveGeelibAuth(dependencies.env);
     if (auth && dependencies.createGeelibCatalog) catalogs.push(dependencies.createGeelibCatalog(auth));
     else if (platform === 'geelib') {
-      throw new Error(dependencies.createGeelibCatalog
+      missingPlatformError = dependencies.createGeelibCatalog
         ? 'Geelib authentication is required. Set GELIB_TOKEN and GELIB_USER_MAIL.'
-        : 'Geelib catalog support is not wired into this dependency set.');
+        : 'Geelib catalog support is not wired into this dependency set.';
     }
   }
+  catalogs.push(...pluginCatalogs.filter(catalog => platform === 'all' || catalog.platform === platform));
   if (catalogs.length === 0) {
-    throw new Error('Provider authentication is required. Configure GitHub, GitLab or Geelib credentials.');
+    throw new Error(missingPlatformError ?? 'Provider authentication is required. Configure a provider connector.');
   }
   return catalogs;
 }
@@ -157,10 +162,17 @@ export async function resolveProviderAccountIdentities(
   await Promise.all(catalogs.map(async (catalog, index) => {
     try {
       if (!catalog.getAccountIdentity) throw new Error(`Verified ${catalog.platform} account identity is unavailable for ${catalog.scopeKey}`);
-      identities[index] = await catalog.getAccountIdentity();
+      const identity = await catalog.getAccountIdentity();
+      identities[index] = {
+        ...identity,
+        ...(catalog.providerPluginId ? { providerPluginId: catalog.providerPluginId } : {}),
+        ...(catalog.connectorId ? { connectorId: catalog.connectorId } : {}),
+      };
     } catch (error) {
       failures.push({
         platform: catalog.platform,
+        providerPluginId: catalog.providerPluginId,
+        connectorId: catalog.connectorId,
         scopeKey: catalog.scopeKey,
         message: error instanceof Error ? error.message : String(error),
       });
@@ -281,9 +293,14 @@ export async function createManagementProviders(
   cwd = process.cwd(),
   platform?: TrackerPlatform,
   preferredHost?: string,
+  plugins?: {
+    listProviders(capability: 'tracker.provider'): string[];
+    getTrackerProvider(name: string): TrackerProvider | undefined;
+  },
+  providerName?: string,
 ): Promise<ManagementProviderBundle> {
   const { assembleProviders } = await import('./assembly.js');
-  return (await assembleProviders({ projectId, cwd, platform, providerHost: preferredHost })).management;
+  return (await assembleProviders({ projectId, cwd, platform, providerHost: preferredHost, providerName, plugins })).management;
 }
 
 function defaultCatalogDependencies(): GlobalWorkItemCatalogDependencies {
@@ -342,6 +359,16 @@ function createGitHubProviderCatalog(token: string): ProviderCatalog {
         disabled: project.disabled,
         defaultBranch: project.default_branch,
         webUrl: project.html_url,
+        ...(project.description ? { description: project.description } : {}),
+        ...(project.language ? { language: project.language } : {}),
+        visibility: project.private ? 'private' : 'public',
+        ...(project.license?.spdx_id && project.license.spdx_id !== 'NOASSERTION'
+          ? { license: project.license.spdx_id }
+          : project.license?.name ? { license: project.license.name } : {}),
+        ...(typeof project.stargazers_count === 'number' ? { stars: project.stargazers_count } : {}),
+        ...(typeof project.forks_count === 'number' ? { forks: project.forks_count } : {}),
+        ...(typeof project.open_issues_count === 'number' ? { openIssueCount: project.open_issues_count } : {}),
+        ...(project.pushed_at ?? project.updated_at ? { updatedAt: String(project.pushed_at ?? project.updated_at) } : {}),
       }));
     },
     async listIssuesPage(projectKey, page, perPage): Promise<GitHubCatalogIssue[]> {
@@ -394,13 +421,21 @@ function createGitLabProviderCatalog(host: string, url: string, token: string): 
       baseUrl,
       token,
       '/api/v4/projects',
-      { membership: 'true', simple: 'true', order_by: 'path', sort: 'asc', page: String(page), per_page: String(perPage) },
+      { membership: 'true', order_by: 'path', sort: 'asc', page: String(page), per_page: String(perPage) },
     ).then(projects => projects.map(project => ({
       id: project.id,
       pathWithNamespace: project.path_with_namespace,
       name: project.name,
       defaultBranch: project.default_branch ?? undefined,
       webUrl: project.web_url,
+      ...(project.description ? { description: project.description } : {}),
+      ...(project.visibility === 'public' || project.visibility === 'private' || project.visibility === 'internal'
+        ? { visibility: project.visibility }
+        : {}),
+      ...(typeof project.star_count === 'number' ? { stars: project.star_count } : {}),
+      ...(typeof project.forks_count === 'number' ? { forks: project.forks_count } : {}),
+      ...(typeof project.open_issues_count === 'number' ? { openIssueCount: project.open_issues_count } : {}),
+      ...(project.last_activity_at ? { updatedAt: project.last_activity_at } : {}),
     }))),
     listIssuesPage: (projectId, page, perPage) => fetchGitLabPage<GitLabIssueResponse>(
       baseUrl,
@@ -450,6 +485,12 @@ interface GitLabProjectResponse {
   name: string;
   default_branch: string | null;
   web_url: string;
+  description?: string | null;
+  visibility?: 'public' | 'internal' | 'private';
+  star_count?: number;
+  forks_count?: number;
+  open_issues_count?: number;
+  last_activity_at?: string;
 }
 
 interface GitLabIssueResponse {

@@ -127,9 +127,7 @@ jobs:
           EXPECTED_TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
         run: node -e 'if (`${process.platform}-${process.arch}` !== process.env.EXPECTED_TARGET) process.exit(1)'
       - name: Install build dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Prepare build tool
-        run: pnpm rebuild esbuild
+        run: pnpm install --frozen-lockfile
       - name: Test installer
         run: pnpm exec vitest run tests/cli-install.test.ts tests/package-cli-validation.test.ts
       - name: Build, package and verify offline installation

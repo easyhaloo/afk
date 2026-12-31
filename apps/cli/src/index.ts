@@ -40,6 +40,7 @@ async function main(): Promise<void> {
       cmd === 'run'
       || (cmd === 'dev' && extraArgs[0] === 'graph')
       || (cmd === 'prd' && extraArgs[0] === 'run')
+      || cmd === 'backlog'
     )
       && !extraArgs.some(argument => argument === '--help' || argument === '-h')
       ? await composition.createRuntime() : undefined;

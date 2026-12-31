@@ -21,6 +21,22 @@ function catalog(
 }
 
 describe('readWorkItemById', () => {
+  it('requires a connector when identical canonical IDs exist on multiple connectors', async () => {
+    const personal = catalog('github', 'github.com', [], {});
+    personal.connectorId = 'github-personal';
+    personal.providerPluginId = 'tracker.github';
+    personal.getWorkItem = vi.fn(async () => ({ project: { platform: 'github' as const, projectKey: 'acme/api', name: 'api', connectorId: personal.connectorId, providerPluginId: personal.providerPluginId }, issue: { issueNumber: 9, title: 'Personal', labels: [], state: 'opened' as const } }));
+    const work = catalog('github', 'github.com', [], {});
+    work.connectorId = 'github-work';
+    work.providerPluginId = 'tracker.github';
+    work.getWorkItem = vi.fn(async () => ({ project: { platform: 'github' as const, projectKey: 'acme/api', name: 'api', connectorId: work.connectorId, providerPluginId: work.providerPluginId }, issue: { issueNumber: 9, title: 'Work', labels: [], state: 'opened' as const } }));
+
+    await expect(readWorkItemById('github:acme/api#9', [personal, work])).rejects.toThrow(/multiple provider connectors/);
+    await expect(readWorkItemById('github:acme/api#9', [personal, work], { providerPluginId: 'tracker.github', connectorId: 'github-work' }))
+      .resolves.toMatchObject({ title: 'Work', project: { connectorId: 'github-work' } });
+  });
+
+
   it('only calls the direct lookup on the GitLab instance named by the work item', async () => {
     const other = catalog('gitlab', 'gitlab.com', [], {});
     other.getWorkItem = vi.fn();

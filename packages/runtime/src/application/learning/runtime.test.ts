@@ -11,7 +11,7 @@ import { PluginManager } from '../plugins/manager.js';
 import { createDefaultPluginRuntime } from '../plugins/default-runtime.js';
 import { createFailureDiagnostic } from '../workflows/failure-diagnostic.js';
 import { ExperienceStore } from './experience-store.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { ExperienceContextProvider, experienceScope, experienceStorePath, prepareExperienceContext, recordExecutionExperience, recordSuccessfulExperience, successfulRunEvidenceFromEvents, verifyAdoptionRun, verifyExperienceRun, verifyApplicableExperience, resolveExperienceQueryContext } from './runtime.js';
 
 const roots: string[] = [];

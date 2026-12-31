@@ -54,8 +54,36 @@ export function useExecutionHistory(enabled: boolean, workItemId?: string) {
       }
     };
     if (enabled) void refresh();
-    const timer = enabled ? setInterval(() => { void refresh(); }, 5000) : undefined;
-    return () => { generation.current += 1; lookup.current += 1; if (timer !== undefined) clearInterval(timer); };
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refresh();
+    };
+    const onFocus = () => {
+      void refresh();
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
+        void refresh();
+      }
+    };
+    const timer = enabled ? setInterval(poll, 15_000) : undefined;
+    if (enabled && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", onFocus);
+    }
+    if (enabled && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      generation.current += 1;
+      lookup.current += 1;
+      if (timer !== undefined) clearInterval(timer);
+      if (enabled && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("focus", onFocus);
+      }
+      if (enabled && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [enabled, workItemId]);
 
   const loadMore = async () => {

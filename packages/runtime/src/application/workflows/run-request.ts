@@ -22,11 +22,14 @@ import { existsSync } from 'node:fs';
 import { resolveTrackerTarget } from '../../infrastructure/tracker/target.js';
 import { join } from 'node:path';
 import { createExecutionPlan, type ExecutionPlan } from '../../domain/backlog/execution-plan.js';
+import type { ProviderIdentity } from '../../domain/work-item/provider-types.js';
 
 export type WorkflowRunRepository = ResolvedExecutionManifestRepository;
 
 /** Canonical request for a single managed backlog execution. */
 export interface WorkflowRunRequest {
+  providerPluginId?: string;
+  connectorId?: string;
   backlogId: string;
   workItemId?: string;
   observationRunId?: string;
@@ -71,6 +74,8 @@ export interface WorkflowRunRequest {
 }
 
 export interface WorkflowRunCliInput {
+  providerPluginId?: string;
+  connectorId?: string;
   backlogId: string;
   workItemId?: string;
   observationRunId?: string;
@@ -171,6 +176,8 @@ export function resolveWorkflowRequest(
   const mode = executionMode(input.executionMode);
   const sandboxProvider = input.sandboxProvider ?? defaults.sandboxProvider;
   return {
+    ...(input.providerPluginId ? { providerPluginId: input.providerPluginId } : {}),
+    ...(input.connectorId ? { connectorId: input.connectorId } : {}),
     backlogId,
     workItemId: input.workItemId,
     observationRunId: input.observationRunId,
@@ -228,9 +235,13 @@ export async function resolveWorkflowRunRequest(
     const platform = target?.platform ?? resolved!.platform;
     const projectKey = target?.projectKey ?? canonicalProjectKey(platform, resolved!.projectId, resolved?.host);
     const identity = target ?? parseWorkItemId(`${platform}:${projectKey}#${input.backlogId}`);
-    const managedManifest = executionManifestPath(identity.id);
+    const providerIdentity: ProviderIdentity = {
+      ...(input.providerPluginId ? { providerPluginId: input.providerPluginId } : {}),
+      ...(input.connectorId ? { connectorId: input.connectorId } : {}),
+    };
+    const managedManifest = executionManifestPath(identity.id, providerIdentity);
     if (existsSync(managedManifest)) return resolveWorkflowRunRequest({ ...input, executionManifestPath: managedManifest }, config, dependencies);
-    const workspaceRoot = executionWorkspacePath(identity.id);
+    const workspaceRoot = executionWorkspacePath(identity.id, undefined, providerIdentity);
     const name = projectKey.split('/').at(-1)!;
     const checkoutPath = `repositories/${name}`;
     const repoRoot = join(workspaceRoot, checkoutPath);
@@ -242,6 +253,8 @@ export async function resolveWorkflowRunRequest(
     const tracker = trackerContext({ platform, projectKey, providerHost: resolved?.host ?? input.trackerHost });
     return {
       ...request, trackerPlatform: platform, trackerProjectId: tracker.projectId, trackerProjectKey: projectKey, trackerHost: tracker.host,
+      ...(input.providerPluginId ? { providerPluginId: input.providerPluginId } : {}),
+      ...(input.connectorId ? { connectorId: input.connectorId } : {}),
       repositories: [{ platform, projectKey, name, checkoutPath, repoRoot, baseBranch: request.baseBranch, workingBranch, primary: true,
         ...(tracker.host ? { providerHost: tracker.host } : {}) }],
     };
@@ -282,6 +295,8 @@ function applyExecutionManifest(
     trackerProjectId: tracker.projectId,
     trackerProjectKey: manifest.tracker.projectKey,
     trackerHost: tracker.host,
+    ...(manifest.tracker.providerPluginId ? { providerPluginId: manifest.tracker.providerPluginId } : {}),
+    ...(manifest.tracker.connectorId ? { connectorId: manifest.tracker.connectorId } : {}),
     repoRoot: primary.repoRoot,
     workspaceRoot: manifest.workspaceRoot,
     baseBranch: primary.baseBranch,

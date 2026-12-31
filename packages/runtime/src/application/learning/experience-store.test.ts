@@ -826,12 +826,12 @@ describe('local experience ledger', () => {
     store.close();
     const database = openSqlite({ file, schema: '', version: 3 });
     databases.push(database);
-    database.exec('DROP TABLE experience_applicability; PRAGMA user_version = 2;');
+    database.exec('DROP TABLE experience_applicability; DROP TABLE afk_module_versions; PRAGMA user_version = 2;');
     const migrated = fixture(file).store;
     expect(migrated.get(record.id, record.scope)).toEqual(record);
     expect(migrated.export({ scope: record.scope })).toBe(exchange);
     expect(migrated.recall({ scope: record.scope, prompt: 'sqlite' })).toEqual([record]);
-    expect(database.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(database.prepare("SELECT version FROM afk_module_versions WHERE module = 'experience'").get()?.version).toBe(3);
   });
 
   it('does not infer applicability from a legacy action or promote invalid structured assertions', () => {
@@ -1021,12 +1021,12 @@ describe('local experience ledger', () => {
     store.close();
     const database = openSqlite({ file, schema: '', version: 3 });
     databases.push(database);
-    database.exec('DROP TABLE experience_verifications; DROP TABLE experience_applicability; PRAGMA user_version = 1;');
+    database.exec('DROP TABLE experience_verifications; DROP TABLE experience_applicability; DROP TABLE afk_module_versions; PRAGMA user_version = 1;');
     const migrated = fixture(file).store;
     expect(migrated.verify(candidate.id, proof)).toEqual(verified);
     migrated.recordFailure(failure({ source: { runId: 'after-migration', workItemId: '42' }, evidence: ['evidence://after-migration'] }));
     expect(() => migrated.verify(candidate.id, proof)).toThrow('fresh');
-    expect(database.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(database.prepare("SELECT version FROM afk_module_versions WHERE module = 'experience'").get()?.version).toBe(3);
     expect(database.prepare('SELECT COUNT(*) AS count FROM experience_verifications').get()?.count).toBe(1);
   });
 
@@ -1437,5 +1437,47 @@ describe('local experience ledger', () => {
     const reopened = fixture(file).store;
     expect(reopened.get(first.id, first.scope)?.status).toBe('candidate');
     expect(() => reopened.verify(first.id, { runId: 'overflow-1', evidence: ['evidence://unrelated-proof'] })).toThrow('saturated');
+  });
+
+  it('persists and reads positive, negative, neutral, and unknown benefit values on outcome receipts', () => {
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+    const benefits = ['positive', 'negative', 'neutral', 'unknown'] as const;
+    for (const [index, benefit] of benefits.entries()) {
+      const { store, file } = fixture();
+      const record = verify(store, store.recordFailure(failure()).id);
+      const source = { runId: `benefit-run-${index}`, workItemId: `${record.scope}#42` };
+      const retrieved = store.recordContextRetrieval({
+        id: record.id,
+        scope: record.scope,
+        source,
+        selectionId: '00000000-0000-4000-8000-000000000001',
+        fragmentDigest: digest(`fragment-${index}`),
+      });
+      const selected = store.recordContextSelection({
+        retrieved,
+        fragmentDigest: digest(`selected-${index}`),
+      });
+      const occurredAt = new Date(Date.parse(selected.recordedAt) + 1_000).toISOString();
+      const event = {
+        runId: source.runId,
+        sequence: index + 1,
+        hash: digest(`event-${index}`),
+        type: 'run.finished' as const,
+        outcome: 'succeeded' as const,
+        occurredAt,
+        observedAt: occurredAt,
+      };
+      const result = store.recordRunOutcome({
+        scope: record.scope,
+        source,
+        event,
+        ...(benefit === 'unknown' ? {} : { benefit }),
+      });
+      expect(result.receipts).toHaveLength(1);
+      expect(result.receipts[0]).toMatchObject({ selected, event, recurrence: false, benefit });
+      store.close();
+      const reopened = fixture(file).store;
+      expect(reopened.outcomeReceipts({ scope: record.scope, source })).toEqual(result.receipts);
+    }
   });
 });

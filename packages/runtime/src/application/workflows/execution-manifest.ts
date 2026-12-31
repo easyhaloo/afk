@@ -4,9 +4,10 @@ import { isWorkItemProjectKey } from '@afk/core';
 import { executionWorkspacePath } from '../../infrastructure/workspace.js';
 import { executionRef } from '../../domain/backlog/execution-plan.js';
 import type { AgentProviderRegistry } from '../../domain/agents/registry.js';
+import type { ProviderIdentity } from '../../domain/work-item/provider-types.js';
 
 const MANIFEST_KEYS = new Set(['schemaVersion', 'workItemId', 'providerBacklogId', 'tracker', 'workingBranch', 'repositories']);
-const TRACKER_KEYS = new Set(['platform', 'projectKey', 'providerHost', 'providerProjectId']);
+const TRACKER_KEYS = new Set(['platform', 'projectKey', 'providerHost', 'providerProjectId', 'providerPluginId', 'connectorId']);
 const REPOSITORY_KEYS = new Set([
   'platform',
   'projectKey',
@@ -29,7 +30,7 @@ type UnknownObject = { [key: string]: unknown };
 
 export type ExecutionManifestPlatform = 'github' | 'gitlab' | 'geelib';
 
-export interface ExecutionManifestTracker {
+export interface ExecutionManifestTracker extends ProviderIdentity {
   platform: ExecutionManifestPlatform;
   projectKey: string;
   providerHost?: string;
@@ -127,7 +128,7 @@ export async function readExecutionManifest(
   }
 
   const manifest = parseExecutionManifest(value, { manifestPath: absoluteManifestPath, backlogId });
-  const workspaceRoot = executionWorkspacePath(manifest.workItemId);
+  const workspaceRoot = executionWorkspacePath(manifest.workItemId, undefined, manifest.tracker);
   const repositories = manifest.repositories.map((repository, index) => ({
     ...repository,
     repoRoot: resolveRepositoryRoot(workspaceRoot, repository.checkoutPath, absoluteManifestPath, index),
@@ -164,6 +165,8 @@ function parseTracker(value: unknown): ExecutionManifestTracker {
     projectKey: projectKeyValue(candidate.projectKey, 'tracker.projectKey'),
     ...(candidate.providerHost === undefined ? {} : { providerHost: textValue(candidate.providerHost, 'tracker.providerHost', true) }),
     ...(candidate.providerProjectId === undefined ? {} : { providerProjectId: textValue(candidate.providerProjectId, 'tracker.providerProjectId') }),
+    ...(candidate.providerPluginId === undefined ? {} : { providerPluginId: textValue(candidate.providerPluginId, 'tracker.providerPluginId') }),
+    ...(candidate.connectorId === undefined ? {} : { connectorId: textValue(candidate.connectorId, 'tracker.connectorId') }),
   };
 }
 

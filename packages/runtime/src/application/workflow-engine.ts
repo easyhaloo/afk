@@ -1,4 +1,5 @@
 import { prepareManagedRepositories } from './plugins/repository-lifecycle.js';
+import { runWorkflowPluginHooks, type WorkflowHookContext } from './plugins/workflow-hooks.js';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +21,7 @@ import type { AgentCommandOptions, AgentProvider, AgentProviderName, AgentRuntim
 import { getTokenUsage, logger, resolveLogDir, resolveTimeoutSnapshotDir, withLogContext } from '../infrastructure/io/index.js';
 import { getWorkflowConfig } from '../infrastructure/config/manager.js';
 import { loadModules, parseModuleParams } from './runners/registry.js';
+import { backlogIdentityRuntimeFields, TaskRuntimeReporter } from './runners/task-runtime-reporter.js';
 import type { ModuleParams } from './runners/registry.js';
 import { LifecycleDispatcher, type LifecycleModule, type LifecycleContext } from './workflows/lifecycle.js';
 import { Watchdog, createWatchdog } from './workflows/watchdog.js';
@@ -32,7 +34,7 @@ import { defaultSessionStoreChain } from './sessions/chain.js';
 import { ExperienceFeedbackError, experienceScope, prepareExperienceContext, recordExecutionExperience } from './learning/runtime.js';
 import { experienceQueryContextSchema, type ExperienceQueryContext } from './learning/experience-store.js';
 import { LearningReviewIncompleteError, normalizeLearningActionInput } from './learning/contracts.js';
-import { learningIdentitySchema } from './learning/requests.js';
+import { learningIdentitySchema } from '@afk/learning/requests';
 import { TemplateLoader } from '../domain/templates/loader.js';
 import { compileTemplate } from '../domain/templates/compiler.js';
 import { PlanExecutor } from './workflows/plan-executor.js';
@@ -55,7 +57,7 @@ import { shouldReusePrimaryWorktree } from './workflows/worktree-selection.js';
 import type { PluginRuntime } from './plugins/runtime.js';
 import { withCancellation } from './plugins/cancellation.js';
 import type { ProviderAbortSignal, ProviderOperationOptions } from '../plugin-sdk/capabilities.js';
-import { WorkflowTemplateSchema, type Step, type StepResult, type WorkflowTemplate } from '../domain/templates/types.js';
+import { WorkflowTemplateSchema, type PluginHook, type Step, type StepResult, type WorkflowTemplate } from '../domain/templates/types.js';
 import type { BranchHandle, BranchStrategyConfig } from '../domain/branches/types.js';
 import type { ProviderBundle } from '../infrastructure/provider/providers.js';
 import type { BacklogClaim, BacklogItem, BacklogState } from '../domain/backlog/index.js';
@@ -79,60 +81,14 @@ import {
   createFailureDiagnostic,
   diagnoseExecutionFailure,
   diagnoseStepFailure,
-  renderFailureReport,
   renderFailureSummary,
   snapshotFailure,
   type FailureDiagnostic,
 } from './workflows/failure-diagnostic.js';
+import { AuditPersistenceError, formatAcCorrection, formatReworkContext } from './workflow-failure-format.js';
+export { AuditPersistenceError, formatExecutionFailure, formatExecutionFailureReport } from './workflow-failure-format.js';
 
 class WorkflowDeadlineExceededError extends Error {}
-
-export class AuditPersistenceError extends Error {
-  constructor(eventType: string, cause?: unknown) {
-    super(`required audit event '${eventType}' could not be persisted: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
-    this.name = 'AuditPersistenceError';
-  }
-}
-
-/**
- * The root cause of a failed agent execution.
- *
- * The agent's own report is the cause when there is one. The provider's
- * captured output is evidence and never the cause: mixing the two is how a
- * pre-commit hook's rejection got replaced by the tail of a `pnpm` log.
- */
-export function formatExecutionFailure(result: ExecutionResult): string {
-  return diagnoseExecutionFailure(result).message;
-}
-
-/**
- * The root cause of a failed agent execution, with the evidence behind it.
- *
- * For a report a person reads: the cause on the first line, the provider
- * output and the structured payload below it.
- */
-export function formatExecutionFailureReport(result: ExecutionResult): string {
-  return renderFailureReport([diagnoseExecutionFailure(result)]);
-}
-
-function formatCriteria(criteria: Array<{ id: string; expected: string; actual: string }>): string {
-  return criteria.map(criterion => `- ${criterion.id}: expected ${criterion.expected}; actual ${criterion.actual}`).join('\n');
-}
-
-function formatAcCorrection(failure: AcVerificationFailure): string {
-  return `\n\nAC correction required. Work on the current branch and repair exactly these failed acceptance criteria before the verifier runs again:\n${formatCriteria(failure.failedCriteria)}\nVerifier summary: ${failure.summary}`;
-}
-
-function formatReworkContext(rework: import('../domain/backlog/index.js').ReworkRecord): string {
-  const round = `cycle ${rework.cycle}, attempt ${rework.attempt}`;
-  if (rework.source === 'conflict') {
-    // The change request could not be merged because the target branch
-    // changed the same lines. Making the change compatible with the target
-    // here is what keeps the next merge conflict-free.
-    return `\n\nAn open merge-conflict rework record (${rework.id}, ${round}) applies to this backlog. The change request could not be merged because the target branch changed the same lines. Make the change compatible with the target branch — merge the target branch into the current branch and resolve the conflicts, keeping the intent of both sides:${rework.summary}`;
-  }
-  return `\n\nAn open QA rework record (${rework.id}, ${round}) applies to this backlog. Repair it on the current branch and run its required checks:\n${formatCriteria(rework.failedCriteria)}\nQA summary: ${rework.summary}${rework.requiredChecks.length ? `\nRequired checks:\n${rework.requiredChecks.map(check => `- ${check.command}: ${check.expected}`).join('\n')}` : ''}`;
-}
 
 class WorkflowScopeCleanupError extends AggregateError {
   declare readonly cause: { runError: unknown; recovery: unknown };
@@ -246,7 +202,7 @@ export interface RunnerDependencies {
   /** Immutable runtime selection resolved by the caller. */
   agentRuntime?: AgentRuntimeSelection;
   /** Mode and options used to resolve an automatically selected request runtime. */
-  agentRuntimeRequest?: { mode: ExecutionMode; overrides?: CodexRuntimeOverrides };
+  agentRuntimeRequest?: { mode: ExecutionMode; sandboxProvider?: SandboxProviderName; overrides?: CodexRuntimeOverrides };
   /**
    * Readiness probe for a runtime resolved inside the run (tests). Defaults
    * to AFK's Codex readiness probe, which spends a live model round-trip.
@@ -285,7 +241,6 @@ export interface RunnerDependencies {
 interface StepRunCtx {
   iid: number;
   session: string;
-  baseSession: string;
   primaryWtPath: string;
   primaryBranch: string;
   baseBranch: string;
@@ -296,7 +251,6 @@ interface StepRunCtx {
   contextHighTokens: number;
   budget: BudgetManager;
   persistBudget: () => Promise<void>;
-  stepIndex: number;
   executionMode?: ExecutionMode;
 }
 
@@ -341,12 +295,11 @@ export class WorkflowRunner {
   private repoRoot: string = '';
   private workspaceRoot: string = '';
   private lifecycleCtx: LifecycleContext = { iid: 0, worktreePath: '', baseBranch: '', sessionName: '', params: {} };
-  private stepSandboxes: Sandbox[] = [];
   private config: WorkflowConfig;
   private systemActionsRan = false;
   private readonly agentProviderInjected: boolean;
   private readonly agentProviderRegistry: AgentProviderRegistry;
-  private readonly sandboxProviderInjected: boolean;
+  private readonly injectedSandboxProvider?: SandboxProvider;
   private primaryHandle?: BranchHandle;
   private primaryCleanupRegistered = false;
   private resourceScope?: RunResourceScope;
@@ -421,7 +374,7 @@ export class WorkflowRunner {
     });
     this.sandboxProviderRegistry = deps?.sandboxProviderRegistry ?? deps?.plugins?.getSandboxProviderRegistry() ?? defaultSandboxProviderRegistry;
     this.selectedSandboxProvider = deps?.sandboxProvider;
-    this.sandboxProviderInjected = deps?.sandboxProvider !== undefined;
+    this.injectedSandboxProvider = deps?.sandboxProvider;
     this.agentProviderRegistry = deps?.agentProviderRegistry ?? deps?.plugins?.getAgentProviderRegistry() ?? defaultAgentProviderRegistry;
     if (this.agentProviderRegistry === defaultAgentProviderRegistry) ensureBuiltinAgentProviders(this.agentProviderRegistry);
     this.agentProviderInjected = deps?.agentProvider !== undefined;
@@ -463,7 +416,7 @@ export class WorkflowRunner {
   private set agentProvider(provider: AgentProvider) { this.selectedAgentProvider = provider; }
 
   /**
-   * The runtime a provider runs with, probed at most once per run.
+   * Cache each provider, execution mode and sandbox binding for this run.
    *
    * The request-level runtime was already probed by the caller, so it is
    * reused as-is. A runtime resolved here — because the step runs a provider
@@ -471,16 +424,17 @@ export class WorkflowRunner {
    * unreachable model fail before the agent starts instead of halfway
    * through its first turn.
    */
-  private async runtimeForProvider(provider: AgentProviderName, mode = this.executionMode): Promise<AgentRuntimeSelection | undefined> {
-    const key = `${provider}:${mode}`;
+  private async runtimeForProvider(provider: AgentProviderName, mode = this.executionMode, sandbox = this.sandboxProvider.name): Promise<AgentRuntimeSelection | undefined> {
+    const key = `${provider}:${mode}:${sandbox}`;
     if (this.preparedRuntimes.has(key)) return this.preparedRuntimes.get(key);
-    const useRequestRuntime = !this.agentRuntimeRequest || this.agentRuntimeRequest.mode === mode;
+    const useRequestRuntime = !this.agentRuntimeRequest || (this.agentRuntimeRequest.mode === mode
+      && (this.agentRuntimeRequest.sandboxProvider ?? 'local') === sandbox);
     const bound = resolveRuntimeForProvider({
       provider,
       runtime: useRequestRuntime ? this.agentRuntime : undefined,
       codex: this.config.agents?.codex,
       codexOverrides: this.agentRuntime?.kind === 'codex' && !useRequestRuntime ? this.agentRuntimeRequest?.overrides : undefined,
-      preferLiveHandoff: mode === 'batch' && this.sandboxProvider.name === 'local',
+      preferLiveHandoff: mode === 'batch' && sandbox === 'local',
     });
     const prepared = !bound || bound === this.agentRuntime ? bound : await this.prepareRuntime(bound);
     this.preparedRuntimes.set(key, prepared);
@@ -840,7 +794,9 @@ export class WorkflowRunner {
     }
 
     const effectiveTemplate = options.template ?? 'issue-implementation';
-    this.sandboxProviderName = options.sandboxProvider ?? 'local';
+    const templateSandbox = loadedTemplate.defaults?.sandbox?.replace(/^sandbox\./, '');
+    this.sandboxProviderName = templateSandbox ?? this.injectedSandboxProvider?.name ?? options.sandboxProvider ?? 'local';
+    this.preparedRuntimes.clear();
     this.agentProviderName = options.agentProvider ?? this.agentProvider.name;
     this.executionMode = options.executionMode ?? 'batch';
     this.repoRoot = options.repoRoot ?? process.cwd();
@@ -856,10 +812,9 @@ export class WorkflowRunner {
     // Preserve injected WorktreeManager fakes and legacy cwd behavior when
     // no explicit project context was requested.
 
-    // Resolve sandbox provider by name (CLI path).
-    if (!this.sandboxProviderInjected) {
-      this.sandboxProvider = this.sandboxProviderByName(this.sandboxProviderName);
-    }
+    this.sandboxProvider = this.injectedSandboxProvider && (!templateSandbox || templateSandbox === this.injectedSandboxProvider.name)
+      ? this.injectedSandboxProvider
+      : this.sandboxProviderByName(this.sandboxProviderName);
 
     // Resolve agent provider by name (CLI path). Agent registry must already have
     // the named provider registered (import side-effect or explicit registration).
@@ -1123,7 +1078,6 @@ export class WorkflowRunner {
     try { await this.resourceScope?.finish({ status: 'failed' }); } catch (err) {
       logger.warn({ iid, err }, 'resource scope cleanup failed');
     }
-    this.stepSandboxes = [];
   }
 
   // ── Template execution helpers ─────────────────────────────────────────────
@@ -1229,11 +1183,31 @@ export class WorkflowRunner {
     return 'goal_complete';
   }
 
-  private async runStep(
-    step: Step,
-    ctx: StepRunCtx,
-    stepResults: Record<string, StepResult>,
-  ): Promise<StepResult> {
+  private async runHooks(hooks: readonly PluginHook[] | undefined, ctx: WorkflowHookContext & { iid: number }): Promise<void> {
+    if (!hooks?.length) return;
+    const receipts = await runWorkflowPluginHooks(this.plugins, hooks, { ...ctx, signal: this.operationOptions?.signal });
+    for (const hook of receipts) {
+      logger.info({ iid: ctx.iid, template: ctx.templateName, stepId: ctx.stepId, hook }, 'workflow plugin hook finished');
+    }
+  }
+
+  private async runStepWithHooks(template: WorkflowTemplate, step: Step, ctx: StepRunCtx): Promise<StepResult> {
+    const context = { iid: ctx.iid, templateName: template.name, worktreePath: ctx.primaryWtPath, stepId: step.id };
+    try {
+      await this.runHooks(step.hooks?.before, { ...context, phase: 'before' });
+      const result = await this.runStep(step, {
+        ...ctx, session: `${ctx.session}-${step.id}`, executionMode: step.executionMode ?? ctx.executionMode,
+      });
+      const phase = result.status === 'completed' ? 'after' : 'onFailure';
+      await this.runHooks(step.hooks?.[phase], { ...context, phase, summary: result.summary });
+      return result;
+    } catch (error) {
+      await this.runHooks(step.hooks?.onFailure, { ...context, phase: 'onFailure', summary: (error as Error).message });
+      throw error;
+    }
+  }
+
+  private async runStep(step: Step, ctx: StepRunCtx): Promise<StepResult> {
     const startedAt = new Date().toISOString();
     const typedStep = step as Step & { completionSignal?: 'goal_complete' };
     const signalType = typedStep.completionSignal ?? this.resolveStepSignalType(step.role ?? 'agent');
@@ -1263,14 +1237,14 @@ export class WorkflowRunner {
     // A local interactive session must own one workflow phase. Reusing the
     // implementation TUI for AC verification can submit the next prompt while
     // Claude is still returning from the previous one, losing that prompt.
-    const needsDedicatedSandbox = ctx.executionMode === 'interactive' || branchHandle.path !== ctx.primaryWtPath;
+    const sandboxName = step.runtime?.sandbox?.replace(/^sandbox\./, '') ?? this.sandboxProvider.name;
+    const sandboxProvider = sandboxName === this.sandboxProvider.name ? this.sandboxProvider : this.sandboxProviderByName(sandboxName);
+    const needsDedicatedSandbox = sandboxProvider !== this.sandboxProvider
+      || ctx.executionMode === 'interactive' || branchHandle.path !== ctx.primaryWtPath;
     const sandbox = needsDedicatedSandbox
-      ? await this.sandboxProvider.create({ worktreePath: branchHandle.path, session: ctx.session, branch: branchHandle.branch, tmux: this.tmux, executionMode: ctx.executionMode, workspaceRoot: this.workspaceRoot, runtimeRunId: this.runtimeRunId })
+      ? await sandboxProvider.create({ worktreePath: branchHandle.path, session: ctx.session, branch: branchHandle.branch, tmux: this.tmux, executionMode: ctx.executionMode, workspaceRoot: this.workspaceRoot, runtimeRunId: this.runtimeRunId })
       : this.sandbox!;
-    if (sandbox !== this.sandbox) {
-      this.stepSandboxes.push(sandbox);
-      this.resourceScope?.registerSandbox(sandbox);
-    }
+    if (sandbox !== this.sandbox) this.resourceScope?.registerSandbox(sandbox);
     await this.heartbeatRuntime({ worktree: branchHandle.path, branch: branchHandle.branch, progress: `running ${step.id}` });
     const completionKind: CompletionKind = step.id === 'verify-ac' ? 'ac' : 'task';
     const observationPhase = completionKind === 'ac' ? 'verification' : 'implementation';
@@ -1280,7 +1254,7 @@ export class WorkflowRunner {
     // that overrides the provider must not inherit the request-level
     // provider's runtime: that silently drops every provider-specific
     // setting (for Codex: provider, profile and transport).
-    const runtime = await this.runtimeForProvider(stepProvider.name, ctx.executionMode ?? 'batch');
+    const runtime = await this.runtimeForProvider(stepProvider.name, ctx.executionMode ?? 'batch', sandboxName);
     let phase: PhaseResult;
     try {
       phase = await this.runPhase({
@@ -1299,9 +1273,10 @@ export class WorkflowRunner {
         signalType,
         executionMode: ctx.executionMode ?? 'batch',
         agentProvider: stepProvider,
-        skillTask: stepProvider.name === 'opencode' && this.sandboxProviderName === 'local' ? skillTask : undefined,
+        skillTask: stepProvider.name === 'opencode' && sandboxName === 'local' ? skillTask : undefined,
         runtime,
         sandbox,
+        sandboxProviderName: sandboxName,
         completionKind,
       });
     } catch (error) {
@@ -1517,31 +1492,32 @@ export class WorkflowRunner {
       },
       plugins: this.plugins,
     });
+    const hookContext = { iid, templateName: loadedTemplate.name, worktreePath: wt.path };
+    const stepContext = {
+      iid, session, primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
+      hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, contextHighTokens, budget, executionMode, persistBudget,
+    };
     const executor = new PlanExecutor({
-      executeAgent: (step, results) => this.runStep(step, {
-        iid, session: `${session}-${step.id}`, baseSession: session,
-        primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
-        hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, contextHighTokens, budget, stepIndex: 0,
-        executionMode: step.executionMode ?? executionMode, persistBudget,
-      }, results),
+      executeAgent: step => this.runStepWithHooks(loadedTemplate, step, stepContext),
       afterGroup: async (completed, results) => {
         const verification = completed.find(result => result.stepId === 'verify-ac' && result.status === 'failed');
         if (!verification) return;
         await withCancellation(() => undefined, this.operationOptions);
-        await this.retryFailedAcVerification(loadedTemplate, {
-          iid, session, baseSession: session, primaryWtPath: wt.path, primaryBranch: wt.branch, baseBranch,
-          hardTimeoutMs, completionTimeoutMs, idleTimeoutMs, contextHighTokens, budget, executionMode, persistBudget,
-        }, verification, results);
+        await this.retryFailedAcVerification(loadedTemplate, stepContext, verification, results);
       },
       executeSystem: async step => {
         const startedAt = new Date().toISOString();
+        const context = { ...hookContext, stepId: step.id };
         await this.recordObservation({ kind: 'step.started', stepId: step.id, stepKind: 'system' });
         let result: Pick<StepResult, 'status' | 'output' | 'summary'>;
         try {
+          await this.runHooks(step.hooks?.before, { ...context, phase: 'before' });
           const output = await systemActions.execute(step.action, { iid, worktreePath: wt.path, branch: wt.branch, targetBranch, step, input: step.input }, { ...this.operationOptions, authorizedWorkspace: wt.path });
           result = { status: 'completed', output };
+          await this.runHooks(step.hooks?.after, { ...context, phase: 'after' });
         } catch (error) {
           result = { status: 'failed', summary: (error as Error).message };
+          await this.runHooks(step.hooks?.onFailure, { ...context, phase: 'onFailure', summary: result.summary });
         }
         await this.recordObservation({ kind: 'step.completed', stepId: step.id, outcome: result.status === 'completed' ? 'succeeded' : 'failed' });
         return { ...result, stepId: step.id, startedAt, completedAt: new Date().toISOString() };
@@ -1552,20 +1528,65 @@ export class WorkflowRunner {
     await withCancellation(() => undefined, this.operationOptions);
     const failedStep = Object.values(stepResults).find(result => result.status === 'failed' || result.status === 'timed_out' || result.status === 'aborted');
     if (failedStep) {
+      await this.runHooks(loadedTemplate.notifications?.onFailure, {
+        ...hookContext, phase: 'onFailure', stepId: failedStep.stepId,
+        summary: failedStep.summary,
+      });
       // A step that did not complete is the run's reason, not the run's
       // summary: without it the run ends with 'workflow execution failed'.
       await this.classifyFailure(diagnoseStepFailure(failedStep));
       return { success: false };
     }
 
-    // ── Lifecycle after_agent hooks (before cleanup) ────────────────────────
+    // Required after-agent verification must finish before delivery can push.
     await this.runLifecycleHooks(['after'], this.lifecycleCtx);
     logger.info({ iid, hook: 'after_agent', moduleCount: this.modules.length }, 'lifecycle after_agent hooks complete');
 
+    // ── Delivery policy (replaces legacy publish-change / queue-qa nodes) ───
+    const deliveryMode = loadedTemplate.delivery?.mode ?? 'none';
+    if (!this.systemActionsRan && !autoWrapupOverridden && deliveryMode !== 'none') {
+      const executeDeliveryAction = async (action: 'publish-change' | 'queue-qa') => {
+        await this.recordObservation({ kind: 'step.started', stepId: action, stepKind: 'system' });
+        try {
+          await systemActions.execute(
+            action,
+            { iid, worktreePath: wt.path, branch: wt.branch, targetBranch },
+            { ...this.operationOptions, authorizedWorkspace: wt.path },
+          );
+          await this.recordObservation({ kind: 'step.completed', stepId: action, outcome: 'succeeded' });
+        } catch (error) {
+          await this.recordObservation({ kind: 'step.completed', stepId: action, outcome: 'failed' });
+          throw error;
+        }
+      };
+      try {
+        await executeDeliveryAction('publish-change');
+        if (deliveryMode === 'qa_pr') await executeDeliveryAction('queue-qa');
+      } catch (error) {
+        await withCancellation(() => undefined, this.operationOptions);
+        await this.runHooks(loadedTemplate.notifications?.onFailure, {
+          ...hookContext, phase: 'onFailure', stepId: deliveryMode === 'qa_pr' ? 'delivery' : 'publish-change',
+          summary: (error as Error).message,
+        });
+        await this.classifyFailure(diagnoseStepFailure({
+          stepId: deliveryMode === 'qa_pr' ? 'delivery' : 'publish-change',
+          status: 'failed',
+          summary: (error as Error).message,
+        }));
+        return { success: false };
+      }
+    }
+
+    await this.runHooks(loadedTemplate.notifications?.onSuccess, { ...hookContext, phase: 'onSuccess' });
+
     // Keep the explicit autoWrapup seam usable for legacy embedders/tests that
-    // replace it; production typed templates use the system-action terminalizer.
+    // replace it; production typed templates use delivery policy / system actions.
     if (this.systemActionsRan && !autoWrapupOverridden) {
       await this.cleanupPrimary(iid, true);
+      return { success: true };
+    }
+    if (deliveryMode === 'none' && !autoWrapupOverridden) {
+      await this.cleanupPrimary(iid, false);
       return { success: true };
     }
     return this.autoWrapup(iid, wt.path, session, targetBranch);
@@ -1742,6 +1763,7 @@ export class WorkflowRunner {
     runtime?: AgentRuntimeSelection;
     skillTask?: AgentCommandOptions['skillTask'];
     sandbox?: Sandbox;
+    sandboxProviderName?: SandboxProviderName;
     completionKind: CompletionKind;
   }): Promise<PhaseResult> {
     const basePrompt = p.prompt ?? (p as unknown as { goalBase?: string }).goalBase ?? '';
@@ -1834,7 +1856,7 @@ export class WorkflowRunner {
           idleTimeoutMs: p.idleTimeoutMs,
         });
         // A cancelled execution can still return observed usage.
-        const telemetry = await this.recordAgentTelemetry(execution, result);
+        const telemetry = await this.recordAgentTelemetry(execution, result, p.sandboxProviderName);
         if (telemetry && p.budget.recordSession(telemetry.sessionId, telemetry.totalTokens)) await p.persistBudget();
         return result;
       }, this.operationOptions);
@@ -1928,8 +1950,8 @@ export class WorkflowRunner {
   }
 
   private async retryFailedAcVerification(
-    template: import('../domain/templates/types.js').WorkflowTemplate,
-    ctx: Omit<StepRunCtx, 'stepIndex'>,
+    template: WorkflowTemplate,
+    ctx: StepRunCtx,
     initial: StepResult,
     results: Record<string, StepResult>,
   ): Promise<boolean> {
@@ -1938,23 +1960,23 @@ export class WorkflowRunner {
     const verify = template.steps.find(step => step.id === 'verify-ac');
     if (!failure || !implement || !verify) return false;
 
-    for (let iteration = 1; iteration <= this.config.maxSelfIterations; iteration++) {
-      this.acFeedback = failure;
-      await this.heartbeatRuntime({ progress: `AC correction ${iteration}/${this.config.maxSelfIterations}` });
-      const implementation = await this.runStep(implement, { ...ctx, stepIndex: iteration }, results);
-      results.implement = implementation;
-      if (implementation.status !== 'completed') break;
-      const verification = await this.runStep(verify, { ...ctx, stepIndex: iteration }, results);
-      results['verify-ac'] = verification;
-      if (verification.status === 'completed') {
-        this.acFeedback = undefined;
-        return true;
+    try {
+      for (let iteration = 1; iteration <= this.config.maxSelfIterations; iteration++) {
+        this.acFeedback = failure;
+        await this.heartbeatRuntime({ progress: `AC correction ${iteration}/${this.config.maxSelfIterations}` });
+        const implementation = await this.runStepWithHooks(template, implement, ctx);
+        results.implement = implementation;
+        if (implementation.status !== 'completed') break;
+        const verification = await this.runStepWithHooks(template, verify, ctx);
+        results['verify-ac'] = verification;
+        if (verification.status === 'completed') return true;
+        failure = parseAcVerificationFailure(verification.output);
+        if (!failure) break;
       }
-      failure = parseAcVerificationFailure(verification.output);
-      if (!failure) break;
+      return false;
+    } finally {
+      this.acFeedback = undefined;
     }
-    this.acFeedback = undefined;
-    return false;
   }
 
   /**
@@ -2033,9 +2055,9 @@ export class WorkflowRunner {
     }
   }
 
-  private async recordAgentTelemetry(execution: AgentExecution, result: ExecutionResult): Promise<{ sessionId: string; totalTokens: number } | undefined> {
+  private async recordAgentTelemetry(execution: AgentExecution, result: ExecutionResult, sandbox = this.sandboxProvider.name): Promise<{ sessionId: string; totalTokens: number } | undefined> {
     const sandboxKind: 'local' | 'container' =
-      ['docker', 'podman', 'remote-container'].includes(this.sandboxProvider.name) ? 'container' : 'local';
+      ['docker', 'podman', 'remote-container'].includes(sandbox) ? 'container' : 'local';
     const telemetry = await collectAgentTelemetry(execution, result, sandboxKind);
     const { sessionId, usage } = telemetry;
     const budgetUsage = usage ? { sessionId, totalTokens: result.cumulativeSessionTokens ?? usage.totalTokens } : undefined;
@@ -2055,68 +2077,52 @@ export class WorkflowRunner {
     if (this.runtimeRunId) return;
     const now = new Date().toISOString();
     this.runtimeRunId = this.observationContext?.runId ?? `${session}-${Date.now()}`;
-    const runId = this.runtimeRunId;
-    try {
-      await this.runtimeManager.start({
-        runId,
-        backlogId,
-        workspace: this.repoRoot,
-        providerRef: this.activeBacklog?.providerRef,
-        title: this.activeBacklog?.title,
-        phase: 'implementing',
-        status: 'running',
-        sandboxProvider: this.sandboxProviderName,
-        executionMode: this.executionMode,
-        agentProvider: this.agentProviderName,
-        ...runtimeFieldsFromSelection(this.agentProviderName, this.agentRuntime),
-        session,
-        branch: this.activeBacklog?.branchName,
-        startedAt: now,
-        heartbeatAt: now,
-        progress: 'claimed',
-      });
-    } catch (error) {
-      logger.warn({ backlogId, error }, 'failed to publish workflow runtime');
-      this.runtimeRunId = undefined;
-    }
+    const started = await new TaskRuntimeReporter(this.runtimeManager, 'workflow').start({
+      runId: this.runtimeRunId,
+      backlogId,
+      workspace: this.repoRoot,
+      providerRef: this.activeBacklog?.providerRef,
+      ...backlogIdentityRuntimeFields(this.activeBacklog),
+      title: this.activeBacklog?.title,
+      phase: 'implementing',
+      status: 'running',
+      sandboxProvider: this.sandboxProviderName,
+      executionMode: this.executionMode,
+      agentProvider: this.agentProviderName,
+      ...runtimeFieldsFromSelection(this.agentProviderName, this.agentRuntime),
+      session,
+      branch: this.activeBacklog?.branchName,
+      startedAt: now,
+      heartbeatAt: now,
+      progress: 'claimed',
+    });
+    if (!started) this.runtimeRunId = undefined;
   }
 
   private async heartbeatRuntime(changes: Parameters<TaskRuntimeManager['heartbeat']>[1]): Promise<void> {
-    if (!this.runtimeRunId) return;
-    try {
-      await this.runtimeManager.heartbeat(this.runtimeRunId, changes);
-    } catch (error) {
-      logger.warn({ runId: this.runtimeRunId, error }, 'failed to update workflow runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'workflow').heartbeat(this.runtimeRunId, changes);
   }
 
   private async finishRuntime(status: 'completed' | 'blocked', progress: string, errorSummary = this.runtimeErrorSummary): Promise<void> {
-    if (!this.runtimeRunId) return;
-    try {
-      await this.runtimeManager.finish(this.runtimeRunId, {
-        status,
-        progress,
-        errorSummary: status === 'blocked' ? errorSummary ?? 'workflow execution failed' : undefined,
-      });
-    } catch (error) {
-      logger.warn({ runId: this.runtimeRunId, error }, 'failed to archive workflow runtime');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'workflow').finish(
+      this.runtimeRunId,
+      status,
+      progress,
+      status === 'blocked' ? errorSummary ?? 'workflow execution failed' : undefined,
+    );
   }
 
   private async writeRuntimeDiagnostics(result: ExecutionResult, execution: AgentExecution): Promise<void> {
-    if (!this.runtimeRunId) return;
-    try {
-      const output = await execution.captureOutput({ lines: 200, history: 2_000 });
-      await this.runtimeManager.writeDiagnostics(this.runtimeRunId, { result, output });
-      const structured = result.structuredOutput as { result?: string; summary?: string } | undefined;
-      const failed = result.status !== 'completed' || structured?.result === 'FAIL';
-      await this.runtimeManager.appendActivity(this.runtimeRunId, {
-        kind: failed ? 'error' : 'test',
-        message: structured?.summary ?? (failed ? 'acceptance verification failed' : 'acceptance verification completed'),
-      });
-    } catch (error) {
-      logger.warn({ runId: this.runtimeRunId, error }, 'failed to persist workflow runtime diagnostics');
-    }
+    await new TaskRuntimeReporter(this.runtimeManager, 'workflow').writeDiagnostics(
+      this.runtimeRunId,
+      result,
+      execution,
+      {
+        successKind: 'test',
+        successMessage: 'acceptance verification completed',
+        failureMessage: 'acceptance verification failed',
+      },
+    );
   }
 
 }

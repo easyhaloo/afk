@@ -36,6 +36,7 @@ import {
   providersFor,
   readRevisionBody,
   resolveBacklogTarget,
+  type BacklogPluginRuntime,
   revisionActor,
   runWithJsonErrors,
   stripExecutionBaseSection,
@@ -482,7 +483,7 @@ export async function runBacklogSet(
 }
 
 /** Register the unified `set` mutation subcommand on `backlog`. */
-export function registerSetCommand(backlog: Command, argv: readonly string[]): void {
+export function registerSetCommand(backlog: Command, argv: readonly string[], pluginRuntime?: BacklogPluginRuntime): void {
   const set = backlog.command('set')
     .description('Update attributes, tags, relationships, body contract, or rework summary of a backlog item')
     .requiredOption('--id <id>', 'Backlog ID')
@@ -508,7 +509,7 @@ export function registerSetCommand(backlog: Command, argv: readonly string[]): v
     .action(async options => {
       await executeBacklogCommand('backlog.set', options, async () => {
         const target = await resolveBacklogTarget(options.project, options.platform, options.id);
-        const providers = await providersFor(target);
+        const providers = await providersFor(target, pluginRuntime);
         await runBacklogSet(providers.backlog, options.id, {
           ...options,
           actor: revisionActor(target.host),

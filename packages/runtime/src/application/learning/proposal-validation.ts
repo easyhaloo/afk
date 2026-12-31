@@ -9,11 +9,11 @@ import { candidateProposalSchema, DISTILLATION_LIMITS, learningScopeSchema } fro
 import { ProposalRuntimeCleanupError, ProposalRuntimeLeaseError, verifyRepositoryAssetProposal,
   type ProposalRuntimeObservation, type ProposalRuntimeOptions } from './proposal-runtime.js';
 import { compareProposalActual, prepareAssetProposal, renderSkillProposal } from './proposals.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema, prepareDistillationRequest } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema, prepareDistillationRequest } from '@afk/learning/requests';
 import { observeProposalExperiment, prepareProposalExperiment } from './proposal-semantics.js';
 import type { LearningValidationChecker, LearningValidationCommitSnapshot, LearningValidationDependencies, LearningValidationResult } from './validation.js';
-import { parseLearningValidationInput as parseInput } from './validation-input.js';
-import { proposalOwnershipRegistrationSchema } from './proposal-ownership.js';
+import { parseLearningValidationInput as parseInput } from '@afk/learning/validation-input';
+import { proposalOwnershipRegistrationSchema } from '@afk/learning/proposal-ownership';
 
 const protocol = 'learning-validation-v1';
 const targetSchema = z.object({ scope: learningScopeSchema, ref: learningIdentitySchema,

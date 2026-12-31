@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDefaultPluginRuntime, type DefaultPluginRuntimeOptions } from './default-runtime.js';
+import { createBuiltinClosureTriggerPreset, createDefaultPluginRuntime, type DefaultPluginRuntimeOptions } from './default-runtime.js';
 import { LifecycleDispatcher, type LifecycleContext } from '../workflows/lifecycle.js';
 import type { PluginRuntime } from './runtime.js';
 import { executeWorkItem, reconcileWorkItemMerge } from '../workflows/execute-work-item.js';
@@ -821,5 +821,143 @@ describe('createDefaultPluginRuntime', () => {
       expect((await runtime.diagnostics()).some(result => result.code === 'trigger.action-missing')).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('registers system.prune-events action and validates inputs', async () => {
+    const { runtime, homeDir } = await fixture();
+    expect(runtime.listSystemActions()).toContain('system.prune-events');
+
+    await expect(runtime.dispatchSystemAction('system.prune-events', { retentionMs: -1 })).rejects.toThrow();
+    await expect(runtime.dispatchSystemAction('system.prune-events', { unexpected: true })).rejects.toThrow();
+
+    const eventStoreRoot = join(homeDir, 'custom-events');
+    const store = new JsonlEventStore({
+      root: eventStoreRoot,
+      now: () => new Date('2025-01-01T00:00:00.000Z'),
+    });
+    const baseContext = {
+      traceId: 'trace-1',
+      runId: 'run-prune-1',
+      workItemId: 'github:acme/api#1',
+      profileId: 'default',
+      attempt: 1,
+      actor: { kind: 'system' as const, id: 'test' },
+    };
+    await store.append([
+      {
+        id: 'evt-1',
+        schemaVersion: 1,
+        type: 'run.requested',
+        occurredAt: '2025-01-01T00:00:00.000Z',
+        context: baseContext,
+        correlationId: baseContext.runId,
+        data: {
+          kind: 'run.requested',
+          run: {
+            id: baseContext.runId,
+            workItemId: baseContext.workItemId,
+            profileId: baseContext.profileId,
+            attempt: 1,
+            status: 'pending',
+          },
+        },
+      },
+      {
+        id: 'evt-2',
+        schemaVersion: 1,
+        type: 'run.started',
+        occurredAt: '2025-01-01T00:00:10.000Z',
+        context: baseContext,
+        correlationId: baseContext.runId,
+        data: { kind: 'run.started' },
+      },
+      {
+        id: 'evt-3',
+        schemaVersion: 1,
+        type: 'run.finished',
+        occurredAt: '2025-01-01T00:01:00.000Z',
+        context: baseContext,
+        correlationId: baseContext.runId,
+        data: { kind: 'run.finished', outcome: 'succeeded' },
+      },
+    ]);
+
+    const skipped = await runtime.dispatchSystemAction('system.prune-events', {
+      retentionMs: 0,
+      exclusiveAccess: false,
+      eventStoreRoot,
+    });
+    expect(skipped).toEqual({ prunedRunIds: [], count: 0 });
+
+    const pruned = await runtime.dispatchSystemAction('system.prune-events', {
+      retentionMs: 0,
+      exclusiveAccess: true,
+      eventStoreRoot,
+    });
+    expect(pruned).toEqual({ prunedRunIds: ['run-prune-1'], count: 1 });
+    await expect(store.listRuns()).resolves.toEqual([]);
+  });
+
+  it('creates the built-in closure trigger preset with standard plugin configuration entries', () => {
+    const preset = createBuiltinClosureTriggerPreset({
+      webhookSecret: 'secret-token-value',
+      pruneIntervalMs: 60_000,
+      pruneRetentionMs: 86_400_000,
+      eventStoreRoot: '/tmp/afk-events',
+    });
+
+    expect(preset.plugins).toEqual([
+      {
+        id: 'trigger.webhook',
+        builtin: true,
+        enabled: true,
+        action: 'change.reconcile',
+        config: {
+          secret: 'secret-token-value',
+          triggers: [
+            {
+              id: 'mr-merged-reconcile',
+              kind: 'webhook',
+              payload: { event: 'merge_request.merged' },
+            },
+          ],
+        },
+      },
+      {
+        id: 'trigger.issue-event',
+        builtin: true,
+        enabled: true,
+        action: 'work-item.execute',
+        config: {
+          triggers: [
+            {
+              id: 'issue-labeled-afk',
+              kind: 'webhook',
+              payload: { action: 'labeled', label: 'afk' },
+            },
+          ],
+        },
+      },
+      {
+        id: 'trigger.schedule',
+        builtin: true,
+        enabled: true,
+        action: 'system.prune-events',
+        config: {
+          triggers: [
+            {
+              id: 'prune-events-periodic',
+              kind: 'schedule',
+              schedule: '60000',
+              input: {
+                retentionMs: 86_400_000,
+                exclusiveAccess: true,
+                eventStoreRoot: '/tmp/afk-events',
+              },
+            },
+          ],
+        },
+      },
+    ]);
   });
 });

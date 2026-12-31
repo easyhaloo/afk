@@ -92,9 +92,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fakeroot dpkg rpm
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
-      - name: Rebuild native dependencies
-        run: pnpm --dir apps/desktop rebuild electron node-pty esbuild --pending --reporter=append-only
+        run: pnpm install --frozen-lockfile --reporter=append-only
       - name: Typecheck and test
         working-directory: apps/desktop
         run: |

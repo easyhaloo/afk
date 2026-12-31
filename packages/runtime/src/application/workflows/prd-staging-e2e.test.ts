@@ -25,7 +25,7 @@ import {
   type DeploymentStatusResult,
   type EnvironmentVersionSnapshot,
   type StagingEnvironmentConfig,
-} from '../../domain/environment/deployment.js';
+} from '@afk/delivery';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import type { GlobalWorkItem } from '../../domain/work-item/types.js';
 import * as executionExports from '../../execution.js';

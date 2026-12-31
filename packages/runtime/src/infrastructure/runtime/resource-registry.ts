@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { openSqlite, type SqliteDatabase } from '../storage/sqlite.js';
+import { openSqlite, requireNodeSqlite, type SqliteDatabase } from '../storage/sqlite.js';
 
 export type AfkResourceKind = 'tmux' | 'container' | 'isolate-service';
 export type AfkResourceOrigin = 'local-sandbox' | 'container-sandbox' | 'isolate';
@@ -78,10 +80,11 @@ export class AfkResourceRegistry {
   private readonly db: SqliteDatabase;
 
   constructor(options: AfkResourceRegistryOptions = {}) {
-    this.databasePath = resolve(options.databasePath ?? join(homedir(), '.afk', 'runtime', 'resources.sqlite'));
+    this.databasePath = resolve(options.databasePath ?? join(homedir(), '.afk', 'storage', 'afk.sqlite'));
     this.db = openSqlite({
       file: this.databasePath,
       durability: 'FULL',
+      schemaKey: 'resources',
       schema: `
         CREATE TABLE IF NOT EXISTS afk_schema_migrations (
           version INTEGER PRIMARY KEY,
@@ -206,6 +209,56 @@ export class AfkResourceRegistry {
 }
 
 let defaultRegistry: AfkResourceRegistry | undefined;
+
+export interface ActiveRunResource {
+  kind: 'tmux' | 'container';
+  name: string;
+  engine?: 'docker' | 'podman';
+  externalId?: string;
+  worktreePath?: string;
+  metadataJson?: string;
+}
+
+/**
+ * Open an existing resource registry database in read-only mode (without
+ * creating or migrating schema) and return active local-sandbox tmux or
+ * container-sandbox container resources owned by `runId`.
+ */
+export function listActiveRunResources(databasePath: string, runId: string): ActiveRunResource[] {
+  if (!lstatSync(databasePath).isFile()) {
+    throw new Error('Resource registry is not a regular file');
+  }
+  const { DatabaseSync } = requireNodeSqlite<{
+    DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => SqliteDatabase;
+  }>(createRequire(import.meta.url));
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const rows = db.prepare(`
+      SELECT kind, name, engine, external_id, worktree_path, metadata_json FROM afk_resources
+      WHERE run_id = ? AND status = 'active' AND (
+        (kind = 'tmux' AND origin = 'local-sandbox') OR
+        (kind = 'container' AND origin = 'container-sandbox')
+      )
+    `).all(runId) as Array<{
+      kind: 'tmux' | 'container';
+      name: string;
+      engine: 'docker' | 'podman' | null;
+      external_id: string | null;
+      worktree_path: string | null;
+      metadata_json: string | null;
+    }>;
+    return rows.map(row => ({
+      kind: row.kind,
+      name: row.name,
+      ...(row.engine ? { engine: row.engine } : {}),
+      ...(row.external_id ? { externalId: row.external_id } : {}),
+      ...(row.worktree_path ? { worktreePath: row.worktree_path } : {}),
+      ...(row.metadata_json ? { metadataJson: row.metadata_json } : {}),
+    }));
+  } finally {
+    db.close();
+  }
+}
 
 export function getAfkResourceRegistry(): AfkResourceRegistry {
   defaultRegistry ??= new AfkResourceRegistry();

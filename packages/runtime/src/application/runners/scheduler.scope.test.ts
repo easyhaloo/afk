@@ -75,7 +75,7 @@ describe('a schedule against a platform that has a broken project', () => {
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
     const { controller, wait } = schedulerStop();
 
-    const result = await scheduleWorkItems({ parent: parent.id, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, signal: controller.signal, statePath: false }, {
       repositories: async subject => [subject.project.projectKey], load: () => 0, execute, wait,
     });
 
@@ -93,7 +93,7 @@ describe('a schedule against a platform that has a broken project', () => {
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
     const { controller, wait } = schedulerStop();
 
-    const result = await scheduleWorkItems({ parent: parent.id, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, signal: controller.signal, statePath: false }, {
       repositories: async subject => [subject.project.projectKey], load: () => 0, execute, wait,
     });
 
@@ -111,7 +111,7 @@ describe('a schedule against a platform that has a broken project', () => {
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
     const { controller, wait } = schedulerStop();
 
-    const result = await scheduleWorkItems({ parent: parent.id, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, signal: controller.signal, statePath: false }, {
       repositories: async subject => [subject.project.projectKey], load: () => 0, execute, wait,
     });
 
@@ -119,5 +119,49 @@ describe('a schedule against a platform that has a broken project', () => {
     expect(result.scope?.unreadable.map(diagnostic => diagnostic.code)).toEqual(['project_not_found']);
     expect(execute).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledWith({ workItemId: standalone.id });
+  });
+
+  it('fetches only scopeProjects on subsequent polls and expands when a new cross-project dependency appears', async () => {
+    const { parent, standalone, dependent } = tree();
+    const baseDep = item('acme/base', 9, { state: 'done' });
+    const extraDep = item('acme/extra', 11, { state: 'done' });
+    const unrelated = item('other/repo', 99);
+    const controller = new AbortController();
+    let poll = 0;
+
+    const fullInventory = vi.fn(async () => platformRead([parent, standalone, dependent, baseDep, extraDep, unrelated], []));
+    const scopedInventory = vi.fn(async (projectKeys: readonly string[]) => {
+      poll += 1;
+      if (poll === 1) {
+        // Introduce a new cross-project dependency on poll 2.
+        dependent.dependsOn = [baseDep.id, extraDep.id];
+      } else if (poll >= 2) {
+        controller.abort();
+      }
+      const keySet = new Set(projectKeys);
+      return platformRead([parent, standalone, dependent, baseDep, extraDep, unrelated].filter(entry => keySet.has(entry.project.projectKey)), []);
+    });
+
+    const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => {
+      const target = [standalone, dependent].find(entry => entry.id === workItemId);
+      if (target) target.state = 'done';
+      return { workItemId, executionId: 'attempt', status: 'done' as const };
+    });
+
+    await scheduleWorkItems(
+      { parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal, statePath: false },
+      {
+        inventory: fullInventory,
+        inventoryForProjects: scopedInventory,
+        repositories: async subject => [subject.project.projectKey],
+        load: () => 0,
+        execute,
+      },
+    );
+
+    expect(fullInventory).toHaveBeenCalledTimes(1);
+    expect(scopedInventory.mock.calls[0]?.[0]).toEqual(['acme/api', 'acme/base', 'acme/prd', 'acme/web']);
+    expect(scopedInventory.mock.calls[1]?.[0]).toEqual(['acme/api', 'acme/base', 'acme/extra', 'acme/prd', 'acme/web']);
+    expect(scopedInventory.mock.calls.every(call => !call[0].includes('other/repo'))).toBe(true);
   });
 });

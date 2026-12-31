@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { describeScheduleWaitReason, inventoryBackoffMs, scheduleWaitReason, scheduleWorkItems, scheduledDescendants, schedulerCapacity, type ScheduleInventory } from './scheduler.js';
 import { parseWorkItemId } from '../../domain/work-item/identity.js';
 import { computePrdBodyDigest } from '../../domain/backlog/prd-entry-contract.js';
@@ -66,7 +67,7 @@ describe('scheduler', () => {
     const running = new Set<string>();
     let peak = 0;
     const starts: string[] = [];
-    const result = await scheduleWorkItems({ parent: parent.id, maxConcurrent: 3 }, {
+    const result = await scheduleWorkItems({ parent: parent.id, maxConcurrent: 3, statePath: false }, {
       inventory: async () => read(all),
       repositories: async subject => [subject.project.projectKey], cores: 12, load: () => 0,
       execute: async ({ workItemId }) => {
@@ -95,7 +96,7 @@ describe('scheduler', () => {
     const second = item('acme/web', 3, { parentId: parent.id, dependsOn: [first.id] });
     const third = item('acme/api', 4, { parentId: parent.id });
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
-    const result = await scheduleWorkItems({ parent: parent.id }, {
+    const result = await scheduleWorkItems({ parent: parent.id, statePath: false }, {
       inventory: async () => read([parent, first, second, third]), repositories: async () => ['shared', 'other'], execute, load: () => 0,
     });
     expect(execute).toHaveBeenCalledTimes(2);
@@ -113,7 +114,7 @@ describe('scheduler', () => {
       controller.abort();
       return { workItemId, executionId: 'attempt', status: 'merge_ready' as const };
     });
-    const result = await scheduleWorkItems({ parent: parent.id, loadLimit: 4, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, loadLimit: 4, signal: controller.signal, statePath: false }, {
       inventory: async () => read([parent, child]), repositories: async () => ['api'], load, wait, execute,
     });
     // One wait while the machine was overloaded, one re-evaluation timer while
@@ -135,7 +136,7 @@ describe('scheduler', () => {
       return { workItemId, executionId: 'attempt', status };
     });
     const wait = vi.fn(async () => { if (child.state === 'merge_ready') child.state = 'rework'; });
-    const report = await scheduleWorkItems({ parent: parent.id, watch: true, signal: controller.signal }, {
+    const report = await scheduleWorkItems({ parent: parent.id, watch: true, signal: controller.signal, statePath: false }, {
       inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute, wait,
     });
     // A re-evaluation timer for each attempt, and one poll while the merge
@@ -184,7 +185,7 @@ describe('scheduler', () => {
       return read(all);
     });
     const startedAt = Date.now();
-    const report = await scheduleWorkItems({ parent: parent.id, maxConcurrent: 4, pollIntervalMs: 50 }, {
+    const report = await scheduleWorkItems({ parent: parent.id, maxConcurrent: 4, pollIntervalMs: 50, statePath: false }, {
       inventory, repositories: async subject => [subject.project.projectKey], cores: 12, load: () => 0, execute,
     });
     const elapsed = Date.now() - startedAt;
@@ -211,7 +212,7 @@ describe('scheduler', () => {
       if (reads >= 3) controller.abort();
       return read([parent, child]);
     });
-    const report = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal }, {
+    const report = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal, statePath: false }, {
       inventory, repositories: async () => ['api'], load: () => 0, execute,
     });
     // The watch did not end by itself when the waiting list ran empty.
@@ -231,7 +232,7 @@ describe('scheduler', () => {
       controller.abort();
       return { workItemId, executionId: 'attempt', status: 'merge_ready' as const };
     });
-    const result = await scheduleWorkItems({ parent: parent.id, maxConcurrent: 1, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, maxConcurrent: 1, signal: controller.signal, statePath: false }, {
       inventory: async () => read([parent, base, sibling, dependent, human]),
       repositories: async subject => [subject.project.projectKey], load: () => 0, execute,
     });
@@ -248,7 +249,7 @@ describe('scheduler', () => {
     const child = item('acme/api', 2, { parentId: parent.id });
     const controller = new AbortController();
     const execute = vi.fn();
-    const result = await scheduleWorkItems({ parent: parent.id, loadLimit: 4, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, loadLimit: 4, signal: controller.signal, statePath: false }, {
       inventory: async () => { controller.abort(); return read([parent, child]); },
       repositories: async () => ['api'], load: () => 8, execute,
     });
@@ -287,7 +288,7 @@ describe('scheduler', () => {
       return { workItemId, executionId: 'attempt', status: 'merge_ready' as const };
     });
 
-    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal }, {
+    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal, statePath: false }, {
       inventory, repositories: async () => ['api'], load: () => 0, execute,
     });
 
@@ -308,7 +309,7 @@ describe('scheduler', () => {
     });
     const wait = vi.fn(async () => {});
 
-    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 100, signal: controller.signal,
+    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 100, signal: controller.signal, statePath: false,
       onStatus: status => statuses.push(status.inventoryUnavailable) }, {
       inventory, repositories: async () => ['api'], load: () => 0, wait,
     });
@@ -377,7 +378,7 @@ describe('the range a schedule depends on', () => {
     // failure blinded the whole PRD.
     const { parent, standalone, dependent } = tree();
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
-    const result = await scheduleWorkItems({ parent: parent.id }, {
+    const result = await scheduleWorkItems({ parent: parent.id, statePath: false }, {
       inventory: async () => ({ items: [parent, standalone, dependent], diagnostics: [
         { platform: 'github', projectKey: 'other/repo', code: 'issue_list_failed', message: 'Repository access blocked', retryable: false },
       ] }),
@@ -398,7 +399,7 @@ describe('the range a schedule depends on', () => {
     // wait for it is.
     const { parent, standalone, dependent } = tree();
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
-    const result = await scheduleWorkItems({ parent: parent.id }, {
+    const result = await scheduleWorkItems({ parent: parent.id, statePath: false }, {
       inventory: async () => ({ items: [parent, standalone, dependent], diagnostics: [
         { platform: 'github', projectKey: 'acme/base', code: 'issue_list_failed', message: 'HTTP 503', retryable: true },
       ] }),
@@ -425,7 +426,7 @@ describe('the range a schedule depends on', () => {
     const wait = vi.fn(async () => {});
     const execute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({ workItemId, executionId: 'attempt', status: 'merge_ready' as const }));
     const statuses: Array<{ inventoryUnavailable?: unknown; scope?: { unreadable: Array<{ retryable: boolean }> } }> = [];
-    const result = await scheduleWorkItems({ parent: parent.id, onStatus: status => statuses.push(status) }, {
+    const result = await scheduleWorkItems({ parent: parent.id, statePath: false, onStatus: status => statuses.push(status) }, {
       inventory: async () => ({ items: [parent, standalone, dependent], diagnostics: [
         { platform: 'github', projectKey: 'acme/base', code: 'project_not_found', message: '404 Project Not Found', retryable: false },
       ] }),
@@ -451,7 +452,7 @@ describe('the range a schedule depends on', () => {
     const controller = new AbortController();
     const wait = vi.fn(async () => { controller.abort(); });
     const statuses: Array<{ inventoryUnavailable?: { error: string; permanent?: boolean } }> = [];
-    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal,
+    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal, statePath: false,
       onStatus: status => statuses.push(status) }, {
       inventory: async () => ({ items: [], diagnostics: [
         { platform: 'github', projectKey: 'acme/prd', code: 'issue_list_failed', message: 'HTTP 503', retryable: true },
@@ -472,7 +473,7 @@ describe('the range a schedule depends on', () => {
     const controller = new AbortController();
     const wait = vi.fn(async () => { controller.abort(); });
     const statuses: Array<{ inventoryUnavailable?: { error: string } }> = [];
-    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal,
+    const result = await scheduleWorkItems({ parent: parent.id, watch: true, pollIntervalMs: 10, signal: controller.signal, statePath: false,
       onStatus: status => statuses.push(status) }, {
       inventory: async () => ({ items: [], diagnostics: [
         { platform: 'gitlab', projectKey: 'gitlab.corp', code: 'project_list_failed', message: 'fetch failed', retryable: true },
@@ -612,7 +613,7 @@ describe('scheduler PRD entry contract enforcement', () => {
     });
 
     const result = await scheduleWorkItems(
-      { parent: parent.id, enforcePrdEntryContract: true },
+      { parent: parent.id, enforcePrdEntryContract: true, statePath: false },
       { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute },
     );
 
@@ -648,5 +649,95 @@ describe('scheduler PRD entry contract enforcement', () => {
     ).rejects.toThrow(/\[e2e_declaration\]/);
 
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe('scheduler state persistence', () => {
+  it('persists attempts across restarts and triggers attemptsExhausted when the budget is spent', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'afk-scheduler-state-'));
+    const statePath = join(dir, 'schedule-state.json');
+    try {
+      const parent = item('acme/prd', 101, { kind: 'prd' });
+      const child = item('acme/api', 102, { parentId: parent.id });
+
+      const firstController = new AbortController();
+      const firstExecute = vi.fn(async ({ workItemId }: { workItemId: string }) => {
+        firstController.abort();
+        return { workItemId, executionId: 'attempt-1', status: 'rework' as const };
+      });
+      await scheduleWorkItems(
+        { parent: parent.id, signal: firstController.signal, statePath },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute: firstExecute, maxReworkAttempts: 2 },
+      );
+      expect(firstExecute).toHaveBeenCalledTimes(1);
+
+      const persisted = JSON.parse(await readFile(statePath, 'utf8'));
+      expect(persisted.attempts[child.id]).toBe(1);
+
+      const secondController = new AbortController();
+      const secondExecute = vi.fn(async ({ workItemId }: { workItemId: string }) => {
+        secondController.abort();
+        return { workItemId, executionId: 'attempt-2', status: 'rework' as const };
+      });
+      await scheduleWorkItems(
+        { parent: parent.id, signal: secondController.signal, statePath },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute: secondExecute, maxReworkAttempts: 2 },
+      );
+      expect(secondExecute).toHaveBeenCalledTimes(1);
+
+      const thirdExecute = vi.fn();
+      const thirdResult = await scheduleWorkItems(
+        { parent: parent.id, statePath },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute: thirdExecute, maxReworkAttempts: 2 },
+      );
+      expect(thirdExecute).not.toHaveBeenCalled();
+      expect(thirdResult.waiting.find(entry => entry.workItemId === child.id)?.waitReason).toBe('attempt_limit_reached');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists terminal status across restarts and resets when provider state changes to rework', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'afk-scheduler-terminal-'));
+    const statePath = join(dir, 'schedule-state.json');
+    try {
+      const parent = item('acme/prd', 201, { kind: 'prd' });
+      const child = item('acme/api', 202, { parentId: parent.id, state: 'ready' });
+
+      const firstExecute = vi.fn(async ({ workItemId }: { workItemId: string }) => ({
+        workItemId,
+        executionId: 'attempt-1',
+        status: 'merge_ready' as const,
+      }));
+      await scheduleWorkItems(
+        { parent: parent.id, statePath },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute: firstExecute, maxReworkAttempts: 1 },
+      );
+      expect(firstExecute).toHaveBeenCalledTimes(1);
+
+      // Restart with unchanged provider state: terminal status prevents re-execution.
+      const secondExecute = vi.fn();
+      const secondResult = await scheduleWorkItems(
+        { parent: parent.id, statePath },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute: secondExecute, maxReworkAttempts: 1 },
+      );
+      expect(secondExecute).not.toHaveBeenCalled();
+      expect(secondResult.waiting.find(entry => entry.workItemId === child.id)?.waitReason).toBe('awaiting_human');
+
+      // Provider state transitions to rework: terminal & attempts reset and item runs again.
+      child.state = 'rework';
+      const thirdExecute = vi.fn(async ({ workItemId }: { workItemId: string }) => {
+        child.state = 'done';
+        return { workItemId, executionId: 'attempt-2', status: 'done' as const };
+      });
+      const thirdResult = await scheduleWorkItems(
+        { parent: parent.id, statePath },
+        { inventory: async () => read([parent, child]), repositories: async () => ['api'], load: () => 0, execute: thirdExecute, maxReworkAttempts: 1 },
+      );
+      expect(thirdExecute).toHaveBeenCalledTimes(1);
+      expect(thirdResult.executions.map(execution => execution.status)).toEqual(['done']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

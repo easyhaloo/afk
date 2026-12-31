@@ -26,6 +26,7 @@ import { simpleGit } from 'simple-git';
 import { runWorkflowCli } from './run-cmd.js';
 import * as executeModule from './execute-work-item.js';
 import * as runRequestModule from './run-request.js';
+import * as pluginObservability from '../plugins/observability.js';
 import { projectTemplateDirectory, projectWorkflowSettingsPath, TemplateLoader } from '../../domain/templates/loader.js';
 import type { ChangeRequest } from '../../infrastructure/tracker/changes/provider.js';
 import type { TrackerProvider } from '../../domain/tracker/types.js';
@@ -1363,11 +1364,16 @@ describe('executeWorkItem baseline auto-merge (ADR-0045)', () => {
     const events = [];
     for await (const event of store.read('attempt-1')) events.push(event);
     expect(events.map(event => event.data.kind)).toEqual([
-      'qa.started', 'qa.passed', 'change.published', 'change.merge_verified', 'decision.made', 'run.finished',
+      'qa.started', 'qa.passed', 'change.published',
+      'decision.made', 'effect.started', 'effect.completed',
+      'change.merge_verified', 'decision.made', 'run.finished',
     ]);
-    expect(events[3].data).toMatchObject({ kind: 'change.merge_verified', changeId: '5', targetBranch: 'prd/10', child: true });
-    expect(events[4].data).toMatchObject({ kind: 'decision.made', command: 'baseline.auto-merge', accepted: true });
-    expect(events[5].data).toMatchObject({ kind: 'run.finished', outcome: 'succeeded' });
+    expect(events[3].data).toMatchObject({ kind: 'decision.made', command: 'qa.merge', accepted: true });
+    expect(events[4].data).toMatchObject({ kind: 'effect.started', effectKind: 'qa.merge' });
+    expect(events[5].data).toMatchObject({ kind: 'effect.completed', effectKind: 'qa.merge', outcome: 'succeeded' });
+    expect(events[6].data).toMatchObject({ kind: 'change.merge_verified', changeId: '5', targetBranch: 'prd/10', child: true });
+    expect(events[7].data).toMatchObject({ kind: 'decision.made', command: 'baseline.auto-merge', accepted: true });
+    expect(events[8].data).toMatchObject({ kind: 'run.finished', outcome: 'succeeded' });
     await plugins.dispose();
   });
 
@@ -1488,6 +1494,67 @@ describe('executeWorkItem baseline auto-merge (ADR-0045)', () => {
       });
     } finally {
       processSpy.mockRestore();
+    }
+  });
+
+  it('preserves request.executionMode = batch when runOptions.executionMode is omitted', async () => {
+    const { deps, run, current } = await setup();
+    const baseCreateContext = deps.createContext!;
+    deps.createContext = async (manifest, execInput, config) => {
+      const ctx = await baseCreateContext(manifest, execInput, config);
+      return { ...ctx, request: { ...ctx.request, executionMode: 'batch' } };
+    };
+    deps.createQA = undefined;
+    let qaExecutionMode: string | undefined;
+    const processSpy = vi.spyOn(QARunner.prototype, 'process').mockImplementation(async function (this: QARunner) {
+      qaExecutionMode = (this as unknown as { executionMode?: string }).executionMode;
+      current.state = 'merge_ready';
+      return { success: true, mrUrl: 'https://github.com/acme/api/pull/5' };
+    });
+
+    try {
+      const result = await executeWorkItem({ workItemId, executionId: 'attempt-batch', manifestPath: '/manifest.json', template: 'implement' }, deps);
+      expect(result.status).toBe('merge_ready');
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({ executionMode: 'batch' }));
+      expect(qaExecutionMode).toBe('batch');
+    } finally {
+      processSpy.mockRestore();
+    }
+  });
+
+  it('reuses a single RunObserver instance across audit recording and WorkflowRunner', async () => {
+    const { deps, current, directory } = await setup();
+    vi.stubEnv('HOME', directory);
+    vi.stubEnv('AFK_EVENT_STORE_DIR', join(directory, 'events'));
+    delete deps.recordAudit;
+    deps.createImplementation = undefined;
+    deps.template = await new TemplateLoader().load('issue-implementation');
+
+    const singleObserver = new RunObserver({ events: new JsonlEventStore({ root: join(directory, 'events') }) });
+    const recordSpy = vi.spyOn(singleObserver, 'record');
+    const createObserverSpy = vi.spyOn(pluginObservability, 'createPluginRunObserver').mockReturnValue(singleObserver);
+    let runnerObserver: RunObserver | undefined;
+    const runObservedSpy = vi.spyOn(WorkflowRunner.prototype as unknown as {
+      runObserved: (...args: unknown[]) => Promise<{ success: boolean }>;
+    }, 'runObserved').mockImplementation(async function (this: { observer?: RunObserver; observationContext?: unknown }, _options, obsContext) {
+      runnerObserver = this.observer;
+      this.observationContext = obsContext;
+      current.state = 'verification';
+      return { success: true };
+    });
+
+    try {
+      const result = await executeWorkItem(input, deps);
+      expect(result.status).toBe('merge_ready');
+      expect(createObserverSpy).toHaveBeenCalledTimes(1);
+      expect(runnerObserver).toBe(singleObserver);
+      expect(recordSpy.mock.calls.map(([, event]) => event.kind)).toContain('implementation.completed');
+      expect(recordSpy.mock.calls.map(([, event]) => event.kind)).toContain('qa.started');
+      expect(recordSpy.mock.calls.map(([, event]) => event.kind)).toContain('human_gate.opened');
+    } finally {
+      runObservedSpy.mockRestore();
+      createObserverSpy.mockRestore();
+      recordSpy.mockRestore();
     }
   });
 });

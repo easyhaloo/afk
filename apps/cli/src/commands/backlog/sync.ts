@@ -36,6 +36,7 @@ import {
   runLifecycleAction,
   runWithJsonErrors,
   withProviderJsonOptions,
+  type BacklogPluginRuntime,
   type JsonMode,
 } from './shared.js';
 
@@ -65,6 +66,8 @@ export interface BacklogSyncManifestOptions extends JsonMode {
   platform?: string;
   /** The prefix the per-item retry keys are derived from. */
   idempotencyKey?: string;
+  /** Select an exact configured provider connector. */
+  connector?: string;
   /** Plan and report without writing anything. */
   dryRun?: boolean;
 }
@@ -191,14 +194,14 @@ export async function runBacklogSyncManifest(
   });
 }
 
-function manifestProviderFactory(): BacklogManifestProviderFactory {
+function manifestProviderFactory(pluginRuntime?: BacklogPluginRuntime, connector?: string): BacklogManifestProviderFactory {
   const providers = new Map<string, Promise<BacklogManagementProvider>>();
   return (project: string) => {
     const existing = providers.get(project);
     if (existing) return existing;
     const created = (async () => {
       const { platform, projectId, host } = parseCanonicalProject(project);
-      const bundle = await createManagementProviders(projectId, process.cwd(), platform, host);
+      const bundle = await createManagementProviders(projectId, process.cwd(), platform, host, pluginRuntime, connector);
       return bundle.backlog;
     })();
     providers.set(project, created);
@@ -255,7 +258,7 @@ export async function runBacklogSyncReconcile(
 }
 
 /** Register the `sync` command group (`init`, `adopt`, `associate`, `manifest`, `merge`, `reconcile`) on `backlog`. */
-export function registerSyncCommands(backlog: Command, argv: readonly string[]): void {
+export function registerSyncCommands(backlog: Command, argv: readonly string[], pluginRuntime?: BacklogPluginRuntime): void {
   const sync = backlog
     .command('sync')
     .description('Synchronize provider metadata, local project bindings, manifests, and merge state');
@@ -302,13 +305,14 @@ export function registerSyncCommands(backlog: Command, argv: readonly string[]):
     .option('--project <project>', 'Default target project (platform:projectKey)')
     .option('--platform <platform>', 'Override provider detection (github|gitlab|geelib)')
     .option('--idempotency-key <key>', 'Prefix for the per-item retry keys')
+    .option('--connector <id>', 'Use an exact configured provider connector')
     .option('--dry-run', 'Report the plan without writing anything')
     .option('--json', 'Emit structured JSON envelope to stdout')
     .action(async (manifest: string, options) => {
       await executeBacklogCommand('backlog.sync.manifest', options, async () => {
         await runBacklogSyncManifest({
           read: async path => readFile(path, 'utf8'),
-          create: manifestProviderFactory(),
+          create: manifestProviderFactory(pluginRuntime, options.connector),
         }, { ...options, manifest });
       });
     });
@@ -322,7 +326,7 @@ export function registerSyncCommands(backlog: Command, argv: readonly string[]):
     .option('--json', 'Emit structured JSON envelope to stdout')
     .action(async options => {
       await executeBacklogCommand('backlog.sync.merge', options, async () => {
-        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id));
+        const providers = await providersFor(await resolveBacklogTarget(options.project, options.platform, options.id), pluginRuntime);
         await runBacklogSyncMerge(providers.backlog, providers.changes, options.id, getWorkflowConfig().targetBranch, options);
       });
     });
@@ -338,7 +342,7 @@ export function registerSyncCommands(backlog: Command, argv: readonly string[]):
     .action(async options => {
       await executeBacklogCommand('backlog.sync.reconcile', options, async () => {
         const target = await resolveBacklogTarget(options.project, options.platform, options.id);
-        const providers = await providersFor(target);
+        const providers = await providersFor(target, pluginRuntime);
         const changeUrl: string | undefined = options.gitlabMr;
         let readLinkedChange: Parameters<typeof reconcileMergedBacklog>[4];
         if (changeUrl !== undefined) {

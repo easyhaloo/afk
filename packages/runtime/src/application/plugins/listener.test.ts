@@ -408,4 +408,89 @@ describe('plugin trigger listener', () => {
     const restarted = await listen([new GitPushTriggerProvider()], { queuePath });
     expect(restarted.listener.queue!.status()).toEqual([]);
   });
+
+  it('attaches closure default routes and periodic event pruning only when withClosureDefaults is enabled', async () => {
+    const plainRuntime = new PluginRuntime();
+    cleanup.push(() => plainRuntime.dispose());
+    const plainListener = await startPluginListener(plainRuntime, { token, port: 0 });
+    cleanup.push(() => plainListener.close());
+    expect(plainRuntime.getTriggerProvider('trigger.webhook')).toBeUndefined();
+    expect(plainRuntime.getTriggerProvider('trigger.issue-event')).toBeUndefined();
+    expect(plainRuntime.getTriggerProvider('trigger.schedule')).toBeUndefined();
+    await plainListener.close();
+
+    const runtime = new PluginRuntime();
+    cleanup.push(() => runtime.dispose());
+    const reconcile = vi.fn(async () => ({ reconciled: true }));
+    const execute = vi.fn(async () => ({ status: 'done' }));
+    const pruneEvents = vi.fn(async () => ({ prunedRunIds: [], count: 0 }));
+    await runtime.activate({
+      manifest: { id: 'test.closure-actions', version: '0.1.0', apiVersion: 1, provides: ['workflow.action'], trusted: true },
+      activate(context) {
+        context.registerSystemAction('change.reconcile', reconcile);
+        context.registerSystemAction('work-item.execute', execute);
+        context.registerSystemAction('system.prune-events', pruneEvents);
+      },
+    });
+
+    const listener = await startPluginListener(runtime, {
+      token,
+      port: 0,
+      withClosureDefaults: true,
+      closureDefaults: {
+        pruneIntervalMs: 50,
+        pruneRetentionMs: 1000,
+        eventStoreRoot: '/tmp/afk-test-events',
+      },
+    });
+    cleanup.push(() => listener.close());
+
+    const address = listener.address;
+    if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    const mrBody = JSON.stringify({
+      event: 'merge_request.merged',
+      payload: { workItemId: 'github:acme/api#10', changeId: '10' },
+    });
+    const mrResponse = await fetch(`${baseUrl}/triggers/trigger.webhook`, {
+      method: 'POST',
+      headers: {
+        'x-hub-signature-256': `sha256=${createHmac('sha256', token).update(mrBody).digest('hex')}`,
+      },
+      body: mrBody,
+    });
+    expect(mrResponse.status).toBe(200);
+    expect(await mrResponse.json()).toEqual({ dispatched: 1 });
+    expect(reconcile).toHaveBeenCalledWith(
+      { name: 'merge_request.merged', payload: { workItemId: 'github:acme/api#10', changeId: '10' } },
+    );
+
+    const issueBody = JSON.stringify({
+      action: 'labeled',
+      issue: { labels: [{ name: 'afk' }] },
+      workItemId: 'github:acme/api#11',
+    });
+    const issueResponse = await fetch(`${baseUrl}/triggers/trigger.issue-event`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: issueBody,
+    });
+    expect(issueResponse.status).toBe(200);
+    expect(await issueResponse.json()).toEqual({ dispatched: 1 });
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'labeled', workItemId: 'github:acme/api#11' }),
+    );
+
+    await vi.waitFor(() => {
+      expect(pruneEvents).toHaveBeenCalledWith(
+        { retentionMs: 1000, exclusiveAccess: true, eventStoreRoot: '/tmp/afk-test-events' },
+      );
+    });
+
+    await listener.close();
+    expect(runtime.getTriggerProvider('trigger.webhook')).toBeUndefined();
+    expect(runtime.getTriggerProvider('trigger.issue-event')).toBeUndefined();
+    expect(runtime.getTriggerProvider('trigger.schedule')).toBeUndefined();
+  });
 });

@@ -21,8 +21,35 @@ export function useExecutionDetail(runId: string, workItemId: string, enabled: b
       }).finally(() => { loading = false; });
     };
     refresh();
-    const timer = running ? setInterval(refresh, 5000) : undefined;
-    return () => { current = false; if (timer !== undefined) clearInterval(timer); };
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      refresh();
+    };
+    const onFocus = () => {
+      refresh();
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
+        refresh();
+      }
+    };
+    const timer = running ? setInterval(poll, 10_000) : undefined;
+    if (running && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", onFocus);
+    }
+    if (running && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      current = false;
+      if (timer !== undefined) clearInterval(timer);
+      if (running && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("focus", onFocus);
+      }
+      if (running && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [enabled, running, runId, workItemId]);
   return { detail: detail?.runId === runId && detail.workItemId === workItemId ? detail : null, error };
 }

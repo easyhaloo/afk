@@ -10,7 +10,7 @@ import { DISTILLATION_LIMITS, type CandidateProposal } from './contracts.js';
 import { buildEvidencePack } from './evidence.js';
 import { completeFixtureRequest, output } from './ledger-data.fixture.spec.js';
 import { prepareAssetProposal, type ProposalInventory } from './proposals.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { PROPOSAL_VALIDATION_RUNTIME_REVISION } from './proposal-validation-runtime.js';
 import { readProposalValidationReceipt, type ProposalValidationChecker, type ProposalValidationDependencies } from './proposal-validation.js';
 import * as proposalRuntime from './proposal-runtime.js';

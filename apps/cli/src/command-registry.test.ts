@@ -1,8 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { Command } from 'commander';
 import { describe, expect, it, vi } from 'vitest';
-import { buildCommandArgv, COMMANDS, dispatchCommand, INTERNAL_PROTOCOL_COMMANDS } from './command-registry.js';
+import { buildCommandArgv, CLI_VERSION, COMMANDS, dispatchCommand, INTERNAL_PROTOCOL_COMMANDS } from './command-registry.js';
 
 describe('CLI v2 command registry and dispatcher', () => {
+  it('derives CLI_VERSION from apps/cli/package.json instead of hardcoding 0.1.0', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(CLI_VERSION).toBe(pkg.version);
+    expect(CLI_VERSION).not.toBe('0.1.0');
+  });
+
   it('exposes exactly the 7 canonical top-level commands without aliases or legacy routes', () => {
     const names = COMMANDS.flatMap(entry => entry.names);
     expect(names).toEqual(['prd', 'run', 'backlog', 'observe', 'learn', 'system', 'dev']);

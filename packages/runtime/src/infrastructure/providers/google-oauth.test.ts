@@ -80,19 +80,14 @@ describe('Google passive diagnostics', () => {
     expect(store.read).not.toHaveBeenCalled();
   });
 
-  it('remains passive while the auth lock exists and accepts normalized scopes', async () => {
+  it('does not write lock files and remains passive while diagnosing normalized scopes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'google-passive-lock-'));
     try {
       const store = memoryStore(JSON.stringify({ ...session, scopes: ['openid', 'email', GMAIL_SEND_SCOPE] }));
-      const auth = join(directory, '.afk', 'auth');
-      await mkdir(auth, { recursive: true });
-      const lock = join(auth, 'google-oauth.lock');
-      await writeFile(lock, 'SYNTHETIC_LOCK');
       const provider = new GoogleOAuthCredentialProvider({ store, now: () => now, homeDir: directory, fetch: vi.fn() });
       expect((await provider.health()).status).toBe('ok');
       expect((await provider.doctor()).every(finding => finding.ok)).toBe(true);
-      expect(await readFile(lock, 'utf8')).toBe('SYNTHETIC_LOCK');
-      expect(await readdir(auth)).toEqual(['google-oauth.lock']);
+      await expect(readdir(join(directory, '.afk', 'auth'))).rejects.toThrow();
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 
@@ -290,27 +285,28 @@ describe('Google browser OAuth', () => {
     expect(await provider.status()).toEqual({ connected: false });
   });
 
-  it('holds the account lock for the full browser login and rejects another process instance', async () => {
-    const store = memoryStore();
+  it('isolates in-memory auth queues by lockKey without creating lock files', async () => {
+    const storeA = memoryStore();
+    const storeB = memoryStore(JSON.stringify(session));
     const controller = new AbortController();
     let opened!: () => void;
     const ready = new Promise<void>(resolve => { opened = resolve; });
-    const provider = new GoogleOAuthCredentialProvider({ store, homeDir: directory, openBrowser: async () => { opened(); } });
-    const login = provider.login(clientFile, { signal: controller.signal });
+    const providerA = new GoogleOAuthCredentialProvider({ store: storeA, lockKey: 'user-a:gmail', homeDir: directory, openBrowser: async () => { opened(); } });
+    const login = providerA.login(clientFile, { signal: controller.signal });
     void login.catch(() => undefined);
     try {
       await ready;
       vi.resetModules();
       const independent = await import('./google-oauth.js');
-      const another = new independent.GoogleOAuthCredentialProvider({ store, homeDir: directory });
-      await expect(another.logout()).rejects.toThrow('Another Google authentication');
-      await expect(another.resolve({ name: 'default' })).rejects.toThrow('Another Google authentication');
-      expect(await provider.status()).toEqual({ connected: false });
+      const providerB = new independent.GoogleOAuthCredentialProvider({ store: storeB, lockKey: 'user-b:gmail', homeDir: directory, fetch: vi.fn() });
+      await expect(providerB.resolve({ name: 'default' })).resolves.toMatchObject({ secret: session.accessToken });
+      expect(await providerA.status()).toEqual({ connected: false });
+      await expect(readdir(join(directory, '.afk', 'auth'))).rejects.toThrow();
     } finally {
       controller.abort();
       await expect(login).rejects.toThrow('cancelled');
     }
-    await provider.logout();
+    await providerA.logout();
   });
 
   it('completes queued logout after browser login so a late callback cannot restore the session', async () => {

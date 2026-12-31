@@ -7,13 +7,13 @@ import { JsonlEventStore, verifyRunEventHistory } from '../../infrastructure/obs
 import { openSqlite, transaction, type SqliteDatabase } from '../../infrastructure/storage/sqlite.js';
 import type { ContextQuery } from '../../plugin-sdk/capabilities.js';
 import { recallTerms } from '../../domain/context/terms.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { readConfiguredPublishedLesson, type KnowledgeRuntimeOptions } from './knowledge-runtime.js';
 import { readExperienceKnowledgeConfiguration } from './experience-configuration.js';
 import { CandidateStore } from './candidate-store.js';
 import type { EvidenceSourceInput } from './evidence.js';
 import { selectKnowledgeValidationChecker, validationConfigurationSchema } from './validation-configuration.js';
-import { readValidationPrivateFile, readValidationSnapshotFile } from './validation-files.js';
+import { readValidationPrivateFile, readValidationSnapshotFile } from '@afk/learning/validation-files';
 
 const MAX_RECORDS = 1000;
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -212,9 +212,10 @@ const outcomeEventSchema = z.object({ runId: identity, sequence: z.number().int(
   occurredAt: z.string().datetime(), observedAt: z.string().datetime() }).strict().refine(event =>
   event.type === 'human_gate.opened' ? event.outcome === 'awaiting_merge'
     : event.type === 'run.finished' ? event.outcome !== 'awaiting_merge' : event.outcome === 'failed', 'Outcome must match its event type');
+const outcomeBenefitSchema = z.enum(['unknown', 'positive', 'neutral', 'negative']);
 const outcomeReceiptSchema = z.object({ version: z.literal(1), stage: z.literal('outcome'),
   selected: contextRetrievalSchema.extend({ stage: z.literal('selected'), retrievedFragmentDigest: z.string().regex(/^[a-f0-9]{64}$/) }),
-  event: outcomeEventSchema, recurrence: z.boolean(), benefit: z.literal('unknown'), recordedAt: z.string().datetime() }).strict();
+  event: outcomeEventSchema, recurrence: z.boolean(), benefit: outcomeBenefitSchema.default('unknown'), recordedAt: z.string().datetime() }).strict();
 const recordSchema = failureSchema.omit({ expiresAt: true }).extend({
   id: z.string().uuid(),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
@@ -247,6 +248,7 @@ export type ExperienceAdoptionReceipt = { experienceId: string; scope: string; s
 export type ExperienceAdoptionResult = ExperienceMetrics & { receipt: ExperienceAdoptionReceipt };
 export type ExperienceContextReceipt = z.infer<typeof contextReceiptSchema>;
 export type ExperienceOutcomeEvent = z.infer<typeof outcomeEventSchema>;
+export type ExperienceOutcomeBenefit = z.infer<typeof outcomeBenefitSchema>;
 export type ExperienceOutcomeReceipt = z.infer<typeof outcomeReceiptSchema>;
 export interface ExperienceStoreOptions { file: string; now?: () => Date; knowledge?: KnowledgeRuntimeOptions; homeDir?: string }
 
@@ -304,7 +306,7 @@ export class ExperienceStore {
     this.knowledge = options.knowledge;
     this.homeDir = options.homeDir;
     this.timestamp();
-    this.database = openSqlite({ file: parsed.file, schema, durability: 'FULL', version: 3,
+    this.database = openSqlite({ file: parsed.file, schema, schemaKey: 'experience', durability: 'FULL', version: 3,
       migrations: [{ from: 1, to: 2, migrate: database => {
         database.exec(verificationHistorySchema);
         for (const row of database.prepare('SELECT payload FROM experiences').all()) {
@@ -657,9 +659,10 @@ export class ExperienceStore {
   }
 
   recordRunOutcome(input: { scope: string; source: RecordFailureInput['source']; event: ExperienceOutcomeEvent;
-    failure?: RecordFailureInput }): { receipts: ExperienceOutcomeReceipt[]; failure?: ExperienceRecord } {
+    failure?: RecordFailureInput; benefit?: ExperienceOutcomeBenefit }): { receipts: ExperienceOutcomeReceipt[]; failure?: ExperienceRecord } {
     this.assertOpen();
-    const parsed = z.object({ scope: identity, source: sourceSchema, event: outcomeEventSchema, failure: failureSchema.optional() }).strict().parse(input);
+    const parsed = z.object({ scope: identity, source: sourceSchema, event: outcomeEventSchema, failure: failureSchema.optional(),
+      benefit: outcomeBenefitSchema.optional() }).strict().parse(input);
     this.assertContextSource(parsed.scope, parsed.source);
     if (parsed.event.runId !== parsed.source.runId) throw new Error('Outcome event must belong to the consuming run');
     if (parsed.failure && (parsed.event.outcome !== 'failed' || parsed.failure.scope !== parsed.scope
@@ -691,7 +694,7 @@ export class ExperienceStore {
         const receipt = outcomeReceiptSchema.parse({ version: 1, stage: 'outcome', selected: selection, event: parsed.event,
           recurrence: previous.length ? previous.some(entry => entry.selected.experienceId === selection.experienceId && entry.recurrence)
             : Boolean(failure?.recurringIds.includes(selection.experienceId)),
-          benefit: 'unknown', recordedAt: previous[0]?.recordedAt ?? recordedAt });
+          benefit: parsed.benefit ?? 'unknown', recordedAt: previous[0]?.recordedAt ?? recordedAt });
         this.database.prepare('INSERT INTO experience_receipts VALUES (?, ?, ?, ?)')
           .run(selection.experienceId, key, this.hash(parsed.source.runId), JSON.stringify(receipt));
         return receipt;

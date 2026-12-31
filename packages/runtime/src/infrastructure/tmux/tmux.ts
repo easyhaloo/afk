@@ -1,5 +1,6 @@
 import { workspaceDataDirectory } from '../workspace.js';
-import { execFileSync, spawn } from 'child_process';
+import { expandOwnedPids, readUserProcessTable } from '../process/process-tree.js';
+import { spawn } from 'child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Signal } from '../../domain/schemas.js';
 import { readSignal, readSignalSync } from '../io/signal.js';
@@ -58,46 +59,29 @@ const PROCESS_OWNER_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 
 async function stopPaneProcesses(panes: ReadonlyMap<number, number>, protectedPanes: ReadonlySet<number>, owner?: string): Promise<void> {
   if ((!panes.size && !owner) || process.getuid === undefined) return;
-  const args = [...(owner ? ['eww'] : []), '-U', String(process.getuid()), '-o',
-    owner ? 'pid=,ppid=,lstart=,stat=,command=' : 'pid=,ppid=,lstart=,stat='];
+  const ownerToken = owner ? `${PROCESS_OWNER_ENV}=${owner}` : undefined;
   const signalled = new Map<number, string>();
   const deadline = Date.now() + 1000;
   while (true) {
-    let output: string;
-    try {
-      output = execFileSync('ps', args, {
-        encoding: 'utf8', timeout: 1000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' },
-      });
-    } catch {
-      throw new Error('Tmux process ownership could not be inspected');
-    }
-    const children = new Map<number, number[]>();
-    const starts = new Map<number, string>();
+    const table = readUserProcessTable({
+      ownerToken,
+      includeCommand: Boolean(owner),
+      errorLabel: 'Tmux',
+    });
     const owned = new Set<number>();
-    const tagged = new Set<number>();
-    for (const line of output.split('\n')) {
-      const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(\S+)(?:\s+(.*))?$/);
-      if (!match || match[4]!.startsWith('Z')) continue;
-      const pid = Number(match[1]);
-      const parentPid = Number(match[2]);
-      const start = match[3]!;
-      starts.set(pid, start);
-      const siblings = children.get(parentPid) ?? [];
-      siblings.push(pid);
-      children.set(parentPid, siblings);
-      if (panes.get(pid) === parentPid || signalled.get(pid) === start) owned.add(pid);
-      if (owner && match[5]?.split(/\s+/).includes(`${PROCESS_OWNER_ENV}=${owner}`)) tagged.add(pid);
+    for (const [pid, start] of table.starts) {
+      if (signalled.get(pid) === start) owned.add(pid);
     }
-    if (!starts.has(process.pid)) throw new Error('Incomplete tmux process ownership observation');
-    if (![...protectedPanes].some(pid => tagged.has(pid))) {
-      for (const pid of tagged) owned.add(pid);
+    for (const [pid, expectedParent] of panes) {
+      if ((table.children.get(expectedParent) ?? []).includes(pid)) owned.add(pid);
     }
-    for (const pid of owned) {
-      for (const child of children.get(pid) ?? []) owned.add(child);
+    if (![...protectedPanes].some(pid => table.tagged.has(pid))) {
+      for (const pid of table.tagged) owned.add(pid);
     }
+    expandOwnedPids(table, owned);
     if (!owned.size) return;
     for (const pid of owned) {
-      const start = starts.get(pid)!;
+      const start = table.starts.get(pid)!;
       if (signalled.get(pid) === start) continue;
       try { process.kill(pid, 'SIGKILL'); } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;

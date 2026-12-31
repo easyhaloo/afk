@@ -127,9 +127,13 @@ describe('Run reducer', () => {
     ]);
     const finish = { kind: 'run.finished', outcome: 'failed' } as const;
     expect(state).toMatchObject({ activeSystemSteps: ['archive'], run: { phase: 'verification' } });
+    const command = { type: 'finish', runId: context.runId, outcome: finish.outcome } as const;
+    expect(decide(state, command)).toEqual({ accepted: false, reason: 'run_not_finishable', effects: [] });
+    expect(() => evolve(state, event(8, { kind: 'human_gate.opened', gateId: 'merge', reason: 'approval' }))).toThrow('cannot open human gate while a step is active');
     expect(() => evolve(state, event(8, finish))).toThrow('cannot finish run while a step is active');
     expect(() => evolve(state, event(8, { kind: 'step.started', stepId: 'archive', stepKind: 'system' }))).toThrow('already active');
     const completed = evolve(state, event(8, { kind: 'step.completed', stepId: 'archive', outcome: 'succeeded' }));
+    expect(decide(completed, command)).toEqual({ accepted: true, effects: [{ kind: 'finish_run', runId: context.runId, outcome: 'failed' }] });
     expect(evolve(completed, event(9, finish))).toMatchObject({ terminal: true, run: { status: 'failed', phase: 'verification' } });
   });
 

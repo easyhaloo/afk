@@ -22,8 +22,10 @@ import {
 const MANIFEST_FILE = "execution-manifest.json";
 const MANIFEST_SCHEMA_VERSION = 1;
 const MANIFEST_KEYS = new Set(["schemaVersion", "workItemId", "providerBacklogId", "tracker", "workingBranch", "repositories"]);
-const TRACKER_KEYS = new Set(["platform", "projectKey", "providerHost", "providerProjectId"]);
+const TRACKER_KEYS = new Set(["providerPluginId", "connectorId", "platform", "projectKey", "providerHost", "providerProjectId"]);
 const REPOSITORY_KEYS = new Set([
+  "providerPluginId",
+  "connectorId",
   "platform",
   "projectKey",
   "providerHost",
@@ -48,7 +50,7 @@ export type WorkItemExecutionManifest = {
   schemaVersion: 1;
   workItemId: WorkItemId;
   providerBacklogId: string;
-  tracker: Pick<ProviderProjectRef, "platform" | "projectKey" | "providerHost" | "providerProjectId">;
+  tracker: Pick<ProviderProjectRef, "providerPluginId" | "connectorId" | "platform" | "projectKey" | "providerHost" | "providerProjectId">;
   workingBranch: string;
   repositories: WorkItemExecutionManifestRepository[];
 };
@@ -157,10 +159,12 @@ function parseTracker(value: unknown): WorkItemExecutionManifest["tracker"] {
   assertExactKeys(candidate, TRACKER_KEYS, "tracker");
   if (candidate.platform !== "github" && candidate.platform !== "gitlab" && candidate.platform !== "geelib") throw new Error("tracker.platform is invalid");
   if (typeof candidate.projectKey !== "string" || !candidate.projectKey.trim()) throw new Error("tracker.projectKey is invalid");
-  for (const key of ["providerHost", "providerProjectId"] as const) {
+  for (const key of ["providerPluginId", "connectorId", "providerHost", "providerProjectId"] as const) {
     if (candidate[key] !== undefined && (typeof candidate[key] !== "string" || !candidate[key].trim())) throw new Error(`tracker.${key} is invalid`);
   }
   return {
+    ...(candidate.providerPluginId === undefined ? {} : { providerPluginId: candidate.providerPluginId as string }),
+    ...(candidate.connectorId === undefined ? {} : { connectorId: candidate.connectorId as string }),
     platform: candidate.platform,
     projectKey: candidate.projectKey,
     ...(candidate.providerHost === undefined ? {} : { providerHost: candidate.providerHost as string }),
@@ -180,6 +184,8 @@ function parseRepositoryCandidate(value: unknown, index: number): {
   assertExactKeys(candidate, REPOSITORY_KEYS, label);
   if (typeof candidate.primary !== "boolean") throw new Error(`${label}.primary must be a boolean`);
   const selection: Record<string, unknown> = {
+    ...(candidate.providerPluginId === undefined ? {} : { providerPluginId: candidate.providerPluginId }),
+    ...(candidate.connectorId === undefined ? {} : { connectorId: candidate.connectorId }),
     platform: candidate.platform,
     projectKey: candidate.projectKey,
     name: candidate.name,

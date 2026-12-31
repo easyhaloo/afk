@@ -13,7 +13,7 @@ import { CandidateStore } from './candidate-store.js';
 import { completeFixtureRequest } from './ledger-data.fixture.spec.js';
 import type { CandidateProposal } from './contracts.js';
 import { buildEvidencePack } from './evidence.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import type { LessonQaConfiguration } from './lesson-validation.js';
 import { validateLearningCandidate, type LearningValidationChecker, type LearningValidationDependencies } from './validation.js';
 

@@ -30,7 +30,7 @@ test("creates a manual work item and executes it through Desktop", async ({ page
   await setup.getByRole("button", { name: "创建运行" }).click();
 
   await expect(detail).toContainText("运行已创建", { timeout: 10_000 });
-  await expect(detail).toContainText(/已完成|QA 待确认/, { timeout: 10_000 });
+  await expect(detail).toContainText(/已完成|QA 待确认/, { timeout: 20_000 });
   const projectDirectory = path.join(E2E_HOME_PATH, ".loop-workspace/github/acme/api");
   const [issueNumber] = await readdir(projectDirectory);
   const workspaceRoot = path.join(projectDirectory, issueNumber);

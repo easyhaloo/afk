@@ -12,6 +12,10 @@ export async function assembleProviders(input: {
   projectKey?: string;
   platform?: WorkItemPlatform;
   providerHost?: string;
+  /** Stable provider plugin identity used to select a connector implementation. */
+  providerPluginId?: string;
+  /** Exact configured connector registration name. */
+  providerName?: string;
   cwd?: string;
   options?: ProviderBundleOptions;
   plugins?: {
@@ -29,11 +33,18 @@ export async function assembleProviders(input: {
     && resolveGitLabProjectKey(projectKey, input.providerHost).host !== gitLabProjectHost(projectKey)) throw new Error('provider host conflicts with work item identity');
   const location = platform === 'gitlab' && projectKey ? resolveGitLabProjectKey(projectKey, providerHost) : undefined;
   const project = input.projectId ?? location?.projectPath ?? projectKey;
-  const configured = input.plugins?.listProviders('tracker.provider')
-    .map(name => input.plugins?.getTrackerProvider(name))
-    .filter((provider): provider is TrackerProvider => !!provider && (!platform || provider.platform === platform)
-      && (!project || String(provider.projectId) === String(project))
-      && (!providerHost || !provider.providerHost || provider.providerHost === providerHost));
+  const providerNames = input.providerName
+    ? [input.providerName]
+    : input.plugins?.listProviders('tracker.provider') ?? [];
+  const configured = input.plugins && providerNames.length
+    ? providerNames
+      .map(name => input.plugins?.getTrackerProvider(name))
+      .filter((provider): provider is TrackerProvider => !!provider && (!platform || provider.platform === platform)
+        && (!project || String(provider.projectId) === String(project))
+        && (!providerHost || !provider.providerHost || provider.providerHost === providerHost)
+        && (!input.providerPluginId || provider.providerPluginId === input.providerPluginId))
+    : undefined;
+  if (input.providerName && !configured?.length) throw new Error(`Configured tracker provider '${input.providerName}' does not match the requested project`);
   if (configured && configured.length > 1) throw new Error('Multiple tracker plugins match this project; configure one provider for the project');
   const tracker = configured?.[0] ?? await createTracker(project, input.cwd, platform, providerHost);
   const providers = createProviderBundle(tracker, input.cwd ?? process.cwd(), {

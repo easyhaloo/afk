@@ -6,7 +6,9 @@ for the workflow.
 
 ## Index
 
-> **Historical numbering note:** `0029` ([`0029-worktree-claim-lifetime.md`](0029-worktree-claim-lifetime.md), [`0029-jumpserver-assets-through-jms.md`](0029-jumpserver-assets-through-jms.md)) and `0030` ([`0030-host-capability-plugin.md`](0030-host-capability-plugin.md), [`0030-afk-worktrees-are-invisible.md`](0030-afk-worktrees-are-invisible.md)) historically have two accepted ADR files each. All four files are kept in place to preserve existing cross-links.
+> **Historical numbering note:**
+> - **Duplicate numbers:** `0029` ([`0029-jumpserver-assets-through-jms.md`](0029-jumpserver-assets-through-jms.md), [`0029-worktree-claim-lifetime.md`](0029-worktree-claim-lifetime.md)) and `0030` ([`0030-afk-worktrees-are-invisible.md`](0030-afk-worktrees-are-invisible.md), [`0030-host-capability-plugin.md`](0030-host-capability-plugin.md)) historically have two accepted ADR files each. All four files are kept in place to preserve existing cross-links.
+> - **Skipped numbers:** `0002–0013`, `0037`, and `0041–0043` were skipped historically and have no corresponding files in `docs/adr/`.
 
 | Number | Title | Status | Date |
 |--------|-------|--------|------|
@@ -21,15 +23,15 @@ for the workflow.
 | [ADR-0021](0021-backlog-relation-carrying.md) | Backlog 关系的承载方式与记录可读性 | accepted | 2026-11-03 |
 | [ADR-0022](0022-execution-plan-and-repository-leases.md) | Execution plans and repository leases | accepted | 2026-11-04 |
 | [ADR-0023](0023-repository-store-and-dependency-pool.md) | Repository store and dependency pool | accepted | 2026-11-04 |
+| [ADR-0024](0024-prd-baseline-branches.md) | PRD baseline branches | accepted | 2026-11-05 |
 | [ADR-0025](0025-structured-failure-diagnostics.md) | Structured failure diagnostics | proposed | 2026-11-05 |
 | [ADR-0026](0026-goal-condition-budget-and-worktree-context.md) | The goal condition budget, and context in the worktree | accepted | 2026-11-05 |
-| [ADR-0024](0024-prd-baseline-branches.md) | PRD baseline branches | accepted | 2026-11-05 |
 | [ADR-0027](0027-scheduler-timer-re-evaluation-and-wait-reasons.md) | The scheduler re-evaluates on a timer, and says why it waits | accepted | 2026-11-05 |
-| [ADR-0030](0030-host-capability-plugin.md) | Shared host and capability plugins | accepted | 2026-11-06 |
 | [ADR-0028](0028-rework-attempt-budget-per-cycle.md) | The QA rework budget belongs to a cycle, not to the item's life | accepted | 2026-11-05 |
+| [ADR-0029](0029-jumpserver-assets-through-jms.md) | JumpServer assets are opened through the jms CLI | accepted | 2026-11-05 |
 | [ADR-0029](0029-worktree-claim-lifetime.md) | A worktree claim belongs to the attempt that took it | accepted | 2026-11-05 |
 | [ADR-0030](0030-afk-worktrees-are-invisible.md) | AFK's own worktrees are invisible to the user's repository | accepted | 2026-11-05 |
-| [ADR-0029](0029-jumpserver-assets-through-jms.md) | JumpServer assets are opened through the jms CLI | accepted | 2026-11-05 |
+| [ADR-0030](0030-host-capability-plugin.md) | Shared host and capability plugins | accepted | 2026-11-06 |
 | [ADR-0031](0031-publish-boundary.md) | The target branch belongs to AFK's change request | accepted | 2026-11-05 |
 | [ADR-0032](0032-provider-and-runtime-are-one-decision.md) | A provider and the runtime that runs it are one decision | accepted | 2026-11-06 |
 | [ADR-0033](0033-agent-tui-modals.md) | A modal in the agent's TUI belongs to AFK to dismiss | accepted | 2026-11-06 |

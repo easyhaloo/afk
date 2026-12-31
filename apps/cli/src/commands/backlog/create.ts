@@ -19,6 +19,7 @@ import {
   runWithJsonErrors,
   withProviderJsonOptions,
   type JsonMode,
+  type BacklogPluginRuntime,
 } from './shared.js';
 
 export interface BacklogCreateOptions extends JsonMode {
@@ -84,7 +85,7 @@ export async function runBacklogCreate(
 }
 
 /** Register the `create` subcommand on `backlog`. */
-export function registerCreateCommand(backlog: Command, argv: readonly string[]): void {
+export function registerCreateCommand(backlog: Command, argv: readonly string[], pluginRuntime?: BacklogPluginRuntime): void {
   const create = withProviderJsonOptions(
     backlog
       .command('create')
@@ -103,7 +104,7 @@ export function registerCreateCommand(backlog: Command, argv: readonly string[])
   )
     .action(async (title: string, options) => {
       await executeBacklogCommand('backlog.create', options, async () => {
-        await runBacklogCreate(await backlogProviderFor(options.project, options.platform), { title, ...options });
+        await runBacklogCreate(await backlogProviderFor(options.project, options.platform, undefined, pluginRuntime), { title, ...options });
       });
     });
 

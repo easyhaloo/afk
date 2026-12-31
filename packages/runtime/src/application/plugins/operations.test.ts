@@ -9,7 +9,7 @@ import type {
 } from '../../plugin-sdk/capabilities.js';
 import type { IssueTrackerPort } from '../../plugin-sdk/issue-tracker.js';
 import { GitHubClient } from '../../infrastructure/github/client.js';
-import { invokeCapability } from './operations.js';
+import { invokeCapability, validateWorkflowInvocation } from './operations.js';
 import { PluginRuntime } from './runtime.js';
 
 async function fixture() {
@@ -84,6 +84,19 @@ async function fixture() {
   });
   return { runtime, verification, notification, context, credential, artifact, repository, policy, trigger, tracker, hosts, issue, comment, link, host };
 }
+
+describe('validateWorkflowInvocation', () => {
+  it('validates without dispatch and leaves the verification workspace late-bound', () => {
+    const request = { capability: 'verification.provider', provider: 'checker', operation: 'verify', input: {} };
+    expect(validateWorkflowInvocation(request)).toEqual({ capability: 'verification.provider', provider: 'checker', operation: 'verify' });
+    expect(request.input).toEqual({});
+    for (const input of [undefined, null, [], false]) {
+      expect(() => validateWorkflowInvocation({ ...request, input })).toThrow(/Invalid/);
+    }
+    expect(() => validateWorkflowInvocation({ ...request, input: { command: [] } })).toThrow(/Invalid/);
+    expect(() => validateWorkflowInvocation({ ...request, capability: 'credential.provider' })).toThrow(/private/);
+  });
+});
 
 describe('invokeCapability', () => {
   it.each(['external', 'sibling-prefix', 'parent-traversal', 'symlink-escape', 'file', 'missing'] as const)(
@@ -497,8 +510,17 @@ describe('invokeCapability', () => {
       await expect(invokeCapability(runtime, { capability: 'tracker.provider', provider: 'github', operation, input: { id: 7 } })).rejects.toThrow('unsupported');
     }
     expect(merge).not.toHaveBeenCalled();
-    Object.defineProperty(tracker, 'updateMR', { value: undefined });
-    await expect(invokeCapability(runtime, {
+    // Provider registration snapshots own property descriptors. Exercise the
+    // unsupported contract with a provider that lacks updateMR at registration,
+    // rather than mutating the source object after it has been registered.
+    const unsupportedTracker = Object.create(tracker) as typeof tracker;
+    Object.defineProperty(unsupportedTracker, 'updateMR', { value: undefined });
+    const unsupportedRuntime = new PluginRuntime();
+    await unsupportedRuntime.activate({
+      manifest: { id: 'test.tracker-without-update-mr', version: '1.0.0', apiVersion: 1, provides: ['tracker.provider'], trusted: true },
+      activate: setup => setup.registerTrackerProvider('github', unsupportedTracker),
+    });
+    await expect(invokeCapability(unsupportedRuntime, {
       capability: 'tracker.provider', provider: 'github', operation: 'updateMR', input: { id: 7, updates: { description: '' } },
     })).rejects.toThrow('does not support updateMR');
   });

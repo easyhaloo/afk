@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ValidationReceipt } from './candidate-store.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { createLessonPublicationFixture } from './lesson-publication.fixture.spec.js';
 import { assertCurrentLessonPublication, verifyLessonPublication } from './lesson-publication-guard.js';
 

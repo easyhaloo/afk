@@ -7,7 +7,7 @@ import { knowledgeFixture } from './knowledge.fixture.spec.js';
 import { KnowledgeContextProvider, reconcileConfiguredKnowledge } from './knowledge-runtime.js';
 import { output } from './ledger-data.fixture.spec.js';
 import { prepareKnowledgePublication, publishLearningCandidate, readCurrentPublishedKnowledge } from './publication.js';
-import type { KnowledgeSourceReadGrant } from './source-read-grant.js';
+import type { KnowledgeSourceReadGrant } from '@afk/learning/source-read-grant';
 
 afterEach(() => { vi.restoreAllMocks(); syncBuiltinESMExports(); });
 

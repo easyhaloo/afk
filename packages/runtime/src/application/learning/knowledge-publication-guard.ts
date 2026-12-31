@@ -10,11 +10,11 @@ import type { CandidateStore, LearningCandidate } from './candidate-store.js';
 import { candidateProposalSchema, distillationRequestSchema, DISTILLATION_LIMITS, learningScopeSchema } from './contracts.js';
 import { managedTranscriptRoots, matchesEvidenceWorkItem, validateEvidencePack, type EvidenceSourceInput } from './evidence.js';
 import { KNOWLEDGE_FILE_BYTES, knowledgeFile, readKnowledgeAuthorization, readKnowledgeGrant } from './knowledge.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
 import { successfulRunEvidenceFromEvents } from './run-evidence.js';
-import type { CheckSourceRead } from './source-read-grant.js';
+import type { CheckSourceRead } from '@afk/learning/source-read-grant';
 import { selectKnowledgeValidationChecker, validationConfigurationSchema } from './validation-configuration.js';
-import { readValidationPrivateFile, readValidationSnapshotFile } from './validation-files.js';
+import { readValidationPrivateFile, readValidationSnapshotFile } from '@afk/learning/validation-files';
 
 const protocol = 'learning-validation-v1';
 const bytesDigest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');

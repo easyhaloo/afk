@@ -1,14 +1,21 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { validateManifest, validatePluginId, type PluginManifest, type ExternalToolDependency } from '../../plugin-sdk/profile.js';
+import type { SchemaFieldDescriptor, SchemaFieldType, SchemaFormDescriptor } from '@afk/core';
+import { validateManifest, validatePluginId, type PluginConfigSchema, type PluginManifest, type ExternalToolDependency, type PluginConfigValue } from '../../plugin-sdk/profile.js';
 import { readPluginConfiguration, validatePluginConfig, type PluginConfiguration } from './configuration.js';
 import { readInstalledPlugin } from './manager.js';
 import { builtinPluginManifests, builtinExternalTools, configuredExternalTools, type UnsupportedToolBinding } from './builtin-manifests.js';
-import { inspectConfiguredPlugins } from './configured.js';
+import { configuredPluginDefinitionId, inspectConfiguredPlugins } from './configured.js';
 import { diagnoseExternalTools, listExternalTools, type ExternalToolDiagnostic, type ExternalToolDiagnosticOptions } from './external-tools.js';
 
 export interface PluginInventoryEntry {
   readonly id: string;
+  /** Stable identity of a configured provider instance. */
+  readonly connectorId?: string;
+  /** Builtin or installed provider definition backing the instance. */
+  readonly providerPluginId?: string;
+  readonly providerHost?: string;
+  readonly providerRef?: string;
   readonly builtin: boolean;
   readonly enabled: boolean;
   readonly configuration: 'default' | 'valid' | 'invalid' | 'unavailable';
@@ -17,6 +24,129 @@ export interface PluginInventoryEntry {
   readonly credentialDependencies: readonly string[];
   readonly externalTools: readonly (ExternalToolDependency | UnsupportedToolBinding)[];
   readonly diagnostics: readonly { readonly pluginId: string; readonly severity: 'error'; readonly code: string; readonly message: string }[];
+}
+
+export type PluginSlot = 'personal' | 'task' | 'step' | 'repository';
+
+export interface PluginCatalogEntry extends PluginInventoryEntry {
+  readonly title: string;
+  readonly description?: string;
+  readonly slots: readonly PluginSlot[];
+  readonly formSchema?: SchemaFormDescriptor;
+}
+
+const SLOT_PREFIX_RULES: readonly { readonly slot: PluginSlot; readonly prefixes: readonly string[] }[] = [
+  { slot: 'personal', prefixes: ['notification.'] },
+  { slot: 'task', prefixes: ['tracker.', 'backlog.', 'issue.'] },
+  { slot: 'step', prefixes: ['verification.', 'policy.', 'context.', 'artifact.', 'trigger.'] },
+  { slot: 'repository', prefixes: ['repository.', 'host.', 'sandbox.'] },
+];
+
+const SECRET_KEY_PATTERN = /secret|token|password|apikey/i;
+const ENV_KEY_SUFFIX_PATTERN = /env$/i;
+
+export function inferPluginSlots(capabilities: readonly string[]): PluginSlot[] {
+  const slots = new Set<PluginSlot>();
+  for (const capability of capabilities) {
+    for (const rule of SLOT_PREFIX_RULES) {
+      if (rule.prefixes.some(prefix => capability.startsWith(prefix))) {
+        slots.add(rule.slot);
+      }
+    }
+  }
+  return [...slots];
+}
+
+function resolveSchemaFieldType(key: string, schema: PluginConfigSchema): SchemaFieldType {
+  if (schema.enum && schema.enum.length > 0) return 'select';
+  if (schema.type === 'array' || schema.type === 'object') return 'json';
+  if ((schema.description === 'secret' || SECRET_KEY_PATTERN.test(key)) && !ENV_KEY_SUFFIX_PATTERN.test(key)) return 'secret';
+  switch (schema.type) {
+    case 'boolean':
+      return 'boolean';
+    case 'number':
+    case 'integer':
+      return 'number';
+    case 'string':
+    default:
+      return 'string';
+  }
+}
+
+export function pluginConfigSchemaToFormDescriptor(
+  pluginId: string,
+  title: string,
+  configSchema: PluginManifest['configSchema'] | undefined,
+  description?: string,
+): SchemaFormDescriptor | undefined {
+  if (!configSchema?.properties) return undefined;
+  const entries = Object.entries(configSchema.properties);
+  if (entries.length === 0) return undefined;
+  const requiredKeys = new Set(configSchema.required ?? []);
+  const fields: SchemaFieldDescriptor[] = entries.map(([key, propSchema]) => {
+    const type = resolveSchemaFieldType(key, propSchema);
+    const options = type === 'select' && propSchema.enum
+      ? propSchema.enum.map(value => ({ value: String(value), label: String(value) }))
+      : undefined;
+    const defaultValue = typeof propSchema.default === 'string'
+      || (typeof propSchema.default === 'number' && Number.isFinite(propSchema.default))
+      || typeof propSchema.default === 'boolean'
+      ? propSchema.default
+      : undefined;
+    return {
+      key,
+      label: propSchema.title ?? key,
+      type,
+      ...(requiredKeys.has(key) ? { required: true } : {}),
+      ...(propSchema.description ? { description: propSchema.description } : {}),
+      ...(options ? { options } : {}),
+      ...(defaultValue !== undefined ? { defaultValue } : {}),
+      ...(typeof propSchema.minimum === 'number' ? { min: propSchema.minimum } : {}),
+      ...(typeof propSchema.maximum === 'number' ? { max: propSchema.maximum } : {}),
+    };
+  });
+  const formDescription = description ?? configSchema.description;
+  return {
+    schemaVersion: 1,
+    id: pluginId,
+    title,
+    ...(formDescription ? { description: formDescription } : {}),
+    fields,
+  };
+}
+
+export async function listPluginCatalog(
+  options: { readonly homeDir?: string; readonly configuration?: PluginConfiguration } = {},
+): Promise<readonly PluginCatalogEntry[]> {
+  const inventory = await listPluginInventory(options);
+  return inventory.map(entry => {
+    const title = entry.manifest?.configSchema?.title ?? entry.id;
+    const description = entry.manifest?.configSchema?.description;
+    const slots = inferPluginSlots(entry.capabilities);
+    const formSchema = pluginConfigSchemaToFormDescriptor(entry.id, title, entry.manifest?.configSchema, description);
+    return {
+      ...entry,
+      title,
+      ...(description ? { description } : {}),
+      slots,
+      ...(formSchema ? { formSchema } : {}),
+    };
+  });
+}
+
+function providerIdentity(config: { readonly [key: string]: PluginConfigValue } | undefined): { providerHost?: string; providerRef?: string } {
+  if (!config) return {};
+  const hostValue = typeof config.url === 'string' ? config.url : typeof config.baseUrl === 'string' ? config.baseUrl : undefined;
+  let providerHost: string | undefined;
+  if (hostValue) {
+    try { providerHost = new URL(hostValue).host; } catch { /* validation reports malformed URLs elsewhere */ }
+  } else if (typeof config.repo === 'string') providerHost = 'github.com';
+  const providerRef = typeof config.repo === 'string' ? config.repo
+    : config.projectId !== undefined && (typeof config.projectId === 'string' || typeof config.projectId === 'number') ? String(config.projectId)
+    : typeof config.teamId === 'string' ? config.teamId
+    : typeof config.projectKey === 'string' ? config.projectKey
+    : undefined;
+  return { ...(providerHost ? { providerHost } : {}), ...(providerRef ? { providerRef } : {}) };
 }
 
 export async function listPluginInventory(options: { readonly homeDir?: string; readonly configuration?: PluginConfiguration } = {}): Promise<readonly PluginInventoryEntry[]> {
@@ -32,6 +162,10 @@ export async function listPluginInventory(options: { readonly homeDir?: string; 
     if (seen.has(entry.id)) throw new Error('Duplicate plugin configuration');
     seen.add(entry.id);
     let manifest: PluginManifest | undefined;
+    let providerPluginId: string | undefined;
+    let connectorId: string | undefined;
+    let providerHost: string | undefined;
+    let providerRef: string | undefined;
     let credentialDependencies: readonly string[] = [];
     let tools: PluginInventoryEntry['externalTools'] = [];
     let state: PluginInventoryEntry['configuration'] = 'valid';
@@ -43,9 +177,12 @@ export async function listPluginInventory(options: { readonly homeDir?: string; 
           const [metadata] = inspectConfiguredPlugins({ configurations: [entry] });
           manifest = metadata.manifest;
           credentialDependencies = metadata.credentialDependencies;
+          providerPluginId = metadata.providerPluginId;
+          connectorId = metadata.connectorId;
+          ({ providerHost, providerRef } = providerIdentity(entry.config));
         }
         if (!manifest) throw new Error('Unknown builtin');
-        const projection = configuredExternalTools(entry.id, entry.config);
+        const projection = configuredExternalTools(configuredPluginDefinitionId(entry.id), entry.config);
         manifest = { ...manifest, externalTools: projection.declarations };
         tools = [...projection.declarations, ...projection.unsupported];
       } else {
@@ -56,12 +193,17 @@ export async function listPluginInventory(options: { readonly homeDir?: string; 
         manifest = record.manifest;
         validatePluginConfig(manifest.configSchema, entry.config ?? {});
         tools = manifest.externalTools ?? [];
+        if (manifest.provides.some(capability => ['tracker.issue', 'tracker.provider', 'backlog.provider'].includes(capability))) {
+          providerPluginId = manifest.id;
+          connectorId = entry.connectorId ?? entry.id;
+          ({ providerHost, providerRef } = providerIdentity(entry.config));
+        }
       }
     } catch {
       if (state !== 'unavailable') state = 'invalid';
       manifest = undefined; tools = []; credentialDependencies = [];
     }
-    rows.set(entry.id, { id: entry.id, builtin: entry.builtin === true, enabled: entry.enabled !== false, configuration: state,
+    rows.set(entry.id, { id: entry.id, ...(connectorId ? { connectorId } : {}), ...(providerPluginId ? { providerPluginId } : {}), ...(providerHost ? { providerHost } : {}), ...(providerRef ? { providerRef } : {}), builtin: entry.builtin === true, enabled: entry.enabled !== false, configuration: state,
       manifest, capabilities: manifest?.provides ?? [], credentialDependencies, externalTools: tools,
       diagnostics: state === 'valid' ? [] : [{ pluginId: entry.id, severity: 'error', code, message: 'Plugin metadata or configuration shape is invalid or unavailable' }] });
   }

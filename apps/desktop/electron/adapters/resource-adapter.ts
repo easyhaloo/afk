@@ -60,7 +60,7 @@ function readDatabaseResources(databasePath: string, workspaces: readonly string
 }
 
 export function createResourceAdapter(deps: ResourceAdapterDeps = {}) {
-  const databasePath = deps.databasePath ?? path.join(homedir(), ".afk", "runtime", "resources.sqlite");
+  const databasePath = deps.databasePath ?? path.join(homedir(), ".afk", "storage", "afk.sqlite");
   const readResources = deps.readResources ?? (workspaces => readDatabaseResources(databasePath, workspaces));
   const exec = deps.exec ?? defaultExec;
   const executable = deps.executable ?? defaultExecutable;

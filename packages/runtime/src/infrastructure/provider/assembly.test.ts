@@ -40,4 +40,16 @@ describe('assembleProviders', () => {
     })).rejects.toThrow('Multiple tracker plugins');
     expect(mocks.tracker).not.toHaveBeenCalled();
   });
+  it('requires an explicitly requested connector to match a registered provider', async () => {
+    const tracker = { platform: 'github', projectId: 'acme/api', registrationName: 'tracker.github.personal' } as TrackerProvider;
+    await expect(assembleProviders({
+      workItemId: 'github:acme/api#42', providerName: 'tracker.github.personal',
+      plugins: { listProviders: () => ['tracker.github.personal'], getTrackerProvider: name => name === 'tracker.github.personal' ? tracker : undefined },
+    })).resolves.toMatchObject({ providers: expect.anything() });
+    await expect(assembleProviders({
+      workItemId: 'github:other/api#42', providerName: 'tracker.github.personal',
+      plugins: { listProviders: () => ['tracker.github.personal'], getTrackerProvider: () => tracker },
+    })).rejects.toThrow('does not match');
+    expect(mocks.tracker).not.toHaveBeenCalled();
+  });
 });

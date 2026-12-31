@@ -133,156 +133,186 @@ function broadcast(channel: string, ...args: unknown[]) {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
 }
 
-const home = homedir();
-const localConfigStore = new SqliteLocalConfigStore();
-const localConfigReady = createLegacyLocalConfigReady(localConfigStore, {
-  hostFile: path.join(app.getPath("userData"), "ssh-hosts.yml"),
-  bastionFile: path.join(home, ".config", "afk", "jumpserver-bastions.yml"),
-});
-const sshManagedHostStore = createSqliteSshManagedHostStore(localConfigStore, localConfigReady);
-const clipboardService = createClipboardService({ writeText: (text) => clipboard.writeText(text) });
-const externalUrlService = createExternalUrlService({ openExternal: (url) => shell.openExternal(url) });
-const sshCredentialService = createSshCredentialService({ home, safeStorage });
-const jumpserverCli = createJumpserverCli();
-const defaultJumpserverService = createJumpserverService({
-  home,
-  bastionStore: createSqliteJumpserverStore(localConfigStore, localConfigReady),
-  credentialService: createJumpserverCredentialService({ home, safeStorage }),
-  cli: jumpserverCli,
-  managedHostStore: sshManagedHostStore,
-  listManagedHosts: async () => ({ hosts: await sshManagedHostStore.list() }),
-});
-const sshConfigAdapter = createSshConfigAdapter({ home, exec, managedStore: sshManagedHostStore });
-const jmsConnectionService = createJmsConnectionService({
-  cli: jumpserverCli,
-  listBastions: () => defaultJumpserverService.listBastions(),
-  listHosts: () => sshConfigAdapter.listHosts(),
-});
-const externalTerminal = createExternalTerminalAdapter();
-const commands = createSshCommandAdapter({ exec });
-const knownHosts = createKnownHostsAdapter({
-  home,
-  scan: async (target) => {
-    const result = await exec("ssh-keyscan", ["-T", "8", "-p", String(target.port), target.hostname]);
-    if (!result.ok) throw new Error("SSH 主机指纹扫描失败");
-    return result.stdout;
-  },
-  fingerprint: commands.scanFingerprint,
-});
-const sshService = createSshService({
-  home,
-  config: sshConfigAdapter,
-  commands,
-  knownHosts,
-  credentialService: sshCredentialService,
-  externalTerminal,
-  jms: jmsConnectionService,
-  pty: createSshPtyAdapter({ onData: (sessionId, data) => broadcast(IPC_CHANNELS.sshData, sessionId, data), onExit: (sessionId, code) => broadcast(IPC_CHANNELS.sshExit, sessionId, code) }),
-});
-const backlogService = createRuntimeBacklogService(resolveWorkspace);
-const workItemApplication = createWorkItemApplicationAdapter(createProviderWorkItemApplicationFacade());
-const workItemInventoryStore = createSqliteWorkItemInventoryStore({
-  getAccountIdentities: workItemApplication.getAccountIdentities,
-  legacyFile: path.join(app.getPath("userData"), "work-item-inventory.json"),
-});
-const workItemInventoryService = createWorkItemInventoryService({
-  application: workItemApplication,
-  store: workItemInventoryStore,
-});
-const tmuxAttachPty = createTmuxAttachPtyAdapter({
-  onData: (attachId, data) => broadcast(IPC_CHANNELS.workItemsAttachData, attachId, data),
-  onExit: (attachId, code) => broadcast(IPC_CHANNELS.workItemsAttachExit, attachId, code),
-});
-const executionAttachService = createExecutionAttachService({
-  readRunResources: listRunResources,
-  verifyTargetExists: async (target) => (await exec("tmux", ["has-session", "-t", target])).ok,
-});
-const workItemInventorySyncService = createWorkItemInventorySyncService({
-  sync: () => workItemInventoryService.sync(),
-});
-const executionWorkspaceService = createExecutionWorkspaceService();
-const workItemRunStore = createWorkItemRunStore({ resolveWorkspace });
-const workItemExecutionQueryService = createWorkItemExecutionQueryService(createRunEventQueryAdapter(), createExecutionRuntimeAdapter({
-  readReceipt: async (runId, workItemId) => {
-    const metadata = await executionWorkspaceService.read(workItemId);
-    if (!metadata || metadata.taskId !== workItemId) return undefined;
-    return (await workItemRunStore.load(metadata.root)).find(run => run.id === runId && run.workspacePath === metadata.root);
-  },
-}));
-const workItemRunHistoryService = createWorkItemRunHistoryService({ workspace: executionWorkspaceService, runStore: workItemRunStore });
-const pluginService = createPluginService({
-  chooseDirectory: async () => {
-    const selected = await dialog.showOpenDialog({ title: "选择可信本地插件目录", properties: ["openDirectory"] });
-    return selected.canceled ? undefined : selected.filePaths[0];
-  },
-  chooseJsonFile: async () => {
-    const selected = await dialog.showOpenDialog({ title: "选择插件配置 JSON", properties: ["openFile"], filters: [{ name: "JSON", extensions: ["json"] }] });
-    return selected.canceled ? undefined : selected.filePaths[0];
-  },
-  confirm: async (operation, label) => {
-    const messages = {
-      install: "插件是受信任的本地代码，安装后将启用，并可在后续运行中执行。仅安装可信来源。",
-      configure: "将使用所选 JSON 替换该插件的配置。配置值仅在主进程处理。",
-    };
-    const result = await dialog.showMessageBox({ type: "warning", message: `${({ install: "安装插件", configure: "导入插件配置" })[operation]}：${label}`, detail: `${messages[operation]}\n变更仅对后续运行生效，不热更新正在运行的 Worker。`, buttons: ["取消", "确认"], defaultId: 0, cancelId: 0, noLink: true });
-    return result.response === 1;
-  },
-});
-const googleAuthService = createGoogleAuthService({
-  chooseClientFile: async () => {
-    const selected = await dialog.showOpenDialog({ title: "选择 Google Desktop OAuth 客户端 JSON", properties: ["openFile"], filters: [{ name: "JSON", extensions: ["json"] }] });
-    return selected.canceled ? undefined : selected.filePaths[0];
-  },
-  openExternal: url => shell.openExternal(url),
-});
-const experienceService = createExperienceService({ projects: async () => (await workItemInventoryService.list()).projects.map(project => `${project.platform}:${project.projectKey}`) });
-const learningService = createLearningService({
-  projects: async () => (await workItemInventoryService.list()).projects.map(project => `${project.platform}:${project.projectKey}`),
-  withRuntime: operation => pluginService.withRuntime(operation),
-  launchWorker: createLearningWorker(fileURLToPath(new URL('../learning-worker.js', import.meta.url)), launch => pluginService.launchWorker(launch)),
-});
-const workItemExecutionService = createWorkItemExecutionService({
-  launchExecution: (input, workspace) => pluginService.launchWorker(() => createExecutionWorker(fileURLToPath(new URL('../execution-worker.js', import.meta.url)))(input, workspace)),
-  getWorkItem: async (workItemId) => {
-    const item = (await workItemInventoryService.list()).items.find(candidate => candidate.id === workItemId);
-    if (!item) throw new Error(`工作项 ${workItemId} 不存在或当前账号无权访问`);
-    return item;
-  },
-  resolveAgent: async (id) => {
-    const runtime = (await detectAgentRuntimes()).find(candidate => candidate.id === id && candidate.available);
-    return runtime ? { id: runtime.id, label: runtime.label, command: runtime.command, executable: runtime.executable } : undefined;
-  },
-  openTerminalCommand: (command, terminal) => externalTerminal.openCommand(command, terminal),
-  workspace: executionWorkspaceService,
-  manifestStore: createWorkItemExecutionManifestStore(),
-  runStore: workItemRunStore,
-});
-const backlogRuntimeService = createBacklogRuntimeService({
-  resolveWorkspace,
-  getBacklog: (workspace, id) => backlogService.show(workspace, id),
-  latestRun: async workItemId => {
-    const metadata = await executionWorkspaceService.read(workItemId);
-    if (!metadata || metadata.taskId !== workItemId) return undefined;
-    return (await workItemRunStore.load(metadata.root)).filter(run => run.workspacePath === metadata.root)
-      .sort((left, right) => right.startedAt.localeCompare(left.startedAt))[0];
-  },
-});
-const workflowGraphService = new WorkflowGraphService();
-const backlogControlService = createBacklogControlService({
-  summary: backlogRuntimeService.summary,
-  interrupt: backlogService.interrupt,
-  confirmMerge: backlogService.confirmMerge,
-  recordStopped: async (workspace, id, runId) => {
-    const backlog = await backlogService.show(workspace, id);
-    if (!backlog.workItemId) throw new Error('工作项缺少规范化 workItemId');
-    const metadata = await executionWorkspaceService.read(backlog.workItemId);
-    if (!metadata) return;
-    await workItemRunStore.update(metadata.root, runs => runs.map(run => run.id === runId && run.workspacePath === metadata.root
-      && (run.status === 'running' || run.status === 'starting')
-      ? { ...run, status: 'failed', completedAt: new Date().toISOString(), error: '用户从桌面停止执行' } : run));
-    await executionWorkspaceService.updateRun(backlog.workItemId, undefined, runId);
-  },
-});
+export function createMainContainer() {
+  const home = homedir();
+  const localConfigStore = new SqliteLocalConfigStore();
+  const localConfigReady = createLegacyLocalConfigReady(localConfigStore, {
+    hostFile: path.join(app.getPath("userData"), "ssh-hosts.yml"),
+    bastionFile: path.join(home, ".config", "afk", "jumpserver-bastions.yml"),
+  });
+  const sshManagedHostStore = createSqliteSshManagedHostStore(localConfigStore, localConfigReady);
+  const clipboardService = createClipboardService({ writeText: (text) => clipboard.writeText(text) });
+  const externalUrlService = createExternalUrlService({ openExternal: (url) => shell.openExternal(url) });
+  const sshCredentialService = createSshCredentialService({ home, safeStorage });
+  const jumpserverCli = createJumpserverCli();
+  const defaultJumpserverService = createJumpserverService({
+    home,
+    bastionStore: createSqliteJumpserverStore(localConfigStore, localConfigReady),
+    credentialService: createJumpserverCredentialService({ home, safeStorage }),
+    cli: jumpserverCli,
+    managedHostStore: sshManagedHostStore,
+    listManagedHosts: async () => ({ hosts: await sshManagedHostStore.list() }),
+  });
+  const sshConfigAdapter = createSshConfigAdapter({ home, exec, managedStore: sshManagedHostStore });
+  const jmsConnectionService = createJmsConnectionService({
+    cli: jumpserverCli,
+    listBastions: () => defaultJumpserverService.listBastions(),
+    listHosts: () => sshConfigAdapter.listHosts(),
+  });
+  const externalTerminal = createExternalTerminalAdapter();
+  const commands = createSshCommandAdapter({ exec });
+  const knownHosts = createKnownHostsAdapter({
+    home,
+    scan: async (target) => {
+      const result = await exec("ssh-keyscan", ["-T", "8", "-p", String(target.port), target.hostname]);
+      if (!result.ok) throw new Error("SSH 主机指纹扫描失败");
+      return result.stdout;
+    },
+    fingerprint: commands.scanFingerprint,
+  });
+  const sshService = createSshService({
+    home,
+    config: sshConfigAdapter,
+    commands,
+    knownHosts,
+    credentialService: sshCredentialService,
+    externalTerminal,
+    jms: jmsConnectionService,
+    pty: createSshPtyAdapter({ onData: (sessionId, data) => broadcast(IPC_CHANNELS.sshData, sessionId, data), onExit: (sessionId, code) => broadcast(IPC_CHANNELS.sshExit, sessionId, code) }),
+  });
+  const backlogService = createRuntimeBacklogService(resolveWorkspace);
+  const workItemApplication = createWorkItemApplicationAdapter(createProviderWorkItemApplicationFacade());
+  const workItemInventoryStore = createSqliteWorkItemInventoryStore({
+    getAccountIdentities: workItemApplication.getAccountIdentities,
+    legacyFile: path.join(app.getPath("userData"), "work-item-inventory.json"),
+  });
+  const workItemInventoryService = createWorkItemInventoryService({
+    application: workItemApplication,
+    store: workItemInventoryStore,
+  });
+  const tmuxAttachPty = createTmuxAttachPtyAdapter({
+    onData: (attachId, data) => broadcast(IPC_CHANNELS.workItemsAttachData, attachId, data),
+    onExit: (attachId, code) => broadcast(IPC_CHANNELS.workItemsAttachExit, attachId, code),
+  });
+  const executionAttachService = createExecutionAttachService({
+    readRunResources: listRunResources,
+    verifyTargetExists: async (target) => (await exec("tmux", ["has-session", "-t", target])).ok,
+  });
+  const workItemInventorySyncService = createWorkItemInventorySyncService({
+    sync: () => workItemInventoryService.sync(),
+  });
+  const executionWorkspaceService = createExecutionWorkspaceService();
+  const workItemRunStore = createWorkItemRunStore({ resolveWorkspace });
+  const workItemExecutionQueryService = createWorkItemExecutionQueryService(createRunEventQueryAdapter(), createExecutionRuntimeAdapter({
+    readReceipt: async (runId, workItemId) => {
+      const metadata = await executionWorkspaceService.read(workItemId);
+      if (!metadata || metadata.taskId !== workItemId) return undefined;
+      return (await workItemRunStore.load(metadata.root)).find(run => run.id === runId && run.workspacePath === metadata.root);
+    },
+  }));
+  const workItemRunHistoryService = createWorkItemRunHistoryService({ workspace: executionWorkspaceService, runStore: workItemRunStore });
+  const pluginService = createPluginService({
+    chooseDirectory: async () => {
+      const selected = await dialog.showOpenDialog({ title: "选择可信本地插件目录", properties: ["openDirectory"] });
+      return selected.canceled ? undefined : selected.filePaths[0];
+    },
+    chooseJsonFile: async () => {
+      const selected = await dialog.showOpenDialog({ title: "选择插件配置 JSON", properties: ["openFile"], filters: [{ name: "JSON", extensions: ["json"] }] });
+      return selected.canceled ? undefined : selected.filePaths[0];
+    },
+    confirm: async (operation, label) => {
+      const messages = {
+        install: "插件是受信任的本地代码，安装后将启用，并可在后续运行中执行。仅安装可信来源。",
+        configure: "将使用所选 JSON 替换该插件的配置。配置值仅在主进程处理。",
+      };
+      const result = await dialog.showMessageBox({ type: "warning", message: `${({ install: "安装插件", configure: "导入插件配置" })[operation]}：${label}`, detail: `${messages[operation]}\n变更仅对后续运行生效，不热更新正在运行的 Worker。`, buttons: ["取消", "确认"], defaultId: 0, cancelId: 0, noLink: true });
+      return result.response === 1;
+    },
+  });
+  const googleAuthService = createGoogleAuthService({
+    chooseClientFile: async () => {
+      const selected = await dialog.showOpenDialog({ title: "选择 Google Desktop OAuth 客户端 JSON", properties: ["openFile"], filters: [{ name: "JSON", extensions: ["json"] }] });
+      return selected.canceled ? undefined : selected.filePaths[0];
+    },
+    openExternal: url => shell.openExternal(url),
+  });
+  const experienceService = createExperienceService({ projects: async () => (await workItemInventoryService.list()).projects.map(project => `${project.platform}:${project.projectKey}`) });
+  const learningService = createLearningService({
+    projects: async () => (await workItemInventoryService.list()).projects.map(project => `${project.platform}:${project.projectKey}`),
+    withRuntime: operation => pluginService.withRuntime(operation),
+    launchWorker: createLearningWorker(fileURLToPath(new URL('../learning-worker.js', import.meta.url)), launch => pluginService.launchWorker(launch)),
+  });
+  const workItemExecutionService = createWorkItemExecutionService({
+    launchExecution: (input, workspace) => pluginService.launchWorker(() => createExecutionWorker(fileURLToPath(new URL('../execution-worker.js', import.meta.url)))(input, workspace)),
+    getWorkItem: async (workItemId) => {
+      const item = (await workItemInventoryService.list()).items.find(candidate => candidate.id === workItemId);
+      if (!item) throw new Error(`工作项 ${workItemId} 不存在或当前账号无权访问`);
+      return item;
+    },
+    resolveAgent: async (id) => {
+      const runtime = (await detectAgentRuntimes()).find(candidate => candidate.id === id && candidate.available);
+      return runtime ? { id: runtime.id, label: runtime.label, command: runtime.command, executable: runtime.executable } : undefined;
+    },
+    openTerminalCommand: (command, terminal) => externalTerminal.openCommand(command, terminal),
+    workspace: executionWorkspaceService,
+    manifestStore: createWorkItemExecutionManifestStore(),
+    runStore: workItemRunStore,
+  });
+  const backlogRuntimeService = createBacklogRuntimeService({
+    resolveWorkspace,
+    getBacklog: (workspace, id) => backlogService.show(workspace, id),
+    latestRun: async workItemId => {
+      const metadata = await executionWorkspaceService.read(workItemId);
+      if (!metadata || metadata.taskId !== workItemId) return undefined;
+      return (await workItemRunStore.load(metadata.root)).filter(run => run.workspacePath === metadata.root)
+        .sort((left, right) => right.startedAt.localeCompare(left.startedAt))[0];
+    },
+  });
+  const workflowGraphService = new WorkflowGraphService();
+  const backlogControlService = createBacklogControlService({
+    summary: backlogRuntimeService.summary,
+    interrupt: backlogService.interrupt,
+    confirmMerge: backlogService.confirmMerge,
+    recordStopped: async (workspace, id, runId) => {
+      const backlog = await backlogService.show(workspace, id);
+      if (!backlog.workItemId) throw new Error('工作项缺少规范化 workItemId');
+      const metadata = await executionWorkspaceService.read(backlog.workItemId);
+      if (!metadata) return;
+      await workItemRunStore.update(metadata.root, runs => runs.map(run => run.id === runId && run.workspacePath === metadata.root
+        && (run.status === 'running' || run.status === 'starting')
+        ? { ...run, status: 'failed', completedAt: new Date().toISOString(), error: '用户从桌面停止执行' } : run));
+      await executionWorkspaceService.updateRun(backlog.workItemId, undefined, runId);
+    },
+  });
+
+  return {
+    localConfigStore,
+    clipboardService,
+    externalUrlService,
+    defaultJumpserverService,
+    sshService,
+    backlogService,
+    workItemInventoryStore,
+    workItemInventoryService,
+    tmuxAttachPty,
+    executionAttachService,
+    workItemInventorySyncService,
+    executionWorkspaceService,
+    workItemRunStore,
+    workItemExecutionQueryService,
+    workItemRunHistoryService,
+    pluginService,
+    googleAuthService,
+    experienceService,
+    learningService,
+    workItemExecutionService,
+    backlogRuntimeService,
+    workflowGraphService,
+    backlogControlService,
+  };
+}
+
+export type MainContainer = ReturnType<typeof createMainContainer>;
 
 function fingerprintInput(value: unknown): SshFingerprint {
   if (!value || typeof value !== "object") throw new Error("SSH 指纹参数无效");
@@ -308,7 +338,34 @@ function sshCredentialSetInput(value: unknown): SshCredentialSetInput {
   return { hostId, password: input.password };
 }
 
-export function registerIpcHandlers(deps: { jumpserverService?: unknown } = {}) {
+export function registerIpcHandlers(
+  deps: { jumpserverService?: unknown; container?: MainContainer } = {},
+) {
+  const {
+    localConfigStore,
+    clipboardService,
+    externalUrlService,
+    defaultJumpserverService,
+    sshService,
+    backlogService,
+    workItemInventoryStore,
+    workItemInventoryService,
+    tmuxAttachPty,
+    executionAttachService,
+    workItemInventorySyncService,
+    executionWorkspaceService,
+    workItemRunStore,
+    workItemExecutionQueryService,
+    workItemRunHistoryService,
+    pluginService,
+    googleAuthService,
+    experienceService,
+    learningService,
+    workItemExecutionService,
+    backlogRuntimeService,
+    workflowGraphService,
+    backlogControlService,
+  } = deps.container ?? createMainContainer();
   const jumpserverService = deps.jumpserverService ?? defaultJumpserverService;
   workItemInventorySyncService.start();
   let quitPending = false;

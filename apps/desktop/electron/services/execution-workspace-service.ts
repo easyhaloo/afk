@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { ProviderProjectRef, WorkItemId } from "../../shared/backlog-contract.js";
+import type { ProviderIdentity, ProviderProjectRef, WorkItemId } from "../../shared/backlog-contract.js";
 import { planRepositoryCheckoutPaths } from "../../shared/work-item-run-validation.js";
 import { executionWorkspacePath, resolveWorkspaceRoot, workspaceDataDirectory } from "@afk/runtime/infrastructure/workspace";
 
@@ -67,13 +67,13 @@ export function createExecutionWorkspaceService(options: ExecutionWorkspaceServi
   const baseDirectory = path.resolve(options.baseDirectory ?? defaultBaseDirectory());
   const now = options.now ?? (() => new Date());
 
-  function rootFor(taskId: WorkItemId): string {
-    return executionWorkspacePath(taskId, baseDirectory);
+  function rootFor(taskId: WorkItemId, identity?: ProviderIdentity): string {
+    return executionWorkspacePath(taskId, baseDirectory, identity);
   }
 
-  async function allocate(taskId: WorkItemId, projects: readonly (ProviderProjectRef & { checkoutPath?: string })[] = []): Promise<ExecutionWorkspaceMetadata> {
+  async function allocate(taskId: WorkItemId, projects: readonly (ProviderProjectRef & { checkoutPath?: string })[] = [], identity?: ProviderIdentity): Promise<ExecutionWorkspaceMetadata> {
     const canonicalTaskId = taskId;
-    const root = rootFor(canonicalTaskId);
+    const root = rootFor(canonicalTaskId, identity);
     const repositoriesRoot = path.join(root, "repositories");
     const checkoutPaths = planRepositoryCheckoutPaths(projects);
     const repositories = projects.map((project, index) => ({
@@ -121,8 +121,8 @@ export function createExecutionWorkspaceService(options: ExecutionWorkspaceServi
     });
   }
 
-  async function read(taskId: WorkItemId): Promise<ExecutionWorkspaceMetadata | null> {
-    const file = metadataPath(rootFor(taskId));
+  async function read(taskId: WorkItemId, identity?: ProviderIdentity): Promise<ExecutionWorkspaceMetadata | null> {
+    const file = metadataPath(rootFor(taskId, identity));
     try {
       return JSON.parse(await readFile(file, "utf8")) as ExecutionWorkspaceMetadata;
     } catch (error) {
@@ -132,9 +132,9 @@ export function createExecutionWorkspaceService(options: ExecutionWorkspaceServi
     }
   }
 
-  async function updateRun(taskId: WorkItemId, runId: string | undefined, expectedCurrentRunId?: string): Promise<ExecutionWorkspaceMetadata> {
-    return withMetadataWrite(metadataPath(rootFor(taskId)), async () => {
-      const current = await read(taskId);
+  async function updateRun(taskId: WorkItemId, runId: string | undefined, expectedCurrentRunId?: string, identity?: ProviderIdentity): Promise<ExecutionWorkspaceMetadata> {
+    return withMetadataWrite(metadataPath(rootFor(taskId, identity)), async () => {
+      const current = await read(taskId, identity);
       if (!current) throw new Error(`execution workspace does not exist for ${taskId}`);
       if (expectedCurrentRunId !== undefined && current.currentRunId !== expectedCurrentRunId) return current;
       const next = { ...current, ...(runId ? { currentRunId: runId } : { currentRunId: undefined }) };
@@ -143,9 +143,9 @@ export function createExecutionWorkspaceService(options: ExecutionWorkspaceServi
     });
   }
 
-  async function markCleaned(taskId: WorkItemId): Promise<ExecutionWorkspaceMetadata> {
-    return withMetadataWrite(metadataPath(rootFor(taskId)), async () => {
-      const current = await read(taskId);
+  async function markCleaned(taskId: WorkItemId, identity?: ProviderIdentity): Promise<ExecutionWorkspaceMetadata> {
+    return withMetadataWrite(metadataPath(rootFor(taskId, identity)), async () => {
+      const current = await read(taskId, identity);
       if (!current) throw new Error(`execution workspace does not exist for ${taskId}`);
       const next = { ...current, cleanupStatus: "cleaned" as const };
       await writeMetadata(metadataPath(current.root), next);

@@ -47,10 +47,16 @@ before touching `apps/desktop/`.
   there, push it, and open a pull request against the integration line. The
   integration line's working tree stays clean — check `git status --porcelain`
   is empty before handing the work over.
-- **The merge is a person's decision.** Merging into a repository's integration
-  line is always a human decision — an agent never merges into the
-  integration line on a human's behalf. Merging slices into a PRD baseline
-  branch (`prd/<n>`) remains human-controlled by default, and may only be
+- **Auto-merge only into designated feature integration branches.** When a
+  task PR targets a `feat/*` branch used as an integration line (for example,
+  `feat/web-console`), enable provider auto-merge by default. The `feat/*`
+  prefix alone is not authorization. Merge only when all required checks and
+  reviews pass and there are no conflicts. On failure or conflict, stop, fix
+  the issue, and revalidate. Never bypass branch protections. If auto-merge
+  is unavailable, leave the PR for a human.
+- **Other integration lines, including `main`, require a human merge.** Agents
+  must not merge or enable auto-merge into these branches. Merging slices
+  into a PRD baseline (`prd/<n>`) is human-controlled by default and may only be
   automated by the AFK Runtime within an explicitly authorized PRD scope once
   implemented per [ADR-0045](docs/adr/0045-prd-authorization-and-baseline-auto-merge.md).
 - **A PRD accumulates on its own baseline branch.** A slice of a PRD is written

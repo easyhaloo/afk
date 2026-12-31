@@ -191,7 +191,13 @@ function resolvePorts(deps: PrdRunDependencies, options: PrdRunOptions): Resolve
     verifyLocal: deps.verifyLocal ?? (localOptions => runPrdLocalE2e(localOptions)),
     verifyStaging: deps.verifyStaging ?? (stagingOptions => runPrdStagingE2e(stagingOptions)),
     publish: deps.publish ?? (publishOptions => publishPrdIntegrationRequests(publishOptions)),
-    close: deps.close ?? (closeOptions => closePrdDelivery(closeOptions)),
+    close:
+      deps.close ??
+      (closeOptions =>
+        closePrdDelivery(
+          closeOptions,
+          options.workspaceRoot !== undefined ? { retroWorkspaceRoot: options.workspaceRoot } : undefined,
+        )),
     notify,
     sleep: deps.sleep ?? ((ms, signal) => delay(ms, undefined, { signal })),
   };
@@ -413,6 +419,7 @@ export async function runPrdLifecycle(
   if (!Number.isSafeInteger(maxIterations) || maxIterations < 1) {
     throw new Error('maxIterations must be a positive integer');
   }
+  const unlimitedExternalWait = options.watch === true && options.maxIterations === undefined;
   const pollIntervalMs = options.pollIntervalMs ?? config?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   if (!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
     throw new Error('pollIntervalMs must be a positive number');
@@ -583,7 +590,11 @@ export async function runPrdLifecycle(
     };
   };
 
-  for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
+  let activeIterations = 0;
+  let iteration = 0;
+  while (activeIterations < maxIterations) {
+    iteration += 1;
+    let consumeIteration = true;
     if (options.signal?.aborted) {
       return abortResult(iteration - 1);
     }
@@ -740,6 +751,10 @@ export async function runPrdLifecycle(
           const reason = stagingResult.waitReason ?? stagingResult.reportSummary;
           recordStep(iteration, 'verify_staging', stagingResult.status, reason);
           if (options.watch) {
+            // External staging queue polling in --watch mode does not consume active rework budget.
+            if (unlimitedExternalWait) {
+              consumeIteration = false;
+            }
             const awake = await sleepWithSignal(ports.sleep, pollIntervalMs, options.signal);
             if (!awake) {
               return abortResult(iteration, 'awaiting_staging');
@@ -839,12 +854,20 @@ export async function runPrdLifecycle(
             ? `Awaiting merge in: ${closeResult.pendingProjects.join(', ')}`
             : 'Awaiting integration request merge';
         recordStep(iteration, 'awaiting_merge', 'awaiting_merge', pendingDetail);
+        // External merge polling in --watch mode does not consume active execution budget.
+        if (unlimitedExternalWait) {
+          consumeIteration = false;
+        }
         const awake = await sleepWithSignal(ports.sleep, pollIntervalMs, options.signal);
         if (!awake) {
           return abortResult(iteration, 'awaiting_merge', integrationRequests);
         }
         break;
       }
+    }
+
+    if (consumeIteration) {
+      activeIterations += 1;
     }
   }
 
@@ -853,7 +876,7 @@ export async function runPrdLifecycle(
     finalState: lastStatus?.state ?? 'blocked',
     awaitingMerge: lastStatus?.state === 'awaiting_merge',
     blocked: true,
-    iterations: maxIterations,
+    iterations: iteration,
     steps,
     integrationRequests: lastStatus?.integrationRequests ?? [],
     reason: `PRD lifecycle did not finish within ${maxIterations} iteration(s)`,

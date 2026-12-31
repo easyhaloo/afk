@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { listInventoryNamespaces, SqliteInventoryStore } from '@afk/runtime/storage';
 import { Command } from 'commander';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -646,8 +647,14 @@ describe('backlog list and global inventory', () => {
         ok: true,
         data: { complete: true, diagnostics: [] },
       });
-      const published = await readdir(join(root, 'inventory'));
-      expect(published.filter(name => name.endsWith('.sqlite'))).toHaveLength(1);
+      const namespaces = listInventoryNamespaces(root);
+      expect(namespaces).toHaveLength(1);
+      const mirror = new SqliteInventoryStore({ root, namespaceKey: namespaces[0] });
+      try {
+        const { items } = envelope.data as { items: GlobalWorkItem[] };
+        expect(items).toHaveLength(4);
+        for (const { id, title } of items) expect(await mirror.get(id)).toMatchObject({ id, title });
+      } finally { mirror.close(); }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

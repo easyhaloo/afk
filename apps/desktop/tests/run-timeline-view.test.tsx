@@ -93,17 +93,17 @@ describe("run timeline view", () => {
     act(() => renderer.unmount());
   });
 
-  it("polls every 5s while running and keeps the last loaded data during refresh", async () => {
+  it("polls every 10s while running and keeps the last loaded data during refresh", async () => {
     const nextDetail = { ...detail, entries: [...detail.entries, { sequence: 4, occurredAt: "2026-09-29T00:00:03.000Z", kind: "step.started", stepId: "qa", phase: "verification" }] };
     let call = 0;
     const load = vi.fn<Load>(async () => { call += 1; return call === 1 ? detail : nextDetail; });
     let renderer!: ReturnType<typeof create>;
     await act(async () => { renderer = create(createElement(RunTimelineView, { load, runId: "afk-158", workItemId: "github:easyhaloo/afk#158", expanded: true, running: true })); });
     expect(text(renderer.root.findByProps({ className: "run-timeline" }))).not.toContain("#4");
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(text(renderer.root.findByProps({ className: "run-timeline" }))).toContain("#4");
     expect(text(renderer.root.findByProps({ className: "run-timeline" }))).toContain("#1");
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(load).toHaveBeenCalledTimes(3);
     act(() => renderer.unmount());
   });

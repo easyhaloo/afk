@@ -260,8 +260,9 @@ describe("BacklogPage detail drawer", () => {
     expect(dialog.findAllByProps({ className: "backlog-mode-mark is-afk" })).toHaveLength(0);
     expect(dialog.findAllByProps({ className: "backlog-mode-tag is-afk" })).toHaveLength(1);
     expect(dialog.findAllByProps({ "aria-label": "Provider 状态" })).toHaveLength(1);
-    expect(dialog.findAllByProps({ "aria-label": "执行状态" })).toHaveLength(1);
-    expect(dialog.findAllByProps({ "aria-label": "本地进程" })).toHaveLength(1);
+    expect(dialog.findAllByProps({ "aria-label": "执行状态" })).toHaveLength(0);
+    expect(dialog.findAllByProps({ "aria-label": "本地进程" })).toHaveLength(0);
+    expect(textContent(dialog)).toContain("尚未运行");
     expect(textContent(dialog)).not.toContain("暂无规范化运行记录");
     expect(textContent(dialog)).not.toContain("父工作项");
     expect(textContent(dialog)).not.toContain("执行基线");
@@ -379,7 +380,7 @@ describe("BacklogPage detail drawer", () => {
     act(() => { renderer.unmount(); });
   });
 
-  it("shows the runtime section when only an active run exists", async () => {
+  it("shows the local process section when only an active run exists", async () => {
     const { api, renderer } = await renderBacklogPage();
     api.summary.mockResolvedValue({
       backlogId: "1",
@@ -399,7 +400,8 @@ describe("BacklogPage detail drawer", () => {
     });
 
     const dialog = renderer.root.findByProps({ role: "dialog" });
-    expect(dialog.findAllByProps({ "aria-label": "执行状态" })).toHaveLength(1);
+    expect(dialog.findAllByProps({ "aria-label": "执行状态" })).toHaveLength(0);
+    expect(dialog.findAllByProps({ "aria-label": "本地进程" })).toHaveLength(1);
     expect(textContent(dialog)).toContain("本地进程运行中");
     expect(textContent(dialog)).toContain("PID1234");
     expect(textContent(dialog)).not.toContain("进程状态");

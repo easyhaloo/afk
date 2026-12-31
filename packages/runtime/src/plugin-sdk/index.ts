@@ -12,7 +12,7 @@ export { listExternalTools, diagnoseExternalTools } from '../application/plugins
 export type { ExternalToolDiagnostic, ExternalToolDiagnosticOptions, VersionProbeRequest, VersionProbeExecutor } from '../application/plugins/external-tools.js';
 export { PluginManager } from '../application/plugins/manager.js';
 export type { PluginManagerOptions, InstalledPluginRecord } from '../application/plugins/manager.js';
-export { readPluginConfiguration, validatePluginConfig } from '../application/plugins/configuration.js';
+export { pluginConfigurationPath, readPluginConfiguration, writePluginConfiguration, validatePluginConfig } from '../application/plugins/configuration.js';
 export type { InstalledPluginEntry, PluginConfiguration } from '../application/plugins/configuration.js';
 export type { PluginFactoryOptions, LoadInstalledPluginsOptions } from '../application/plugins/loader.js';
 export { createDefaultPluginRuntime } from '../application/plugins/default-runtime.js';
@@ -27,7 +27,7 @@ export { createLocalEncryptedEvidenceStore } from '../infrastructure/observabili
 export { importManagedIssue, syncManagedIssue, managedIssueStateMapSchema } from '../application/plugins/managed-issues.js';
 export { RepositoryLifecycleService } from '../application/plugins/repository-lifecycle.js';
 export type { RepositoryLifecycleResult } from '../application/plugins/repository-lifecycle.js';
-export { invokeCapability } from '../application/plugins/operations.js';
+export { invokeCapability, validateWorkflowInvocation } from '../application/plugins/operations.js';
 export type { CapabilityInvocation } from '../application/plugins/operations.js';
 export { createCapabilityLifecycle, registerVerificationSystemActions } from '../application/plugins/integrations.js';
 export type { CapabilityLifecycleSelection, VerificationSystemActionSelection } from '../application/plugins/integrations.js';
@@ -41,9 +41,15 @@ export { GoogleOAuthCredentialProvider, GoogleOAuthError } from '../infrastructu
 export type { GoogleAccount, GoogleOAuthOptions } from '../infrastructure/providers/google-oauth.js';
 export { configureGoogleAccountPlugins } from '../application/plugins/google-account-plugins.js';
 
-export { listPluginInventory, diagnosePluginInventory } from '../application/plugins/inventory.js';
-export type { PluginInventoryEntry } from '../application/plugins/inventory.js';
-export { inspectConfiguredPlugins, configuredPluginManifests } from '../application/plugins/configured.js';
+export {
+  listPluginInventory,
+  diagnosePluginInventory,
+  listPluginCatalog,
+  pluginConfigSchemaToFormDescriptor,
+  inferPluginSlots,
+} from '../application/plugins/inventory.js';
+export type { PluginInventoryEntry, PluginCatalogEntry, PluginSlot } from '../application/plugins/inventory.js';
+export { inspectConfiguredPlugins, configuredPluginDefinitionId, configuredPluginManifests } from '../application/plugins/configured.js';
 export type { ConfiguredPluginMetadata } from '../application/plugins/configured.js';
 export { createManagedPlaywrightPlugin } from '../application/plugins/managed-playwright.js';
 export { PLAYWRIGHT_RECIPE_ID, PLAYWRIGHT_PLUGIN_ID, PLAYWRIGHT_PROVIDER_ID, type ToolInstallOptions } from '../application/plugins/tool-recipes.js';

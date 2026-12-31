@@ -4,7 +4,7 @@ import { connectorPluginId, isAddedConnector, isChatConnector } from '../../mode
 import type { Connector } from '../../model.js';
 import { fetchConnectors, googleAccount, type GoogleAccountStatus } from '../api.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
-import { MANUS_CONNECTOR_CATALOG } from '../manusConnectors.js';
+import { CONNECTOR_CATALOG } from '../connectorCatalog.js';
 import { ConnectorToggle, connectorIconKind, filterConnectors, type SetConnectors } from '../Settings.js';
 import { connectorDisplayName, connectorSubtitleText } from './helpers.js';
 
@@ -160,7 +160,7 @@ export function ConnectorSubmenu({
   const [error, setError] = useState<string>();
   const added = connectors.filter(isAddedConnector);
   const configured = new Set(added.map(connectorPluginId));
-  const remaining = MANUS_CONNECTOR_CATALOG.filter(entry => entry.pluginId && !configured.has(entry.pluginId));
+  const remaining = CONNECTOR_CATALOG.filter(entry => entry.pluginId && !configured.has(entry.pluginId));
   const [accounts, setAccounts] = useState<Record<string, GoogleAccountStatus | null>>({});
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string>();

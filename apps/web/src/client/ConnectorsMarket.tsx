@@ -2,7 +2,7 @@ import { Check, Plus } from 'lucide-react';
 import { googleAppByPlugin, oauthByPlugin } from '../builtinOAuthSpecs.js';
 import { connectorPluginId, type Connector } from '../model.js';
 import { ConsoleIcon } from './ConsoleIcon.js';
-import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from './manusConnectors.js';
+import { CONNECTOR_CATALOG, type ConnectorCatalogEntry } from './connectorCatalog.js';
 
 const categories = ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康'];
 const POPULAR_ORDER = [
@@ -20,13 +20,13 @@ const POPULAR_ORDER = [
   'sentry',
 ] as const;
 
-const implementedEntries = MANUS_CONNECTOR_CATALOG.filter(entry => entry.implemented);
+const implementedEntries = CONNECTOR_CATALOG.filter(entry => entry.implemented);
 const popular = [
-  ...POPULAR_ORDER.map(id => implementedEntries.find(entry => entry.id === id)).filter((entry): entry is ManusConnectorEntry => Boolean(entry)),
+  ...POPULAR_ORDER.map(id => implementedEntries.find(entry => entry.id === id)).filter((entry): entry is ConnectorCatalogEntry => Boolean(entry)),
   ...implementedEntries.filter(entry => !(POPULAR_ORDER as readonly string[]).includes(entry.id)),
 ].slice(0, 12);
 
-function marketIconName(entry: ManusConnectorEntry): Parameters<typeof ConsoleIcon>[0]['name'] {
+function marketIconName(entry: ConnectorCatalogEntry): Parameters<typeof ConsoleIcon>[0]['name'] {
   if (!entry.pluginId) return 'notion';
   const google = googleAppByPlugin(entry.pluginId)?.id;
   if (google) return google;
@@ -45,17 +45,17 @@ export function ConnectorsMarket({ added, query, category, limit, onCategory, on
   limit: number;
   onCategory: (category: string) => void;
   onMore: () => void;
-  onOpen: (entry: ManusConnectorEntry) => void;
-  onPreview?: (entry: ManusConnectorEntry) => void;
-  onConnect?: (entry: ManusConnectorEntry) => void;
+  onOpen: (entry: ConnectorCatalogEntry) => void;
+  onPreview?: (entry: ConnectorCatalogEntry) => void;
+  onConnect?: (entry: ConnectorCatalogEntry) => void;
 }) {
   const configured = new Set(added.map(connectorPluginId));
   const search = query.trim().toLowerCase();
-  const matches = MANUS_CONNECTOR_CATALOG.filter(entry => (category === '全部' || category === entry.category)
+  const matches = CONNECTOR_CATALOG.filter(entry => (category === '全部' || category === entry.category)
     && `${entry.name} ${entry.shortDescription} ${entry.category} ${entry.author}`.toLowerCase().includes(search));
   const handlePreview = onPreview ?? onOpen;
   const handleConnect = onConnect ?? onOpen;
-  function card(entry: ManusConnectorEntry) {
+  function card(entry: ConnectorCatalogEntry) {
     const connected = entry.pluginId && configured.has(entry.pluginId);
     return <div key={entry.id} className="afk-builtin-connector-card">
       <button

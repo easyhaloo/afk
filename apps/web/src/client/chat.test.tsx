@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { MANUS_CONNECTOR_CATALOG } from './manusConnectors.js';
+import { CONNECTOR_CATALOG } from './connectorCatalog.js';
 import { isChatConnector } from '../model.js';
 import type { Connector, Project, Snapshot, Task } from '../model.js';
 import type { Conversation, PlanItem } from '../chatTypes.js';
@@ -418,7 +418,7 @@ describe('connector submenu and filtering', () => {
     const previews = menu.split('afk-chat-connector-preview')[1].split('</button>')[0];
     expect(previews.match(/<svg /g)).toHaveLength(2);
     // tracker.github is not the GitHub app; only Gmail is configured.
-    const available = MANUS_CONNECTOR_CATALOG.filter(entry => entry.implemented && entry.id !== 'gmail');
+    const available = CONNECTOR_CATALOG.filter(entry => entry.implemented && entry.id !== 'gmail');
     expect(previews).toContain(`<small>+${available.length}</small>`);
     expect(menu).toMatch(/<\/button><button[^>]+aria-label="管理 Gmail"[^>]*><svg[^>]+lucide-sliders-horizontal/);
     const css = readFileSync(new URL('./chat.css', import.meta.url), 'utf8');

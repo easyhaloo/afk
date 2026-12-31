@@ -4,7 +4,7 @@ import { ArrowLeft, X } from 'lucide-react';
 import { oauthByPlugin, type OAuthConnectorId } from '../builtinOAuthSpecs.js';
 import { fetchOAuthStatus } from './api.js';
 import { CustomMcpModal, type CustomMcpMode } from './CustomMcpModal.js';
-import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from './manusConnectors.js';
+import { CONNECTOR_CATALOG, type ConnectorCatalogEntry } from './connectorCatalog.js';
 import { connectorPluginId, isAddedConnector } from '../model.js';
 import type { Connector, Snapshot } from '../model.js';
 import {
@@ -114,7 +114,7 @@ export function Settings({
   const [oauthMenuOpen, setOAuthMenuOpen] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [customMcpModal, setCustomMcpModal] = useState<CustomMcpMode | null>(null);
-  const [selectedCatalogEntry, setSelectedCatalogEntry] = useState<ManusConnectorEntry | null>(null);
+  const [selectedCatalogEntry, setSelectedCatalogEntry] = useState<ConnectorCatalogEntry | null>(null);
   const [catalogCategory, setCatalogCategory] = useState('全部');
   const [catalogLimit, setCatalogLimit] = useState<number>(40);
   const [connectorSaving, setConnectorSaving] = useState(false);
@@ -679,7 +679,7 @@ export function Settings({
               <h3 id="afk-settings-page-title">
                 {selectedCatalogEntry
                   ? selectedCatalogEntry.name
-                  : MANUS_CONNECTOR_CATALOG.find(entry => entry.pluginId && entry.pluginId === connectorEditor?.pluginId)?.name ??
+                  : CONNECTOR_CATALOG.find(entry => entry.pluginId && entry.pluginId === connectorEditor?.pluginId)?.name ??
                     (connectorEditor?.isNew
                       ? page === 'sources' ? '新建数据源' : '新建连接器'
                       : page === 'sources' ? '编辑数据源' : '编辑连接器')}

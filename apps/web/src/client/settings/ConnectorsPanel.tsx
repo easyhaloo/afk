@@ -19,7 +19,7 @@ import {
 import type { GoogleAccountStatus, NotionStatus } from '../api.js';
 import { ConnectorsMarket } from '../ConnectorsMarket.js';
 import type { CustomMcpMode } from '../CustomMcpModal.js';
-import { MANUS_CONNECTOR_CATALOG, type ManusConnectorEntry } from '../manusConnectors.js';
+import { CONNECTOR_CATALOG, type ConnectorCatalogEntry } from '../connectorCatalog.js';
 import { initialFields } from '../pluginDeclarations.js';
 import type { FieldValues, PluginDeclaration } from '../pluginDeclarations.js';
 import { ToggleSwitch } from '../ui/index.js';
@@ -138,8 +138,8 @@ export function ConnectorsPanel({
   createMenuOpen: boolean;
   setCreateMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setCustomMcpModal: (mode: CustomMcpMode | null) => void;
-  selectedCatalogEntry: ManusConnectorEntry | null;
-  setSelectedCatalogEntry: (entry: ManusConnectorEntry | null) => void;
+  selectedCatalogEntry: ConnectorCatalogEntry | null;
+  setSelectedCatalogEntry: (entry: ConnectorCatalogEntry | null) => void;
   catalogCategory: string;
   setCatalogCategory: (category: string) => void;
   catalogLimit: number;
@@ -466,7 +466,7 @@ export function ConnectorsPanel({
       }
     };
 
-    const openEntryPreview = (entry: ManusConnectorEntry) => {
+    const openEntryPreview = (entry: ConnectorCatalogEntry) => {
       if (!entry.pluginId) {
         setSelectedCatalogEntry(entry);
         setDetailModalOpen(true);
@@ -478,7 +478,7 @@ export function ConnectorsPanel({
       setDetailModalOpen(true);
     };
 
-    const openEntryConnect = (entry: ManusConnectorEntry) => {
+    const openEntryConnect = (entry: ConnectorCatalogEntry) => {
       if (!entry.pluginId) return openEntryPreview(entry);
       const current = existingOAuth(entry.pluginId);
       const app = googleAccount(entry.pluginId);
@@ -567,7 +567,7 @@ export function ConnectorsPanel({
             {matches.length ? (
               <div className="afk-added-connectors">
                 {matches.map(connector => {
-                  const entry = MANUS_CONNECTOR_CATALOG.find(item => item.pluginId === connectorPluginId(connector));
+                  const entry = CONNECTOR_CATALOG.find(item => item.pluginId === connectorPluginId(connector));
                   const name = connectorCleanTitle(connector);
                   return (
                     <article key={connector.id} className="afk-builtin-connector-card">

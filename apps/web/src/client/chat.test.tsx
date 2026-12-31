@@ -623,6 +623,29 @@ describe('connector submenu and filtering', () => {
     expect(listHtml).not.toContain('is:unread');
   });
 
+  it('renders the configured badge, icon and field order for a non-repository list', () => {
+    const trace = {
+      callId: 'build', connectorId: 'ci', displayName: 'CI', action: 'search_builds', status: 'done' as const,
+      output: JSON.stringify([{ name: 'build 17', state: 'ok', retries: 0, runner: 'linux', stargazers_count: 45 }]),
+    };
+    const html = renderToStaticMarkup(
+      <TraceInspector selection={{ groupKey: 'g', traceKey: 'g::build', trace, groupTraces: [trace], index: 0 }}
+        onSelect={() => {}} onClose={() => {}}
+        schemas={[{ match: 'search_builds', view: 'list', listLabel: '构建',
+          badges: [{ field: 'state', labels: { ok: '通过' } }],
+          metadata: [
+            { type: 'text', field: 'runner' },
+            { type: 'number', field: 'retries', label: '重试', icon: 'circle-dot' },
+          ],
+        }]} />,
+    );
+    expect(html).toContain('1 个构建');
+    expect(html).toContain('通过');
+    expect(html).toContain('lucide-circle-dot');
+    expect(html).toMatch(/linux.*重试 0/);
+    expect(html).not.toContain('Stars');
+  });
+
   it('shows repository metadata and links to PRs without inventing a separate PR count', () => {
     const trace = {
       callId: 'repo', connectorId: 'gh', displayName: 'GitHub', action: 'search_repositories', status: 'done' as const,

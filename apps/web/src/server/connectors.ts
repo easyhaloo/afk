@@ -1,3 +1,4 @@
+import { githubRepositories, gitlabProjects } from '../toolViewPresets.js';
 import { googleApps, googleAppByPlugin, oauthByPlugin, oauthProviders } from '../builtinOAuthSpecs.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -93,14 +94,7 @@ const GITHUB_TOOL_VIEWS: ToolViewSchema[] = [
     fields: { title: 'title', subtitle: 'user', date: 'updated_at', url: 'html_url', summary: 'body', tags: 'labels' },
     summaryTemplate: '找到 {{count}} 条',
   },
-  {
-    match: 'search_repositories|list_repositories',
-    view: 'list',
-    root: 'items',
-    fields: { title: 'full_name', date: 'updated_at', url: 'html_url', summary: 'description' },
-    paramLabels: { perPage: '每页数量', sort: '排序字段' },
-    summaryTemplate: '找到 {{count}} 个仓库',
-  },
+  githubRepositories,
   {
     match: 'list_workflow_runs',
     view: 'list',
@@ -122,12 +116,7 @@ const GITLAB_TOOL_VIEWS: ToolViewSchema[] = [
     fields: { title: 'title', subtitle: 'author', date: 'updated_at', url: 'web_url', summary: 'description', tags: 'labels' },
     summaryTemplate: '找到 {{count}} 条',
   },
-  {
-    match: 'list_projects|search_projects',
-    view: 'list',
-    fields: { title: 'name_with_namespace', subtitle: 'path_with_namespace', date: 'last_activity_at', url: 'web_url', summary: 'description' },
-    summaryTemplate: '找到 {{count}} 个项目',
-  },
+  gitlabProjects,
   {
     match: 'list_pipelines|get_pipeline',
     view: 'list',

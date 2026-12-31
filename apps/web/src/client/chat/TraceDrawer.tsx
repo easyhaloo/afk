@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveToolView, summarizeToolOutcome, type ToolViewCardItem, type ToolViewKvEntry, type ToolViewSchema } from '../../toolView.js';
-import { RepoMetaBar, formatRelativeTime, visibilityLabel } from '../RepoMetaBar.js';
+import { MetadataBar } from '../RepoMetaBar.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
 import {
   connectorTraceActionLabel,
@@ -324,24 +324,23 @@ function DetailCardView({ item }: { item: ToolViewCardItem }) {
 
 function CardListView({
   items,
+  listLabel,
   totalCount,
   truncated,
 }: {
   items: readonly ToolViewCardItem[];
+  listLabel?: string;
   totalCount?: number;
   truncated?: boolean;
 }) {
-  const repositories = items.length > 0 && items.every(item => item.repository);
   const count = totalCount ?? items.length;
   const list = (
     <ul className="afk-chat-result-cards" aria-label="结果列表">
       {items.map((item, idx) => {
         const title = item.title ?? `结果 ${idx + 1}`;
-        const repo = item.repository;
-        const slash = repo ? title.indexOf('/') : -1;
-        const name = slash < 0 ? title : <>
-          <span className="afk-repo-owner">{title.slice(0, slash + 1)}</span><strong>{title.slice(slash + 1)}</strong>
-        </>;
+        const name = item.titlePrefix ? <>
+          <span className="afk-repo-owner">{item.titlePrefix}</span><strong>{title.slice(item.titlePrefix.length)}</strong>
+        </> : title;
         return (
           <li key={item.id ?? idx} className="afk-chat-result-card">
             <div className="afk-chat-result-card-top">
@@ -352,9 +351,7 @@ function CardListView({
               ) : (
                 <strong className="afk-chat-result-card-title">{title}</strong>
               )}
-              {repo?.visibility && <span className="afk-repo-visibility">{visibilityLabel(repo.visibility)}</span>}
-              {repo?.archived && <span className="afk-repo-visibility">已归档</span>}
-              {repo?.fork && <span className="afk-repo-visibility">Fork</span>}
+              {item.badges?.map((badge, index) => <span key={index} className="afk-repo-visibility">{badge}</span>)}
               {item.date && <span className="afk-chat-result-card-meta">{item.date}</span>}
             </div>
             {item.subtitle && <div className="afk-chat-result-card-sub">{item.subtitle}</div>}
@@ -364,18 +361,16 @@ function CardListView({
               </div>
             )}
             {item.summary && <p className="afk-chat-result-card-snippet">{item.summary}</p>}
-            {repo && <RepoMetaBar project={repo} issueCount={repo.issueCount} pullCount={repo.pullCount}
-              combinedCount={repo.combinedCount} branchLabel={repo.defaultBranch} updated={formatRelativeTime(repo.updatedAt)}
-              pullsUrl={item.url && `${item.url.replace(/\/$/, '')}/pulls`} />}
+            {item.metadata && <MetadataBar items={item.metadata} />}
           </li>
         );
       })}
     </ul>
   );
-  if (repositories) {
-    return <div className="afk-chat-repo-results">
-      <div className="afk-chat-repo-count">
-        <strong>{count} 个仓库</strong>
+  if (listLabel) {
+    return <div className="afk-chat-result-group">
+      <div className="afk-chat-result-count">
+        <strong>{count} 个{listLabel}</strong>
         {count > items.length && <span>已显示 {items.length} 个</span>}
       </div>
       {list}
@@ -464,6 +459,7 @@ function TracePayloadBlock({
         ) : (
           <CardListView
             items={viewModel.items}
+            listLabel={viewModel.listLabel}
             totalCount={viewModel.totalCount}
             truncated={viewModel.truncated}
           />

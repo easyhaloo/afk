@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run, Snapshot, Task } from '../model.js';
 import {
-  clampWorkspaceRatio, compactRunId, Console, ExecutionModeIcon, formatRelativeTime, formatRunDuration,
+  clampWorkspaceRatio, compactRunId, Console, ExecutionModeIcon, formatRunDuration,
   readSplitOpen, readSplitRatio, refreshErrorMessage, resolveRun,
   SPLIT_OPEN_KEY, SPLIT_RATIO_DEFAULT, SPLIT_RATIO_KEY, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN,
   TaskDescription, writeSplitOpen, writeSplitRatio,
 } from './Console.js';
+import { formatRelativeTime } from './RepoMetaBar.js';
 import { dependencyGraph, Graph } from './Graph.js';
 import { nextEnabledOption, pickerPlacement, SearchSelect } from './SearchSelect.js';
 

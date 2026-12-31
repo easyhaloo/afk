@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveToolView, summarizeToolOutcome, type ToolViewCardItem, type ToolViewKvEntry, type ToolViewSchema } from '../../toolView.js';
+import { RepoMetaBar, formatRelativeTime, visibilityLabel } from '../RepoMetaBar.js';
 import { ConsoleIcon } from '../ConsoleIcon.js';
 import {
   connectorTraceActionLabel,
@@ -330,34 +331,59 @@ function CardListView({
   totalCount?: number;
   truncated?: boolean;
 }) {
+  const repositories = items.length > 0 && items.every(item => item.repository);
+  const count = totalCount ?? items.length;
+  const list = (
+    <ul className="afk-chat-result-cards" aria-label="结果列表">
+      {items.map((item, idx) => {
+        const title = item.title ?? `结果 ${idx + 1}`;
+        const repo = item.repository;
+        const slash = repo ? title.indexOf('/') : -1;
+        const name = slash < 0 ? title : <>
+          <span className="afk-repo-owner">{title.slice(0, slash + 1)}</span><strong>{title.slice(slash + 1)}</strong>
+        </>;
+        return (
+          <li key={item.id ?? idx} className="afk-chat-result-card">
+            <div className="afk-chat-result-card-top">
+              {item.url ? (
+                <a href={item.url} target="_blank" rel="noopener noreferrer" className="afk-chat-result-card-link">
+                  {name}
+                </a>
+              ) : (
+                <strong className="afk-chat-result-card-title">{title}</strong>
+              )}
+              {repo?.visibility && <span className="afk-repo-visibility">{visibilityLabel(repo.visibility)}</span>}
+              {repo?.archived && <span className="afk-repo-visibility">已归档</span>}
+              {repo?.fork && <span className="afk-repo-visibility">Fork</span>}
+              {item.date && <span className="afk-chat-result-card-meta">{item.date}</span>}
+            </div>
+            {item.subtitle && <div className="afk-chat-result-card-sub">{item.subtitle}</div>}
+            {item.tags && item.tags.length > 0 && (
+              <div className="afk-chat-result-tags">
+                {item.tags.map(tag => <span key={tag} className="afk-chat-result-tag">{tag}</span>)}
+              </div>
+            )}
+            {item.summary && <p className="afk-chat-result-card-snippet">{item.summary}</p>}
+            {repo && <RepoMetaBar project={repo} issueCount={repo.issueCount} pullCount={repo.pullCount}
+              combinedCount={repo.combinedCount} branchLabel={repo.defaultBranch} updated={formatRelativeTime(repo.updatedAt)}
+              pullsUrl={item.url && `${item.url.replace(/\/$/, '')}/pulls`} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  if (repositories) {
+    return <div className="afk-chat-repo-results">
+      <div className="afk-chat-repo-count">
+        <strong>{count} 个仓库</strong>
+        {count > items.length && <span>已显示 {items.length} 个</span>}
+      </div>
+      {list}
+    </div>;
+  }
   return (
     <>
-      <ul className="afk-chat-result-cards" aria-label="结果列表">
-        {items.map((item, idx) => {
-          const title = item.title ?? `结果 ${idx + 1}`;
-          return (
-            <li key={item.id ?? idx} className="afk-chat-result-card">
-              <div className="afk-chat-result-card-top">
-                {item.url ? (
-                  <a href={item.url} target="_blank" rel="noopener noreferrer" className="afk-chat-result-card-link">
-                    {title}
-                  </a>
-                ) : (
-                  <strong className="afk-chat-result-card-title">{title}</strong>
-                )}
-                {item.date && <span className="afk-chat-result-card-meta">{item.date}</span>}
-              </div>
-              {item.subtitle && <div className="afk-chat-result-card-sub">{item.subtitle}</div>}
-              {item.tags && item.tags.length > 0 && (
-                <div className="afk-chat-result-tags">
-                  {item.tags.map(tag => <span key={tag} className="afk-chat-result-tag">{tag}</span>)}
-                </div>
-              )}
-              {item.summary && <p className="afk-chat-result-card-snippet">{item.summary}</p>}
-            </li>
-          );
-        })}
-      </ul>
+      {list}
       {truncated && (
         <p className="afk-chat-result-truncated">
           {totalCount ? `已展示前 ${items.length} / ${totalCount} 条结果` : `已展示前 ${items.length} 条结果`}

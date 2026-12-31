@@ -73,6 +73,36 @@ describe('toolView', () => {
     expect(summarizeToolOutcome('github_list_issues', { status: 'done', output: githubIssues })).toBe('找到 1 条');
   });
 
+  it('keeps separate GitHub PR counts, missing fields and zeroes distinct', () => {
+    const items = [
+      { full_name: 'acme/web', private: true, open_issues_count: 22, open_pull_requests_count: 1,
+        license: { name: 'MIT License' }, topics: ['web'], archived: true },
+      { full_name: 'acme/api', private: false, stargazers_count: 0, language: null, html_url: 'javascript:alert(1)' },
+    ];
+    const view = resolveToolView('list_repositories', JSON.stringify(items), 'output');
+    expect(view.kind).toBe('list');
+    if (view.kind !== 'list') return;
+    expect(view.items[0]).toMatchObject({ title: 'acme/web', tags: ['web'],
+      repository: { visibility: 'private', issueCount: 21, pullCount: 1, license: 'MIT License', archived: true } });
+    expect(view.items[1].repository?.stars).toBe(0);
+    expect(view.items[1].repository?.pullCount).toBeUndefined();
+    expect(view.items[1].repository?.language).toBeUndefined();
+    expect(view.items[1].url).toBeUndefined();
+    expect(JSON.parse(view.rawFormatted)).toEqual(items);
+  });
+
+  it('keeps the search total when the GitHub page and stored trace are both partial', () => {
+    const schemas: ToolViewSchema[] = [{ match: 'search_repositories|list_repositories', view: 'list',
+      root: 'items', fields: { title: 'full_name' } }];
+    const repo = { full_name: 'team/api', private: true, forks_count: 0 };
+    const output = JSON.stringify({ total_count: 24, _totalCount: 10, _truncated: true, items: [repo] });
+    const view = resolveToolView('search_repositories', output, 'output', schemas);
+    expect(view).toMatchObject({ kind: 'list', totalCount: 24, truncated: true,
+      items: [{ title: 'team/api', repository: { visibility: 'private', forks: 0 } }] });
+    expect(resolveToolView('list_repositories', JSON.stringify([repo]), 'output', schemas))
+      .toMatchObject({ kind: 'list', items: [{ title: 'team/api' }] });
+  });
+
   it('applies connector-provided schemas, summaryTemplate, and paramLabels', () => {
     const mailRaw = JSON.stringify({
       message: {

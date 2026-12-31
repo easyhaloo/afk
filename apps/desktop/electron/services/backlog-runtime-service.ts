@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { RUNTIME_STALE_AFTER_MS } from "@afk/application";
+import { isProcessAlive } from "../lib/process-alive.js";
 import type { BacklogRuntimeProjection, BacklogRuntimeSummary, BacklogRunSummary, WorkItemRunRecord } from "../../shared/backlog-contract.js";
 import { parseBacklogRuntimeSummary } from "../../shared/backlog-contract.js";
 
@@ -24,14 +25,7 @@ export type BacklogRuntimeServiceDeps = {
 
 export function createBacklogRuntimeService(deps: BacklogRuntimeServiceDeps) {
   const now = deps.now ?? Date.now;
-  const isPidAlive = deps.isPidAlive ?? ((pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  const isPidAlive = deps.isPidAlive ?? isProcessAlive;
 
   async function loadRuntime(
     workspace: string,

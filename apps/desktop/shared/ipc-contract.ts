@@ -1,4 +1,4 @@
-import type { Step, WorkflowTemplate } from "@afk/runtime/domain/templates/types";
+import type { Step, WorkflowTemplate } from "@afk/workflow-graph/template/types";
 import type { AgentUsage, ExecutionQueryOptions, ExecutionRunDetail, ExecutionSummary } from "./execution-contract.js";
 import type { WorkItemAgentId } from "./backlog-contract.js";
 import type { ExecutionEnvironmentQueryResult } from "./execution-environment-contract.js";

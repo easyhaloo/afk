@@ -17,6 +17,7 @@ import {
   updateConnector,
 } from '../api.js';
 import type { GoogleAccountStatus, NotionStatus } from '../api.js';
+import { resolveConnectorAuth, shouldDirectConnect } from '../connectorAuthRegistry.js';
 import { ConnectorsMarket } from '../ConnectorsMarket.js';
 import type { CustomMcpMode } from '../CustomMcpModal.js';
 import { CONNECTOR_CATALOG, type ConnectorCatalogEntry } from '../connectorCatalog.js';
@@ -438,20 +439,43 @@ export function ConnectorsPanel({
     };
 
     const openEntryConnect = (entry: ConnectorCatalogEntry) => {
-      if (!entry.pluginId) return openEntryPreview(entry);
-      const current = existingOAuth(entry.pluginId);
-      const app = googleAccount(entry.pluginId);
-      if (app && (!current || !added.includes(current))) {
-        if (!googleSsoBusy) void startGoogleSso(app);
+      const descriptor = resolveConnectorAuth(entry.pluginId);
+      if (!descriptor) return openEntryPreview(entry);
+      const current = existingOAuth(descriptor.pluginId);
+      const providerConnected = descriptor.kind === 'google'
+        ? accounts[descriptor.pluginId]?.connected
+        : descriptor.kind === 'notion'
+          ? notionStatus?.connected
+          : descriptor.oauthId
+            ? oauthConnected[descriptor.oauthId]
+            : undefined;
+      if (!shouldDirectConnect(descriptor, {
+        connector: current,
+        isAdded: Boolean(current && added.includes(current)),
+        providerConnected,
+      })) {
+        return openEntryPreview(entry);
+      }
+      if (descriptor.kind === 'google') {
+        const app = googleAccount(descriptor.pluginId);
+        if (app && !googleSsoBusy) void startGoogleSso(app);
         return;
       }
-      if ((entry.pluginId === 'connector.github' || entry.pluginId === 'connector.gitlab') && (!current || current.authStatus !== 'verified')) {
-        if (!remoteMcpBusy) void startDirectRemoteMcpLogin(entry.pluginId === 'connector.github' ? 'github' : 'gitlab', current);
+      if (descriptor.kind === 'github' || descriptor.kind === 'gitlab') {
+        if (!remoteMcpBusy) void startDirectRemoteMcpLogin(descriptor.kind, current);
+        return;
+      }
+      if (descriptor.kind === 'notion') {
+        if (!oauthBusy) void startBuiltinLogin();
+        return;
+      }
+      if (descriptor.kind === 'oauth_mcp' && descriptor.oauthId) {
+        const provider = oauthProviders.find(item => item.id === descriptor.oauthId);
+        if (provider && !oauthBusy) void startBuiltinLogin(provider);
         return;
       }
       openEntryPreview(entry);
     };
-
     const activeBusyPluginId = googleBusyPluginId
       ?? (remoteMcpBusy === 'github' ? 'connector.github' : remoteMcpBusy === 'gitlab' ? 'connector.gitlab' : undefined)
       ?? (oauthBusy === 'notion' ? 'connector.notion' : oauthBusy ? `connector.${oauthBusy}` : undefined);

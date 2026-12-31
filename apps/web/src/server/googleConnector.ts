@@ -70,7 +70,7 @@ function store(app: GoogleApp, deps: GoogleDeps) {
 function provider(app: GoogleApp, deps: GoogleDeps, write = false, returnUrl?: string) {
   const scopes = ['openid', 'email', scope(app.readScope)];
   if (write) scopes.push(scope(app.writeScope));
-  return new GoogleOAuthCredentialProvider({ ...deps, store: store(app, deps), scopes, returnUrl });
+  return new GoogleOAuthCredentialProvider({ ...deps, lockKey: app.pluginId, store: store(app, deps), scopes, returnUrl });
 }
 
 export async function googleStatus(app: GoogleApp, deps: GoogleDeps = {}) {

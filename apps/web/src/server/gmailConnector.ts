@@ -68,6 +68,7 @@ function hasScope(scopes: readonly string[], target: string): boolean {
 function createProvider(deps: GmailConnectorDeps = {}, scopes: readonly string[] = GMAIL_CONNECTOR_SCOPES, returnUrl?: string) {
   return new GoogleOAuthCredentialProvider({
     scopes,
+    lockKey: 'connector.gmail',
     store: deps.store ?? createConnectorSecretStore('afk.connector.gmail', 'Gmail'),
     ...(returnUrl ? { returnUrl } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),

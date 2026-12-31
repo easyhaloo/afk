@@ -73,7 +73,8 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
       try {
         reply(200, await (google ? google.status() : getGmailConnectorStatus()));
       } catch {
-        reply(500, { connected: false, error: '读取 Google 登录状态失败。' });
+        const msg = '读取 Google 登录状态失败。';
+        reply(500, { ok: false, connected: false, message: msg, error: msg });
       }
       return true;
     }
@@ -92,11 +93,10 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
         });
         reply(200, status);
       } catch (error) {
-        if (google) reply(400, { connected: false, message: 'Google 登录失败，请检查 AFK_GOOGLE_CLIENT_FILE、系统钥匙串和所需授权。' });
-        else {
-          const message = error instanceof Error && error.message.trim() ? error.message : 'Google SSO 登录失败。';
-          reply(400, { connected: false, message, error: message });
-        }
+        const msg = google
+          ? 'Google 登录失败，请检查 AFK_GOOGLE_CLIENT_FILE、系统钥匙串和所需授权。'
+          : (error instanceof Error && error.message.trim() ? error.message : 'Google SSO 登录失败。');
+        reply(400, { ok: false, connected: false, message: msg, error: msg });
       }
       return true;
     }
@@ -134,7 +134,10 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
   if (githubMcpRoute || gitlabMcpRoute) {
     if (githubMcpOp === 'status' && req.method === 'GET') {
       try { reply(200, await getGithubMcpStatus()); }
-      catch (error) { reply(500, { connected: false, error: error instanceof Error ? error.message : '读取 GitHub MCP 状态失败。' }); }
+      catch (error) {
+        const msg = error instanceof Error && error.message.trim() ? error.message : '读取 GitHub MCP 状态失败。';
+        reply(500, { ok: false, connected: false, message: msg, error: msg });
+      }
       return true;
     }
     if (githubMcpOp === 'login/status' && req.method === 'GET') {
@@ -148,7 +151,10 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
     if (gitlabMcpOp === 'status' && req.method === 'GET') {
       const connectorId = url.searchParams.get('connectorId') ?? 'gitlab-mcp';
       try { reply(200, await getGitlabMcpStatus(connectorId)); }
-      catch (error) { reply(500, { connected: false, error: error instanceof Error ? error.message : '读取 GitLab MCP 状态失败。' }); }
+      catch (error) {
+        const msg = error instanceof Error && error.message.trim() ? error.message : '读取 GitLab MCP 状态失败。';
+        reply(500, { ok: false, connected: false, message: msg, error: msg });
+      }
       return true;
     }
     if (gitlabMcpOp === 'login/status' && req.method === 'GET') {
@@ -169,7 +175,8 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
           connectorId: typeof body.connectorId === 'string' ? body.connectorId : undefined,
         }));
       } catch (error) {
-        reply(400, { message: error instanceof Error ? error.message : '启动 GitHub 授权失败。' });
+        const msg = error instanceof Error && error.message.trim() ? error.message : '启动 GitHub 授权失败。';
+        reply(400, { ok: false, message: msg, error: msg });
       }
       return true;
     }
@@ -208,7 +215,8 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
           clientId: typeof body.clientId === 'string' && body.clientId.trim() ? body.clientId.trim() : undefined,
         }));
       } catch (error) {
-        reply(400, { message: error instanceof Error ? error.message : '启动 GitLab 授权失败。' });
+        const msg = error instanceof Error && error.message.trim() ? error.message : '启动 GitLab 授权失败。';
+        reply(400, { ok: false, message: msg, error: msg });
       }
       return true;
     }
@@ -228,7 +236,10 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
   if (isNotion || provider) {
     if (provider && operation === 'status') {
       try { reply(200, await oauth.status(provider.id)); }
-      catch { reply(500, { connected: false, message: '无法读取系统钥匙串。' }); }
+      catch {
+        const msg = '无法读取系统钥匙串。';
+        reply(500, { ok: false, connected: false, message: msg, error: msg });
+      }
       return true;
     }
     if (provider && operation === 'login/status') {
@@ -237,7 +248,10 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
     }
     if (url.pathname === '/api/connectors/notion/status' && req.method === 'GET') {
       try { reply(200, await getNotionConnectorStatus()); }
-      catch (error) { reply(500, { connected: false, error: error instanceof Error ? error.message : '读取 Notion 登录状态失败。' }); }
+      catch (error) {
+        const msg = error instanceof Error && error.message.trim() ? error.message : '读取 Notion 登录状态失败。';
+        reply(500, { ok: false, connected: false, message: msg, error: msg });
+      }
       return true;
     }
     if (url.pathname === '/api/connectors/notion/login/status' && req.method === 'GET') {
@@ -266,7 +280,8 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
             connectorId: connector.id, redirectUri: `${origin}/api/connectors/oauth/${provider.id}/callback`,
           }));
         } catch (error) {
-          reply(400, { message: error instanceof Error ? error.message : '启动授权失败。' });
+          const msg = error instanceof Error && error.message.trim() ? error.message : '启动授权失败。';
+          reply(400, { ok: false, message: msg, error: msg });
         }
         return true;
       }
@@ -293,8 +308,8 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
         });
         reply(200, result);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : '启动 Notion SSO 失败。';
-        reply(400, { error: msg, message: msg });
+        const msg = error instanceof Error && error.message.trim() ? error.message : '启动 Notion SSO 失败。';
+        reply(400, { ok: false, message: msg, error: msg });
       }
       return true;
     }

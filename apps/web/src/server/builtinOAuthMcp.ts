@@ -3,6 +3,7 @@ import type { FetchTransport, OAuthSecretStore } from '@afk/runtime/infrastructu
 import { BUILTIN_OAUTH_MCP_SPECS, type OAuthConnectorId } from '../builtinOAuthSpecs.js';
 import type { ConnectorAccessLevel } from '../model.js';
 import { readMcpJson as json, requestMcpTool, sanitizeValue } from './connectorGateway.js';
+import { runExclusiveConnectorAuth } from './connectorLock.js';
 import { createConnectorSecretStore } from './connectorSecretStore.js';
 import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
 
@@ -31,19 +32,9 @@ const now = (deps: Deps) => (deps.now ?? Date.now)();
 const keychain = (spec: Spec, deps: Deps) => deps.store ?? createConnectorSecretStore(spec.keychainService, spec.name);
 const clientName = 'AFK Web Console';
 
-// Serialize rotating refresh tokens, callback writes and disconnects per Keychain service.
-const pending = new Map<OAuthConnectorId, Promise<void>>();
-async function exclusive<T>(id: OAuthConnectorId, operation: () => Promise<T>): Promise<T> {
-  const previous = pending.get(id);
-  let release!: () => void;
-  const promise = new Promise<void>(resolve => { release = resolve; });
-  pending.set(id, promise);
-  await previous;
-  try { return await operation(); } finally {
-    release();
-    if (pending.get(id) === promise) pending.delete(id);
-  }
-}
+// Serialize rotating refresh tokens, callback writes and disconnects per connector key.
+const exclusive = <T>(id: OAuthConnectorId, operation: () => Promise<T>): Promise<T> =>
+  runExclusiveConnectorAuth(`oauth-mcp:${id}`, operation);
 
 function endpoint(value: unknown, fallback: string) {
   if (value === undefined) return fallback;

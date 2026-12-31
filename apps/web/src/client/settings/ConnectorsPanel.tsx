@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Code2, Globe, KeyRound, Plus, Server, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Code2, Globe, KeyRound, Loader2, Plus, Server, X } from 'lucide-react';
 import { oauthByPlugin, oauthProviders, type OAuthConnectorId } from '../../builtinOAuthSpecs.js';
 import { connectorPluginId, isAddedConnector } from '../../model.js';
 import type { Connector } from '../../model.js';
@@ -209,9 +209,11 @@ export function ConnectorsPanel({
     }
   };
 
+  const [googleBusyPluginId, setGoogleBusyPluginId] = useState<string>();
   const startGoogleSso = async (app: NonNullable<ReturnType<typeof googleAccount>>) => {
     setConnectorError(undefined);
     setGoogleSsoBusy(true);
+    setGoogleBusyPluginId(app.pluginId);
     try {
       const current = existingOAuth(app.pluginId) ?? await createConnector({
         pluginId: app.pluginId,
@@ -227,6 +229,7 @@ export function ConnectorsPanel({
     } finally {
       await refreshRemoteConnectors();
       setGoogleSsoBusy(false);
+      setGoogleBusyPluginId(undefined);
     }
   };
 
@@ -449,6 +452,17 @@ export function ConnectorsPanel({
       openEntryPreview(entry);
     };
 
+    const activeBusyPluginId = googleBusyPluginId
+      ?? (remoteMcpBusy === 'github' ? 'connector.github' : remoteMcpBusy === 'gitlab' ? 'connector.gitlab' : undefined)
+      ?? (oauthBusy === 'notion' ? 'connector.notion' : oauthBusy ? `connector.${oauthBusy}` : undefined);
+    const activeBusyLabel = !activeBusyPluginId
+      ? undefined
+      : googleAccount(activeBusyPluginId)?.name
+        ?? (activeBusyPluginId === 'connector.github' ? 'GitHub' : undefined)
+        ?? (activeBusyPluginId === 'connector.gitlab' ? 'GitLab' : undefined)
+        ?? (activeBusyPluginId === 'connector.notion' ? 'Notion' : undefined)
+        ?? oauthByPlugin(activeBusyPluginId)?.name;
+
     return (
       <>
         <div className="afk-settings-toolbar afk-connectors-actions">
@@ -500,14 +514,35 @@ export function ConnectorsPanel({
             )}
           </div>
         </div>
-        {connectorError && <p role="alert">{connectorError}</p>}
-        {googleSsoBusy && <p role="status">正在等待 Google 授权…</p>}
+        {(connectorError || activeBusyLabel) && (
+          <div
+            className="afk-connector-toast"
+            data-tone={connectorError ? 'bad' : 'pending'}
+            role={connectorError ? 'alert' : 'status'}
+          >
+            {!connectorError && <Loader2 size={14} className="afk-connector-spin" aria-hidden="true" />}
+            <span>
+              {connectorError ?? `正在等待 ${activeBusyLabel} 授权，请在打开的浏览器中完成`}
+            </span>
+            {connectorError && (
+              <button
+                type="button"
+                className="afk-connector-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setConnectorError(undefined)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
         {market ? (
           <ConnectorsMarket
             added={added}
             query={connectorSearch}
             category={catalogCategory}
             limit={catalogLimit}
+            busyPluginId={activeBusyPluginId}
             onCategory={value => {
               setCatalogCategory(value);
               setCatalogLimit(40);

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { getAfkStore, type AfkStore } from './afkStore.js';
 import { resolveBootstrapCredential } from './bootstrapCredentials.js';
 import { readResponseWithLimit } from './connectorGateway.js';
 import { readConfiguredConnectors, recordConnectorVerification } from './connectors.js';
@@ -7,17 +8,54 @@ import { InputError } from './inputError.js';
 
 const nonce = () => randomBytes(32).toString('base64url');
 const flowLifetime = 5 * 60_000;
-const vault = new Map<string, { url: string; token: string; expires: number }>();
+const SSO_SECRET_NAMESPACE = 'connectors';
+const ssoSecretKey = (id: string) => `sso:${id}`;
 
-export function forgetSso(id: string) {
-  vault.delete(id);
+interface StoredSsoGrant {
+  url: string;
+  token: string;
+  expires: number;
 }
 
-export function ssoCredential(id: string, url?: string) {
-  const grant = vault.get(id);
+const vault = new Map<string, StoredSsoGrant>();
+
+function resolveSsoStore(env: NodeJS.ProcessEnv = process.env): AfkStore | undefined {
+  if (env !== process.env) return undefined;
+  try {
+    return getAfkStore();
+  } catch {
+    return undefined;
+  }
+}
+
+export function forgetSso(id: string, env: NodeJS.ProcessEnv = process.env) {
+  vault.delete(id);
+  try {
+    resolveSsoStore(env)?.deleteSecret(SSO_SECRET_NAMESPACE, ssoSecretKey(id));
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+export function ssoCredential(id: string, url?: string, env: NodeJS.ProcessEnv = process.env) {
+  let grant = vault.get(id);
+  if (!grant) {
+    try {
+      const raw = resolveSsoStore(env)?.getSecret(SSO_SECRET_NAMESPACE, ssoSecretKey(id));
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredSsoGrant>;
+        if (typeof parsed.url === 'string' && typeof parsed.token === 'string' && typeof parsed.expires === 'number') {
+          grant = { url: parsed.url, token: parsed.token, expires: parsed.expires };
+          vault.set(id, grant);
+        }
+      }
+    } catch {
+      return undefined;
+    }
+  }
   if (!grant || grant.url !== url) return;
   if (Date.now() < grant.expires) return grant.token;
-  vault.delete(id);
+  forgetSso(id, env);
 }
 
 function endpoint(raw: unknown) {
@@ -138,7 +176,13 @@ export function createConnectorSso(env = process.env, fetchImpl = fetch) {
           || typeof ttl !== 'number' || !Number.isFinite(ttl) || ttl <= 0 || flows.get(key) !== flow || flow.expires <= Date.now()
           || configured(flow.id)?.url !== flow.url) return false;
         if (!recordConnectorVerification(flow.id, true)) return false;
-        vault.set(flow.id, { url: flow.url, token, expires: Date.now() + Math.min(ttl, 86400) * 1000 });
+        const grant: StoredSsoGrant = { url: flow.url, token, expires: Date.now() + Math.min(ttl, 86400) * 1000 };
+        vault.set(flow.id, grant);
+        try {
+          resolveSsoStore(env)?.setSecret(SSO_SECRET_NAMESPACE, ssoSecretKey(flow.id), JSON.stringify(grant));
+        } catch {
+          // Keep in-memory grant active if store is temporarily unavailable.
+        }
         flow.status = 'verified';
         return true;
       } catch {

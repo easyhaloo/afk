@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   CircleAlert,
@@ -1165,6 +1166,56 @@ export function RemoteMcpDetail({
       ? (connectorEditor.enabled === false ? '已授权 · 已停用' : '已授权')
       : '未授权';
 
+  if (advancedOpen) {
+    return (
+      <section inert={connectorSaving} className="afk-gmail-detail" aria-label={`${meta.name} 高级配置`}>
+        <div className="afk-ms-section">
+          <button
+            type="button"
+            className="afk-settings-back"
+            onClick={() => {
+              setAdvancedOpen(false);
+              setSavedNotice(undefined);
+            }}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>返回 {meta.name}</span>
+          </button>
+          <h4>{meta.name} 高级配置</h4>
+          <p className="afk-ms-section-label">私有化端点 / Client ID / PAT</p>
+          <div className="afk-ms-card">
+            {activePlugin.fields.filter(f => f.key !== 'name').map(field => (
+              <div key={field.key} className="afk-ms-row">
+                <label className="afk-ms-row-text" htmlFor={`remote-mcp-${field.key}`}>
+                  <strong>{field.label}</strong>
+                </label>
+                <input
+                  id={`remote-mcp-${field.key}`}
+                  className="afk-input"
+                  type="text"
+                  value={typeof values[field.key] === 'string' ? values[field.key] as string : ''}
+                  placeholder={field.key === 'host' ? 'wisgit.qihoo.net' : field.key === 'credential' ? (kind === 'github' ? 'GITHUB_TOKEN' : 'GITLAB_TOKEN') : ''}
+                  onChange={e => updateField(field.key, e.target.value)}
+                />
+              </div>
+            ))}
+            <div className="afk-ms-row">
+              <span className="afk-ms-row-text">
+                {savedNotice && <small>{savedNotice}</small>}
+              </span>
+              <div className="afk-connector-editor-actions">
+                <button type="button" className="afk-button" disabled={connectorSaving} onClick={() => void handleSaveAdvanced()}>
+                  保存配置
+                </button>
+              </div>
+            </div>
+          </div>
+          {connectorError && <p role="alert">{connectorError}</p>}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section inert={connectorSaving} className="afk-gmail-detail" aria-label={`${meta.name} 连接器详情`}>
       <div className="afk-gmail-hero">
@@ -1205,8 +1256,8 @@ export function RemoteMcpDetail({
                     Device Flow 登录
                   </button>
                 )}
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAdvancedOpen(open => !open); }}>
-                  {advancedOpen ? '收起高级配置' : '高级配置'}
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAdvancedOpen(true); }}>
+                  高级配置
                 </button>
                 {(connectorEditor.backendId ?? existingConnector?.id) && (
                   <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void persistPatch({ enabled: connectorEditor.enabled === false }); }}>
@@ -1318,39 +1369,6 @@ export function RemoteMcpDetail({
           </div>
         </div>
       </div>
-
-      {advancedOpen && (
-        <div className="afk-ms-section">
-          <p className="afk-ms-section-label">高级配置（私有化端点 / Client ID / PAT）</p>
-          <div className="afk-ms-card">
-            {activePlugin.fields.filter(f => f.key !== 'name').map(field => (
-              <div key={field.key} className="afk-ms-row">
-                <label className="afk-ms-row-text" htmlFor={`remote-mcp-${field.key}`}>
-                  <strong>{field.label}</strong>
-                </label>
-                <input
-                  id={`remote-mcp-${field.key}`}
-                  className="afk-input"
-                  type="text"
-                  value={typeof values[field.key] === 'string' ? values[field.key] as string : ''}
-                  placeholder={field.key === 'host' ? 'wisgit.qihoo.net' : field.key === 'credential' ? (kind === 'github' ? 'GITHUB_TOKEN' : 'GITLAB_TOKEN') : ''}
-                  onChange={e => updateField(field.key, e.target.value)}
-                />
-              </div>
-            ))}
-            <div className="afk-ms-row">
-              <span className="afk-ms-row-text">
-                {savedNotice && <small>{savedNotice}</small>}
-              </span>
-              <div className="afk-connector-editor-actions">
-                <button type="button" className="afk-button" disabled={connectorSaving} onClick={() => void handleSaveAdvanced()}>
-                  保存配置
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {connectorError && <p role="alert">{connectorError}</p>}
     </section>

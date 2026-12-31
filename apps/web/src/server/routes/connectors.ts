@@ -93,7 +93,10 @@ export async function handleConnectorRoutes(ctx: RouteContext): Promise<boolean>
         reply(200, status);
       } catch (error) {
         if (google) reply(400, { connected: false, message: 'Google 登录失败，请检查 AFK_GOOGLE_CLIENT_FILE、系统钥匙串和所需授权。' });
-        else reply(400, { connected: false, error: error instanceof Error ? error.message : 'Google SSO 登录失败。' });
+        else {
+          const message = error instanceof Error && error.message.trim() ? error.message : 'Google SSO 登录失败。';
+          reply(400, { connected: false, message, error: message });
+        }
       }
       return true;
     }

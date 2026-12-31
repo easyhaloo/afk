@@ -10,11 +10,11 @@ import { learningScopeSchema, type CandidateProposal } from './contracts.js';
 import { readKnowledgeGrant, type KnowledgePolicy } from './knowledge.js';
 import { prepareKnowledgePublication, publishLearningCandidate, readCurrentPublishedKnowledge, readPublishedKnowledge, reconcileKnowledgePublications, resolveKnowledgePublication,
   type KnowledgePublicationResult, type PublicationOptions } from './publication.js';
-import { learningDigestSchema } from './requests.js';
+import { learningDigestSchema } from '@afk/learning/requests';
 import { verifyLessonPublication } from './lesson-publication-guard.js';
 import { experienceStorePath } from '../../infrastructure/storage/paths.js';
 import type { ExperienceQueryContext } from './experience-store.js';
-import { sourceReadCheck, sourceReadPathSchema } from './source-read-grant.js';
+import { sourceReadCheck, sourceReadPathSchema } from '@afk/learning/source-read-grant';
 
 const savedPath = z.string().min(1).max(4096).refine(value => isAbsolute(value) && resolve(value) === value && !value.includes('\0'));
 export const knowledgeConfigurationSchema = z.object({ wikiScript: savedPath,

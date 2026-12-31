@@ -9,7 +9,7 @@ import type { VerificationProvider } from '../../plugin-sdk/capabilities.js';
 import { CandidateStore } from './candidate-store.js';
 import { completeFixtureRequest } from './ledger-data.fixture.spec.js';
 import { buildEvidencePack } from './evidence.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { validateConfiguredLearningCandidate } from './validation-runtime.js';
 import type { CandidateProposal } from './contracts.js';
 import type { readKnowledgeGrant } from './knowledge.js';

@@ -9,7 +9,7 @@ import { JsonlEventStore, verifyRunEventHistory } from '../../infrastructure/obs
 import { CandidateStore, type StoredDistillationRequest } from './candidate-store.js';
 import { distillationKey, learningScopeSchema, type DistillationRequest } from './contracts.js';
 import { buildEvidencePack, managedTranscriptRoots, readEvidenceSource, redactEvidenceText, type EvidencePack, type EvidenceSourceInput } from './evidence.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
 import { experienceScope, failedRunEvidenceFromEvents, successfulRunEvidenceFromEvents } from './run-evidence.js';
 import { permitsHandoff, queryLearningState, submitDistillation } from './worker.js';
 

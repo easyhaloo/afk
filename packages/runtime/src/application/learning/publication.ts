@@ -4,10 +4,10 @@ import { join, relative, resolve, sep } from 'node:path';
 import { checkAbort } from '../../infrastructure/providers/dependencies.js';
 import type { ContextQuery } from '../../plugin-sdk/capabilities.js';
 import type { CandidateStore, PublicationRecord } from './candidate-store.js';
-import { canonicalLearningJson, learningDigestSchema } from './requests.js';
+import { canonicalLearningJson, learningDigestSchema } from '@afk/learning/requests';
 import { experienceQueryContextSchema } from './experience-store.js';
-import { withKnowledgePublicationLock } from './publication-lock.js';
-import { sourceReadCheck } from './source-read-grant.js';
+import { withKnowledgePublicationLock } from '@afk/learning/publication-lock';
+import { sourceReadCheck } from '@afk/learning/source-read-grant';
 import { assertKnowledgeCandidate, assertKnowledgeDirectory, assertKnowledgeNavigationReplacement, assertKnowledgePlanUnwritten, assertKnowledgeValidation,
   knowledgeDigest, knowledgeFile, knowledgeTargetDigest,
   planKnowledgePublication, readKnowledgeAuthorization, refreshKnowledgeNavigation, runWikiIngest, verifyKnowledgePlan, withKnowledgePublicationDescriptor, WikiIngestError,

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compareProposalActual, prepareAssetProposal, type ProposalInventory } from './proposals.js';
 import { verifyRepositoryAssetProposal, ProposalRuntimeCleanupError, type ProposalRuntimeOptions, type ProposalRuntimeResult } from './proposal-runtime.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { observeProposalExperiment, prepareProposalExperiment, proposalSemanticConfigurationSchema } from './proposal-semantics.js';
 import { output } from './ledger-data.fixture.spec.js';
 import { MultiRepositoryProvider, RepositoryPreparationCleanupError } from '../../infrastructure/providers/repositories.js';

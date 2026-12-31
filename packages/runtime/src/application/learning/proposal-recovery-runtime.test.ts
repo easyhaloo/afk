@@ -16,7 +16,7 @@ import { verifyRepositoryAssetProposal, type ProposalRuntimeCase, type ProposalR
 import { observeProposalExperiment, prepareProposalExperiment, type ProposalSemanticConfiguration,
   type ProposalSemanticExecutionContext } from './proposal-semantics.js';
 import { prepareAssetProposal, type ProposalInventory } from './proposals.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 
 const roots: string[] = [];
 const baseImageId = `sha256:${'a'.repeat(64)}`;

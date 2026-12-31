@@ -14,7 +14,7 @@ import { ExperienceStore, type ExperienceQueryContext } from './experience-store
 import * as publicationApi from './publication.js';
 import { openSqlite } from '../../infrastructure/storage/sqlite.js';
 import { readExperienceKnowledgeConfiguration } from './experience-configuration.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {

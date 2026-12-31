@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { frozenCheckerConfigurationSchema } from '../../infrastructure/verification/frozen-command.js';
 import { DISTILLATION_LIMITS, learningScopeSchema } from './contracts.js';
 import { proposalSemanticConfigurationSchema } from './proposal-semantics.js';
-import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from './requests.js';
-import { lessonQaConfigurationSchema } from './validation-input.js';
-import { factWorkspaceSchema } from './execution-ownership.js';
+import { canonicalLearningJson, learningDigestSchema, learningIdentitySchema } from '@afk/learning/requests';
+import { lessonQaConfigurationSchema } from '@afk/learning/validation-input';
+import { factWorkspaceSchema } from '@afk/learning/execution-ownership';
 
-export { factWorkspaceSchema } from './execution-ownership.js';
+export { factWorkspaceSchema } from '@afk/learning/execution-ownership';
 
 const savedPath = z.string().min(1).max(4096).refine(value => isAbsolute(value) && resolve(value) === value && !/[\0\r\n]/.test(value));
 const relativePath = z.string().min(1).max(4096).refine(value => !isAbsolute(value) && !/[\\\0\r\n]/.test(value)

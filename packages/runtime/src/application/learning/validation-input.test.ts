@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLearningValidationInput } from './validation-input.js';
+import { parseLearningValidationInput } from '@afk/learning/validation-input';
 import { validateLearningCandidate } from './validation.js';
 import { validateProposalCandidate } from './proposal-validation.js';
 import { validateConfiguredLearningCandidate } from './validation-runtime.js';

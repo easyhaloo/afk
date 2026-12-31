@@ -17,13 +17,13 @@ import { CandidateStore, type LearningCandidate } from './candidate-store.js';
 import { DISTILLATION_LIMITS, learningScopeSchema } from './contracts.js';
 import { buildEvidencePack, managedTranscriptRoots, readEvidenceSource, type EvidenceSourceInput } from './evidence.js';
 import { readKnowledgeAuthorization, readKnowledgeGrant } from './knowledge.js';
-import { canonicalLearningJson, learningIdentitySchema } from './requests.js';
+import { canonicalLearningJson, learningIdentitySchema } from '@afk/learning/requests';
 import { failedRunEvidenceFromEvents, successfulRunEvidenceFromEvents } from './run-evidence.js';
 import { validateLearningCandidate, type LearningValidationChecker, type LearningValidationDependencies, type LearningValidationResult } from './validation.js';
 import { factExecutionGrantSchema, factWorkspaceSchema, selectKnowledgeValidationChecker, validationConfigurationSchema,
   type KnowledgeValidationCheckerConfiguration } from './validation-configuration.js';
-import { readValidationPrivateFile as readPrivateFile, readValidationSnapshotFile as readSnapshotFile } from './validation-files.js';
-import { parseLearningValidationInput } from './validation-input.js';
+import { readValidationPrivateFile as readPrivateFile, readValidationSnapshotFile as readSnapshotFile } from '@afk/learning/validation-files';
+import { parseLearningValidationInput } from '@afk/learning/validation-input';
 import type { ProposalRepositorySelectionBinding } from './proposal-validation-runtime.js';
 
 export { validationConfigurationSchema } from './validation-configuration.js';

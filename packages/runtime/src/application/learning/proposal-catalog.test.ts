@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { prepareAssetProposal } from './proposals.js';
 import { output } from './ledger-data.fixture.spec.js';
 
@@ -54,8 +54,8 @@ function fixture() {
 }
 
 async function catalog() {
-  const modulePath = './proposal-catalog.js';
-  const loaded = await import(modulePath).catch(() => undefined) as typeof import('./proposal-catalog.js') | undefined;
+  const modulePath = '@afk/learning/proposal-catalog';
+  const loaded = await import(modulePath).catch(() => undefined) as typeof import('@afk/learning/proposal-catalog') | undefined;
   expect(loaded, 'B1 catalog module must exist').toBeDefined();
   return loaded!;
 }

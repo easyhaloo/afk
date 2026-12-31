@@ -10,9 +10,9 @@ import { candidateProposalSchema, type CandidateProposal } from './contracts.js'
 import { validateEvidencePack } from './evidence.js';
 import { request, output } from './ledger-data.fixture.spec.js';
 import type { KnowledgePolicy } from './knowledge.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { validationConfigurationSchema } from './validation-configuration.js';
-import { readValidationPrivateFile } from './validation-files.js';
+import { readValidationPrivateFile } from '@afk/learning/validation-files';
 
 export const wikiScript = fileURLToPath(new URL('../../../../../skills/wiki/scripts/wiki.py', import.meta.url));
 export const hash = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');

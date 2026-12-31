@@ -9,14 +9,14 @@ import { executeFrozenContainer } from '../../infrastructure/sandbox/container/f
 import { captureFrozenScratchHelper, type CapturedFrozenScratchHelper } from '../../infrastructure/sandbox/container/frozen-input.js';
 import type { CandidateStore, LearningCandidate } from './candidate-store.js';
 import { buildEvidencePack, type EvidencePack, type EvidenceSourceInput } from './evidence.js';
-import { readProposalCatalog, type ProposalCatalog } from './proposal-catalog.js';
+import { readProposalCatalog, type ProposalCatalog } from '@afk/learning/proposal-catalog';
 import { prepareAssetProposal } from './proposals.js';
 import { prepareProposalExperiment, proposalSemanticConfigurationSchema } from './proposal-semantics.js';
 import type { ProposalRuntimeHarness } from './proposal-runtime.js';
 import type { ProposalValidationChecker, ProposalValidationDependencies } from './proposal-validation.js';
-import { canonicalLearningJson } from './requests.js';
+import { canonicalLearningJson } from '@afk/learning/requests';
 import { proposalExecutionGrantSchema, validationConfigurationSchema, type ValidationConfiguration } from './validation-configuration.js';
-import { readValidationPrivateFile, readValidationSnapshotFile } from './validation-files.js';
+import { readValidationPrivateFile, readValidationSnapshotFile } from '@afk/learning/validation-files';
 import type { LearningValidationResult } from './validation.js';
 
 export const PROPOSAL_VALIDATION_RUNTIME_REVISION = 'proposal-validation-runtime-v5';

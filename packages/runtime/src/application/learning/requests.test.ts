@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { prepareDistillationRequest, canonicalLearningJson } from './requests.js';
+import { prepareDistillationRequest, canonicalLearningJson } from '@afk/learning/requests';
 
 import { request, evidence } from './ledger-data.fixture.spec.js';
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { acquirePublicationLock, withKnowledgePublicationLock, PUBLICATION_LOCK_FILE, type PublicationLock } from './publication-lock.js';
+import { acquirePublicationLock, withKnowledgePublicationLock, PUBLICATION_LOCK_FILE, type PublicationLock } from '@afk/learning/publication-lock';
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 const roots: string[] = [];
@@ -79,7 +79,7 @@ beforeAll(async () => {
   harness = join(root, 'owner.mjs');
   await build({ stdin: { contents: `
     import { spawn } from 'node:child_process';
-    import { acquirePublicationLock } from ${JSON.stringify(fileURLToPath(new URL('./publication-lock.ts', import.meta.url)))};
+    import { acquirePublicationLock } from '@afk/learning/publication-lock';
     const [vault, mode, timeout] = process.argv.slice(2);
     const send = value => process.send?.(value);
     try {

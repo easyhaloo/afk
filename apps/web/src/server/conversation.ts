@@ -15,7 +15,7 @@ import { openChatMcp } from './chatMcp.js';
 import { readInventory } from './inventory.js';
 import { syncManifest } from './manifest.js';
 import { runAgentTurn } from './agentRunner.js';
-import { InputError, RetryablePlanningError } from './http.js';
+import { InputError, RetryablePlanningError } from './inputError.js';
 
 function check(valid: unknown, message: string): asserts valid {
   if (!valid) throw new InputError(message);

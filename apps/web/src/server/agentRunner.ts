@@ -7,7 +7,7 @@ import { parse } from 'smol-toml';
 import type { AgentRuntimeConfig, ClarifyOption, ClarifyQuestion, PlanItem, PlannerInput, PlanReply, StreamEvent } from '../chatTypes.js';
 import { truncateToolJson } from '../toolView.js';
 import type { McpGatewayConfig } from './chatMcp.js';
-import { InputError } from './http.js';
+import { InputError } from './inputError.js';
 
 const maxInputBytes = 128 * 1024;
 const maxOutputBytes = 256 * 1024;

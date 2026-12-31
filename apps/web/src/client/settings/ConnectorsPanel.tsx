@@ -48,12 +48,12 @@ import {
   type ConnectorEditorState,
   type ConnectorTestResult,
 } from './ConnectorDetailPanels.js';
-import { ConnectorGlyph, ConnectorToggle, SettingsSearch, StatusBadge, type SetConnectors } from './shared.js';
+import type { ConnectorsController } from './useConnectorsController.js';
+import { ConnectorGlyph, ConnectorToggle, SettingsSearch, StatusBadge } from './shared.js';
 
 export function ConnectorsPanel({
   isSourcePage,
-  allConnectors,
-  setConnectors,
+  controller,
   market,
   marketTitleRef,
   onBrowseMarket,
@@ -62,57 +62,9 @@ export function ConnectorsPanel({
   dirty,
   setConfirm,
   close,
-  accounts,
-  setAccounts,
-  saveAccount,
-  googleSsoBusy,
-  setGoogleSsoBusy,
-  googleAccountMenuOpen,
-  setGoogleAccountMenuOpen,
-  notionStatus,
-  oauthBusy,
-  setOAuthBusy,
-  oauthConnected,
-  setOAuthConnected,
-  oauthMenuOpen,
-  setOAuthMenuOpen,
-  createMenuOpen,
-  setCreateMenuOpen,
-  setCustomMcpModal,
-  selectedCatalogEntry,
-  setSelectedCatalogEntry,
-  catalogCategory,
-  setCatalogCategory,
-  catalogLimit,
-  setCatalogLimit,
-  connectorSaving,
-  setConnectorSaving,
-  connectorSearch,
-  setConnectorSearch,
-  connectorTab,
-  setConnectorTab,
-  connectorEditor,
-  setConnectorEditor,
-  connectorError,
-  setConnectorError,
-  connectorAuthMode,
-  setConnectorAuthMode,
-  connectorToken,
-  setConnectorToken,
-  showConnectorToken,
-  setShowConnectorToken,
-  connectorTesting,
-  setConnectorTesting,
-  connectorTestResult,
-  setConnectorTestResult,
-  openEditBackendConnector,
-  saveConnectorToBackend,
-  refreshRemoteConnectors,
-  refreshNotionStatus,
 }: {
   isSourcePage: boolean;
-  allConnectors: Connector[];
-  setConnectors: SetConnectors;
+  controller: ConnectorsController;
   market: boolean;
   marketTitleRef?: React.Ref<HTMLHeadingElement>;
   onBrowseMarket?: () => void;
@@ -121,54 +73,58 @@ export function ConnectorsPanel({
   dirty: boolean;
   setConfirm: (value: 'close' | 'market' | false) => void;
   close: () => void;
-  accounts: Record<string, GoogleAccountStatus>;
-  setAccounts: React.Dispatch<React.SetStateAction<Record<string, GoogleAccountStatus>>>;
-  saveAccount: (pluginId: string, status: GoogleAccountStatus) => void;
-  googleSsoBusy: boolean;
-  setGoogleSsoBusy: (busy: boolean) => void;
-  googleAccountMenuOpen: boolean;
-  setGoogleAccountMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  notionStatus: NotionStatus | null;
-  oauthBusy?: OAuthConnectorId | 'notion';
-  setOAuthBusy: (busy?: OAuthConnectorId | 'notion') => void;
-  oauthConnected: Partial<Record<OAuthConnectorId, boolean>>;
-  setOAuthConnected: React.Dispatch<React.SetStateAction<Partial<Record<OAuthConnectorId, boolean>>>>;
-  oauthMenuOpen: boolean;
-  setOAuthMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  createMenuOpen: boolean;
-  setCreateMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setCustomMcpModal: (mode: CustomMcpMode | null) => void;
-  selectedCatalogEntry: ConnectorCatalogEntry | null;
-  setSelectedCatalogEntry: (entry: ConnectorCatalogEntry | null) => void;
-  catalogCategory: string;
-  setCatalogCategory: (category: string) => void;
-  catalogLimit: number;
-  setCatalogLimit: React.Dispatch<React.SetStateAction<number>>;
-  connectorSaving: boolean;
-  setConnectorSaving: (saving: boolean) => void;
-  connectorSearch: string;
-  setConnectorSearch: (search: string) => void;
-  connectorTab: ConnectorFilterTab;
-  setConnectorTab: (tab: ConnectorFilterTab) => void;
-  connectorEditor: ConnectorEditorState | null;
-  setConnectorEditor: React.Dispatch<React.SetStateAction<ConnectorEditorState | null>>;
-  connectorError?: string;
-  setConnectorError: (error?: string) => void;
-  connectorAuthMode: 'token' | 'env' | 'sso';
-  setConnectorAuthMode: (mode: 'token' | 'env' | 'sso') => void;
-  connectorToken: string;
-  setConnectorToken: (token: string) => void;
-  showConnectorToken: boolean;
-  setShowConnectorToken: React.Dispatch<React.SetStateAction<boolean>>;
-  connectorTesting: boolean;
-  setConnectorTesting: (testing: boolean) => void;
-  connectorTestResult?: ConnectorTestResult;
-  setConnectorTestResult: (result?: ConnectorTestResult) => void;
-  openEditBackendConnector: (connector: Connector) => void;
-  saveConnectorToBackend: (login?: boolean) => Promise<void>;
-  refreshRemoteConnectors: () => Promise<void>;
-  refreshNotionStatus: () => Promise<void>;
 }) {
+  const {
+    allConnectors,
+    setConnectors,
+    accounts,
+    setAccounts,
+    saveAccount,
+    googleSsoBusy,
+    setGoogleSsoBusy,
+    googleAccountMenuOpen,
+    setGoogleAccountMenuOpen,
+    notionStatus,
+    oauthBusy,
+    setOAuthBusy,
+    oauthConnected,
+    setOAuthConnected,
+    oauthMenuOpen,
+    setOAuthMenuOpen,
+    createMenuOpen,
+    setCreateMenuOpen,
+    setCustomMcpModal,
+    selectedCatalogEntry,
+    setSelectedCatalogEntry,
+    catalogCategory,
+    setCatalogCategory,
+    catalogLimit,
+    setCatalogLimit,
+    connectorSaving,
+    setConnectorSaving,
+    connectorSearch,
+    setConnectorSearch,
+    connectorTab,
+    setConnectorTab,
+    connectorEditor,
+    setConnectorEditor,
+    connectorError,
+    setConnectorError,
+    connectorAuthMode,
+    setConnectorAuthMode,
+    connectorToken,
+    setConnectorToken,
+    showConnectorToken,
+    setShowConnectorToken,
+    connectorTesting,
+    setConnectorTesting,
+    connectorTestResult,
+    setConnectorTestResult,
+    openEditBackendConnector,
+    saveConnectorToBackend,
+    refreshRemoteConnectors,
+    refreshNotionStatus,
+  } = controller;
   const entityLabel = isSourcePage ? '数据源' : '连接器';
   const pagePlugins = isSourcePage ? SOURCE_PLUGINS : MCP_PLUGINS;
   const pageOptions = isSourcePage ? SOURCE_OPTIONS : MCP_OPTIONS;

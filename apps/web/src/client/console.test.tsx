@@ -481,6 +481,6 @@ it('opens the independent market with popular cards, categories and configured m
   expect(popular).toMatch(/添加 Notion 连接器[^]*?lucide-plus/);
   expect(popular.match(/class="afk-builtin-connector-card"/g)).toHaveLength(12);
   for (const category of ['全部', '效率', '商业', '开发', '创作', '财经', '出行', '健康']) expect(html).toContain(`>${category}</button>`);
-  expect(html).toContain('显示更多连接器');
+  expect(html).not.toContain('显示更多连接器');
   expect(html).not.toContain('MCP 工具');
 });
